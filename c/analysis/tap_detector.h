@@ -41,9 +41,9 @@
 
    The arithmetic stays in double, as in the original, because the decisions compare dB sums against fixed thresholds
    and the floors integrate steps of a few thousandths of a dB. log10 runs once per band per hop and pow only when a
-   candidate closes. VERIFIED: a build without the log10 calls ran x0.944 (Node 26.13.1) and x0.955 (Bun 1.4.3) of the
-   time on the 16 composite takes (interleaved A/B, 2026-12-05), so the dB levels the original decides on cost about
-   5%. Latency: a tap is reported when its candidate closes, half a window plus 8 ms after it opened; VERIFIED: the
+   candidate closes. VERIFIED: a build whose dB levels skipped log10 (and so found no taps) ran x0.944 (Node 26.13.1)
+   and x0.955 (Bun 1.4.3) of the time on the 16 composite takes (interleaved A/B, 2026-12-05): the log10 calls, which
+   the original's decisions need, cost about 5%. Latency: a tap is reported when its candidate closes, half a window plus 8 ms after it opened; VERIFIED: the
    95th percentile from attack to report is 46 ms on the composite takes at 24 kHz (reference.json, p95DecisionMs).
    Memory: the struct itself (about 8 KiB with 32 + 32 templates); no allocation.
 

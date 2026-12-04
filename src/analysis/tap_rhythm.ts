@@ -4,10 +4,10 @@
  * decision 1); the rules, constants and arithmetic are the original's. It stays in TypeScript (decision 2): it works on
  * at most 64 tap times per call. Methods after Dixon (BeatRoot, JNMR 36(1), 2007) for inter-onset tempo candidates
  * with several phases, and after Ellis (JNMR 36(1), 2007) and Cemgil and Kappen (JAIR 2003) for fitting a clock to
- * several events jointly while keeping the raw timing. src/analysis/tapping.ts re-exports everything here.
- * VERIFIED: tests/analysis/tap_rhythm.test.ts runs the original's rhythm tests on this module, and on the 16 composite
- * takes and the 4 held-out takes (two profiles each) of the original's evaluation its tempo candidates, clocks and kick steps equal the
- * original's (tests/analysis/tapping.test.ts). */
+ * several events jointly while keeping the raw timing. src/analysis/tapping.ts re-exports its public functions and
+ * types. VERIFIED: tests/analysis/tap_rhythm.test.ts runs the original's rhythm tests on this module, and on the 16
+ * composite takes and the 4 held-out takes (two profiles each) of the original's evaluation its tempo candidates,
+ * clocks and kick steps equal the original's (tests/analysis/tapping.test.ts). */
 import type { Tap } from './tapping.ts';
 
 export interface Pulse {

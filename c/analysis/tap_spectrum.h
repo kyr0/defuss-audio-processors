@@ -24,8 +24,8 @@
    weights keep a band power continuous while a partial glides across an edge. The original scattered each bin into
    its one or two bands through per-bin band indices; contiguous per-band sums in the same order compute the same
    floats without the indirection. VERIFIED: interleaved A/B of the two builds on the 16 composite takes (2026-12-05):
-   35.2 against 40.7 ms in Node 26.13.1 and 35.4 against 41.2 ms in Bun 1.4.3 (x0.86), every reported number of every
-   tap bit for bit the same.
+   35.2 against 40.7 ms in Node 26.13.1 and 35.4 against 41.2 ms in Bun 1.4.3 (x0.86), with every reported number of
+   every tap bit for bit the same (compared in Node).
 
    VERIFIED (tests/analysis/tapping.test.ts): a sine on a bin centre reads A^2 / 2 times the DC blocker's gain in its
    band within 1e-5 at all five window sizes, 512 to 4,096 samples (16 to 96 kHz), and below 1e-9 of that elsewhere; at

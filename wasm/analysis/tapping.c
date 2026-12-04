@@ -1,8 +1,9 @@
 /* Tap detection module: one tap analyzer at one sample rate (c/analysis/tap_spectrum.h, tap_detector.h and
    tap_calibration.h) with an input buffer, a profile buffer and an output buffer at addresses that never move. It is a
    tool, not a processor (it turns audio into events, not into audio), so it skips the processor ABI and shares only
-   module.h, like the FFT module. One instance serves one stream at a time in one of four modes, chosen by the call
-   that starts it: detection, features, room rows or one example tap. src/analysis/tapping.ts drives it.
+   module.h, like the FFT module. One instance serves one stream at a time: tapping_start begins it, and the export
+   that feeds it picks what it computes, taps, features, room rows or one example tap. src/analysis/tapping.ts
+   drives it.
 
    Profile buffer, doubles: [0..6] floor dB, [7..13] spread dB, [14] fast floor, [15] trained (0 or 1), [16..22] band
    SNR dB, [23] similarity floor, [24] minimum SNR dB, [25] soft level dB, [26] firm level dB, [27] templates,

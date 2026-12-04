@@ -40,14 +40,18 @@ export async function swap(context: AudioContext, first: Recording, second: Reco
   return player.loadSample(second);
 }
 
-// The README's tap transcription: calibrate, detect, fit the count-in, quantize, and stream a live take.
-export async function transcribe(room: Float32Array, examples: Float32Array[], take: Float32Array, sampleRate: number): Promise<{ raw: Tap[]; clock: Clock | null; profile: TapProfile; kicks?: Kick[]; midi?: { frame: number; bytes: Uint8Array }[] }> {
-  const profile = await learnTaps(await measureRoom(room, sampleRate), examples);
-  const raw = await detectTaps(take, profile);
-  const clock = refineCountIn(raw.slice(0, 4).map((t) => t.time), raw.slice(4));
+// The README's tap transcription: calibrate, detect, fit the count-in and quantize.
+export async function transcribe(room: Float32Array, examples: Float32Array[], take: Float32Array, sampleRate: number) {
+  const profile: TapProfile = await learnTaps(await measureRoom(room, sampleRate), examples);
+  const raw: Tap[] = await detectTaps(take, profile);
+  const clock: Clock | null = refineCountIn(raw.slice(0, 4).map((t) => t.time), raw.slice(4));
   if (!clock) return { raw, clock, profile };
-  const kicks = quantizeKicks(raw.slice(4), clock, { division: 4 });
+  const kicks: Kick[] = quantizeKicks(raw.slice(4), clock, { division: 4 });
+  return { raw, clock, profile, kicks, midi: kickEvents(kicks, sampleRate, clock.downbeat) };
+}
+
+// A live stream: blocks of any size in, the taps each one completes out, then the last one.
+export async function stream(profile: TapProfile, blocks: Float32Array[]): Promise<Tap[]> {
   const detector = await TapDetector.open(profile);
-  const live: Tap[] = [...detector.push(take.subarray(0, 128)), ...detector.finish()];
-  return { raw: live.length ? live : raw, clock, profile, kicks, midi: kickEvents(kicks, sampleRate, clock.downbeat) };
+  return [...blocks.flatMap((block) => detector.push(block)), ...detector.finish()];
 }
