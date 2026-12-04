@@ -54,7 +54,7 @@ Tick a milestone `- [x]` when its proof passes, then `verify` its scope.
 
 - [ ] **W1 loudness** (agent `loudness`): `c/lib/k_weighting.h`, `c/lib/true_peak.h`, analysis/loudness_meter,
   utilities/loudness_match, effects/limiter.
-- [ ] **W1 composites** (agent `composites`): MultiDelay in `c/effects/delay.h`, effects/chorus, effects/flanger,
+- [x] **W1 composites** (agent `composites`): MultiDelay in `c/effects/delay.h`, effects/chorus, effects/flanger,
   effects/equalizer.
 - [x] **W1 api** (agent `api`): reset event in `render()`, live recording swap; `src/`, `tests/runtime.test.ts`,
   `tests/modulators/records.ts`, `e2e/consumer/page.mjs`.

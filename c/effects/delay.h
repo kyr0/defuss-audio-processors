@@ -303,4 +303,150 @@ DAP_INLINE void dap_delay_process(dap_delay *d, const float *in_l, const float *
   *d = s;
 }
 
+/* ---- dap_multi_delay: Vital's Delay with a frequency per lane ----
+   Vital's MultiDelay (Delay<Memory>, delay.h) is the delay above on the four lanes of a poly_float, and each lane's
+   period follows that lane of the frequency input. ChorusModule, its only user, drives four of them in style kMono
+   with a different frequency in every lane; FlangerModule drives a StereoDelay in style kClampedUnfiltered with a
+   different frequency per channel. dap_delay takes one frequency for both channels outside its stereo and ping-pong
+   styles, so those two modules use this core: up to four lanes, each with dap_delay's arithmetic, in the two styles the
+   modules plug (filtered: Vital's tick, saturateLarge and the band; clamped unfiltered: tickUnfiltered, hardTanh).
+   Vital's lanes interact only through the masks and swaps of the stereo and ping-pong styles, so a lane here computes
+   what the same lane of a MultiDelay or StereoDelay computes in these styles. The lanes share wet, feedback and the
+   filter, as the modules plug them (mono controls); only the frequency, period, memory and filter states are per lane.
+
+   The caller owns the 64-sample block: dap_multi_delay_begin with the block's frequencies (Delay::processWithInput's
+   prologue, which also applies the 20 ms frequency glide), dap_multi_delay_tick for each sample, dap_multi_delay_end
+   after the block's last sample (flushes the filter states). Memory: `size` samples per lane as Vital's constructor
+   takes them (dap_lib_memory_size rounds up to a power of two), the period clamped to [3, that size - 3]. Init gives
+   Vital's state after construction: frequency 2 Hz, period min(100, size - 1), wet, dry, feedback and filter gain 0, so
+   the first block ramps in from silence. A reset is Delay::hardReset: memories and filters cleared, filter gain 0; the
+   frequency, period and gain glides keep their values. Values written to the memory and the filter states below 1e-20
+   become 0.
+   VERIFIED: the chorus and flanger, which run their delays through this core, equal Vital's MultiDelays and
+   StereoDelay driven as the modules drive them bit for bit on all six recorded cases (tests/effects/chorus.test.ts,
+   tests/effects/flanger.test.ts). dap_delay above is unchanged: wasm/effects/delay.wasm compiled to the same bytes
+   with and without this addition (2026-12-04). */
+#define DAP_MULTI_DELAY_LANES 4u
+enum { DAP_MULTI_DELAY_FILTERED, DAP_MULTI_DELAY_CLAMPED_UNFILTERED };
+
+typedef struct {
+  float sample_rate;
+  uint32_t lanes, style;
+  dap_lib_memory memory[DAP_MULTI_DELAY_LANES];
+  dap_lib_one_pole low_pass[DAP_MULTI_DELAY_LANES], high_pass[DAP_MULTI_DELAY_LANES];
+  /* Delay's members: the latest block's targets. */
+  float last_frequency[DAP_MULTI_DELAY_LANES], period[DAP_MULTI_DELAY_LANES];
+  float feedback, wet, dry, filter_gain, low_coefficient, high_coefficient;
+  /* The running block: current values and their steps. */
+  float cur_period[DAP_MULTI_DELAY_LANES], d_period[DAP_MULTI_DELAY_LANES];
+  float cur_feedback, cur_wet, cur_dry, cur_filter_gain, cur_low, cur_high;
+  float d_feedback, d_wet, d_dry, d_filter_gain, d_low, d_high;
+} dap_multi_delay;
+
+/* Floats of caller memory for `lanes` lanes of `size` samples. */
+DAP_INLINE uint32_t dap_multi_delay_floats(int32_t size, uint32_t lanes) { return lanes * dap_lib_memory_floats(size); }
+
+/* Delay::hardReset. */
+DAP_INLINE void dap_multi_delay_reset(dap_multi_delay *d) {
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    dap_lib_memory_clear_all(&d->memory[l]);
+    dap_lib_one_pole_reset(&d->low_pass[l]);
+    dap_lib_one_pole_reset(&d->high_pass[l]);
+  }
+  d->filter_gain = 0.0f;
+}
+
+/* mem: dap_multi_delay_floats(size, lanes) floats; lanes 1 to 4; style DAP_MULTI_DELAY_FILTERED or
+   DAP_MULTI_DELAY_CLAMPED_UNFILTERED. */
+DAP_INLINE void dap_multi_delay_init(dap_multi_delay *d, float sample_rate, float *mem, int32_t size, uint32_t lanes,
+                                     uint32_t style) {
+  *d = (dap_multi_delay){ .sample_rate = sample_rate, .lanes = lanes, .style = style };
+  for (uint32_t l = 0; l < lanes; ++l) {
+    dap_lib_memory_init(&d->memory[l], mem + l * dap_lib_memory_floats(size), size);
+    d->last_frequency[l] = 2.0f;
+    d->period[l] = dap_lib_min(100.0f, (float)(size - 1)); /* kDefaultPeriod */
+  }
+  dap_multi_delay_reset(d);
+}
+
+/* The prologue of Delay::processWithInput for one 64-sample block: frequency[l] is lane l's target in Hz. The filter
+   settings are read only in the filtered style. */
+DAP_INLINE void dap_multi_delay_begin(dap_multi_delay *d, const float *frequency, float wet, float feedback,
+                                      float filter_cutoff, float filter_spread) {
+  const float tick_increment = 1.0f / (float)DAP_DELAY_BLOCK;
+  const float sample_rate = d->sample_rate;
+  d->cur_wet = d->wet;
+  d->cur_dry = d->dry;
+  d->cur_feedback = d->feedback;
+  d->cur_filter_gain = d->filter_gain;
+  d->cur_low = d->low_coefficient;
+  d->cur_high = d->high_coefficient;
+
+  float decay = dap_lib_f_exp_half((float)DAP_DELAY_BLOCK / (0.02f * sample_rate)); /* kDelayHalfLife */
+  float max_period = (float)dap_lib_memory_max_period(&d->memory[0]);
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    d->cur_period[l] = d->period[l];
+    d->last_frequency[l] = dap_lib_interpolate(frequency[l], d->last_frequency[l], decay);
+    float samples = sample_rate / d->last_frequency[l];
+    d->period[l] = dap_lib_clamp(samples, 3.0f, max_period);
+    d->period[l] = dap_lib_interpolate(d->cur_period[l], d->period[l], 0.5f);
+    d->d_period[l] = (d->period[l] - d->cur_period[l]) * tick_increment;
+  }
+  float w = dap_lib_clamp(wet, 0.0f, 1.0f);
+  d->wet = dap_lib_f_equal_power_fade(w);
+  d->dry = dap_lib_f_equal_power_fade_inverse(w);
+  d->feedback = dap_lib_clamp(feedback, -1.0f, 1.0f);
+
+  if (d->style == DAP_MULTI_DELAY_FILTERED) {
+    float radius = dap_lib_max(filter_spread * 8.0f * DAP_LIB_NOTES_PER_OCTAVE, 0.0f); /* getFilterRadius */
+    float min_nyquist = sample_rate * 0.45351473923f;                                 /* kMinNyquistMult */
+    float low_frequency = dap_lib_midi_note_to_frequency(filter_cutoff + radius);
+    low_frequency = dap_lib_clamp(low_frequency, 1.0f, min_nyquist);
+    d->low_coefficient = dap_lib_one_pole_coefficient(low_frequency, sample_rate);
+    float high_frequency = dap_lib_midi_note_to_frequency(filter_cutoff - radius);
+    high_frequency = dap_lib_clamp(high_frequency, 1.0f, min_nyquist);
+    d->high_coefficient = dap_lib_one_pole_coefficient(high_frequency, sample_rate);
+    d->filter_gain = high_frequency / low_frequency + 1.0f;
+  }
+
+  d->d_wet = (d->wet - d->cur_wet) * tick_increment;
+  d->d_dry = (d->dry - d->cur_dry) * tick_increment;
+  d->d_feedback = (d->feedback - d->cur_feedback) * tick_increment;
+  d->d_filter_gain = (d->filter_gain - d->cur_filter_gain) * tick_increment;
+  d->d_low = (d->low_coefficient - d->cur_low) * tick_increment;
+  d->d_high = (d->high_coefficient - d->cur_high) * tick_increment;
+}
+
+/* One sample of every lane: in[l] to out[l]. */
+DAP_INLINE void dap_multi_delay_tick(dap_multi_delay *d, const float *in, float *out) {
+  int filtered = d->style == DAP_MULTI_DELAY_FILTERED;
+  d->cur_feedback += d->d_feedback;
+  d->cur_wet += d->d_wet;
+  d->cur_dry += d->d_dry;
+  if (filtered) d->cur_filter_gain += d->d_filter_gain, d->cur_low += d->d_low, d->cur_high += d->d_high;
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    float read = dap_lib_memory_get(&d->memory[l], d->cur_period[l]);
+    float write;
+    if (filtered) {
+      float write_raw = dap_delay_saturate_large(in[l] + read * d->cur_feedback);
+      float low_pass_result = dap_lib_one_pole_tick_basic(&d->low_pass[l], write_raw * d->cur_filter_gain, d->cur_low);
+      float second_pass_result = dap_lib_one_pole_tick_basic(&d->high_pass[l], low_pass_result, d->cur_high);
+      write = low_pass_result - second_pass_result;
+    } else {
+      write = dap_lib_f_hard_tanh(in[l] + read * d->cur_feedback);
+    }
+    dap_lib_memory_push(&d->memory[l], dap_flush(write));
+    out[l] = d->cur_dry * in[l] + d->cur_wet * read;
+    d->cur_period[l] += d->d_period[l];
+  }
+}
+
+/* After a block's last sample. */
+DAP_INLINE void dap_multi_delay_end(dap_multi_delay *d) {
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    dap_lib_one_pole_flush(&d->low_pass[l]);
+    dap_lib_one_pole_flush(&d->high_pass[l]);
+  }
+}
+
 #endif

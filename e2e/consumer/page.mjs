@@ -144,6 +144,9 @@ try {
     // Short stereo echoes inside the 20,000 compared frames, then a switch to ping-pong.
     delay: [{ frequency: 20, frequencyAux: 30, style: 1, wet: 0.5 }, { param: 'style', value: 2 }],
     reverb: [{ decay: 1, wet: 0.5 }, { param: 'size', value: 0.8 }],
+    chorus: [{ voices: 2, frequency: 2 }, { param: 'voices', value: 4 }],
+    flanger: [{ frequency: 2, feedback: 0.7 }, { param: 'center', value: 72 }],
+    equalizer: [{ lowGain: 9 }, { param: 'bandMode', value: 1 }],
     // A looped 0.25 s recording at 44.1 kHz (resampled to 48 kHz), retriggered by the note-on.
     sample_source: [{ loop: 1 }, { param: 'noteOn', value: 1 }, { sampleRate: 44100, channels: [noise(11025, 5), noise(11025, 6)] }],
   };

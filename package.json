@@ -36,6 +36,10 @@
       "types": "./dist/effects/adaa_saturate.d.ts",
       "import": "./dist/effects/adaa_saturate.js"
     },
+    "./effects/chorus": {
+      "types": "./dist/effects/chorus.d.ts",
+      "import": "./dist/effects/chorus.js"
+    },
     "./effects/compressor": {
       "types": "./dist/effects/compressor.d.ts",
       "import": "./dist/effects/compressor.js"
@@ -51,6 +55,14 @@
     "./effects/distortion": {
       "types": "./dist/effects/distortion.d.ts",
       "import": "./dist/effects/distortion.js"
+    },
+    "./effects/equalizer": {
+      "types": "./dist/effects/equalizer.d.ts",
+      "import": "./dist/effects/equalizer.js"
+    },
+    "./effects/flanger": {
+      "types": "./dist/effects/flanger.d.ts",
+      "import": "./dist/effects/flanger.js"
     },
     "./effects/phaser": {
       "types": "./dist/effects/phaser.d.ts",

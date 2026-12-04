@@ -4,7 +4,7 @@ The effects group holds modules that turn a signal into a processed sound throug
 
 ## Modules
 
-Five modules are ports of Vital's effects; adaa_saturate, delay_line and plate are this library's own. Each header is the module's main documentation. Parameter names, ranges and defaults are in each spec, `src/effects/<module>.ts`.
+Eight modules are ports of Vital's effects, three of them (chorus, flanger, equalizer) from Vital's composite modules; adaa_saturate, delay_line and plate are this library's own. Each header is the module's main documentation. Parameter names, ranges and defaults are in each spec, `src/effects/<module>.ts`.
 
 | Module | Job | Origin | Channels | Capacity |
 |---|---|---|---|---|
@@ -16,6 +16,9 @@ Five modules are ports of Vital's effects; adaa_saturate, delay_line and plate a
 | [delay](delay.h) | Vital's stereo feedback delay in seven styles, ping-pong included | Vital `delay.cpp` | 2 in, 2 out | `maxTime` |
 | [plate](plate.h) | Dattorro plate reverb, wet signal only | this library, after Dattorro (JAES 1997) | 1 in, 2 out | `maxPredelay` |
 | [reverb](reverb.h) | Vital's 16-line feedback-delay-network reverb with chorus and predelay | Vital `reverb.cpp` | 2 in, 2 out | `maxDelay` |
+| [chorus](chorus.h) | Up to four voice pairs of delays swept by a sine LFO, equal-power mix | Vital `modules/chorus_module.cpp` | 2 in, 2 out | fixed (4 x 4 lanes of 16,384 samples) |
+| [flanger](flanger.h) | A short feedback delay swept by a triangle LFO | Vital `modules/flanger_module.cpp` | 2 in, 2 out | fixed |
+| [equalizer](equalizer.h) | Three bands of two SVF voices each: low shelf or high pass, peak or notch, high shelf or low pass | Vital `modules/equalizer_module.cpp` | one per input | none |
 
 The compressor and the phaser build on two filters, and the delay and the reverb on the delay memory and one-pole stage of [c/lib/](../lib/ARCH.md). Every Vital effect core but the phaser's also calls the fast approximations of `c/lib/futils.h`, which the diagram leaves out:
 
@@ -27,6 +30,11 @@ flowchart LR
   MEM --> REV["reverb"]
   OP["c/lib/one_pole.h<br/>one-pole stage"] --> DLY
   OP --> REV
+  MEM --> MD["delay.h: dap_multi_delay<br/>one frequency per lane"]
+  OP --> MD
+  MD --> CH["chorus"]
+  MD --> FL["flanger"]
+  SVF["filters/svf_filter<br/>dap_digital_svf"] --> EQ["equalizer"]
 ```
 
 ## Verification
@@ -45,6 +53,9 @@ VERIFIED by the test files named in the table:
 | delay | 3 of 4 cases bit for bit; impulse within 1e-20 (6.7e-22, flush) | an echo arrives sample rate / frequency + 1 samples after its input; feedback scales each repeat; ping-pong alternates right, left, right | `tests/effects/delay.test.ts` |
 | plate | none, not a port | the Schroeder RT60 within max(0.08 s, 4%) of `decay` from 0.1 to 10 s at 48 kHz, and 1 s within 0.1 s from 22.05 to 192 kHz; the tail ends in exact zeros | `tests/effects/plate.test.ts` |
 | reverb | 3 cases within 1e-6 (3.0e-7 on the sweep, 6.0e-8 on noise and a burst, libm) | the RT60 is decay × (1 + t_allpass / t_feedback) within 8% (5.8%) for decays of 3 and 10 s at sizes 0.5 and 1, at 44.1, 48 and 96 kHz | `tests/effects/reverb.test.ts` |
+| chorus | 5 cases bit for bit, voice-pair changes and a reset included | a sine fit of each lane's delay over a 0.25 Hz LFO cycle: centers 409.19 and 841.26 samples (expected 409 and 841), amplitude 179.8 (expected 180), right lane a quarter cycle ahead | `tests/effects/chorus.test.ts` |
+| flanger | noise, a sweep with feedback up to 1 and a burst with a reset, bit for bit | with depth 0 the notches sit at the odd multiples of rate / (2(P + 1)) (163.69, 491.07, 818.45 Hz at note 64); with feedback 0.5 the peaks of 2.124 at multiples of rate / (P + 1) | `tests/effects/flanger.test.ts` |
+| equalizer | noise within 1e-6 (7.2e-7, libm), sweep (2.4e-7, libm), impulse within 1e-19 (1.7e-20, flush), a burst with a reset bit for bit | all six modes against the SVF prototype through the prewarped bilinear transform within 2e-5 of the complex response (2.3e-7 to 3.6e-6) | `tests/effects/equalizer.test.ts` |
 
 ## Shared decisions
 
@@ -106,3 +117,5 @@ VERIFIED (the headers named in the table, with the tests and probes they cite):
 | [phaser](phaser.h) | the LFO phase steps once per block; a phase of exactly 2^31 folds to modulation -3 instead of 1 | the filter runs at the true sample rate: Vital's phaser leaves its filter at 44,100 Hz whatever the host rate (probe, 2026-12-04); no display output and no host-time sync |
 | [delay](delay.h) | the frequency glides with a 20 ms half-life and the period follows half the remaining way per block; the state after init (2 Hz, 100 samples) | styles are numbered 0 to 6, skipping Vital's code 4 (`kNumStyles`, which Vital runs like clampedUnfiltered) |
 | [reverb](reverb.h) | the pre-filters and the low shelf take a new value one block late; the first 64 input samples never reach the network | the predelay memory is sized by `maxDelay`, and a reset also clears it; Vital's unread stereo width input has no parameter |
+| [chorus](chorus.h), [flanger](flanger.h) | the delays sweep in from Vital's construction state over the first 0.15 s; the first 64 samples fade in | Vital never gives the modules' delays the host rate (idle processors are skipped by `ProcessorRouter::setSampleRate`; a probe read 44,100 at 48 kHz), so its delay times at 48 kHz are 0.919 of the set value; the ports use the true rate and the oracle records at it |
+| [equalizer](equalizer.h) | cutoffs glide through Vital's 5 Hz smoother, also from the defaults to values set before the first sample | Vital's `EqualizerModule::setSampleRate` skips the cutoff smoothers; the ports set their rate too |

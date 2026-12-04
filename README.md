@@ -39,6 +39,9 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/effects/delay` | `delay` | Vital's stereo feedback delay, ping-pong styles included | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb, wet signal only | 1 in, 2 out | this library |
 | `defuss-audio-processors/effects/reverb` | `reverb` | Vital's 16-line feedback-delay-network reverb with chorus and predelay | 2 in, 2 out | Vital |
+| `defuss-audio-processors/effects/chorus` | `chorus` | Vital's chorus: up to four voice pairs of modulated delays | 2 in, 2 out | Vital |
+| `defuss-audio-processors/effects/flanger` | `flanger` | Vital's flanger: a short feedback delay swept by a triangle LFO | 2 in, 2 out | Vital |
+| `defuss-audio-processors/effects/equalizer` | `equalizer` | Vital's 3-band EQ: low shelf or high pass, peak or notch, high shelf or low pass | one per input | Vital |
 
 ### Analysis ([c/analysis/ARCH.md](c/analysis/ARCH.md))
 
@@ -241,7 +244,7 @@ make oracle  # rebuild Vital's original modules natively and re-record tests/fix
 
 ## Measurements
 
-VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04) rendered 20 s of stereo noise at 48 kHz through every processor (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. The Vital ports with SIMD paths (`c/lib/simd.h`) run their channels or internal lines in four lanes; each header records its interleaved A/B against the scalar build.
+VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04) rendered 20 s of stereo noise at 48 kHz through each processor in the table (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. The Vital ports with SIMD paths (`c/lib/simd.h`) run their channels or internal lines in four lanes; each header records its interleaved A/B against the scalar build.
 
 | Processor | ns per sample, Node | ns per sample, Bun | Times realtime, Node |
 |---|---|---|---|

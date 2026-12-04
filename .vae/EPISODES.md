@@ -62,7 +62,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T17:16:00Z s=b1183a63 FINDING ARCH.md:Ports from Vital; c/*/ARCH.md learn=none: page facts verified against repo and fixtures
 2026-12-04T17:16:00Z s=b1183a63 FINDING README.md, c/*/ARCH.md vs c/effects/compressor.h and src/effects/distortion.ts learn=none: tracked for the ranges merge
 2026-12-04T17:16:00Z s=b1183a63 FINDING c/vital/filter_state.h:11 learn=none: the docs gate rejects the form
-2026-12-04T17:19:44Z s=b1183a63 DONE fp=6b570997a7f0 cov=97.8% paths=c/effects/compressor.h,c/effects/delay.h,c/effects/distortion.h,c/effects/phaser.h(+222)
 2026-12-04T17:19:44Z s=b1183a63 FINDING src/*/*.ts specs and c/*/*.h clamps (28 ports) learn=none: headers now say VERIFIED with the entry names and conversion
 2026-12-04T17:19:44Z s=b1183a63 FINDING c/effects/compressor.h, src/effects/distortion.ts learn=none: doc facts corrected
 2026-12-04T17:19:44Z s=b1183a63 FINDING c/filters/phaser_filter.h learn=none: design reason documented
@@ -70,19 +69,16 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T17:19:44Z s=b1183a63 FINDING tools/vital-oracle/cases/{modulators,producers,utilities}.cpp, e2e/consumer/page.mjs:102 learn=none: comments match the code
 2026-12-04T17:19:44Z s=b1183a63 FINDING c/utilities/legato_filter.h learn=none: stays open
 2026-12-04T17:19:44Z s=b1183a63 FINDING tools/vital-oracle/cases/utilities.cpp:6 learn=none: docs gate requires a claim per changed file
-2026-12-04T17:44:25Z s=b1183a63 DONE fp=770d22b7725e cov=97.8% paths=ARCH.md,c/effects/reverb.h,c/filters/ladder_filter.h,c/vital/ARCH.md(+5)
 2026-12-04T17:44:25Z s=b1183a63 FINDING c/filters/ladder_filter.h, wasm/filters/ladder_filter.c learn=none: speed claim reproduced independently
 2026-12-04T17:44:25Z s=b1183a63 FINDING c/vital/simd.h:48-49 learn=none: lane semantics checked by tests/vital/simd.test.ts
 2026-12-04T17:44:25Z s=b1183a63 FINDING tests/vital/simd.test.ts:NaN handling learn=none: engine-defined NaN bits; memory line added
 2026-12-04T17:44:25Z s=b1183a63 FINDING ARCH.md:Compiler decisions, c/vital/ARCH.md learn=none: docs follow code
 2026-12-04T17:44:25Z s=b1183a63 FINDING scripts/ab.mjs learn=none: one measuring tool for M6
-2026-12-04T18:03:04Z s=b1183a63 DONE fp=7827819d1036 cov=97.8% paths=c/effects/compressor.h,c/filters/diode_filter.h,c/filters/dirty_filter.h,c/filters/linkwitz_riley_filter.h(+10)
 2026-12-04T18:03:04Z s=b1183a63 FINDING c/effects/compressor.h, wasm/effects/compressor.c learn=none: speed claim reproduced
 2026-12-04T18:03:04Z s=b1183a63 FINDING c/filters/diode_filter.h:mono under JSC learn=none: trade-off accepted; cause open
 2026-12-04T18:03:04Z s=b1183a63 FINDING tests/effects/compressor_simd.test.ts, tests/filters/models_simd.test.ts learn=none: bit-exactness guarded by tests
 2026-12-04T18:03:04Z s=b1183a63 FINDING c/filters/{diode,dirty,sallen_key}_filter.h:_step split learn=none: one control path
 2026-12-04T18:03:04Z s=b1183a63 FINDING c/vital/ARCH.md:simd.h row, .vae/MEMORY.md learn=none: docs and memory follow code
-2026-12-04T18:08:30Z s=b1183a63 DONE fp=6f4f07a88919 cov=97.8% paths=README.md,c/effects/phaser.h,c/filters/formant_filter.h,c/filters/phaser_filter.h(+11)
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/filters/phaser_filter.h, c/filters/formant_filter.h:catmull_weights, lookup_cubic learn=none: one owner per helper
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/filters/phaser_filter.h, c/filters/formant_filter.h learn=none: speed claims reproduced
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/filters/svf_filter.h:mono learn=none: trade-off accepted
@@ -90,14 +86,11 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/filters/formant_filter.h:230 learn=none: comment matches code
 2026-12-04T18:08:30Z s=b1183a63 FINDING README.md:Measurements learn=none: page numbers come from the bench JSON
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/vital/ARCH.md, .vae/MEMORY.md, .vae/CLI_GIST.md learn=none: docs and memory follow code
-2026-12-04T18:08:54Z s=b1183a63 DONE fp=bb2be167b7c6 cov=97.8% paths=plans/2026-12-04_14-54_vital-port.md
 2026-12-04T18:08:54Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:Status B (evidence), P (precision) learn=none: plan numbers come from the bench JSON and git log
-2026-12-04T19:20:33Z s=b1183a63 DONE fp=457c13eac3f1 cov=97.8% paths=ARCH.md,Makefile,README.md,c/effects/ARCH.md(+241)
 2026-12-04T19:20:33Z s=b1183a63 FINDING c/vital/ -> c/lib/, dap_vital_* -> dap_lib_*, DAP_VITAL_* -> DAP_LIB_* learn=none: behavior-neutral rename proven by cmp
 2026-12-04T19:20:33Z s=b1183a63 FINDING tests/lib/simd.c:ONE_POLE_TICK learn=none: renames must cover token pasting; grep for the bare token too
 2026-12-04T19:20:33Z s=b1183a63 FINDING tests/fixtures/**/*.json learn=none: provenance fields only
 2026-12-04T19:20:33Z s=b1183a63 FINDING c/lib/ARCH.md:1 learn=none: naming by purpose, origin in a column
-2026-12-04T20:19:00Z s=b1183a63 DONE fp=7073c1e97a96 cov=97.8% paths=plans/2026-12-04_20-17_effects-loudness-api.md
 2026-12-04T20:34:10Z s=b1183a63 DONE fp=92b1911a5b5a cov=97.4% paths=ARCH.md,README.md,e2e/consumer/check.ts,e2e/consumer/page.mjs(+17)
 2026-12-04T20:34:10Z s=b1183a63 FINDING src/offline.ts:record learn=test: regression test
 2026-12-04T20:34:10Z s=b1183a63 FINDING src/engine.ts:loadSample learn=test: regression test
@@ -106,3 +99,10 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T20:34:10Z s=b1183a63 FINDING src/worklet.ts:port.onmessage learn=none: live swap verified in Chromium
 2026-12-04T20:34:10Z s=b1183a63 FINDING reset semantics of comb_filter, delay, formant_filter, phaser, reverb learn=none: open, tracked in the plan
 2026-12-04T20:34:10Z s=b1183a63 FINDING src/live.ts:loadSample learn=none: open
+2026-12-04T20:53:06Z s=b1183a63 DONE fp=a2c61d2272f2 cov=97.6% paths=ARCH.md,README.md,c/effects/ARCH.md,c/effects/chorus.h(+201)
+2026-12-04T20:53:06Z s=b1183a63 FINDING c/effects/delay.h:dap_multi_delay learn=none: existing module unchanged, proven by cmp
+2026-12-04T20:53:06Z s=b1183a63 FINDING tools/vital-oracle/cases/effects_composites.cpp learn=none: verification route documented
+2026-12-04T20:53:06Z s=b1183a63 FINDING c/effects/{chorus,flanger,equalizer}.h:sample rate learn=none: deliberate deviation documented
+2026-12-04T20:53:06Z s=b1183a63 FINDING ARCH.md, c/effects/ARCH.md, c/lib/ARCH.md, README.md learn=none: page facts counted from the repo
+2026-12-04T20:53:06Z s=b1183a63 FINDING package.json, e2e/consumer/{page,offline}.mjs learn=none: e2e covers the new modules
+2026-12-04T20:53:06Z s=b1183a63 FINDING c/effects/chorus.h:speed learn=none: tracked in the plan
