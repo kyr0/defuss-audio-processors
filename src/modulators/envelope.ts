@@ -10,12 +10,13 @@ export const envelope = defineProcessor({
   inputs: 0,
   outputs: 1,
   params: [
-    { name: 'delay', default: 0, min: 0, max: 32, unit: 's' },
-    { name: 'attack', default: 0.01, min: 0, max: 32, unit: 's' },
-    { name: 'hold', default: 0, min: 0, max: 32, unit: 's' },
+    // Vital's quartic times: the stored defaults 0.1495 and 0.5476 to the fourth power.
+    { name: 'delay', default: 0, min: 0, max: 4, unit: 's' },
+    { name: 'attack', default: 0.00049953366, min: 0, max: 32, unit: 's' },
+    { name: 'hold', default: 0, min: 0, max: 4, unit: 's' },
     { name: 'decay', default: 1, min: 0, max: 32, unit: 's' },
     { name: 'sustain', default: 1, min: 0, max: 1 },
-    { name: 'release', default: 0.1, min: 0, max: 32, unit: 's' },
+    { name: 'release', default: 0.08991945, min: 0, max: 32, unit: 's' },
     { name: 'attackPower', default: 0, min: -20, max: 20 },
     { name: 'decayPower', default: -2, min: -20, max: 20 },
     { name: 'releasePower', default: -2, min: -20, max: 20 },

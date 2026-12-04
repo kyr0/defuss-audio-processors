@@ -14,9 +14,9 @@
      stops at `phase` while the gate is held), loopPoint (one pass, then loops from `phase` to the end), loopHold
      (loops from the start to `phase` while held, then plays on to the end).
    - kPhase -> `phase` (0 to 1), kStereoPhase -> `stereo` (-0.5 to 0.5).
-   - kFade -> `fade` in s (0 to 32): the amplitude ramps from 0 to 1 after each note-on; kDelay -> `delay` in s (0 to
-     32): the cycle and the fade wait after a note-on.
-   - kSmoothMode, kSmoothTime -> `smoothMode` (switch), `smoothTime` in s (0 to 32): a one-pole smoother with a
+   - kFade -> `fade` in s (0 to 8): the amplitude ramps from 0 to 1 after each note-on; kDelay -> `delay` in s (0 to
+     4): the cycle and the fade wait after a note-on.
+   - kSmoothMode, kSmoothTime -> `smoothMode` (switch), `smoothTime` in s (0 to 16): a one-pole smoother with a
      half-life of smoothTime / 5 (none below a 0.2 ms half-life), which replaces the fade (the amplitude is then 1).
    - The shape: `shape` picks one of Vital's default shapes (LineGenerator's linear, triangle, square, sin, sawUp,
      sawDown; triangle is Vital's default LFO) or `custom`. A custom shape is the minimum this port adds for drawn
@@ -40,8 +40,22 @@
    the reset, and the samples before the event are already out; the boundary keeps every sample Vital's.
    Vital runs LFOs at control rate (one value per call) unless they modulate an audio-rate destination; this port
    is the audio-rate path, one value per sample. A reset returns to Vital's initial state and keeps the shape; the
-   sample clock of the sync mode keeps running. The ranges and defaults are this port's; UNKNOWN: whether they match Vital's
-   own in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
+   sample clock of the sync mode keeps running.
+   VERIFIED: the defaults are Vital's LFO parameters (lfo_parameter_list and beats_per_minute in
+   vendor/vital/src/common/synth_parameters.cpp), converted as LfoModule's controls do, and so are the ranges except
+   where stated: lfo_N_frequency -7 to 9, default 1, exponential (ExponentialScale clamps it and computes 2^x Hz: 1/128
+   to 512 Hz, default 2 Hz); lfo_N_sync 0 to 4, default 1 (tempo); lfo_N_tempo 0 to 12, default 7 (1/2: 1 Hz at 120
+   bpm); beats_per_minute 0.333 to 5 beats per second, default 2 (20 to 300 bpm, default 120); lfo_N_sync_type 0 to 5,
+   default 0; lfo_N_phase 0 to 1, default 0; lfo_N_stereo -0.5 to 0.5, default 0; lfo_N_fade_time 0 to 8 s, default 0;
+   lfo_N_delay_time 0 to 4 s, default 0; lfo_N_smooth_mode default 1 (on); lfo_N_smooth_time -10 to 4, default -7.5,
+   exponential (2^x s: 2^-10 to 16 s, default 5.52 ms). Wider, explicitly: `frequency` 0 to 1000 Hz, because SynthLfo
+   takes the TempoChooser's output unclamped, which reaches 0 Hz (tempo freeze) and, keytracked, far above 512 Hz; `bpm`
+   1 to 999, because SoundEngine::setBpm passes the host's tempo on with only a lower bound of 0; `smoothTime` from 0,
+   because SynthLfo treats every half-life below 0.2 ms (a smooth time below 1 ms) as none and the recordings use 0.5
+   ms. `note` stands for TempoChooser's sum of the voice's MIDI note, lfo_N_keytrack_transpose (-60 to 36, default -12)
+   and lfo_N_keytrack_tune (-1 to 1, default 0); the port's 0 to 127 and 60 are MIDI's, so Vital's default keytrack rate
+   for a note n is `note` n - 12. The shape and the custom points have no entry in synth_parameters.cpp (SynthLfo reads
+   a LineGenerator object, not a control), and `gate` is the voice's note event.
    VERIFIED: tests/modulators/synth_lfo.test.ts matches Vital sample for sample in ten cases covering the six modes,
    the seven shapes, the five rate modes, fade, delay, smoothing and stereo phase: bit for bit except the smooth
    shapes (sinf: 1.19e-7 at most). It also checks the job: a 100 Hz triangle with stereo 0.5 follows its ideal phase
@@ -83,7 +97,9 @@ enum { DAP_SYNTH_LFO_TRIGGER = 0, DAP_SYNTH_LFO_CLOCK = 1, DAP_SYNTH_LFO_ENVELOP
        DAP_SYNTH_LFO_LOOP_POINT = 4, DAP_SYNTH_LFO_LOOP_HOLD = 5, DAP_SYNTH_LFO_MODES = 6 };
 #define DAP_SYNTH_LFO_CUSTOM DAP_LINE_SHAPES
 #define DAP_SYNTH_LFO_BLOCK 64u
-#define DAP_SYNTH_LFO_MAX_TIME 32.0f
+#define DAP_SYNTH_LFO_MAX_FADE 8.0f    /* lfo_N_fade_time */
+#define DAP_SYNTH_LFO_MAX_DELAY 4.0f   /* lfo_N_delay_time */
+#define DAP_SYNTH_LFO_MAX_SMOOTH 16.0f /* lfo_N_smooth_time: 2^4 */
 #define DAP_SYNTH_LFO_HALF_LIFE_RATIO 0.2f /* SynthLfo::kHalfLifeRatio */
 #define DAP_SYNTH_LFO_MIN_HALF_LIFE 0.0002f /* SynthLfo::kMinHalfLife */
 
@@ -126,10 +142,10 @@ DAP_INLINE void dap_synth_lfo_set(dap_synth_lfo *l, uint32_t param, float value)
     case DAP_SYNTH_LFO_MODE: n->mode = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)(DAP_SYNTH_LFO_MODES - 1)); break;
     case DAP_SYNTH_LFO_PHASE: n->phase = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_SYNTH_LFO_STEREO: n->stereo = dap_clamp(value, -0.5f, 0.5f); break;
-    case DAP_SYNTH_LFO_FADE: n->fade = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_TIME); break;
-    case DAP_SYNTH_LFO_DELAY: n->delay = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_TIME); break;
+    case DAP_SYNTH_LFO_FADE: n->fade = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_FADE); break;
+    case DAP_SYNTH_LFO_DELAY: n->delay = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_DELAY); break;
     case DAP_SYNTH_LFO_SMOOTH_MODE: n->smooth_mode = dap_clamp(value, 0.0f, 1.0f) >= 0.5f; break;
-    case DAP_SYNTH_LFO_SMOOTH_TIME: n->smooth_time = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_TIME); break;
+    case DAP_SYNTH_LFO_SMOOTH_TIME: n->smooth_time = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_SMOOTH); break;
     case DAP_SYNTH_LFO_SHAPE: n->shape = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)DAP_SYNTH_LFO_CUSTOM); break;
     case DAP_SYNTH_LFO_CUSTOM_POINTS:
       l->custom.count = (uint32_t)dap_clamp(value + 0.5f, 1.0f, (float)DAP_LINE_GENERATOR_MAX_POINTS);
@@ -157,8 +173,9 @@ DAP_INLINE void dap_synth_lfo_reset(dap_synth_lfo *l) {
 
 DAP_INLINE void dap_synth_lfo_init(dap_synth_lfo *l, float sample_rate) {
   l->sample_rate = sample_rate;
-  l->next = (dap_synth_lfo_params){ .frequency = 2.0f, .tempo = 8.0f, .bpm = 120.0f, .note = 60.0f,
-                                    .sync = DAP_TEMPO_TIME, .mode = DAP_SYNTH_LFO_TRIGGER, .shape = DAP_LINE_TRIANGLE };
+  l->next = (dap_synth_lfo_params){ .frequency = 2.0f, .tempo = 7.0f, .bpm = 120.0f, .note = 60.0f,
+                                    .smooth_mode = 1, .smooth_time = 0.0055242717f, /* 2^-7.5 s */
+                                    .sync = DAP_TEMPO_STRAIGHT, .mode = DAP_SYNTH_LFO_TRIGGER, .shape = DAP_LINE_TRIANGLE };
   for (uint32_t i = 0; i < DAP_LINE_GENERATOR_MAX_POINTS; i++)
     l->custom.x[i] = l->custom.y[i] = l->custom.power[i] = 0.0f;
   l->custom.x[1] = 1.0f; /* LineGenerator's constructor: initLinear, (0, 1) to (1, 0) */

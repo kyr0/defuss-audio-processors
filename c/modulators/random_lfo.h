@@ -31,8 +31,18 @@
    of one value each with stereo off). The port keeps the first voice and draws the second voice's values too, so its
    sequence is Vital's with both voices triggered together; drawing only the first voice's values would be cheaper
    but would make every value differ from Vital's. A reset returns to the seeded initial state; the sample
-   clock keeps running. Ranges and defaults are this port's; UNKNOWN: whether they match Vital's own in
-   vendor/vital/src/common/synth_parameters.cpp (not compared yet).
+   clock keeps running.
+   VERIFIED: the defaults are Vital's random LFO parameters (random_lfo_parameter_list and beats_per_minute in
+   vendor/vital/src/common/synth_parameters.cpp), converted as RandomLfoModule's controls do, and so are the ranges
+   except where stated: random_N_style 0 to 3, default 0; random_N_frequency -7 to 9, default 1, exponential
+   (ExponentialScale clamps it and computes 2^x Hz: 1/128 to 512 Hz, default 2 Hz); random_N_sync 0 to 4, default 1
+   (tempo); random_N_tempo 0 to 12, default 8 (1/4: 2 Hz at 120 bpm); beats_per_minute default 2 beats per second (120
+   bpm); random_N_stereo and random_N_sync_type (`clockSync`) switches, default 0. Wider, explicitly, as in synth_lfo.h:
+   `frequency` 0 to 1000 Hz (RandomLfo takes the TempoChooser's output unclamped: 0 Hz at tempo freeze and far above
+   512 Hz keytracked; the recordings run it at 700 and 900 Hz) and `bpm` 1 to 999 (SoundEngine::setBpm passes the
+   host's tempo on). `note` stands for the voice's MIDI note plus random_N_keytrack_transpose (-60 to 36, default -12)
+   and random_N_keytrack_tune (-1 to 1, default 0), as in synth_lfo.h. `seed` and `noteOn` have no parameter: Vital
+   seeds by construction order, and the note-on is the voice's.
    VERIFIED: tests/modulators/random_lfo.test.ts matches Vital's output sample for sample, bit for bit, in six cases
    covering the four styles, mono and stereo, note-ons, tempo and keytrack rates and clockSync. It also checks the
    job: perlin, sampleAndHold and sinInterpolate stay in [0, 1] over 10 s (Lorenz is not bounded by construction and
@@ -123,7 +133,8 @@ DAP_INLINE void dap_random_lfo_reset(dap_random_lfo *r) {
 
 DAP_INLINE void dap_random_lfo_init(dap_random_lfo *r, float sample_rate) {
   r->sample_rate = sample_rate;
-  r->next = (dap_random_lfo_params){ .frequency = 1.0f, .tempo = 8.0f, .bpm = 120.0f, .note = 60.0f };
+  r->next = (dap_random_lfo_params){ .frequency = 2.0f, .tempo = 8.0f, .bpm = 120.0f, .note = 60.0f,
+                                     .sync = DAP_TEMPO_STRAIGHT };
   r->clock = 0;
   r->phase = 0;
   for (uint32_t c = 0; c < 2; c++)

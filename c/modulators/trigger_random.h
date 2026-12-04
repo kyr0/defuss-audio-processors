@@ -11,6 +11,8 @@
    seeds the generator (c/vital/random_generator.h), which Vital seeds by construction order instead; a seed event
    restarts the sequence at the next boundary. Vital draws once per triggered voice; the port is one voice and draws
    once per note-on. A reset returns the value to 0 and restarts the sequence from the seed.
+   VERIFIED: neither parameter has an entry in vendor/vital/src/common/synth_parameters.cpp (TriggerRandom has only its
+   note trigger), so `seed`'s range and default are this port's.
    VERIFIED: tests/modulators/trigger_random.test.ts matches Vital's values block for block, bit for bit, for seeds 0
    and 42 over 1,024 blocks each, and 1,000 note-ons give 1,000 distinct values in [0, 1) with mean 0.5 within 0.03
    and variance 1/12 within 0.01. No local copy of the state in process(): it holds the 2.5 KB generator. */
