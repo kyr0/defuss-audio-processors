@@ -109,3 +109,8 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T20:57:54Z s=b1183a63 FINDING c/producers/noise.h:41, c/utilities/resampler.h:41, c/effects/gate.h:40,76 learn=none: prefix form; the docs gate rejects the old form
 2026-12-04T20:57:54Z s=b1183a63 FINDING c/effects/limiter.h learn=none: open: a stricter true-peak detector
 2026-12-04T20:57:54Z s=b1183a63 FINDING .vae/MEMORY.md learn=none: memory line
+2026-12-04T21:17:07Z s=b1183a63 FINDING package.json:exports learn=none: orchestrator defect found by the docs agent, fixed
+2026-12-04T21:17:07Z s=b1183a63 FINDING ARCH.md:75 learn=none: page fact follows the new run
+2026-12-04T21:17:07Z s=b1183a63 FINDING c/effects/limiter.h:40, c/utilities/loudness_match.h:34 learn=none: claims attributed to their evidence
+2026-12-04T21:17:07Z s=b1183a63 FINDING README.md, ARCH.md, c/{analysis,effects,utilities,producers,lib}/ARCH.md learn=none: pages cover the new modules
+2026-12-04T21:17:07Z s=b1183a63 FINDING README.md:speed table learn=none: open

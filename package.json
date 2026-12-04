@@ -28,6 +28,10 @@
       "types": "./dist/analysis/fft.d.ts",
       "import": "./dist/analysis/fft.js"
     },
+    "./analysis/loudness_meter": {
+      "types": "./dist/analysis/loudness_meter.d.ts",
+      "import": "./dist/analysis/loudness_meter.js"
+    },
     "./analysis/yin": {
       "types": "./dist/analysis/yin.d.ts",
       "import": "./dist/analysis/yin.js"
@@ -67,6 +71,10 @@
     "./effects/gate": {
       "types": "./dist/effects/gate.d.ts",
       "import": "./dist/effects/gate.js"
+    },
+    "./effects/limiter": {
+      "types": "./dist/effects/limiter.d.ts",
+      "import": "./dist/effects/limiter.js"
     },
     "./effects/phaser": {
       "types": "./dist/effects/phaser.d.ts",
@@ -171,6 +179,10 @@
     "./utilities/legato_filter": {
       "types": "./dist/utilities/legato_filter.d.ts",
       "import": "./dist/utilities/legato_filter.js"
+    },
+    "./utilities/loudness_match": {
+      "types": "./dist/utilities/loudness_match.d.ts",
+      "import": "./dist/utilities/loudness_match.js"
     },
     "./utilities/peak_meter": {
       "types": "./dist/utilities/peak_meter.d.ts",

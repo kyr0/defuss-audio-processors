@@ -31,8 +31,8 @@
    0.01 LU of the reference's loudness; a signal at about -116 LUFS keeps the gain at 0 dB; after the reference stops,
    the gain moves 0.014 dB while the K-weighting filters ring out, then holds; a signal gated 1 s on, 1 s off gets
    +6.05 to +6.08 dB for a -6.02 dB copy (ungated, a 3 s window holding 1 or 2 s of it would ask for +7.8 to +10.8
-   dB); 40 dB of mismatch gives exactly
-   +-maxGain; freeze holds; with smoothing 0 the gain is exact within 2e-6 one window after a level step. */
+   dB); 40 dB of mismatch gives +-maxGain
+   within 1e-5; freeze holds; with smoothing 0 the gain is exact within 2e-6 one window after a level step. */
 #ifndef DAP_LOUDNESS_MATCH_H
 #define DAP_LOUDNESS_MATCH_H
 

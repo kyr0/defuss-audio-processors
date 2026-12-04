@@ -61,5 +61,6 @@ Tick a milestone `- [x]` when its proof passes, then `verify` its scope.
 - [x] **W1 sources** (agent `sources`): producers/noise, utilities/resampler, effects/gate.
 - [ ] **W2 performance** (agent `simd-2`): SIMD for synth_lfo, comb_filter, delay, yin, plate, adaa_saturate; mono
   diode_filter under JSC; hot paths of the W1 modules. Interleaved A/B with `scripts/ab.mjs` only.
-- [ ] **Docs**: README module table, group ARCH pages, `c/lib/ARCH.md`, gate green.
+- [x] **Docs**: README module table, group ARCH pages, `c/lib/ARCH.md`, gate green. (The README speed table still lacks the
+  eight new modules; wave 2 reruns `make bench`.)
 - [ ] **Reset semantics**: a reset on a 64-sample boundary does not reproduce a fresh instance for comb_filter, delay, formant_filter, phaser and reverb (probe by the api agent, 2026-12-04; diode_filter's difference is Vital's documented behavior). Establish per module whether Vital's own reset does the same; fix the ports that differ from Vital, document the rest. After W1 composites merges (it edits `c/effects/delay.h`).

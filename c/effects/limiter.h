@@ -37,9 +37,11 @@
    least S - 1 = 11 (0 at 1x). Below the ceiling the gain is exactly 1 and the output is the input delayed by L, bit
    for bit: the release runs on 1 - gain, which shrinks without stalling, snaps to 1 below 1e-6, and the average is 1
    exactly when every gain in its window is 1.
-   VERIFIED: tests/effects/limiter.test.ts: the overshoot figures above; the bit-exact delay below the ceiling and after
-   a limited burst once the release has ended; the latency; one gain for both channels; 1 - gain falls by e per
-   `release` within 1%. */
+   VERIFIED: tests/effects/limiter.test.ts bounds the Annex 2 overshoot at 0.001 dB (5 ms), 0.003 dB (1 ms) and
+   0.05 dB (11 samples) on these signals, and the reconstruction residual at 0.6 dB on the sweep and 0.8 dB on lowpassed
+   noise; it checks the bit-exact delay below the ceiling and after a limited burst once the release has ended, the
+   latency, one gain for both channels, and that 1 - gain falls by e per `release` within 1%. The 2 ms and 0.5 ms
+   figures and the 1.7 dB on white noise come from the author's wider probe on 2026-12-04, which no test reruns. */
 #ifndef DAP_LIMITER_H
 #define DAP_LIMITER_H
 
