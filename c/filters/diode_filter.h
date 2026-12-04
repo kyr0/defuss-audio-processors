@@ -123,7 +123,8 @@ DAP_INLINE void dap_diode_filter_setup(dap_diode_filter *s, const dap_vital_filt
   }
 }
 
-DAP_INLINE void dap_diode_filter_block(dap_diode_filter *s) {
+/* The next 64-sample block's targets, glides and coefficients. */
+DAP_INLINE void dap_diode_filter_control(dap_diode_filter *s) {
   const dap_diode_filter_params *p = &s->next;
   dap_vital_filter_state fs;
   dap_vital_filter_state_init(&fs);
@@ -138,6 +139,10 @@ DAP_INLINE void dap_diode_filter_block(dap_diode_filter *s) {
   s->coefficient = dap_vital_coefficient_lookup(&s->lookup, dap_vital_min(p->cutoff * s->inv_sample_rate, 1.0f));
   /* kHighPassFrequency * (1 / sample rate): the feedback highpass at 20 Hz, looked up per block as in Vital. */
   s->high_pass_feedback_coefficient = dap_vital_coefficient_lookup(&s->lookup, 20.0f * s->inv_sample_rate);
+}
+
+DAP_INLINE void dap_diode_filter_block(dap_diode_filter *s) {
+  dap_diode_filter_control(s);
   dap_vital_one_pole_flush(&s->high_pass_1);
   dap_vital_one_pole_flush(&s->high_pass_2);
   dap_vital_one_pole_flush(&s->high_pass_feedback);
@@ -147,8 +152,14 @@ DAP_INLINE void dap_diode_filter_block(dap_diode_filter *s) {
   dap_vital_one_pole_flush(&s->stage4);
 }
 
-/* One sample of DiodeFilter::process: the glides step, then DiodeFilter::tick; the output is stage 4. */
-DAP_INLINE float dap_diode_filter_sample(dap_diode_filter *s, float audio_in) {
+/* The gains of one sample, shared by every channel of a module. */
+typedef struct {
+  float coefficient, high_pass_coefficient, high_pass_feedback_mult, high_pass_normalizer, high_pass_mult_stage2;
+  float high_pass_amount, drive, resonance, post;
+} dap_diode_filter_gains;
+
+/* The glides step one sample; the input highpass's gains follow from its coefficient. */
+DAP_INLINE void dap_diode_filter_step(dap_diode_filter *s, dap_diode_filter_gains *g) {
   float *c = s->cur;
   for (int i = 0; i < DAP_DIODE_VALUES; i++) c[i] += s->delta[i];
   float coefficient = s->coefficient;
@@ -156,29 +167,42 @@ DAP_INLINE float dap_diode_filter_sample(dap_diode_filter *s, float audio_in) {
   float high_pass_coefficient2 = high_pass_coefficient * 2.0f;
   float high_pass_coefficient_squared = high_pass_coefficient * high_pass_coefficient;
   float high_pass_coefficient_diff = high_pass_coefficient_squared - high_pass_coefficient;
-  float high_pass_feedback_mult = high_pass_coefficient2 - high_pass_coefficient_squared - 1.0f;
-  float high_pass_normalizer = 1.0f / (high_pass_coefficient_diff + 1.0f);
-  float high_pass_mult_stage2 = -high_pass_coefficient + 1.0f;
-  float high_pass_feedback = high_pass_feedback_mult * s->high_pass_1.filter_state +
-                             high_pass_mult_stage2 * s->high_pass_2.filter_state;
-  float high_pass_input = (audio_in - high_pass_feedback) * high_pass_normalizer;
-  float high_pass_1_out = dap_vital_one_pole_tick_basic(&s->high_pass_1, high_pass_input, high_pass_coefficient);
-  float high_pass_2_out = dap_vital_one_pole_tick_basic(&s->high_pass_2, high_pass_1_out, high_pass_coefficient);
+  g->coefficient = coefficient;
+  g->high_pass_coefficient = high_pass_coefficient;
+  g->high_pass_feedback_mult = high_pass_coefficient2 - high_pass_coefficient_squared - 1.0f;
+  g->high_pass_normalizer = 1.0f / (high_pass_coefficient_diff + 1.0f);
+  g->high_pass_mult_stage2 = -high_pass_coefficient + 1.0f;
+  g->high_pass_amount = c[DAP_DIODE_HP_AMOUNT];
+  g->drive = c[DAP_DIODE_DRIVE];
+  g->resonance = c[DAP_DIODE_RESONANCE];
+  g->post = c[DAP_DIODE_POST];
+}
+
+/* One sample of DiodeFilter::process: the glides step, then DiodeFilter::tick; the output is stage 4. */
+DAP_INLINE float dap_diode_filter_sample(dap_diode_filter *s, float audio_in) {
+  dap_diode_filter_gains g;
+  dap_diode_filter_step(s, &g);
+  float high_pass_feedback = g.high_pass_feedback_mult * s->high_pass_1.filter_state +
+                             g.high_pass_mult_stage2 * s->high_pass_2.filter_state;
+  float high_pass_input = (audio_in - high_pass_feedback) * g.high_pass_normalizer;
+  float high_pass_1_out = dap_vital_one_pole_tick_basic(&s->high_pass_1, high_pass_input, g.high_pass_coefficient);
+  float high_pass_2_out = dap_vital_one_pole_tick_basic(&s->high_pass_2, high_pass_1_out, g.high_pass_coefficient);
   float high_pass_out = high_pass_input - high_pass_1_out * 2.0f + high_pass_2_out;
-  high_pass_out = dap_vital_interpolate(audio_in, high_pass_out, c[DAP_DIODE_HP_AMOUNT]);
+  high_pass_out = dap_vital_interpolate(audio_in, high_pass_out, g.high_pass_amount);
 
   float filter_state = s->stage4.sat_filter_state;
-  float filter_input = (c[DAP_DIODE_DRIVE] * high_pass_out - c[DAP_DIODE_RESONANCE] * filter_state) * 0.5f;
+  float filter_input = (g.drive * high_pass_out - g.resonance * filter_state) * 0.5f;
   float sat_input = dap_vital_f_tanh(filter_input);
   float feedback_input = sat_input + s->stage2.sat_filter_state;
-  float feedback = dap_vital_one_pole_tick_basic(&s->high_pass_feedback, feedback_input, s->high_pass_feedback_coefficient);
-  dap_vital_one_pole_tick(&s->stage1, feedback_input - feedback, coefficient, dap_vital_f_tanh);
-  dap_vital_one_pole_tick(&s->stage2, (s->stage1.current_state + s->stage3.sat_filter_state) * 0.5f, coefficient,
+  float feedback =
+      dap_vital_one_pole_tick_basic(&s->high_pass_feedback, feedback_input, s->high_pass_feedback_coefficient);
+  dap_vital_one_pole_tick(&s->stage1, feedback_input - feedback, g.coefficient, dap_vital_f_tanh);
+  dap_vital_one_pole_tick(&s->stage2, (s->stage1.current_state + s->stage3.sat_filter_state) * 0.5f, g.coefficient,
                           dap_vital_pass);
-  dap_vital_one_pole_tick(&s->stage3, (s->stage2.current_state + s->stage4.sat_filter_state) * 0.5f, coefficient,
+  dap_vital_one_pole_tick(&s->stage3, (s->stage2.current_state + s->stage4.sat_filter_state) * 0.5f, g.coefficient,
                           dap_vital_pass);
-  dap_vital_one_pole_tick(&s->stage4, s->stage3.current_state, coefficient, dap_diode_filter_clip);
-  return s->stage4.current_state * c[DAP_DIODE_POST];
+  dap_vital_one_pole_tick(&s->stage4, s->stage3.current_state, g.coefficient, dap_diode_filter_clip);
+  return s->stage4.current_state * g.post;
 }
 
 DAP_INLINE float dap_diode_filter_tick(dap_diode_filter *s, float x) {
@@ -192,5 +216,111 @@ DAP_INLINE void dap_diode_filter_process(dap_diode_filter *s, const float *in, f
   for (uint32_t i = 0; i < frames; i++) out[i] = dap_diode_filter_tick(&st, in[i]);
   *s = st;
 }
+
+#ifdef __wasm_simd128__
+#include "../vital/simd.h"
+
+/* Up to four channels in the four lanes of one f32x4, as in dap_ladder_filter4 (c/filters/ladder_filter.h): the lanes
+   share one scalar core for the glides and coefficients, stepped once per sample (dap_diode_filter_step) and splatted;
+   only the audio state is per lane. Lane c computes what dap_diode_filter_sample computes for channel c, operation for
+   operation (c/vital/simd.h). The seven one-poles cannot share vectors instead: each needs an output of the one before
+   it from the same sample. A group of one lane runs the scalar core s instead (wasm/filters/diode_filter.c).
+   VERIFIED: tests/filters/models_simd.test.ts renders 1 to 5 channels with every parameter and style, resets, random
+   block splits and a tail through the flush threshold through this path and through the scalar one (the module built
+   without -msimd128): equal bit for bit. The recorded-table check of tests/filters/diode_filter.test.ts runs this
+   path, two lanes.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 4 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, outputs identical): stereo 28.5 -> 14.5 / 28.9 -> 17.0
+   (x0.51 / x0.59), four channels 28.7 -> 7.4 / 29.2 -> 8.6 (x0.26 / x0.29), mono on the scalar core 28.9 -> 28.9 /
+   29.2 -> 32.6 (x1.00 / x1.12); mono on one vector lane measured x1.07 to x1.09 in both runtimes (20 to 60 rounds).
+   The mono loss under Bun comes with the vector paths, not with the scalar code: in a probe build with the mono path
+   in a function of its own, that function's Wasm was the same with and without the vector paths in the module, and
+   only the build without them ran at main's speed. UNKNOWN: why JavaScriptCore runs it slower beside them. */
+typedef struct {
+  dap_diode_filter s; /* parameters, glides and coefficients; its audio state serves a group of one lane */
+  dap_vital4_one_pole high_pass_1, high_pass_2, high_pass_feedback, stage1, stage2, stage3, stage4;
+} dap_diode_filter4;
+
+/* Lane-wise dap_vital_pass and dap_diode_filter_clip. */
+DAP_INLINE dap_f32x4 dap_diode_filter4_pass(dap_f32x4 value) { return value; }
+DAP_INLINE dap_f32x4 dap_diode_filter4_clip(dap_f32x4 value) {
+  return dap_vital4_clamp(value, dap_vital4_splat(-1.0f), dap_vital4_splat(1.0f));
+}
+
+/* As dap_diode_filter_reset, the feedback highpass excepted. */
+DAP_INLINE void dap_diode_filter4_reset(dap_diode_filter4 *v) {
+  dap_diode_filter_reset(&v->s);
+  dap_vital4_one_pole_reset(&v->high_pass_1);
+  dap_vital4_one_pole_reset(&v->high_pass_2);
+  dap_vital4_one_pole_reset(&v->stage1);
+  dap_vital4_one_pole_reset(&v->stage2);
+  dap_vital4_one_pole_reset(&v->stage3);
+  dap_vital4_one_pole_reset(&v->stage4);
+}
+
+DAP_INLINE void dap_diode_filter4_init(dap_diode_filter4 *v, float sample_rate, const dap_vital_lookup *lookup) {
+  dap_diode_filter_init(&v->s, sample_rate, lookup);
+  dap_vital4_one_pole_reset(&v->high_pass_feedback);
+  dap_diode_filter4_reset(v);
+}
+
+DAP_INLINE void dap_diode_filter4_block(dap_diode_filter4 *v) {
+  dap_diode_filter_control(&v->s);
+  dap_vital4_one_pole_flush(&v->high_pass_1);
+  dap_vital4_one_pole_flush(&v->high_pass_2);
+  dap_vital4_one_pole_flush(&v->high_pass_feedback);
+  dap_vital4_one_pole_flush(&v->stage1);
+  dap_vital4_one_pole_flush(&v->stage2);
+  dap_vital4_one_pole_flush(&v->stage3);
+  dap_vital4_one_pole_flush(&v->stage4);
+}
+
+DAP_INLINE dap_f32x4 dap_diode_filter4_sample(dap_diode_filter4 *v, dap_f32x4 audio_in) {
+  dap_diode_filter_gains g;
+  dap_diode_filter_step(&v->s, &g);
+  dap_f32x4 high_pass_coefficient = dap_vital4_splat(g.high_pass_coefficient);
+  dap_f32x4 high_pass_feedback = g.high_pass_feedback_mult * v->high_pass_1.filter_state +
+                                 g.high_pass_mult_stage2 * v->high_pass_2.filter_state;
+  dap_f32x4 high_pass_input = (audio_in - high_pass_feedback) * g.high_pass_normalizer;
+  dap_f32x4 high_pass_1_out = dap_vital4_one_pole_tick_basic(&v->high_pass_1, high_pass_input, high_pass_coefficient);
+  dap_f32x4 high_pass_2_out = dap_vital4_one_pole_tick_basic(&v->high_pass_2, high_pass_1_out, high_pass_coefficient);
+  dap_f32x4 high_pass_out = high_pass_input - high_pass_1_out * 2.0f + high_pass_2_out;
+  high_pass_out = dap_vital4_interpolate(audio_in, high_pass_out, dap_vital4_splat(g.high_pass_amount));
+
+  dap_f32x4 filter_state = v->stage4.sat_filter_state;
+  dap_f32x4 filter_input = (g.drive * high_pass_out - g.resonance * filter_state) * 0.5f;
+  dap_f32x4 sat_input = dap_vital4_f_tanh(filter_input);
+  dap_f32x4 feedback_input = sat_input + v->stage2.sat_filter_state;
+  dap_f32x4 feedback = dap_vital4_one_pole_tick_basic(&v->high_pass_feedback, feedback_input,
+                                                      dap_vital4_splat(v->s.high_pass_feedback_coefficient));
+  dap_f32x4 coefficient = dap_vital4_splat(g.coefficient);
+  dap_vital4_one_pole_tick(&v->stage1, feedback_input - feedback, coefficient, dap_vital4_f_tanh);
+  dap_vital4_one_pole_tick(&v->stage2, (v->stage1.current_state + v->stage3.sat_filter_state) * 0.5f, coefficient,
+                           dap_diode_filter4_pass);
+  dap_vital4_one_pole_tick(&v->stage3, (v->stage2.current_state + v->stage4.sat_filter_state) * 0.5f, coefficient,
+                           dap_diode_filter4_pass);
+  dap_vital4_one_pole_tick(&v->stage4, v->stage3.current_state, coefficient, dap_diode_filter4_clip);
+  return v->stage4.current_state * g.post;
+}
+
+/* Channel c < lanes reads in[c] and writes out[c]; the lanes above run on silence and stay 0. Callers pass lanes as a
+   constant, so the per-sample lane selection folds away. */
+DAP_INLINE void dap_diode_filter4_process(dap_diode_filter4 *v, const float *const *in, float *const *out,
+                                          uint32_t lanes, uint32_t frames) {
+  dap_diode_filter4 st = *v;
+  for (uint32_t i = 0; i < frames; i++) {
+    if (st.s.phase == 0) dap_diode_filter4_block(&st);
+    st.s.phase = (st.s.phase + 1u) & (DAP_DIODE_FILTER_BLOCK - 1u);
+    dap_f32x4 x = dap_vital4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
+                                  lanes > 3 ? in[3][i] : 0.0f);
+    dap_f32x4 y = dap_diode_filter4_sample(&st, x);
+    out[0][i] = dap_vital4_lane(y, 0);
+    if (lanes > 1) out[1][i] = dap_vital4_lane(y, 1);
+    if (lanes > 2) out[2][i] = dap_vital4_lane(y, 2);
+    if (lanes > 3) out[3][i] = dap_vital4_lane(y, 3);
+  }
+  *v = st;
+}
+#endif
 
 #endif

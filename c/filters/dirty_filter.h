@@ -140,7 +140,8 @@ DAP_INLINE void dap_dirty_filter_setup(dap_dirty_filter *s, const dap_vital_filt
   s->style = fs->style;
 }
 
-DAP_INLINE void dap_dirty_filter_block(dap_dirty_filter *s) {
+/* The next 64-sample block's targets, glides and coefficient. */
+DAP_INLINE void dap_dirty_filter_control(dap_dirty_filter *s) {
   const dap_dirty_filter_params *p = &s->next;
   dap_vital_filter_state fs;
   dap_vital_filter_state_init(&fs);
@@ -153,6 +154,10 @@ DAP_INLINE void dap_dirty_filter_block(dap_dirty_filter *s) {
   }
   s->reset = 0;
   s->coefficient = dap_vital_coefficient_lookup(&s->lookup, dap_vital_min(p->cutoff * s->inv_sample_rate, 1.0f));
+}
+
+DAP_INLINE void dap_dirty_filter_block(dap_dirty_filter *s) {
+  dap_dirty_filter_control(s);
   dap_vital_one_pole_flush(&s->pre_stage1);
   dap_vital_one_pole_flush(&s->pre_stage2);
   dap_vital_one_pole_flush(&s->stage1);
@@ -161,41 +166,14 @@ DAP_INLINE void dap_dirty_filter_block(dap_dirty_filter *s) {
   dap_vital_one_pole_flush(&s->stage4);
 }
 
-/* DirtyFilter::tick: the pass mix and the saturating resonant loop. */
-DAP_INLINE float dap_dirty_filter_loop(dap_dirty_filter *s, float audio_in, float coefficient, float resonance,
-                                       float drive, float feed_mult, float normalizer, float low, float band, float high) {
-  float stage1_in = normalizer * audio_in;
-  float stage1_out = dap_vital_one_pole_tick_basic(&s->stage1, stage1_in, coefficient);
-  float stage2_out = dap_vital_one_pole_tick_basic(&s->stage2, stage1_out, coefficient);
-  float band_pass = stage1_out - stage2_out;
-  float high_pass = stage1_in - stage1_out - band_pass;
-  float pass_output = dap_vital_mul_add(dap_vital_mul_add(low * stage2_out, band, band_pass), high, high_pass);
-  float feedback = s->stage4.sat_filter_state +
-                   dap_vital_mul_add(pass_output, coefficient, pass_output - s->stage3.sat_filter_state);
-  float loop_input = dap_vital_f_tanh(dap_vital_mul_add(drive * pass_output, resonance, feed_mult * feedback));
-  float stage3_out = dap_vital_one_pole_tick(&s->stage3, loop_input, coefficient, dap_vital_f_quick_tanh);
-  float stage4_in = loop_input - stage3_out;
-  dap_vital_one_pole_tick(&s->stage4, stage4_in, coefficient, dap_vital_f_quick_tanh);
-  return loop_input * (1.0f / DAP_DIRTY_FILTER_SATURATION_BOOST);
-}
+/* The gains of one sample, shared by every channel of a module. pre_feedback and pre_normalizer belong to the front
+   stages (not in style 12 dB); band is 0 in the dual style. */
+typedef struct {
+  float coefficient, resonance, drive, feed_mult, normalizer, pre_feedback, pre_normalizer, low, band, high;
+} dap_dirty_filter_gains;
 
-/* The unresonant front stages of tick24 and tickDual. Their feedback reads the saturated states, which tickBasic
-   leaves at 0, as in Vital. Returns the stage-2 output and sets the band and high outputs. */
-DAP_INLINE float dap_dirty_filter_front(dap_dirty_filter *s, float audio_in, float coefficient, float pre_feedback_mult,
-                                        float pre_normalizer, float *band_pass, float *high_pass) {
-  float mult_stage2 = -coefficient + 1.0f;
-  float feedback = pre_feedback_mult * s->pre_stage1.sat_filter_state + mult_stage2 * s->pre_stage2.sat_filter_state;
-  feedback *= 1.0f; /* kFlatResonance */
-  float stage1_input = (audio_in - feedback) * pre_normalizer;
-  float stage1_out = dap_vital_one_pole_tick_basic(&s->pre_stage1, stage1_input, coefficient);
-  float stage2_out = dap_vital_one_pole_tick_basic(&s->pre_stage2, stage1_out, coefficient);
-  *band_pass = stage1_out - stage2_out;
-  *high_pass = stage1_input - stage1_out - *band_pass;
-  return stage2_out;
-}
-
-/* One sample of Vital's process12, process24 or processDual loop body. */
-DAP_INLINE float dap_dirty_filter_sample(dap_dirty_filter *s, float audio_in) {
+/* The glides step one sample and the gains of Vital's process12, process24 or processDual loop body follow. */
+DAP_INLINE void dap_dirty_filter_step(dap_dirty_filter *s, dap_dirty_filter_gains *g) {
   float *c = s->cur;
   const float *d = s->delta;
   int32_t style = s->style;
@@ -209,43 +187,86 @@ DAP_INLINE float dap_dirty_filter_sample(dap_dirty_filter *s, float audio_in) {
   float resonance_in = dap_vital_clamp(tuned, 0.0f, 1.0f);
   float resonance = dap_vital_interpolate(0.1f, 2.15f, resonance_in) + c[DAP_DIRTY_DRIVE_BOOST];
   float resonance_squared = resonance * resonance;
-  float normalizer = DAP_DIRTY_FILTER_SATURATION_BOOST / (resonance_squared + 1.0f);
+  g->coefficient = coefficient;
+  g->resonance = resonance;
+  g->normalizer = DAP_DIRTY_FILTER_SATURATION_BOOST / (resonance_squared + 1.0f);
   c[DAP_DIRTY_DRIVE] += d[DAP_DIRTY_DRIVE];
   c[DAP_DIRTY_DRIVE_BLEND] += d[DAP_DIRTY_DRIVE_BLEND];
   float scaled_drive = dap_vital_max(0.1f, c[DAP_DIRTY_DRIVE]) / (resonance_squared * 0.5f + 1.0f); /* kMinDrive */
   c[DAP_DIRTY_LOW] += d[DAP_DIRTY_LOW];
   c[DAP_DIRTY_HIGH] += d[DAP_DIRTY_HIGH];
+  g->low = c[DAP_DIRTY_LOW], g->high = c[DAP_DIRTY_HIGH];
   if (style == DAP_VITAL_FILTER_12DB) {
     float compute = -resonance * (coefficient - coefficient_squared) + 1.0f;
-    float feed_mult = 1.0f / (compute * (coefficient + 1.0f));
-    float drive = dap_vital_interpolate(c[DAP_DIRTY_DRIVE], scaled_drive, c[DAP_DIRTY_DRIVE_BLEND]);
+    g->feed_mult = 1.0f / (compute * (coefficient + 1.0f));
+    g->drive = dap_vital_interpolate(c[DAP_DIRTY_DRIVE], scaled_drive, c[DAP_DIRTY_DRIVE_BLEND]);
     c[DAP_DIRTY_BAND] += d[DAP_DIRTY_BAND];
-    return dap_dirty_filter_loop(s, audio_in, coefficient, resonance, drive, feed_mult, normalizer, c[DAP_DIRTY_LOW],
-                                 c[DAP_DIRTY_BAND], c[DAP_DIRTY_HIGH]);
+    g->band = c[DAP_DIRTY_BAND];
+    g->pre_feedback = g->pre_normalizer = 0.0f;
+    return;
   }
   float coefficient_diff = coefficient_squared - coefficient;
   float compute = resonance * coefficient_diff + 1.0f;
-  float feed_mult = 1.0f / (compute * (coefficient + 1.0f));
-  float pre_feedback = coefficient2 - coefficient_squared - 1.0f;
-  float pre_normalizer = 1.0f / (coefficient_diff * 1.0f + 1.0f); /* kFlatResonance */
-  float band_pass, high_pass;
+  g->feed_mult = 1.0f / (compute * (coefficient + 1.0f));
+  g->pre_feedback = coefficient2 - coefficient_squared - 1.0f;
+  g->pre_normalizer = 1.0f / (coefficient_diff * 1.0f + 1.0f); /* kFlatResonance */
   if (style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND) {
     /* Vital never steps current_drive_mult: it stays at the previous block's target. */
-    float drive = dap_vital_interpolate(c[DAP_DIRTY_DRIVE], scaled_drive * c[DAP_DIRTY_DRIVE_MULT],
-                                        c[DAP_DIRTY_DRIVE_BLEND]);
-    float low = c[DAP_DIRTY_LOW], high = c[DAP_DIRTY_HIGH];
-    float stage2_out = dap_dirty_filter_front(s, audio_in, coefficient, pre_feedback, pre_normalizer, &band_pass,
-                                              &high_pass);
-    float pre_out = low * high_pass + high * stage2_out;
-    return dap_dirty_filter_loop(s, pre_out, coefficient, resonance, drive, feed_mult, normalizer, low, 0.0f, high);
+    g->drive = dap_vital_interpolate(c[DAP_DIRTY_DRIVE], scaled_drive * c[DAP_DIRTY_DRIVE_MULT],
+                                     c[DAP_DIRTY_DRIVE_BLEND]);
+    g->band = 0.0f;
+    return;
   }
-  float drive = dap_vital_interpolate(c[DAP_DIRTY_DRIVE], scaled_drive, c[DAP_DIRTY_DRIVE_BLEND]);
+  g->drive = dap_vital_interpolate(c[DAP_DIRTY_DRIVE], scaled_drive, c[DAP_DIRTY_DRIVE_BLEND]);
   c[DAP_DIRTY_BAND] += d[DAP_DIRTY_BAND];
-  float low = c[DAP_DIRTY_LOW], band = c[DAP_DIRTY_BAND], high = c[DAP_DIRTY_HIGH];
-  float stage2_out = dap_dirty_filter_front(s, audio_in, coefficient, pre_feedback, pre_normalizer, &band_pass,
-                                            &high_pass);
-  float pre_out = band * band_pass + high * high_pass + low * stage2_out;
-  return dap_dirty_filter_loop(s, pre_out, coefficient, resonance, drive, feed_mult, normalizer, low, band, high);
+  g->band = c[DAP_DIRTY_BAND];
+}
+
+/* DirtyFilter::tick: the pass mix and the saturating resonant loop. */
+DAP_INLINE float dap_dirty_filter_loop(dap_dirty_filter *s, float audio_in, const dap_dirty_filter_gains *g) {
+  float coefficient = g->coefficient;
+  float stage1_in = g->normalizer * audio_in;
+  float stage1_out = dap_vital_one_pole_tick_basic(&s->stage1, stage1_in, coefficient);
+  float stage2_out = dap_vital_one_pole_tick_basic(&s->stage2, stage1_out, coefficient);
+  float band_pass = stage1_out - stage2_out;
+  float high_pass = stage1_in - stage1_out - band_pass;
+  float pass_output = dap_vital_mul_add(dap_vital_mul_add(g->low * stage2_out, g->band, band_pass), g->high, high_pass);
+  float feedback = s->stage4.sat_filter_state +
+                   dap_vital_mul_add(pass_output, coefficient, pass_output - s->stage3.sat_filter_state);
+  float loop_input = dap_vital_f_tanh(dap_vital_mul_add(g->drive * pass_output, g->resonance, g->feed_mult * feedback));
+  float stage3_out = dap_vital_one_pole_tick(&s->stage3, loop_input, coefficient, dap_vital_f_quick_tanh);
+  float stage4_in = loop_input - stage3_out;
+  dap_vital_one_pole_tick(&s->stage4, stage4_in, coefficient, dap_vital_f_quick_tanh);
+  return loop_input * (1.0f / DAP_DIRTY_FILTER_SATURATION_BOOST);
+}
+
+/* The unresonant front stages of tick24 and tickDual. Their feedback reads the saturated states, which tickBasic
+   leaves at 0, as in Vital. Returns the stage-2 output and sets the band and high outputs. */
+DAP_INLINE float dap_dirty_filter_front(dap_dirty_filter *s, float audio_in, const dap_dirty_filter_gains *g,
+                                        float *band_pass, float *high_pass) {
+  float coefficient = g->coefficient;
+  float mult_stage2 = -coefficient + 1.0f;
+  float feedback = g->pre_feedback * s->pre_stage1.sat_filter_state + mult_stage2 * s->pre_stage2.sat_filter_state;
+  feedback *= 1.0f; /* kFlatResonance */
+  float stage1_input = (audio_in - feedback) * g->pre_normalizer;
+  float stage1_out = dap_vital_one_pole_tick_basic(&s->pre_stage1, stage1_input, coefficient);
+  float stage2_out = dap_vital_one_pole_tick_basic(&s->pre_stage2, stage1_out, coefficient);
+  *band_pass = stage1_out - stage2_out;
+  *high_pass = stage1_input - stage1_out - *band_pass;
+  return stage2_out;
+}
+
+/* One sample of Vital's process12, process24 or processDual loop body. */
+DAP_INLINE float dap_dirty_filter_sample(dap_dirty_filter *s, float audio_in) {
+  dap_dirty_filter_gains g;
+  dap_dirty_filter_step(s, &g);
+  if (s->style == DAP_VITAL_FILTER_12DB) return dap_dirty_filter_loop(s, audio_in, &g);
+  float band_pass, high_pass;
+  float stage2_out = dap_dirty_filter_front(s, audio_in, &g, &band_pass, &high_pass);
+  float pre_out = s->style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND
+                      ? g.low * high_pass + g.high * stage2_out
+                      : g.band * band_pass + g.high * high_pass + g.low * stage2_out;
+  return dap_dirty_filter_loop(s, pre_out, &g);
 }
 
 DAP_INLINE float dap_dirty_filter_tick(dap_dirty_filter *s, float x) {
@@ -259,5 +280,118 @@ DAP_INLINE void dap_dirty_filter_process(dap_dirty_filter *s, const float *in, f
   for (uint32_t i = 0; i < frames; i++) out[i] = dap_dirty_filter_tick(&st, in[i]);
   *s = st;
 }
+
+#ifdef __wasm_simd128__
+#include "../vital/simd.h"
+
+/* Up to four channels in the four lanes of one f32x4, as in dap_ladder_filter4 (c/filters/ladder_filter.h): the lanes
+   share one scalar core for the glides, the style and the coefficient, stepped once per sample (dap_dirty_filter_step)
+   and splatted; only the audio state is per lane. Lane c computes what dap_dirty_filter_sample computes for channel c,
+   operation for operation (c/vital/simd.h). The six one-poles cannot share vectors instead: each needs an output of
+   the one before it from the same sample. A group of one lane runs the scalar core s instead
+   (wasm/filters/dirty_filter.c).
+   VERIFIED: tests/filters/models_simd.test.ts renders 1 to 5 channels with every parameter and style, resets, random
+   block splits and a tail through the flush threshold through this path and through the scalar one (the module built
+   without -msimd128): equal bit for bit. The recorded-table check of tests/filters/dirty_filter.test.ts runs this
+   path, two lanes.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 4 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, outputs identical): stereo 26.6 -> 13.1 / 26.4 -> 14.9
+   (x0.49 / x0.56), four channels 26.6 -> 6.6 / 26.4 -> 6.9 (x0.25 / x0.26), mono on the scalar core 26.8 -> 26.3 /
+   26.4 -> 26.1 (x0.98 / x0.99); mono on one vector lane measured x0.98 to x1.00 / x1.09 to x1.11 (20 to 60
+   rounds). */
+typedef struct {
+  dap_dirty_filter s; /* parameters, glides, style and coefficient; its audio state serves a group of one lane */
+  dap_vital4_one_pole pre_stage1, pre_stage2, stage1, stage2, stage3, stage4;
+} dap_dirty_filter4;
+
+DAP_INLINE void dap_dirty_filter4_reset(dap_dirty_filter4 *v) {
+  dap_dirty_filter_reset(&v->s);
+  dap_vital4_one_pole_reset(&v->pre_stage1);
+  dap_vital4_one_pole_reset(&v->pre_stage2);
+  dap_vital4_one_pole_reset(&v->stage1);
+  dap_vital4_one_pole_reset(&v->stage2);
+  dap_vital4_one_pole_reset(&v->stage3);
+  dap_vital4_one_pole_reset(&v->stage4);
+}
+
+DAP_INLINE void dap_dirty_filter4_init(dap_dirty_filter4 *v, float sample_rate, const dap_vital_lookup *lookup) {
+  dap_dirty_filter_init(&v->s, sample_rate, lookup);
+  dap_dirty_filter4_reset(v);
+}
+
+DAP_INLINE void dap_dirty_filter4_block(dap_dirty_filter4 *v) {
+  dap_dirty_filter_control(&v->s);
+  dap_vital4_one_pole_flush(&v->pre_stage1);
+  dap_vital4_one_pole_flush(&v->pre_stage2);
+  dap_vital4_one_pole_flush(&v->stage1);
+  dap_vital4_one_pole_flush(&v->stage2);
+  dap_vital4_one_pole_flush(&v->stage3);
+  dap_vital4_one_pole_flush(&v->stage4);
+}
+
+DAP_INLINE dap_f32x4 dap_dirty_filter4_loop(dap_dirty_filter4 *v, dap_f32x4 audio_in, const dap_dirty_filter_gains *g) {
+  dap_f32x4 coefficient = dap_vital4_splat(g->coefficient);
+  dap_f32x4 stage1_in = g->normalizer * audio_in;
+  dap_f32x4 stage1_out = dap_vital4_one_pole_tick_basic(&v->stage1, stage1_in, coefficient);
+  dap_f32x4 stage2_out = dap_vital4_one_pole_tick_basic(&v->stage2, stage1_out, coefficient);
+  dap_f32x4 band_pass = stage1_out - stage2_out;
+  dap_f32x4 high_pass = stage1_in - stage1_out - band_pass;
+  dap_f32x4 band_low = dap_vital4_mul_add(g->low * stage2_out, dap_vital4_splat(g->band), band_pass);
+  dap_f32x4 pass_output = dap_vital4_mul_add(band_low, dap_vital4_splat(g->high), high_pass);
+  dap_f32x4 feedback = v->stage4.sat_filter_state +
+                       dap_vital4_mul_add(pass_output, coefficient, pass_output - v->stage3.sat_filter_state);
+  dap_f32x4 loop_input = dap_vital4_f_tanh(
+      dap_vital4_mul_add(g->drive * pass_output, dap_vital4_splat(g->resonance), g->feed_mult * feedback));
+  dap_f32x4 stage3_out = dap_vital4_one_pole_tick(&v->stage3, loop_input, coefficient, dap_vital4_f_quick_tanh);
+  dap_f32x4 stage4_in = loop_input - stage3_out;
+  dap_vital4_one_pole_tick(&v->stage4, stage4_in, coefficient, dap_vital4_f_quick_tanh);
+  return loop_input * (1.0f / DAP_DIRTY_FILTER_SATURATION_BOOST);
+}
+
+DAP_INLINE dap_f32x4 dap_dirty_filter4_front(dap_dirty_filter4 *v, dap_f32x4 audio_in, const dap_dirty_filter_gains *g,
+                                             dap_f32x4 *band_pass, dap_f32x4 *high_pass) {
+  dap_f32x4 coefficient = dap_vital4_splat(g->coefficient);
+  float mult_stage2 = -g->coefficient + 1.0f;
+  dap_f32x4 feedback = g->pre_feedback * v->pre_stage1.sat_filter_state + mult_stage2 * v->pre_stage2.sat_filter_state;
+  feedback *= 1.0f; /* kFlatResonance */
+  dap_f32x4 stage1_input = (audio_in - feedback) * g->pre_normalizer;
+  dap_f32x4 stage1_out = dap_vital4_one_pole_tick_basic(&v->pre_stage1, stage1_input, coefficient);
+  dap_f32x4 stage2_out = dap_vital4_one_pole_tick_basic(&v->pre_stage2, stage1_out, coefficient);
+  *band_pass = stage1_out - stage2_out;
+  *high_pass = stage1_input - stage1_out - *band_pass;
+  return stage2_out;
+}
+
+DAP_INLINE dap_f32x4 dap_dirty_filter4_sample(dap_dirty_filter4 *v, dap_f32x4 audio_in) {
+  dap_dirty_filter_gains g;
+  dap_dirty_filter_step(&v->s, &g);
+  if (v->s.style == DAP_VITAL_FILTER_12DB) return dap_dirty_filter4_loop(v, audio_in, &g);
+  dap_f32x4 band_pass, high_pass;
+  dap_f32x4 stage2_out = dap_dirty_filter4_front(v, audio_in, &g, &band_pass, &high_pass);
+  dap_f32x4 pre_out = v->s.style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND
+                          ? g.low * high_pass + g.high * stage2_out
+                          : g.band * band_pass + g.high * high_pass + g.low * stage2_out;
+  return dap_dirty_filter4_loop(v, pre_out, &g);
+}
+
+/* Channel c < lanes reads in[c] and writes out[c]; the lanes above run on silence and stay 0. Callers pass lanes as a
+   constant, so the per-sample lane selection folds away. */
+DAP_INLINE void dap_dirty_filter4_process(dap_dirty_filter4 *v, const float *const *in, float *const *out,
+                                          uint32_t lanes, uint32_t frames) {
+  dap_dirty_filter4 st = *v;
+  for (uint32_t i = 0; i < frames; i++) {
+    if (st.s.phase == 0) dap_dirty_filter4_block(&st);
+    st.s.phase = (st.s.phase + 1u) & (DAP_DIRTY_FILTER_BLOCK - 1u);
+    dap_f32x4 x = dap_vital4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
+                                  lanes > 3 ? in[3][i] : 0.0f);
+    dap_f32x4 y = dap_dirty_filter4_sample(&st, x);
+    out[0][i] = dap_vital4_lane(y, 0);
+    if (lanes > 1) out[1][i] = dap_vital4_lane(y, 1);
+    if (lanes > 2) out[2][i] = dap_vital4_lane(y, 2);
+    if (lanes > 3) out[3][i] = dap_vital4_lane(y, 3);
+  }
+  *v = st;
+}
+#endif
 
 #endif

@@ -6,8 +6,6 @@ Agents append `<UTC ISO> s=<session> LESSON <VAE-DIALECT>` only for a falsified 
 Session start injects the 3 newest open entries: LESSON, FINDING learn=none, FAIL without a later DONE.
 Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC, then delete; OR delete BC evidence. -->
 
-2026-12-04T12:20:13Z s=afb39ba7 FAIL prose,env.example
-2026-12-04T12:27:35Z s=afb39ba7 DONE fp=557b413c2f57 cov=91.9% paths=AGENTS.md,ARCH.md,Makefile,README.md(+47)
 2026-12-04T12:27:35Z s=afb39ba7 FINDING src/rings.ts:Control constructor; src/live.ts:live learn=test: tests/runtime.test.ts 'a control ramp starts from the initial value' reads the first ramp record (300, not the 1000 default)
 2026-12-04T12:27:35Z s=afb39ba7 FINDING src/rings.ts:controlRing learn=test: same test asserts a 1 s ramp at 48 kHz fits the default ring
 2026-12-04T12:27:35Z s=afb39ba7 FINDING src/worklet.ts:DspProcessor.process learn=test: make e2e 'svf + ramp' run (2,501 records) now 0 differing samples; e2e asserts differing==0 for every run
@@ -102,3 +100,9 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T17:44:25Z s=b1183a63 FINDING tests/vital/simd.test.ts:NaN handling learn=none: engine-defined NaN bits; memory line added
 2026-12-04T17:44:25Z s=b1183a63 FINDING ARCH.md:Compiler decisions, c/vital/ARCH.md learn=none: docs follow code
 2026-12-04T17:44:25Z s=b1183a63 FINDING scripts/ab.mjs learn=none: one measuring tool for M6
+2026-12-04T18:03:04Z s=b1183a63 DONE fp=7827819d1036 cov=97.8% paths=c/effects/compressor.h,c/filters/diode_filter.h,c/filters/dirty_filter.h,c/filters/linkwitz_riley_filter.h(+10)
+2026-12-04T18:03:04Z s=b1183a63 FINDING c/effects/compressor.h, wasm/effects/compressor.c learn=none: speed claim reproduced
+2026-12-04T18:03:04Z s=b1183a63 FINDING c/filters/diode_filter.h:mono under JSC learn=none: trade-off accepted; cause open
+2026-12-04T18:03:04Z s=b1183a63 FINDING tests/effects/compressor_simd.test.ts, tests/filters/models_simd.test.ts learn=none: bit-exactness guarded by tests
+2026-12-04T18:03:04Z s=b1183a63 FINDING c/filters/{diode,dirty,sallen_key}_filter.h:_step split learn=none: one control path
+2026-12-04T18:03:04Z s=b1183a63 FINDING c/vital/ARCH.md:simd.h row, .vae/MEMORY.md learn=none: docs and memory follow code
