@@ -12,9 +12,7 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T12:27:35Z s=afb39ba7 FINDING ARCH.md learn=none: vae prose: 0 findings
 2026-12-04T12:27:35Z s=afb39ba7 FINDING src/*.ts, wasm/*.c file headers learn=none: documentation only
 2026-12-04T12:27:35Z s=afb39ba7 FINDING c/*.h, src/*.ts, wasm/*, e2e/*, scripts/* comments learn=none: documentation only
-2026-12-04T13:29:34Z s=afb39ba7 DONE fp=5963110727c2 cov=91.9% paths=AGENTS.md,ARCH.md,Makefile,README.md(+47)
 2026-12-04T13:29:34Z s=afb39ba7 FINDING tsconfig.json:exclude learn=none: structural: the consumer has its own tsc run in e2e; a fresh-clone CI run would catch a recurrence
-2026-12-04T14:01:31Z s=b1183a63 FAIL prose
 2026-12-04T14:05:13Z s=b1183a63 DONE fp=e42234d85ae0 cov=93.1% paths=ARCH.md,Makefile,README.md,c/fft.h(+33)
 2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:2202 validate_pffft_simd learn=test: tests/runtime.test.ts asserts every module, FFT included, imports nothing
 2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:1307 pffft_new_setup learn=test: tests/fft.test.ts and tests/yin.test.ts run transforms on placed setups for sizes 32 to 4096
@@ -106,3 +104,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/filters/formant_filter.h:230 learn=none: comment matches code
 2026-12-04T18:08:30Z s=b1183a63 FINDING README.md:Measurements learn=none: page numbers come from the bench JSON
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/vital/ARCH.md, .vae/MEMORY.md, .vae/CLI_GIST.md learn=none: docs and memory follow code
+2026-12-04T18:08:54Z s=b1183a63 DONE fp=bb2be167b7c6 cov=97.8% paths=plans/2026-12-04_14-54_vital-port.md
+2026-12-04T18:08:54Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:Status B (evidence), P (precision) learn=none: plan numbers come from the bench JSON and git log
