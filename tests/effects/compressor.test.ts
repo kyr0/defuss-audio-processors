@@ -34,10 +34,10 @@ describe('compressor (Vital port)', () => {
 
   // Each band's settings, through a layout where a steady signal reaches that band alone: DC through the 120 Hz split
   // (low settings), DC without a split (band settings), and the Nyquist tone (-1)^n a through the 2500 Hz split (high
-  // settings). A Linkwitz-Riley lowpass cancels the Nyquist tone and a highpass DC exactly, so the other band gets 0.
-  // The band's input level is the crossover's steady output, which for the 120 Hz lowpass is 1.0013 a (float32
-  // coefficients; tests/filters/linkwitz_riley_filter.test.ts). 32,768 samples let the low band's 40 ms release
-  // settle after the lowpass overshoots the step.
+  // settings). Once the step's transient has decayed, a Linkwitz-Riley lowpass cancels the Nyquist tone and a highpass
+  // DC exactly, so the other band gets 0. The band's input level is the crossover module's steady output (the same
+  // arithmetic), which for the 120 Hz lowpass measured 1.0013 a: the float32 direct form at a low cutoff. 32,768
+  // samples let the low band's 40 ms release settle after the lowpass overshoots the step.
   const layouts = [
     { band: 'low', enabledBands: 1, cutoff: 120, output: 0, nyquist: false },
     { band: 'band', enabledBands: 3, cutoff: 0, output: 0, nyquist: false },

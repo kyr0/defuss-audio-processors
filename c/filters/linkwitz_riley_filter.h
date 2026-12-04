@@ -18,9 +18,10 @@
    form would keep it, but the port keeps Vital's numbers.
    VERIFIED (tests/filters/linkwitz_riley_filter.test.ts): the port equals Vital's output bit for bit on a sweep at
    1 kHz and noise at 120 Hz; on impulses at 120 Hz and 2.5 kHz it differs by at most 2.4e-19, from the flushing.
-   Against the bilinear Butterworth prototype squared, computed in double from 20 Hz to 20 kHz, the complex response
-   errs by at most 9.7e-6 at 1 kHz and 3.4e-7 at 2.5 kHz, and by 1.03e-3 at 120 Hz, where |low + high| deviates from
-   1 by 1.12e-3 (0.01 dB): 9.8e-4 of that comes from rounding the coefficients to float32. */
+   Against the bilinear Butterworth prototype squared, computed in double from 20 Hz to 20 kHz, the complex low and
+   high responses and |low + high| - 1 stay within 9.7e-6 at 1 kHz and 3.4e-7 at 2.5 kHz. At 120 Hz the responses
+   err by up to 1.03e-3 and |low + high| deviates from 1 by 1.12e-3 (0.01 dB), 9.8e-4 of which comes from rounding the
+   coefficients to float32. */
 #ifndef DAP_LINKWITZ_RILEY_FILTER_H
 #define DAP_LINKWITZ_RILEY_FILTER_H
 
