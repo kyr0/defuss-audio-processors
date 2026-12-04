@@ -83,6 +83,20 @@ export function kurtosisTaps(pcm, sampleRate) {
   return hits;
 }
 
+/** The 16 composite takes of the evaluation, per strike set (two recordings, original and high-passed at 880 Hz):
+ * four count-in taps and three bars of a syncopated pattern at 74, 103, 127 and 162 BPM, from the original's seeds.
+ * `ambient` is the room tone at its evaluation level, scaleRms(wav('709869'), 0.0026). */
+export function compositeTakes(ambient) {
+  return ['563819', '180623'].flatMap((id) => {
+    const raw = wav(id);
+    return [false, true].map((bright) => {
+      const label = id + (bright ? '-highpass' : '-original'), grains = marks[id].slice(0, 7).map((t) => grain(raw, t, bright));
+      const takes = [74, 103, 127, 162].map((bpm, j) => scene(ambient, grains.slice(3), bpm, 1001 + 719 * j + Number(id) + (bright ? 37 : 0)));
+      return { id, bright, label, grains, takes };
+    });
+  });
+}
+
 /**
  * Runs the original's evaluation and the detector cases of its unit tests with `impl`:
  * { measureRoom, learnTaps, learnDistractors, detectTaps, refineCountIn, quantizeKicks, estimatePulse, groupTaps,
@@ -105,92 +119,88 @@ export async function evaluate(impl) {
   const models = ['lowBand', 'kurtosis', 'roomOnly', 'calibrated'];
   const totals = Object.fromEntries(models.map((m) => [m, { tp: 0, fp: 0, fn: 0, errors: [], lags: [] }]));
   const transcriptions = [], groups = {}, negatives = [], nuisanceTests = [], holdoutTakes = [];
-  for (const id of ['563819', '180623']) {
-    const raw = wav(id);
-    for (const bright of [false, true]) {
-      const label = id + (bright ? '-highpass' : '-original'), grains = marks[id].slice(0, 7).map((t) => grain(raw, t, bright));
-      const trained = keep(`${label}/trained`, await impl.learnTaps(quiet, calibration(ambient, grains.slice(0, 3))));
-      groups[label] = Object.fromEntries(models.map((m) => [m, { tp: 0, fp: 0, fn: 0 }]));
-      for (const [j, bpm] of [74, 103, 127, 162].entries()) {
-        const data = scene(ambient, grains.slice(3), bpm, 1001 + 719 * j + Number(id) + (bright ? 37 : 0));
-        const out = {
-          lowBand: await lowBand(impl, data.pcm, quiet),
-          kurtosis: kurtosisTaps(data.pcm, rate),
-          roomOnly: await detect(`${label}/${bpm}/roomOnly`, data.pcm, 'quiet'),
-        };
-        const start = performance.now();
-        out.calibrated = await detect(`${label}/${bpm}/calibrated`, data.pcm, `${label}/trained`);
-        cpuMs += performance.now() - start;
-        seconds += data.pcm.length / rate;
-        for (const m of models) {
-          const r = match(data.times, out[m].map((t) => t.time));
-          const g = groups[label][m], a = totals[m];
-          for (const k of ['tp', 'fp', 'fn']) {
-            a[k] += r[k];
-            g[k] += r[k];
-          }
-          for (const [i, j] of r.mapped) {
-            const hit = out[m][j];
-            a.errors.push(1000 * Math.abs(hit.time - data.times[i]));
-            if (hit.reportedFrame !== undefined) a.lags.push(((hit.reportedFrame - hit.frame) * 1000) / rate);
-          }
-        }
-        const taps = out.calibrated, count = taps.slice(0, 4).map((t) => t.time), kick = taps.slice(4), clock = impl.refineCountIn(count, kick);
-        const free = impl.estimatePulse(kick.map((x) => x.time));
-        const row = {
-          label, bpm, freeState: free.state, freeBpm: free.candidates[0]?.bpm ?? null, freeCandidates: free.candidates.map((c) => +c.bpm.toFixed(2)),
-          hits: taps.length, expected: data.times.length, estimate: clock?.bpm ?? null, correctSteps: 0, expectedSteps: data.steps.length - 4,
-        };
-        if (clock) {
-          const kicks = impl.quantizeKicks(kick, clock);
-          const assoc = match(data.times.slice(4), kick.map((t) => t.time));
-          for (const [i, j] of assoc.mapped) if (kicks[j].step === data.steps[i + 4]) row.correctSteps++;
-        }
-        transcriptions.push(row);
-      }
-      const typing = backdrop(ambient, 4, keyboard.length / rate);
-      add(typing, scaleRms(keyboard, 0.019), 0, 1);
-      // Learn eight unwanted examples from the first 4 s. Evaluate separate keyboard audio from 5 s onward.
-      const trainingKeys = Array.from({ length: 8 }, (_, i) => cut(typing, i * 0.5, (i + 1) * 0.5));
-      let rejected = `${label}/trained`, overlap = false;
-      try {
-        keep(`${label}/distractors`, await impl.learnDistractors(trained, trainingKeys));
-        rejected = `${label}/distractors`;
-      } catch (error) {
-        if (!String(error).includes('overlap')) throw error;
-        errors[`${label}/distractors`] = String(error.message);
-        overlap = true;
-      }
-      const unseenKeys = cut(typing, 5, typing.length / rate);
-      const before = (await detect(`${label}/keys/trained`, unseenKeys, `${label}/trained`)).length,
-        after = (await detect(`${label}/keys/rejecting`, unseenKeys, rejected)).length;
-      const held = scene(ambient, grains.slice(3), bright ? 138 : 88, 25879 + Number(id) + (bright ? 11 : 0), [2, 4, 7, 10, 12, 15], 2);
-      const holdResult = async (name, profile) => {
-        const hs = await detect(name, held.pcm, profile), m = match(held.times, hs.map((x) => x.time));
-        const perf = hs.slice(4), clock = impl.refineCountIn(hs.slice(0, 4).map((x) => x.time), perf);
-        const scored = clock ? impl.quantizeKicks(perf, clock) : [];
-        const mapped = match(held.times.slice(4), perf.map((t) => t.time)).mapped;
-        return {
-          tp: m.tp, fp: m.fp, fn: m.fn, estimatedBpm: clock?.bpm ?? null,
-          correctSteps: mapped.filter(([i, j]) => scored[j]?.step === held.steps[i + 4]).length, expectedSteps: held.steps.length - 4,
-        };
+  for (const { id, bright, label, grains, takes } of compositeTakes(ambient)) {
+    const trained = keep(`${label}/trained`, await impl.learnTaps(quiet, calibration(ambient, grains.slice(0, 3))));
+    groups[label] = Object.fromEntries(models.map((m) => [m, { tp: 0, fp: 0, fn: 0 }]));
+    for (const data of takes) {
+      const { bpm } = data;
+      const out = {
+        lowBand: await lowBand(impl, data.pcm, quiet),
+        kurtosis: kurtosisTaps(data.pcm, rate),
+        roomOnly: await detect(`${label}/${bpm}/roomOnly`, data.pcm, 'quiet'),
       };
-      const hBefore = await holdResult(`${label}/held/trained`, `${label}/trained`), hAfter = await holdResult(`${label}/held/rejecting`, rejected);
-      nuisanceTests.push({ label, overlap, seconds: unseenKeys.length / rate, before, after });
-      holdoutTakes.push({ label, bpm: held.bpm, positiveProfile: hBefore, withDistractors: hAfter });
-      const hum = backdrop(ambient, 7, 10);
-      for (let i = 0; i < hum.length; i++) {
-        const t = i / rate;
-        hum[i] += 0.02 * Math.min(1, t / 1.5) * Math.sin(2 * Math.PI * 50 * t);
+      const start = performance.now();
+      out.calibrated = await detect(`${label}/${bpm}/calibrated`, data.pcm, `${label}/trained`);
+      cpuMs += performance.now() - start;
+      seconds += data.pcm.length / rate;
+      for (const m of models) {
+        const r = match(data.times, out[m].map((t) => t.time));
+        const g = groups[label][m], a = totals[m];
+        for (const k of ['tp', 'fp', 'fn']) {
+          a[k] += r[k];
+          g[k] += r[k];
+        }
+        for (const [i, j] of r.mapped) {
+          const hit = out[m][j];
+          a.errors.push(1000 * Math.abs(hit.time - data.times[i]));
+          if (hit.reportedFrame !== undefined) a.lags.push(((hit.reportedFrame - hit.frame) * 1000) / rate);
+        }
       }
-      for (const [source, pcm] of [['room', cut(ambient, 3, 40)], ['keyboard', typing], ['hum', hum]]) {
-        const counts = {};
-        for (const m of models)
-          counts[m] = (m === 'lowBand' ? await lowBand(impl, pcm, quiet)
-            : m === 'kurtosis' ? kurtosisTaps(pcm, rate)
-            : await detect(`${label}/${source}/${m}`, pcm, m === 'calibrated' ? `${label}/trained` : 'quiet')).length;
-        negatives.push({ label, source, seconds: pcm.length / rate, ...counts });
+      const taps = out.calibrated, count = taps.slice(0, 4).map((t) => t.time), kick = taps.slice(4), clock = impl.refineCountIn(count, kick);
+      const free = impl.estimatePulse(kick.map((x) => x.time));
+      const row = {
+        label, bpm, freeState: free.state, freeBpm: free.candidates[0]?.bpm ?? null, freeCandidates: free.candidates.map((c) => +c.bpm.toFixed(2)),
+        hits: taps.length, expected: data.times.length, estimate: clock?.bpm ?? null, correctSteps: 0, expectedSteps: data.steps.length - 4,
+      };
+      if (clock) {
+        const kicks = impl.quantizeKicks(kick, clock);
+        const assoc = match(data.times.slice(4), kick.map((t) => t.time));
+        for (const [i, j] of assoc.mapped) if (kicks[j].step === data.steps[i + 4]) row.correctSteps++;
       }
+      transcriptions.push(row);
+    }
+    const typing = backdrop(ambient, 4, keyboard.length / rate);
+    add(typing, scaleRms(keyboard, 0.019), 0, 1);
+    // Learn eight unwanted examples from the first 4 s. Evaluate separate keyboard audio from 5 s onward.
+    const trainingKeys = Array.from({ length: 8 }, (_, i) => cut(typing, i * 0.5, (i + 1) * 0.5));
+    let rejected = `${label}/trained`, overlap = false;
+    try {
+      keep(`${label}/distractors`, await impl.learnDistractors(trained, trainingKeys));
+      rejected = `${label}/distractors`;
+    } catch (error) {
+      if (!String(error).includes('overlap')) throw error;
+      errors[`${label}/distractors`] = String(error.message);
+      overlap = true;
+    }
+    const unseenKeys = cut(typing, 5, typing.length / rate);
+    const before = (await detect(`${label}/keys/trained`, unseenKeys, `${label}/trained`)).length,
+      after = (await detect(`${label}/keys/rejecting`, unseenKeys, rejected)).length;
+    const held = scene(ambient, grains.slice(3), bright ? 138 : 88, 25879 + Number(id) + (bright ? 11 : 0), [2, 4, 7, 10, 12, 15], 2);
+    const holdResult = async (name, profile) => {
+      const hs = await detect(name, held.pcm, profile), m = match(held.times, hs.map((x) => x.time));
+      const perf = hs.slice(4), clock = impl.refineCountIn(hs.slice(0, 4).map((x) => x.time), perf);
+      const scored = clock ? impl.quantizeKicks(perf, clock) : [];
+      const mapped = match(held.times.slice(4), perf.map((t) => t.time)).mapped;
+      return {
+        tp: m.tp, fp: m.fp, fn: m.fn, estimatedBpm: clock?.bpm ?? null,
+        correctSteps: mapped.filter(([i, j]) => scored[j]?.step === held.steps[i + 4]).length, expectedSteps: held.steps.length - 4,
+      };
+    };
+    const hBefore = await holdResult(`${label}/held/trained`, `${label}/trained`), hAfter = await holdResult(`${label}/held/rejecting`, rejected);
+    nuisanceTests.push({ label, overlap, seconds: unseenKeys.length / rate, before, after });
+    holdoutTakes.push({ label, bpm: held.bpm, positiveProfile: hBefore, withDistractors: hAfter });
+    const hum = backdrop(ambient, 7, 10);
+    for (let i = 0; i < hum.length; i++) {
+      const t = i / rate;
+      hum[i] += 0.02 * Math.min(1, t / 1.5) * Math.sin(2 * Math.PI * 50 * t);
+    }
+    for (const [source, pcm] of [['room', cut(ambient, 3, 40)], ['keyboard', typing], ['hum', hum]]) {
+      const counts = {};
+      for (const m of models)
+        counts[m] = (m === 'lowBand' ? await lowBand(impl, pcm, quiet)
+          : m === 'kurtosis' ? kurtosisTaps(pcm, rate)
+          : await detect(`${label}/${source}/${m}`, pcm, m === 'calibrated' ? `${label}/trained` : 'quiet')).length;
+      negatives.push({ label, source, seconds: pcm.length / rate, ...counts });
     }
   }
   const raw = wav('563819'), annotations = marks['563819'];

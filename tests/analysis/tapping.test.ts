@@ -130,6 +130,16 @@ describe('tapping: band powers', () => {
   };
   const tone = (r: number, hz: number, amplitude: number) => Float32Array.from({ length: r }, (_, i) => amplitude * Math.sin((2 * Math.PI * hz * i) / r));
 
+  test('window and hop follow the original\'s formulas at the size changes and common rates', async () => {
+    // 2^round(log2(0.042667 rate)) changes between 16,970 and 16,971 Hz, 33,940 and 33,941 Hz, 67,881 and 67,882 Hz.
+    for (const r of [16000, 16969, 16970, 16971, 22050, 24000, 33940, 33941, 33942, 44100, 48000, 67881, 67882, 67883, 88200, 96000]) {
+      const s = await TapSpectrum.open(r);
+      expect([r, s.size, s.hop]).toEqual([r, 2 ** Math.round(Math.log2(r * 0.042667)), Math.round(r / 250)]);
+    }
+    await expect(TapSpectrum.open(15999)).rejects.toThrow(/16000–96000/);
+    await expect(TapSpectrum.open(48000.5)).rejects.toThrow(/16000–96000/);
+  });
+
   test('a sine on a bin centre reads A^2 / 2 in its band at every supported window size, and nothing elsewhere', async () => {
     for (const [r, n] of [[16000, 512], [24000, 1024], [44100, 2048], [48000, 2048], [96000, 4096]] as const) {
       const bin = Math.round(700 / (r / n)), hz = (bin * r) / n, amplitude = 0.5;

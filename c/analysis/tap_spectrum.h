@@ -45,8 +45,9 @@ typedef struct {
   float *ring;   /* the last n samples after the DC blocker; ring[head] is the oldest */
   float *window; /* periodic Hann */
   float *frame;  /* the windowed ring, then its spectrum in dap_fft_forward's order */
-  float *weight, *next_weight; /* per bin: the weight of its first band and of its second */
-  int8_t *band, *next_band;    /* per bin: its first band and its second, -1 for none */
+  float *power;  /* per bin: re^2 + im^2 */
+  float *weight; /* per band, its bins' weights from band_start[b] on, at band_offset[b] */
+  uint32_t band_start[DAP_TAP_BANDS], band_stop[DAP_TAP_BANDS], band_offset[DAP_TAP_BANDS];
   uint32_t n, hop, head, fill;
   uint32_t first, last;  /* the bins that reach any band */
   uint32_t quarter[5];   /* quarter q of a hop spans samples [quarter[q], quarter[q + 1]) */
@@ -57,11 +58,15 @@ typedef struct {
 
 DAP_INLINE size_t dap_tap_spectrum_align(size_t bytes) { return (bytes + 15u) & ~(size_t)15u; }
 
-/* Window length for a rate: 2^round(log2(0.042667 rate)): 512 at 16 kHz, 1,024 at 24 kHz, 2,048 at 44.1 and 48 kHz,
-   4,096 at 96 kHz; 0 for a rate outside 16-96 kHz. */
+/* Window length for a rate: 2^round(log2(0.042667 rate)), the power of two n with n / sqrt(2) <= 0.042667 rate <
+   n sqrt(2), found by comparing squares (no libm): 512 at 16 kHz, 1,024 at 24 kHz, 2,048 at 44.1 and 48 kHz, 4,096 at
+   96 kHz; 0 for a rate outside 16-96 kHz. */
 DAP_INLINE uint32_t dap_tap_spectrum_size(uint32_t rate) {
   if (rate < DAP_TAP_MIN_RATE || rate > DAP_TAP_MAX_RATE) return 0;
-  return 1u << (uint32_t)round(log2(rate * 0.042667));
+  double x = rate * 0.042667;
+  uint32_t n = 1;
+  while (x * x >= 2.0 * n * n) n <<= 1;
+  return n;
 }
 
 /* Hop for a rate: round(rate / 250), halves up. */
@@ -72,7 +77,7 @@ DAP_INLINE size_t dap_tap_spectrum_bytes(uint32_t rate) {
   uint32_t n = dap_tap_spectrum_size(rate), bins = n / 2 + 1;
   if (!n) return 0;
   return dap_tap_spectrum_align(dap_fft_bytes(n)) + 3 * dap_tap_spectrum_align(n * sizeof(float)) +
-         2 * dap_tap_spectrum_align(bins * sizeof(float)) + 2 * dap_tap_spectrum_align(bins);
+         dap_tap_spectrum_align(bins * sizeof(float)) + dap_tap_spectrum_align((bins + DAP_TAP_BANDS) * sizeof(float));
 }
 
 /* Back to a fresh state: an empty ring, a settled-at-zero DC blocker, no samples consumed. */
@@ -93,35 +98,32 @@ DAP_INLINE int dap_tap_spectrum_init(dap_tap_spectrum *s, uint32_t rate, void *m
   s->ring = (float *)p, p += dap_tap_spectrum_align(n * sizeof(float));
   s->window = (float *)p, p += dap_tap_spectrum_align(n * sizeof(float));
   s->frame = (float *)p, p += dap_tap_spectrum_align(n * sizeof(float));
-  s->weight = (float *)p, p += dap_tap_spectrum_align(bins * sizeof(float));
-  s->next_weight = (float *)p, p += dap_tap_spectrum_align(bins * sizeof(float));
-  s->band = (int8_t *)p, p += dap_tap_spectrum_align(bins);
-  s->next_band = (int8_t *)p;
+  s->power = (float *)p, p += dap_tap_spectrum_align(bins * sizeof(float));
+  s->weight = (float *)p;
   s->n = n;
   s->hop = hop;
   s->dc_rate = (float)(2 * DAP_PI * 18 / rate);
   for (uint32_t q = 0; q <= 4; q++) s->quarter[q] = (q * hop + 3) / 4; /* the first i with 4 i / hop >= q */
   for (uint32_t i = 0; i < n; i++) s->window[i] = (float)(.5 - .5 * cos(2 * DAP_PI * i / n));
-  /* The original's tables: a bin's first band and its second, each with the overlapping fraction of the bin times the
-     power normalization, rounded to float. */
+  /* The original's weights: bin k covers (k - 1/2, k + 1/2) bin widths, and each band it overlaps gets the
+     overlapping fraction of the bin times the power normalization, rounded to float. A band's bins are contiguous. */
+  uint32_t used = 0;
   s->first = bins, s->last = 0;
-  for (uint32_t k = 0; k < bins; k++) {
-    double width = (double)rate / n, a = (k - .5) * width, z = a + width;
-    s->band[k] = s->next_band[k] = -1;
-    s->weight[k] = s->next_weight[k] = 0;
-    if (k == 0) continue;
-    for (int b = 0; b < DAP_TAP_BANDS; b++) {
+  for (int b = 0; b < DAP_TAP_BANDS; b++) {
+    uint32_t start = 0, stop = 0;
+    for (uint32_t k = 1; k < bins; k++) {
+      double width = (double)rate / n, a = (k - .5) * width, z = a + width;
       double lo = a > dap_tap_band_edges[b] ? a : dap_tap_band_edges[b];
       double hi = z < dap_tap_band_edges[b + 1] ? z : dap_tap_band_edges[b + 1];
       if (hi <= lo) continue;
-      float w = (float)((hi - lo) / width * 2.0 / (0.375 * n * n));
-      if (s->band[k] < 0) s->band[k] = (int8_t)b, s->weight[k] = w;
-      else s->next_band[k] = (int8_t)b, s->next_weight[k] = w;
+      if (!stop) start = k;
+      s->weight[used + k - start] = (float)((hi - lo) / width * 2.0 / (0.375 * n * n));
+      stop = k + 1;
     }
-    if (s->band[k] >= 0) {
-      if (k < s->first) s->first = k;
-      s->last = k;
-    }
+    s->band_start[b] = start, s->band_stop[b] = stop, s->band_offset[b] = used;
+    used += stop - start;
+    if (stop && start < s->first) s->first = start;
+    if (stop && stop - 1 > s->last) s->last = stop - 1;
   }
   dap_tap_spectrum_reset(s);
   return 0;
@@ -135,12 +137,17 @@ DAP_INLINE void dap_tap_spectrum_analyze(dap_tap_spectrum *s) {
   for (uint32_t i = 0; i < older; i++) x[i] = s->ring[s->head + i] * s->window[i];
   for (uint32_t i = older; i < n; i++) x[i] = s->ring[i - older] * s->window[i];
   dap_fft_forward(&s->fft, x, x);
-  for (uint32_t b = 0; b < DAP_TAP_BANDS; b++) f[b] = 0.0f;
-  for (uint32_t k = s->first; k <= s->last; k++) {
-    float re = k < n / 2 ? x[2 * k] : x[1], im = k < n / 2 ? x[2 * k + 1] : 0.0f;
-    float v = re * re + im * im;
-    f[s->band[k]] += s->weight[k] * v;
-    if (s->next_band[k] >= 0) f[s->next_band[k]] += s->next_weight[k] * v;
+  /* Per bin re^2 + im^2, in float as the original; the Nyquist bin is real (x[1]). */
+  uint32_t top = s->last < n / 2 ? s->last : n / 2 - 1;
+  for (uint32_t k = s->first; k <= top; k++) s->power[k] = x[2 * k] * x[2 * k] + x[2 * k + 1] * x[2 * k + 1];
+  if (s->last == n / 2) s->power[n / 2] = x[1] * x[1] + 0.0f * 0.0f;
+  /* Each band sums its weighted bins in float from its lowest bin up: the original's order for every band. */
+  for (uint32_t b = 0; b < DAP_TAP_BANDS; b++) {
+    const float *w = s->weight + s->band_offset[b], *v = s->power + s->band_start[b];
+    const uint32_t count = s->band_stop[b] - s->band_start[b];
+    float sum = 0.0f;
+    for (uint32_t j = 0; j < count; j++) sum += w[j] * v[j];
+    f[b] = sum;
   }
   s->end += s->hop;
 }

@@ -6,6 +6,10 @@ import { render as renderSvf, spec } from 'defuss-audio-processors/filters/trape
 import { create, type FFT } from 'defuss-audio-processors/analysis/fft';
 import { yin } from 'defuss-audio-processors/analysis/yin';
 import { sampleSource } from 'defuss-audio-processors/producers/sample_source';
+import {
+  detectTaps, kickEvents, learnTaps, measureRoom, quantizeKicks, refineCountIn, TapDetector, type Clock, type Kick, type Tap,
+  type TapProfile,
+} from 'defuss-audio-processors/analysis/tapping';
 
 export async function chain(context: AudioContext, input: Float32Array[]): Promise<Float32Array[]> {
   const events: ParamEvent[] = [{ frame: 0, param: 'cutoff', value: 500 }];
@@ -34,4 +38,16 @@ export async function swap(context: AudioContext, first: Recording, second: Reco
   await sampleSource.render({ sampleRate: context.sampleRate, frames: 9600, sample: first, events });
   const player: Live = await sampleSource.live(context, { sample: first, capacity: 2 });
   return player.loadSample(second);
+}
+
+// The README's tap transcription: calibrate, detect, fit the count-in, quantize, and stream a live take.
+export async function transcribe(room: Float32Array, examples: Float32Array[], take: Float32Array, sampleRate: number): Promise<{ raw: Tap[]; clock: Clock | null; profile: TapProfile; kicks?: Kick[]; midi?: { frame: number; bytes: Uint8Array }[] }> {
+  const profile = await learnTaps(await measureRoom(room, sampleRate), examples);
+  const raw = await detectTaps(take, profile);
+  const clock = refineCountIn(raw.slice(0, 4).map((t) => t.time), raw.slice(4));
+  if (!clock) return { raw, clock, profile };
+  const kicks = quantizeKicks(raw.slice(4), clock, { division: 4 });
+  const detector = await TapDetector.open(profile);
+  const live: Tap[] = [...detector.push(take.subarray(0, 128)), ...detector.finish()];
+  return { raw: live.length ? live : raw, clock, profile, kicks, midi: kickEvents(kicks, sampleRate, clock.downbeat) };
 }

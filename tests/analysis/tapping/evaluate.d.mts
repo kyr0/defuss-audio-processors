@@ -13,3 +13,7 @@ export function tapRow(t: { frame: number; reportedFrame: number; velocity: numb
 export function lowBand(impl: unknown, pcm: Float32Array, room: unknown): Promise<{ time: number; v: number }[]>;
 export function kurtosisTaps(pcm: Float32Array, sampleRate: number): { time: number; v: number }[];
 export function evaluate(impl: unknown): Promise<Evaluation>;
+export function compositeTakes(ambient: Float32Array): {
+  id: string; bright: boolean; label: string; grains: Float32Array[];
+  takes: { pcm: Float32Array; times: number[]; steps: (number | null)[]; bpm: number; origin: number }[];
+}[];
