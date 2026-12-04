@@ -22,7 +22,7 @@ LOG   = var/log/$(NAME)
 PID   = tmp/$(NAME).pid
 ALIVE = [ -f $(PID) ] && kill -0 "$$(cat $(PID))" 2>/dev/null
 
-.PHONY: help setup start stop restart status log metrics bench test coverage lint e2e verify wasm build
+.PHONY: help setup start stop restart status log metrics bench test coverage lint e2e verify wasm build oracle
 .DEFAULT_GOAL := help
 
 help: ## list the verbs with their usage (default goal)
@@ -42,23 +42,50 @@ start stop restart status log: ; @echo "∅ $@: no service (library)"
 # -fno-slp-vectorize: the SLP vectorizer packs the SVF's scalar recurrence into f32x4 and made it ~30% slower in V8.
 WASI_SDK := $(or $(WASI_SDK),$(shell mise where github:WebAssembly/wasi-sdk 2>/dev/null))
 CC_WASM  := $(WASI_SDK)/bin/clang
+# Modules are discovered: wasm/<group>/<name>.c wraps the core c/<group>/<name>.h. The analysis group links PFFFT.
 # -DNDEBUG: the vendored PFFFT asserts, and an assert would import WASI's fd_write for its message.
-MODULES  := onepole svf saturate delay plate fft yin
+MODULES  := $(patsubst wasm/%.c,%,$(wildcard wasm/*/*.c))
 WASM_CFLAGS  := --target=wasm32-wasip1 -std=c11 -O3 -msimd128 -fno-slp-vectorize -DNDEBUG -Wall -Wextra -Werror
 WASM_LDFLAGS := -nostartfiles -Wl,--no-entry -Wl,--gc-sections -Wl,--strip-all -Wl,-z,stack-size=16384 -lm
 PFFFT := c/pffft/pffft.c
-wasm/fft.wasm wasm/yin.wasm: EXTRA_SRC := $(PFFFT)
-wasm/fft.wasm wasm/yin.wasm: $(wildcard c/pffft/*.c c/pffft/*.h c/pffft/simd/*.h) c/fft.h
+PFFFT_DEPS := $(wildcard c/pffft/*.c c/pffft/*.h c/pffft/simd/*.h) c/analysis/fft.h
+$(filter wasm/analysis/%,$(MODULES:%=wasm/%.wasm)): EXTRA_SRC := $(PFFFT)
+$(filter wasm/analysis/%,$(MODULES:%=wasm/%.wasm)): $(PFFFT_DEPS)
 
-wasm: $(MODULES:%=wasm/%.wasm) ## compile every C module to wasm/<name>.wasm
+wasm: $(MODULES:%=wasm/%.wasm) ## compile every C module to wasm/<group>/<name>.wasm
 wasm/%.wasm: wasm/%.c wasm/abi.h wasm/module.h c/dap.h c/%.h Makefile
 	@[ -x "$(CC_WASM)" ] || { echo "UNKNOWN[wasm] BC no wasi-sdk clang at '$(CC_WASM)'; run: make setup"; exit 2; }
 	$(CC_WASM) $(WASM_CFLAGS) -o $@ $< $(EXTRA_SRC) $(WASM_LDFLAGS)
 
 # A/B variant of the YIN module with the direct SIMD difference function instead of the FFT one (tests, make bench).
-tmp/yin-direct.wasm: wasm/yin.c wasm/abi.h wasm/module.h c/dap.h c/yin.h c/fft.h $(wildcard c/pffft/*.c c/pffft/*.h c/pffft/simd/*.h) Makefile
+tmp/yin-direct.wasm: wasm/analysis/yin.c wasm/abi.h wasm/module.h c/dap.h c/analysis/yin.h $(PFFFT_DEPS) Makefile
 	@mkdir -p tmp
 	$(CC_WASM) $(WASM_CFLAGS) -DDAP_YIN_DIRECT=1 -o $@ $< $(PFFFT) $(WASM_LDFLAGS)
+
+# Reference fixtures from Vital's original modules (vendor/vital), compiled natively with a JUCE stand-in. Not part of
+# the gate, which reads the committed tests/fixtures/. -ffp-contract=off keeps the compiler from fusing multiply-adds
+# (Wasm has none), and ORACLE_FLAGS (.env) adds host flags such as an -isysroot. ORACLE_ONLY=<group>[/<module>] limits
+# the run.
+ORACLE_CXX  ?= clang++
+VITAL_SRC   := vendor/vital/src
+VITAL_CPP   := $(addprefix $(VITAL_SRC)/synthesis/framework/,processor.cpp processor_router.cpp value.cpp utils.cpp feedback.cpp operators.cpp) \
+               $(wildcard $(addprefix $(VITAL_SRC)/synthesis/,effects/*.cpp filters/*.cpp modulators/*.cpp utilities/*.cpp)) \
+               $(VITAL_SRC)/common/line_generator.cpp
+ORACLE_CXXFLAGS := -std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle \
+               $(addprefix -I$(VITAL_SRC)/synthesis/,framework lookups effects filters modulators producers utilities) \
+               -I$(VITAL_SRC)/common -Ivendor/vital/third_party $(ORACLE_FLAGS)
+ORACLE_OBJ  := $(VITAL_CPP:$(VITAL_SRC)/%.cpp=tmp/vital-oracle/%.o)
+ORACLE_HARNESS := $(wildcard tools/vital-oracle/*.h tools/vital-oracle/*.cpp tools/vital-oracle/cases/*.cpp)
+
+tmp/vital-oracle/%.o: $(VITAL_SRC)/%.cpp
+	@mkdir -p $(@D)
+	$(ORACLE_CXX) $(ORACLE_CXXFLAGS) -c $< -o $@
+tmp/vital-oracle/oracle: $(ORACLE_OBJ) $(ORACLE_HARNESS) Makefile
+	@printf '#define ORACLE_FLAGS "%s"\n#define ORACLE_HARNESS "%s"\n' "$(ORACLE_CXXFLAGS)" "$$(cat $(ORACLE_HARNESS) | shasum -a 256 | cut -c1-16)" > tmp/vital-oracle/build.h
+	$(ORACLE_CXX) $(ORACLE_CXXFLAGS) -include tmp/vital-oracle/build.h -o $@ $(filter %.cpp,$(ORACLE_HARNESS)) $(ORACLE_OBJ)
+oracle: tmp/vital-oracle/oracle ## record Vital's reference output into tests/fixtures/ (ORACLE_ONLY=<group>[/<module>])
+	tmp/vital-oracle/oracle tests/fixtures $(ORACLE_ONLY)
+	bun scripts/fixture-stats.ts tests/fixtures
 
 build: ## compile Wasm and bundle dist/ with pkgroll
 	bun run build

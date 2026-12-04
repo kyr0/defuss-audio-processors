@@ -15,6 +15,9 @@ declare function registerProcessor(name: string, processor: new (options: { proc
 
 const f32 = (sab: SharedArrayBuffer) => new RingBuffer(sab, Float32Array);
 const MAX_FRAMES = 8192;
+/** Frames a generator (a module without input rings) makes per callback: one render quantum, so it follows the audio
+ * clock instead of filling its output rings ahead of the graph. */
+const QUANTUM = 128;
 
 class DspProcessor extends AudioWorkletProcessor {
   private readonly engine: Engine;
@@ -37,7 +40,7 @@ class DspProcessor extends AudioWorkletProcessor {
   process(): boolean {
     const { engine } = this;
     // At most MAX_FRAMES per quantum, so a burst in the input rings cannot stall the audio thread.
-    for (let budget = MAX_FRAMES; budget > 0; ) {
+    for (let budget = this.input.length ? MAX_FRAMES : QUANTUM; budget > 0; ) {
       let n = Math.min(engine.block, budget);
       for (const r of this.input) n = Math.min(n, r.available_read());
       for (const r of this.output) n = Math.min(n, r.available_write());

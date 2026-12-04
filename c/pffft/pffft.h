@@ -138,7 +138,7 @@ extern "C" {
      pffft_setup_bytes() is the size of the block a setup of size N needs (0 when N is not a valid size);
      pffft_init_setup() builds the setup in such a block, which must be 16-byte aligned and stay alive and
      unchanged while the setup is used, and returns 0 for an invalid N or a misaligned block. Such a setup is
-     never passed to pffft_destroy_setup(). VERIFIED: c/fft.h builds its transforms this way (tests/fft.test.ts). */
+     never passed to pffft_destroy_setup(). VERIFIED: c/analysis/fft.h builds its transforms this way (tests/analysis/fft.test.ts). */
   PFFFT_EXPORT size_t pffft_setup_bytes(int N, pffft_transform_t transform);
   PFFFT_EXPORT PFFFT_Setup *pffft_init_setup(void *memory, int N, pffft_transform_t transform);
   /* 

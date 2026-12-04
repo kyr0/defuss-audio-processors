@@ -5,7 +5,7 @@
 // VERIFIED: the README and ARCH.md YIN timings come from this script.
 import { writeFileSync } from 'node:fs';
 import { createEngine, load } from '../dist/index.js';
-import { yin } from '../dist/yin.js';
+import { yin } from '../dist/analysis/yin.js';
 
 const SR = 48000;
 const HOP = 256;

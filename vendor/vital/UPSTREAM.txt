@@ -1,0 +1,17 @@
+Vital synthesis sources, vendored for defuss-audio-processors as the reference for its ports
+
+Source:  https://github.com/mtytel/vital
+Commit:  636ca0ef517a4db087a6a08a6a8a5e704e21f836 (2022-04-20)
+License: GPL-3.0-or-later (file headers; LICENSE). Copyright 2013-2019 Matt Tytel.
+         third_party/json/json.h is nlohmann/json 3.1.2, MIT License.
+Trademarks: Vital's README forbids naming distributed builds "Vital", "Vital Audio", "Tytel" or "Matt Tytel".
+
+Files taken, unmodified:
+  src/synthesis/                         all of it
+  src/common/synth_constants.h           included by the synthesis modules
+  src/common/line_generator.h, .cpp      the LFO shape used by synth_lfo and random_lfo
+  third_party/json/json.h                included by line_generator.h and sample_source.h
+  LICENSE
+
+Use: tools/vital-oracle/ compiles these files natively (make oracle) to record reference output in tests/fixtures/.
+Nothing here ships in the npm package; the ports live in c/<group>/ and name their Vital source file.

@@ -18,7 +18,7 @@ DAP_INLINE float dap_clamp(float x, float lo, float hi) {
 
 /* Recursive state below 1e-20 (-400 dBFS) becomes 0, because Wasm has no flush-to-zero mode. HYPOTHESIS: subnormal
    arithmetic slows x86 hosts by up to two orders of magnitude; falsifier: time a decaying plate tail without dap_flush
-   on x86. VERIFIED: tests/plate.test.ts finds exact zeros and no subnormal value in a plate tail. */
+   on x86. VERIFIED: tests/effects/plate.test.ts finds exact zeros and no subnormal value in a plate tail. */
 DAP_INLINE float dap_flush(float x) { return fabsf(x) < 1e-20f ? 0.0f : x; }
 
 /* A frequency clamped to [lo, hi], and never above 0.49 * sample_rate. */

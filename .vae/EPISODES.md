@@ -33,3 +33,16 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T14:05:13Z s=b1183a63 FINDING ARCH.md:105 P09 learn=none: documentation only
 2026-12-04T14:05:13Z s=b1183a63 FINDING README.md:70 P08 learn=none: documentation only
 2026-12-04T14:05:13Z s=b1183a63 FINDING ARCH.md:124 B01 learn=none: gate prose check catches UNKNOWN on verified pages
+2026-12-04T14:56:00Z s=b1183a63 DONE fp=0236abfd5b21 cov=93.1% paths=plans/2026-12-04_14-54_vital-port.md
+2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:13 P03 learn=none: documentation only
+2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:26 B04 learn=none: documentation only
+2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:38 L03 learn=none: documentation only
+2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:43 T06 learn=none: static prose check covers arrows
+2026-12-04T15:38:22Z s=b1183a63 DONE fp=334eb39a8604 cov=94.4% paths=ARCH.md,Makefile,README.md,c/analysis/fft.h(+71)
+2026-12-04T15:38:22Z s=b1183a63 FINDING tests/vital.ts:expectFixture learn=none: helper contract documented in its doc comment; exercised by every module test
+2026-12-04T15:38:22Z s=b1183a63 FINDING src/offline.ts:render learn=test: tests/runtime.test.ts asserts the rejection
+2026-12-04T15:38:22Z s=b1183a63 FINDING e2e/consumer/offline.mjs:pkg learn=none: make e2e fails on recurrence
+2026-12-04T15:38:22Z s=b1183a63 FINDING tests/filters/dc_filter.test.ts:time constant learn=none: documented in c/filters/dc_filter.h
+2026-12-04T15:38:22Z s=b1183a63 FINDING Makefile:VITAL_CPP learn=none: oracle build fails on recurrence
+2026-12-04T15:38:22Z s=b1183a63 FINDING c/*/*.h, wasm/*/*.c, c/pffft/*, ARCH.md:104, THIRD_PARTY.txt:14, tests/dsp.ts:108 learn=none: a check for dangling path references in comments would need a parser for prose paths; one-off after a move
+2026-12-04T15:38:22Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md learn=none: documentation only

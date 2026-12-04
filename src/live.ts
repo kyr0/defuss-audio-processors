@@ -51,7 +51,7 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
   const channels = options.channels ?? 2;
   const inputs = spec.inputs ?? channels;
   const outputs = spec.outputs ?? channels;
-  const input = options.input ?? audioRings(inputs, options.frames);
+  const input = options.input ?? (inputs ? audioRings(inputs, options.frames) : []);
   const output = options.output ?? audioRings(outputs, options.frames);
   if (input.length !== inputs || output.length !== outputs)
     throw new RangeError(`${spec.name}: needs ${inputs} input and ${outputs} output ring(s)`);

@@ -20,9 +20,9 @@ export interface ProcessorSpec {
   /** Location of the module's Wasm binary. */
   readonly wasm: URL;
   readonly params: readonly ParamSpec[];
-  /** Fixed input channel count (a reverb takes 1); omitted = one input per channel. */
+  /** Fixed input channel count (a reverb takes 1, a generator 0); omitted = one input per channel. */
   readonly inputs?: number;
-  /** Fixed output channel count (a reverb gives 2); omitted = one output per channel. */
+  /** Fixed output channel count (a reverb gives 2); omitted = one output per channel. A generator must set it. */
   readonly outputs?: number;
   /** Buffer the instance allocates once, in seconds (the longest delay or predelay). Fixed for the instance's life. */
   readonly capacity?: { readonly name: string; readonly default: number; readonly max: number };

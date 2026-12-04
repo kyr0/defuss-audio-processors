@@ -1,10 +1,17 @@
-Third-party material in the published package
+Third-party material in this repository and its published package
+
+Vital synthesis sources (vendored in vendor/vital/ as the reference for ported modules; not in the npm package)
+  Source: https://github.com/mtytel/vital, commit 636ca0ef517a4db087a6a08a6a8a5e704e21f836
+  Copyright 2013-2019 Matt Tytel. GNU General Public License v3.0 or later (vendor/vital/LICENSE).
+  Ported modules in c/<group>/ name their Vital source file and carry the same license. Vital's README forbids using
+  the names "Vital", "Vital Audio", "Tytel" or "Matt Tytel" to name distributions; this package uses none of them.
+  vendor/vital/third_party/json/json.h: nlohmann/json 3.1.2, MIT License, Copyright 2013-2018 Niels Lohmann.
 
 ringbuf.js 0.4.0 (bundled into dist/)
   Copyright Paul Adenot. Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
   Source: https://github.com/padenot/ringbuf.js (unmodified; npm package ringbuf.js@0.4.0)
 
-PFFFT 1.3.2 (vendored in c/pffft/, compiled into wasm/fft.wasm and wasm/yin.wasm)
+PFFFT 1.3.2 (vendored in c/pffft/, compiled into wasm/analysis/fft.wasm and wasm/analysis/yin.wasm)
   Source: https://github.com/marton78/pffft, tag v1.3.2, commit 74d3570c5f291814454447888ae6bcc4d986b4e3
   Float transforms only; local changes are listed in c/pffft/UPSTREAM.txt. License (FFTPACK v5 terms):
 

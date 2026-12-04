@@ -21,6 +21,6 @@ Local changes, each marked "defuss-audio-processors" in the source:
   3. passf8_ps() marks ido and l1 used, so -Wextra -Werror builds with NDEBUG.
 
 Build notes: compile with -DNDEBUG for Wasm (an assert imports WASI's fd_write) and pass a work buffer to every
-transform (c/fft.h does): without one PFFFT puts n floats on the stack.
+transform (c/analysis/fft.h does): without one PFFFT puts n floats on the stack.
 
 To update: copy the same files from a newer tag, reapply the three changes, then run make test and make bench.

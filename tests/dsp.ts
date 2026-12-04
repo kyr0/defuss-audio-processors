@@ -105,7 +105,7 @@ export function harmonic(length: number, hz: number, harmonics = 1, gain = 0.5, 
 }
 
 /** YIN (de Cheveigne and Kawahara 2002) over the n samples before index `end` (zeros before the signal), in double
- * precision, with the lag range, comparison window and lag choice that c/yin.h documents. Returns [Hz, confidence]. */
+ * precision, with the lag range, comparison window and lag choice that c/analysis/yin.h documents. Returns [Hz, confidence]. */
 export function yinReference(
   x: ArrayLike<number>, end: number, n: number, fmin: number, fmax: number, threshold: number, sampleRate = SR,
 ): [number, number] {

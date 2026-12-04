@@ -2,7 +2,7 @@
 // type-check a consumer against the declarations, then run every processor live in Chromium against its offline
 // render, play a graph → rings → processor → rings → graph chain and round-trip the FFT. Results go to output/.
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
-import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 
@@ -29,6 +29,12 @@ log('packed', { tarball });
 writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }));
 run(['bun', 'add', join(work, tarball)], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
+// The page's import map lists every export of the installed package, so new modules need no page edit.
+const pkg = JSON.parse(readFileSync(join(consumer, 'node_modules/defuss-audio-processors/package.json'), 'utf8'));
+const imports = Object.fromEntries(Object.entries(pkg.exports as Record<string, { import: string }>).map(([key, e]) => [
+  `defuss-audio-processors${key.slice(1)}`, `./node_modules/defuss-audio-processors/${e.import.slice(2)}`]));
+const page = join(consumer, 'page.html');
+writeFileSync(page, readFileSync(page, 'utf8').replace('IMPORT_MAP', JSON.stringify({ imports }, null, 2)));
 
 const offline = JSON.parse(run(['node', 'offline.mjs', join(root, 'input/e2e.wav'), output], consumer).trim());
 log('offline renders', { processors: Object.keys(offline).length });
@@ -72,7 +78,7 @@ try {
   const failures = [
     ...problems,
     ...((result.errors as string[]) ?? []),
-    ...(runs.length === 7 ? [] : [`expected 7 live runs, got ${runs.length}`]),
+    ...(runs.length === result.expectedRuns ? [] : [`expected ${result.expectedRuns} live runs, got ${runs.length}`]),
     ...(fft && fft.roundTrip < 1e-6 ? [] : [`fft round trip in Chromium: ${JSON.stringify(fft)}`]),
     ...runs.filter((r) => r.differing !== 0 || r.position !== r.frames).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),

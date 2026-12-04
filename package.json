@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Single-purpose audio processors in C compiled to Wasm: offline rendering and AudioWorklets wired by ringbuf.js rings, plus a SIMD FFT and a YIN pitch detector",
   "type": "module",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "author": "Aron Homberg and contributors",
   "packageManager": "bun@1.4.3",
   "keywords": [
@@ -24,33 +24,37 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./onepole": {
-      "types": "./dist/onepole.d.ts",
-      "import": "./dist/onepole.js"
+    "./analysis/fft": {
+      "types": "./dist/analysis/fft.d.ts",
+      "import": "./dist/analysis/fft.js"
     },
-    "./svf": {
-      "types": "./dist/svf.d.ts",
-      "import": "./dist/svf.js"
+    "./analysis/yin": {
+      "types": "./dist/analysis/yin.d.ts",
+      "import": "./dist/analysis/yin.js"
     },
-    "./saturate": {
-      "types": "./dist/saturate.d.ts",
-      "import": "./dist/saturate.js"
+    "./effects/adaa_saturate": {
+      "types": "./dist/effects/adaa_saturate.d.ts",
+      "import": "./dist/effects/adaa_saturate.js"
     },
-    "./delay": {
-      "types": "./dist/delay.d.ts",
-      "import": "./dist/delay.js"
+    "./effects/delay_line": {
+      "types": "./dist/effects/delay_line.d.ts",
+      "import": "./dist/effects/delay_line.js"
     },
-    "./plate": {
-      "types": "./dist/plate.d.ts",
-      "import": "./dist/plate.js"
+    "./effects/plate": {
+      "types": "./dist/effects/plate.d.ts",
+      "import": "./dist/effects/plate.js"
     },
-    "./yin": {
-      "types": "./dist/yin.d.ts",
-      "import": "./dist/yin.js"
+    "./filters/dc_filter": {
+      "types": "./dist/filters/dc_filter.d.ts",
+      "import": "./dist/filters/dc_filter.js"
     },
-    "./fft": {
-      "types": "./dist/fft.d.ts",
-      "import": "./dist/fft.js"
+    "./filters/onepole_filter": {
+      "types": "./dist/filters/onepole_filter.d.ts",
+      "import": "./dist/filters/onepole_filter.js"
+    },
+    "./filters/trapezoidal_svf": {
+      "types": "./dist/filters/trapezoidal_svf.d.ts",
+      "import": "./dist/filters/trapezoidal_svf.js"
     },
     "./worklet": {
       "types": "./dist/worklet.d.ts",
@@ -60,9 +64,7 @@
   "files": [
     "dist",
     "c",
-    "wasm/*.c",
-    "wasm/*.h",
-    "wasm/*.wasm",
+    "wasm",
     "README.md",
     "ARCH.md",
     "LICENSE",

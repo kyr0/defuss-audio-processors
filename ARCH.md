@@ -4,12 +4,14 @@ Each processor is three layers: a header-only C core that does the DSP, a Wasm m
 
 ```mermaid
 flowchart LR
-  C["c/*.h: header-only cores<br/>struct + init, set, reset, tick, process"] --> W["wasm/*.c + abi.h<br/>one instance, fixed I/O buffers"]
+  C["c/&lt;group&gt;/*.h: header-only cores<br/>struct + init, set, reset, tick, process"] --> W["wasm/&lt;group&gt;/*.c + abi.h<br/>one instance, fixed I/O buffers"]
   C --> G["your glue code<br/>cores fused in one C loop"]
   W --> E["src/engine.ts<br/>sample-accurate events"]
   E --> O["render: arrays in, arrays out"]
   E --> L["AudioWorklet processor<br/>rings in, rings out"]
 ```
+
+Modules sit in groups by what they do, the same groups in every layer: `c/<group>/`, `wasm/<group>/`, `src/<group>/`, `tests/<group>/` and the export `defuss-audio-processors/<group>/<name>`. The groups are `filters`, `effects` and `analysis` now, and `modulators`, `producers` and `utilities` for the ports from Vital. Each group's `c/<group>/ARCH.md` says what the group means and documents its modules. Nothing lists the modules by hand except the package exports: the Makefile builds every `wasm/*/*.c`, and the runtime contract tests, `make bench`, `make metrics` and the e2e find the modules themselves. A grouped layer per layer beats one folder per module because the Makefile pattern rule, the npm `files` list and the TypeScript bundler each see one tree they already understand.
 
 ## Cores
 
@@ -32,7 +34,7 @@ Wasm has no flush-to-zero mode, and subnormal arithmetic is far slower on x86. E
 
 ## Wasm modules
 
-One module per processor, plus the FFT, compiled from `wasm/<name>.c` by the wasi-sdk clang that `mise.toml` pins, with musl's libm linked in. A module imports nothing: it cannot call out of its sandbox, and instantiating it needs no JavaScript glue. One instance is one processor. Its input and output buffers (256 frames per channel) and its state sit at addresses fixed at init, and memory grows only inside `dap_init`, so the engine's typed-array views stay valid for the instance's life.
+One module per processor, plus the FFT, compiled from `wasm/<group>/<name>.c` by the wasi-sdk clang that `mise.toml` pins, with musl's libm linked in. A module imports nothing: it cannot call out of its sandbox, and instantiating it needs no JavaScript glue. One instance is one processor. Its input and output buffers (256 frames per channel) and its state sit at addresses fixed at init, and memory grows only inside `dap_init`, so the engine's typed-array views stay valid for the instance's life.
 
 VERIFIED: the modules are 5 to 34 KB, and `tests/runtime.test.ts` checks that each imports nothing; reading and compiling one took about 0.3 ms in V8 and JavaScriptCore, and up to 1.6 ms for the first module of a process (`make bench`). Their size keeps instantiation in a worklet constructor cheap; per-channel filters hold 64 KiB of memory per instance.
 
@@ -68,7 +70,7 @@ flowchart LR
   T -->|control ring| P2
 ```
 
-Because the DSP processor computes the same samples in the same order as `render`, live and offline output agree exactly. VERIFIED (`make e2e`, Chromium 151): each of the six processors, fed 20,000 frames in 3,001-frame pieces with a parameter event at frame 7,777, produced output identical to its offline render, sample for sample, and so did the svf under a ramp of 2,501 control records. A graph source through `graphInput`, saturate, svf and `graphOutput` ran 1.5 s with no dropped frames and no underrun.
+Because the DSP processor computes the same samples in the same order as `render`, live and offline output agree exactly. VERIFIED (`make e2e`, Chromium 151): every processor the package exports (seven on 2026-12-04), fed 20,000 frames in 3,001-frame pieces with a parameter event at frame 7,777, produced output identical to its offline render, sample for sample, and so did the svf under a ramp of 2,501 control records. A graph source through `graphInput`, saturate, svf and `graphOutput` ran 1.5 s with no dropped frames and no underrun.
 
 Chromium rejects an AudioWorkletNode with neither inputs nor outputs. VERIFIED: a DSP node with one unconnected input and no output runs every quantum, which the e2e relies on.
 
@@ -99,9 +101,9 @@ flowchart LR
   M --> O["Hz, confidence"]
 ```
 
-With the largest lag T (from `fmin`, at most n/2) and the comparison window W = n − T, YIN needs r(τ) = Σ x[j] x[j+τ] over j < W for τ up to T. Convolving x with its first W samples reversed puts r(τ) at index W − 1 + τ, and none of those indices wraps around, so a circular convolution of length n replaces the T × W multiply-adds of the direct sum. The convolution runs in PFFFT's internal spectrum order, which skips both reorderings. The energies come from prefix sums in double precision. Lag choice, the 0 Hz answer for silence and the parabolic refinement are in `c/yin.h`.
+With the largest lag T (from `fmin`, at most n/2) and the comparison window W = n − T, YIN needs r(τ) = Σ x[j] x[j+τ] over j < W for τ up to T. Convolving x with its first W samples reversed puts r(τ) at index W − 1 + τ, and none of those indices wraps around, so a circular convolution of length n replaces the T × W multiply-adds of the direct sum. The convolution runs in PFFFT's internal spectrum order, which skips both reorderings. The energies come from prefix sums in double precision. Lag choice, the 0 Hz answer for silence and the parabolic refinement are in `c/analysis/yin.h`.
 
-VERIFIED (`tests/yin.test.ts`): at windows of 512, 1,024, 2,048 and 4,096 samples, the module's frequency agrees with a double-precision YIN within 1e-5 relative and its confidence within 1e-5 at every analysis, on a harmonic tone in noise, a glide and noise; tones and harmonic tones from 82 Hz to 1.76 kHz land within 2 cents. The float32 FFT leaves rounding noise of about 1e-7 of the window energy in d(τ), so values below 1e-6 of the pair's energy count as 0; that makes a silent or constant window report 0 Hz.
+VERIFIED (`tests/analysis/yin.test.ts`): at windows of 512, 1,024, 2,048 and 4,096 samples, the module's frequency agrees with a double-precision YIN within 1e-5 relative and its confidence within 1e-5 at every analysis, on a harmonic tone in noise, a glide and noise; tones and harmonic tones from 82 Hz to 1.76 kHz land within 2 cents. The float32 FFT leaves rounding noise of about 1e-7 of the window energy in d(τ), so values below 1e-6 of the pair's energy count as 0; that makes a silent or constant window report 0 Hz.
 
 ### FFT against a direct loop
 
@@ -123,12 +125,34 @@ Bun 1.4.3 (JavaScriptCore) ranks them the same. The direct loop wins only on voi
 
 Relaxed SIMD stays off. PFFFT's README reports 6 to 11% more FFT throughput with it at sizes from 1,024, but its multiply-add may round differently from one engine to the next, and offline renders in Node are meant to equal live output in the browser bit for bit.
 
+## Ports from Vital
+
+Modules ported from Vital (`vendor/vital/`, commit `636ca0e`, GPL-3.0-or-later) are rewritten as cores in this repository's style, not wrapped: Vital's processor graph, its 4-lane `poly_float` and JUCE stay out of the package. Each port names the Vital file it comes from and is tested against what the original computes.
+
+```mermaid
+flowchart LR
+  V["vendor/vital<br/>original C++"] --> O["tools/vital-oracle<br/>native build, JUCE stand-in"]
+  I["shared inputs<br/>impulse, noise, sweep, sine, burst, step"] --> O
+  O --> F["tests/fixtures/&lt;group&gt;/&lt;module&gt;<br/>.f32 output + JSON provenance"]
+  F --> S["scripts/fixture-stats.ts<br/>SHA-256, RMS, peak, DC, histogram, octave bands"]
+  S --> T["tests/&lt;group&gt;/&lt;module&gt;.test.ts<br/>port vs recording"]
+  P["c/&lt;group&gt;/&lt;module&gt;.h port"] --> T
+```
+
+`make oracle` compiles the original modules natively with an empty stand-in for JUCE, drives each one through named cases at 48 kHz and writes the output with its provenance: Vital commit and source files, compiler, architecture and flags, a hash of the recorder, parameters, events and the input used. `scripts/fixture-stats.ts` adds a SHA-256 and the statistics of every recorded input and output. The gate does not run the oracle; it reads the committed fixtures, so the tests need no C++ toolchain. VERIFIED: rerunning `make oracle` reproduced all 20 fixture files byte for byte on 2026-12-04. The oracle compiles with `-ffp-contract=off`, because a fused multiply-add rounds once where the Wasm port rounds twice. VERIFIED: with it, the `dc_filter` port equals Vital's output bit for bit on all three cases.
+
+Vital spreads a parameter change across each `process()` call, so its output depends on the block size. VERIFIED: `ladder_filter.cpp` steps its coefficients by `1 / num_samples` per sample. Ports therefore update control parameters every 64 samples, counted from the start of the stream rather than per `process()` call, and the oracle drives the originals in 64-sample blocks with changes on those boundaries. The ports keep the split invariance that `tests/runtime.test.ts` checks, and their recordings stay comparable. A parameter event on a port takes effect at the next 64-sample boundary.
+
+### Generators
+
+A module without audio input (`inputs: 0`), such as an envelope or an oscillator, renders offline with `render({ frames })`. Live, the worklet makes one render quantum (128 frames) per callback for it instead of filling its output rings as far as they have room, so a generator follows the audio clock. VERIFIED: `tests/runtime.test.ts` renders a test-only generator with events and checks it rejects input.
+
 ## Operations
 
-`make setup` installs bun, node and wasi-sdk 34 through mise, the locked packages and Playwright's Chromium. `make test` compiles the modules and runs the tests, `make e2e` packs the tarball, installs it in a clean consumer, renders `input/e2e.wav` through every processor with Node into `output/*.wav` and compares live with offline in Chromium (`output/e2e-browser.json`). `make bench` and `make metrics` print speed, size and memory; `make bench` also writes the YIN A/B to `output/yin-ab-*.json`. There is no service to run.
+`make setup` installs bun, node and wasi-sdk 34 through mise, the locked packages and Playwright's Chromium. `make test` compiles the modules and runs the tests, `make e2e` packs the tarball, installs it in a clean consumer, renders `input/e2e.wav` through every processor with Node into `output/*.wav` and compares live with offline in Chromium (`output/e2e-browser.json`). `make bench` and `make metrics` print speed, size and memory; `make bench` also writes the YIN A/B to `output/yin-ab-*.json`. `make oracle` re-records the Vital reference fixtures; it needs a native C++ compiler (`ORACLE_CXX`, `ORACLE_FLAGS` in `.env`). There is no service to run.
 
-Hosting live processing needs a secure, cross-origin-isolated page and serves `dist/worklet.js`, its chunk and `wasm/*.wasm` at their package-relative URLs. The modules are compiled from bytes, so the server's MIME type for `.wasm` does not matter.
+Hosting live processing needs a secure, cross-origin-isolated page and serves `dist/worklet.js`, its chunk and `wasm/<group>/*.wasm` at their package-relative URLs. The modules are compiled from bytes, so the server's MIME type for `.wasm` does not matter.
 
 ## Security and privacy
 
-The Wasm modules import nothing and each instance has its own memory, so a processor can read and write only its own buffers. Parameter values are validated at the TypeScript boundary and clamped again in C. The package fetches only its own worklet and Wasm files, sends no telemetry and keeps audio in the page or process that renders it. Live mode requires `SharedArrayBuffer`, which browsers grant only to cross-origin-isolated pages.
+The Wasm modules import nothing and each instance has its own memory, so a processor can read and write only its own buffers. Parameter values are validated at the TypeScript boundary and clamped again in C. The package fetches only its own worklet and Wasm files, sends no telemetry and keeps audio in the page or process that renders it. Live mode requires `SharedArrayBuffer`, which browsers grant only to cross-origin-isolated pages. `vendor/vital/` and `tools/vital-oracle/` are not in the npm package; the oracle is a native program that runs only when a developer calls `make oracle` and writes only under `tests/fixtures/` and `tmp/`.

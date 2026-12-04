@@ -31,8 +31,11 @@ export function load(spec: Pick<ProcessorSpec, 'wasm'>): Promise<WebAssembly.Mod
 
 export interface RenderOptions {
   sampleRate: number;
-  /** One array per input channel, all the same length. A processor with fixed inputs (reverb: 1) needs exactly that. */
-  input: readonly Float32Array[];
+  /** One array per input channel, all the same length. A processor with fixed inputs (reverb: 1) needs exactly that;
+   * a generator (spec.inputs 0) takes none. */
+  input?: readonly Float32Array[];
+  /** Frames a generator renders before the tail; only for processors without inputs. */
+  frames?: number;
   /** Initial values by name; the rest keep their defaults. */
   params?: Readonly<Record<string, number>>;
   /** Sample-accurate changes; frames count from the first input sample. */
@@ -67,13 +70,20 @@ export function capacitySeconds(spec: ProcessorSpec, capacity?: number): number 
 
 /** Renders `input` through a fresh instance and returns one array per output channel, input length + tail long. */
 export async function render(spec: ProcessorSpec, options: RenderOptions): Promise<Float32Array[]> {
-  const { sampleRate, input } = options;
-  const length = input[0]?.length ?? 0;
-  if (input.length === 0 || input.some((c) => c.length !== length))
+  const { sampleRate } = options;
+  const input = options.input ?? [];
+  const generator = spec.inputs === 0;
+  const length = generator ? options.frames ?? 0 : input[0]?.length ?? 0;
+  if (generator && (input.length !== 0 || !(Number.isInteger(length) && length >= 0)))
+    throw new RangeError(`${spec.name}: a generator takes no input and a whole number of frames`);
+  if (generator && spec.outputs === undefined) throw new RangeError(`${spec.name}: a generator spec needs a fixed outputs count`);
+  if (!generator && (input.length === 0 || input.some((c) => c.length !== length)))
     throw new RangeError(`${spec.name}: input needs at least one channel, all of equal length`);
+  if (!generator && options.frames !== undefined) throw new RangeError(`${spec.name}: frames is only for generators`);
   if (spec.inputs !== undefined && input.length !== spec.inputs)
     throw new RangeError(`${spec.name}: takes ${spec.inputs} input channel(s), got ${input.length}`);
-  const engine = createEngine(spec, await load(spec), sampleRate, input.length, options.params, options.capacity);
+  const channels = generator ? spec.outputs! : input.length;
+  const engine = createEngine(spec, await load(spec), sampleRate, channels, options.params, options.capacity);
   const events = [...(options.events ?? [])]
     .map((e) => ({ frame: e.frame, code: paramId(spec, e.param, e.value), value: e.value }))
     .sort((a, b) => a.frame - b.frame);

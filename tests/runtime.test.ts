@@ -1,22 +1,25 @@
 import { describe, expect, test } from 'bun:test';
 import { RingBuffer } from 'ringbuf.js';
-import { delay } from '../src/delay.ts';
+import { delayLine } from '../src/effects/delay_line.ts';
 import { Engine } from '../src/engine.ts';
 import { createEngine } from '../src/offline.ts';
-import { onepole } from '../src/onepole.ts';
-import { plate } from '../src/plate.ts';
+import { onepoleFilter } from '../src/filters/onepole_filter.ts';
+import { plate } from '../src/effects/plate.ts';
 import type { Processor } from '../src/processor.ts';
 import { audioRings, Control, controlRing, RECORD, statusBuffer } from '../src/rings.ts';
-import { saturate } from '../src/saturate.ts';
 import { ramp, RESET } from '../src/spec.ts';
-import { svf } from '../src/svf.ts';
-import { yin } from '../src/yin.ts';
-import { fft } from '../src/fft.ts';
+import { trapezoidalSvf } from '../src/filters/trapezoidal_svf.ts';
 import { impulse, noise, same, SR } from './dsp.ts';
+import { processors, wasmFiles } from './modules.ts';
+import { compileWasm } from './cc.ts';
+import { pathToFileURL } from 'node:url';
+import { render } from '../src/offline.ts';
 
-const ALL: Processor[] = [onepole, svf, saturate, delay, plate, yin];
+const ALL: Processor[] = processors;
 const inputFor = (p: Processor, length: number) =>
   Array.from({ length: p.spec.inputs ?? 2 }, (_, c) => noise(length, c + 1, 0.5));
+/** render() arguments for `length` frames: noise input, or a frame count for a generator. */
+const source = (p: Processor, length: number) => (p.spec.inputs === 0 ? { frames: length } : { input: inputFor(p, length) });
 
 describe('every processor', () => {
   for (const p of ALL) {
@@ -29,24 +32,20 @@ describe('every processor', () => {
       expect(engine.outputs.length).toBe(spec.outputs ?? 2);
     });
 
-    test(`${spec.name}: the Wasm module imports nothing`, async () => {
-      expect(WebAssembly.Module.imports(await p.load())).toEqual([]);
-    });
-
     test(`${spec.name}: spec defaults are the module's defaults`, async () => {
-      const input = inputFor(p, 2048);
-      const plain = await p.render({ sampleRate: SR, input });
+      const input = source(p, 2048);
+      const plain = await p.render({ sampleRate: SR, ...input });
       const params = Object.fromEntries(spec.params.map((q) => [q.name, q.default]));
-      const explicit = await p.render({ sampleRate: SR, input, params });
+      const explicit = await p.render({ sampleRate: SR, ...input, params });
       plain.forEach((c, i) => expect(same(c, explicit[i]!)).toBe(true));
     });
 
     test(`${spec.name}: the module clamps every param to the spec's [min, max]`, async () => {
-      const input = inputFor(p, 1024);
+      const input = source(p, 1024);
       for (const q of spec.params)
         for (const [outside, bound] of [[q.max + 1000, q.max], [q.min - 1000, q.min]] as const) {
-          const a = await p.render({ sampleRate: SR, input, params: { [q.name]: outside }, capacity: spec.capacity?.max && 0.5 });
-          const b = await p.render({ sampleRate: SR, input, params: { [q.name]: bound }, capacity: spec.capacity?.max && 0.5 });
+          const a = await p.render({ sampleRate: SR, ...input, params: { [q.name]: outside }, capacity: spec.capacity?.max && 0.5 });
+          const b = await p.render({ sampleRate: SR, ...input, params: { [q.name]: bound }, capacity: spec.capacity?.max && 0.5 });
           a.forEach((c, i) => expect(same(c, b[i]!)).toBe(true));
         }
     });
@@ -54,14 +53,14 @@ describe('every processor', () => {
     test(`${spec.name}: any split into process calls gives the same samples, events included`, async () => {
       const length = 5000;
       const input = inputFor(p, length);
-      const q = spec.params[spec.params.length - 1]!;
-      const events = [
+      const q = spec.params[spec.params.length - 1];
+      const events = q ? [
         { frame: 777, param: q.name, value: (q.min + q.max) / 2 },
         { frame: 3001, param: q.name, value: q.default },
-      ];
-      const whole = await p.render({ sampleRate: SR, input, events });
-      const engine = createEngine(spec, await p.load(), SR, 2);
-      for (const e of events) engine.schedule(e.frame, spec.params.indexOf(q), e.value);
+      ] : [];
+      const whole = await p.render({ sampleRate: SR, ...source(p, length), events });
+      const engine = createEngine(spec, await p.load(), SR, spec.inputs === 0 ? spec.outputs ?? 1 : 2);
+      for (const e of events) engine.schedule(e.frame, spec.params.indexOf(q!), e.value);
       const out = engine.outputs.map(() => new Float32Array(length));
       let seed = 7;
       for (let at = 0; at < length; ) {
@@ -77,21 +76,42 @@ describe('every processor', () => {
   }
 });
 
-test('the FFT module imports nothing', async () => {
-  expect(WebAssembly.Module.imports(await fft.load())).toEqual([]);
+test('every Wasm module imports nothing, and every processor is found', async () => {
+  expect(wasmFiles.length).toBeGreaterThanOrEqual(processors.length + 1); // + the FFT
+  for (const file of wasmFiles)
+    expect({ file, imports: WebAssembly.Module.imports(new WebAssembly.Module(await Bun.file(file).arrayBuffer())) }).toEqual({ file, imports: [] });
+});
+
+describe('generators (spec.inputs 0)', () => {
+  const { wasm, stderr } = compileWasm('tests/generator/ramp.c');
+  const ramp = { name: 'ramp', wasm: pathToFileURL(wasm), inputs: 0, outputs: 1, params: [{ name: 'step', default: 1, min: 0, max: 10 }] };
+
+  test('render takes frames instead of input and applies events on their sample', async () => {
+    expect(stderr).toBe('');
+    const [y] = await render(ramp, { sampleRate: SR, frames: 600, tail: 0.001, events: [{ frame: 300, param: 'step', value: 2 }] });
+    expect(y!.length).toBe(648);
+    expect([y![0], y![299], y![300], y![301], y![647]]).toEqual([0, 299, 300, 302, 300 + 2 * 347]);
+  });
+
+  test('a generator rejects input, a processor rejects frames', async () => {
+    await expect(render(ramp, { sampleRate: SR, input: [impulse(4)] })).rejects.toThrow(/generator/);
+    await expect(render(ramp, { sampleRate: SR, frames: 1.5 })).rejects.toThrow(/whole number/);
+    await expect(render({ ...ramp, outputs: undefined }, { sampleRate: SR, frames: 4 })).rejects.toThrow(/outputs/);
+    await expect(render(processors[0]!.spec, { sampleRate: SR, input: [impulse(4), impulse(4)], frames: 4 })).rejects.toThrow(/only for generators/);
+  });
 });
 
 describe('events and engine', () => {
   test('a parameter event changes the output from exactly its frame', async () => {
     const input = [noise(4096)];
-    const base = await svf.render({ sampleRate: SR, input });
-    const [moved] = await svf.render({ sampleRate: SR, input, events: [{ frame: 1000, param: 'cutoff', value: 5000 }] });
+    const base = await trapezoidalSvf.render({ sampleRate: SR, input });
+    const [moved] = await trapezoidalSvf.render({ sampleRate: SR, input, events: [{ frame: 1000, param: 'cutoff', value: 5000 }] });
     expect(same(moved!.subarray(0, 1000), base[0]!.subarray(0, 1000))).toBe(true);
     expect(moved![1000]).not.toBe(base[0]![1000]);
   });
 
   test('a reset record clears state at its frame', async () => {
-    const engine = createEngine(delay.spec, await delay.load(), SR, 1, { time: 0.001 });
+    const engine = createEngine(delayLine.spec, await delayLine.load(), SR, 1, { time: 0.001 });
     engine.inputs[0]!.set(impulse(256));
     engine.schedule(40, RESET, 0);
     engine.process(256);
@@ -101,7 +121,7 @@ describe('events and engine', () => {
   test('a late record applies at the next sample, like a direct set', async () => {
     const x = noise(256);
     const run = async (late: boolean) => {
-      const engine = createEngine(onepole.spec, await onepole.load(), SR, 1);
+      const engine = createEngine(onepoleFilter.spec, await onepoleFilter.load(), SR, 1);
       engine.inputs[0]!.set(x.subarray(0, 100));
       engine.process(100);
       if (late) engine.schedule(-1, 1, 50);
@@ -114,7 +134,7 @@ describe('events and engine', () => {
   });
 
   test('the record queue reports its room and refuses overflow', async () => {
-    const engine = createEngine(onepole.spec, await onepole.load(), SR, 1);
+    const engine = createEngine(onepoleFilter.spec, await onepoleFilter.load(), SR, 1);
     let accepted = 0;
     while (engine.schedule(10_000, 1, 50)) accepted++;
     expect(accepted).toBe(1024);
@@ -123,17 +143,17 @@ describe('events and engine', () => {
   });
 
   test('invalid setups are rejected', async () => {
-    const module = await onepole.load();
+    const module = await onepoleFilter.load();
     expect(() => new Engine(module, 100, 1)).toThrow(/sample rate/);
     expect(() => new Engine(module, SR, 0)).toThrow(/channel/);
-    await expect(onepole.render({ sampleRate: SR, input: [impulse(4)], params: { nope: 1 } })).rejects.toThrow(/unknown parameter/);
-    await expect(onepole.render({ sampleRate: SR, input: [impulse(4)], params: { cutoff: NaN } })).rejects.toThrow(/not finite/);
-    await expect(onepole.render({ sampleRate: SR, input: [impulse(4), impulse(5)] })).rejects.toThrow(/equal length/);
+    await expect(onepoleFilter.render({ sampleRate: SR, input: [impulse(4)], params: { nope: 1 } })).rejects.toThrow(/unknown parameter/);
+    await expect(onepoleFilter.render({ sampleRate: SR, input: [impulse(4)], params: { cutoff: NaN } })).rejects.toThrow(/not finite/);
+    await expect(onepoleFilter.render({ sampleRate: SR, input: [impulse(4), impulse(5)] })).rejects.toThrow(/equal length/);
     await expect(plate.render({ sampleRate: SR, input: [impulse(4)], capacity: 11 })).rejects.toThrow(/maxPredelay/);
   });
 
   test('tail extends the output after the input ends', async () => {
-    const [y] = await delay.render({ sampleRate: SR, input: [impulse(10)], params: { time: 2 ** -7 }, tail: 0.01 });
+    const [y] = await delayLine.render({ sampleRate: SR, input: [impulse(10)], params: { time: 2 ** -7 }, tail: 0.01 });
     expect(y!.length).toBe(10 + 480);
     expect(y![375]).toBe(1);
   });
@@ -159,7 +179,7 @@ describe('control ring', () => {
     const ring = controlRing(16);
     const status = statusBuffer();
     new Float64Array(status)[0] = 480;
-    const control = new Control(svf.spec, ring, status);
+    const control = new Control(trapezoidalSvf.spec, ring, status);
     expect(control.position).toBe(480);
     expect(control.set('cutoff', 200, 500)).toBe(true);
     expect(control.reset()).toBe(true);
@@ -170,7 +190,7 @@ describe('control ring', () => {
 
   test('a control ramp starts from the initial value, and a 1 s ramp at 48 kHz fits the default ring', () => {
     const ring = controlRing();
-    const control = new Control(svf.spec, ring, statusBuffer(), { cutoff: 300 });
+    const control = new Control(trapezoidalSvf.spec, ring, statusBuffer(), { cutoff: 300 });
     expect(control.ramp('cutoff', 800, SR)).toBe(true);
     const records = read(ring);
     expect(records.slice(0, 3)).toEqual([0, 1, 300]);
@@ -179,7 +199,7 @@ describe('control ring', () => {
 
   test('a full ring rejects a record, and a ramp is all or nothing', () => {
     const ring = controlRing(2);
-    const control = new Control(onepole.spec, ring, statusBuffer());
+    const control = new Control(onepoleFilter.spec, ring, statusBuffer());
     expect(control.ramp('cutoff', 10, 96, 32)).toBe(false); // needs 4 records
     expect(control.set('mode', 1)).toBe(true);
     expect(control.set('mode', 0)).toBe(true);

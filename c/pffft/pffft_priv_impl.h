@@ -1307,8 +1307,8 @@ struct SETUP_STRUCT {
 
 /* defuss-audio-processors: the setup lives in one caller-owned block, so a module without malloc can place it.
    FUNC_SETUP_BYTES gives the block size (0 for an invalid N), FUNC_INIT_SETUP fills a 16-byte aligned block, and
-   FUNC_NEW_SETUP / FUNC_DESTROY keep upstream's interface on top of them. VERIFIED: c/fft.h places every setup of
-   wasm/fft.wasm and wasm/yin.wasm this way, and tests/fft.test.ts checks those transforms for sizes 32 to 4096. */
+   FUNC_NEW_SETUP / FUNC_DESTROY keep upstream's interface on top of them. VERIFIED: c/analysis/fft.h places every setup of
+   wasm/analysis/fft.wasm and wasm/analysis/yin.wasm this way, and tests/analysis/fft.test.ts checks those transforms for sizes 32 to 4096. */
 #define SETUP_HEAD_BYTES ((sizeof(SETUP_STRUCT) + 63) & ~(size_t)63)
 
 size_t FUNC_SETUP_BYTES(int N, pffft_transform_t transform) {
@@ -2201,7 +2201,7 @@ void FUNC_TRANSFORM_ORDERED(const SETUP_STRUCT *setup, const float *input, float
 
 
 /* defuss-audio-processors: the SIMD self-checks print with printf, which in a WASI build imports fd_write and its
-   siblings, so they are compiled only on request (PFFFT_VALIDATE). VERIFIED: with them compiled in, wasm/fft.wasm
+   siblings, so they are compiled only on request (PFFFT_VALIDATE). VERIFIED: with them compiled in, wasm/analysis/fft.wasm
    imported fd_write, fd_seek and fd_fdstat_get; tests/runtime.test.ts checks that every module imports nothing. */
 #ifdef PFFFT_VALIDATE
 #if ( SIMD_SZ == 4 )

@@ -1,10 +1,10 @@
 // Type-level use of the published declarations (compiled with tsc --noEmit, never run).
 // VERIFIED: make e2e compiles it with tsc --strict against the packed tarball.
 import { graphInput, graphOutput, RingBuffer, type Live, type ParamEvent } from 'defuss-audio-processors';
-import { plate } from 'defuss-audio-processors/plate';
-import { render as renderSvf, spec } from 'defuss-audio-processors/svf';
-import { create, type FFT } from 'defuss-audio-processors/fft';
-import { yin } from 'defuss-audio-processors/yin';
+import { plate } from 'defuss-audio-processors/effects/plate';
+import { render as renderSvf, spec } from 'defuss-audio-processors/filters/trapezoidal_svf';
+import { create, type FFT } from 'defuss-audio-processors/analysis/fft';
+import { yin } from 'defuss-audio-processors/analysis/yin';
 
 export async function chain(context: AudioContext, input: Float32Array[]): Promise<Float32Array[]> {
   const events: ParamEvent[] = [{ frame: 0, param: 'cutoff', value: 500 }];

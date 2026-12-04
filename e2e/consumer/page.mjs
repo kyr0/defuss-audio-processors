@@ -1,13 +1,9 @@
-// Runs in Chromium: every processor live (AudioWorklet between rings) against its offline render, then a graph chain
-// and an FFT round trip. VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
+// Runs in Chromium: every processor of the package's exports live (AudioWorklet between rings) against its offline
+// render, then a graph chain and an FFT round trip. VERIFIED: make e2e (Chromium 151) finds 0 differing samples in
+// every run.
 import { graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
-import { delay } from 'defuss-audio-processors/delay';
-import { create as createFFT } from 'defuss-audio-processors/fft';
-import { onepole } from 'defuss-audio-processors/onepole';
-import { plate } from 'defuss-audio-processors/plate';
-import { saturate } from 'defuss-audio-processors/saturate';
-import { svf } from 'defuss-audio-processors/svf';
-import { yin } from 'defuss-audio-processors/yin';
+import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { defaultEvent, processors } from './modules.mjs';
 
 const SR = 48000;
 const FRAMES = 20000; // not a multiple of the 128-frame quantum or the 256-frame block
@@ -26,10 +22,12 @@ const watch = (node, name) => node.addEventListener('processorerror', (e) => err
 async function liveEqualsOffline(context, processor, params, event, sweep) {
   const { spec } = processor;
   const input = Array.from({ length: spec.inputs ?? 2 }, (_, c) => noise(FRAMES, c + 3));
-  const events = [{ frame: 7777, ...event }];
+  const events = event ? [{ frame: 7777, ...event }] : [];
   // A sweep over the whole input in 8-frame steps is 2,501 records: more than the worklet queues at once (1,024).
   const swept = sweep ? ramp(sweep.param, params[sweep.param], sweep.to, 0, FRAMES, 8) : [];
-  const offline = await processor.render({ sampleRate: SR, input, params, events: [...events, ...swept], capacity: spec.capacity && 0.5 });
+  // A generator (no inputs) renders FRAMES frames offline and runs on the audio clock live.
+  const source = input.length ? { input } : { frames: FRAMES };
+  const offline = await processor.render({ sampleRate: SR, ...source, params, events: [...events, ...swept], capacity: spec.capacity && 0.5 });
   const live = await processor.live(context, { params, capacity: spec.capacity && 0.5, frames: 32768 });
   watch(live.node, spec.name);
   for (const e of events) if (!live.control.set(e.param, e.value, e.frame)) throw new Error('control ring full');
@@ -59,7 +57,7 @@ async function liveEqualsOffline(context, processor, params, event, sweep) {
   return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing };
 }
 
-async function graphChain(context) {
+async function graphChain(context, saturate, svf) {
   const osc = new OscillatorNode(context, { frequency: 440, type: 'sawtooth' });
   const source = await graphInput(context, { channels: 2 });
   const drive = await saturate.live(context, { input: source.rings, params: { drive: 6 } });
@@ -89,22 +87,31 @@ try {
   if (!crossOriginIsolated) throw new Error('page is not cross-origin isolated');
   const context = new AudioContext({ sampleRate: SR });
   await context.resume();
+  const all = await processors(await (await fetch('./node_modules/defuss-audio-processors/package.json')).json(), (s) => import(s));
+  const byName = Object.fromEntries(all.map((p) => [p.spec.name, p]));
+  // Chosen settings per module; any other module runs with default parameters and defaultEvent.
+  const chosen = {
+    onepole_filter: [{ mode: 1, cutoff: 300 }, { param: 'cutoff', value: 3000 }],
+    trapezoidal_svf: [{ mode: 5, cutoff: 1200, q: 3, gain: 9 }, { param: 'gain', value: -6 }],
+    adaa_saturate: [{ shape: 2, drive: 12 }, { param: 'shape', value: 0 }],
+    delay_line: [{ time: 0.003 }, { param: 'time', value: 0.01 }],
+    plate: [{ decay: 1.2, predelay: 0.02 }, { param: 'damping', value: 3000 }],
+    yin: [{ hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }],
+  };
   const runs = [];
-  runs.push(await liveEqualsOffline(context, onepole, { mode: 1, cutoff: 300 }, { param: 'cutoff', value: 3000 }));
-  runs.push(await liveEqualsOffline(context, svf, { mode: 5, cutoff: 1200, q: 3, gain: 9 }, { param: 'gain', value: -6 }));
-  runs.push(await liveEqualsOffline(context, svf, { mode: 0, cutoff: 200, q: 2 }, { param: 'q', value: 8 }, { param: 'cutoff', to: 9000 }));
-  runs.push(await liveEqualsOffline(context, saturate, { shape: 2, drive: 12 }, { param: 'shape', value: 0 }));
-  runs.push(await liveEqualsOffline(context, delay, { time: 0.003 }, { param: 'time', value: 0.01 }));
-  runs.push(await liveEqualsOffline(context, plate, { decay: 1.2, predelay: 0.02 }, { param: 'damping', value: 3000 }));
-  runs.push(await liveEqualsOffline(context, yin, { hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }));
+  for (const p of all) {
+    const [params, event] = chosen[p.spec.name] ?? [{}, defaultEvent(p.spec)];
+    runs.push(await liveEqualsOffline(context, p, params, event));
+  }
+  runs.push(await liveEqualsOffline(context, byName.trapezoidal_svf, { mode: 0, cutoff: 200, q: 2 }, { param: 'q', value: 8 }, { param: 'cutoff', to: 9000 }));
   const fft = await createFFT(512);
   fft.time.set(noise(512, 9));
   const original = fft.time.slice();
   fft.forward();
   const roundTrip = Math.max(...fft.inverse().map((v, i) => Math.abs(v / 512 - original[i])));
-  const chain = await graphChain(context);
+  const chain = await graphChain(context, byName.adaa_saturate, byName.trapezoidal_svf);
   await context.close();
-  window.__result = { ok: errors.length === 0, errors, runs, chain, fft: { size: 512, roundTrip }, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 1, chain, fft: { size: 512, roundTrip }, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

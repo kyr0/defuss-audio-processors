@@ -3,26 +3,29 @@
 // non-finite output, a yin track outside the sweep's range, or an FFT round trip off by more than 1e-6.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { delay } from 'defuss-audio-processors/delay';
-import { create as createFFT } from 'defuss-audio-processors/fft';
-import { onepole } from 'defuss-audio-processors/onepole';
-import { plate } from 'defuss-audio-processors/plate';
-import { saturate } from 'defuss-audio-processors/saturate';
-import { svf } from 'defuss-audio-processors/svf';
-import { yin } from 'defuss-audio-processors/yin';
+import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { processors } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
 const [wavPath, outDir] = process.argv.slice(2);
 const { sampleRate, channels } = decodeWav(readFileSync(wavPath));
 const mono = [Float32Array.from(channels[0], (v, i) => 0.5 * (v + channels[1][i]))];
-const jobs = [
-  [onepole, { input: channels, params: { mode: 1, cutoff: 200 } }],
-  [svf, { input: channels, params: { mode: 0, cutoff: 800, q: 4 }, events: [{ frame: sampleRate / 2, param: 'cutoff', value: 4000 }] }],
-  [saturate, { input: channels, params: { shape: 0, drive: 18 } }],
-  [delay, { input: channels, params: { time: 0.125 }, tail: 0.25 }],
-  [plate, { input: mono, params: { decay: 1.5 }, tail: 2 }],
-  [yin, { input: [channels[1]], params: { hop: 0.005, fmax: 20000 } }], // the right channel holds the sweep alone
-];
+// Chosen settings per module; any other module renders the stereo file (a mono-input one the downmix, a generator
+// one second) with default parameters and a 0.5 s tail.
+const chosen = {
+  onepole_filter: { params: { mode: 1, cutoff: 200 } },
+  trapezoidal_svf: { params: { mode: 0, cutoff: 800, q: 4 }, events: [{ frame: sampleRate / 2, param: 'cutoff', value: 4000 }] },
+  adaa_saturate: { params: { shape: 0, drive: 18 } },
+  delay_line: { params: { time: 0.125 }, tail: 0.25 },
+  plate: { input: mono, params: { decay: 1.5 }, tail: 2 },
+  yin: { input: [channels[1]], params: { hop: 0.005, fmax: 20000 } }, // the right channel holds the sweep alone
+};
+// The package does not export its package.json, so read it next to the resolved entry point (dist/index.js).
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('defuss-audio-processors')), 'utf8'));
+const inputFor = (spec) => (spec.inputs === 0 ? [] : spec.inputs === 1 ? mono : channels);
+const jobs = (await processors(pkg, (s) => import(s))).map((p) => [p, {
+  input: inputFor(p.spec), frames: p.spec.inputs === 0 ? sampleRate : undefined, tail: 0.5, ...chosen[p.spec.name],
+}]);
 const report = {};
 const outputs = {};
 for (const [processor, options] of jobs) {

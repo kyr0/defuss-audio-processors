@@ -37,6 +37,6 @@ tmp/*
 output/*
 input/*
 .vae/SWARM_STATUS.yaml
-wasm/*.wasm
+wasm/**/*.wasm
 !input/e2e.wav
 __pycache__/
