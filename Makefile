@@ -93,12 +93,16 @@ build: ## compile Wasm and bundle dist/ with pkgroll
 	bun run build
 metrics: wasm ## print each module's Wasm size and per-instance memory
 	@bun scripts/metrics.ts
-bench: build tmp/yin-direct.wasm ## time every processor and YIN's FFT vs direct difference under Node (V8) and Bun (JSC) → output/
+# scripts/tapping-eval.mjs also times defuss-drum-machine's original tap detector when plans/defuss-drum-machine (gitignored,
+# built) is present, and the port alone otherwise.
+bench: build tmp/yin-direct.wasm ## time every processor, YIN's FFT vs direct difference and the tap detector under Node (V8) and Bun (JSC) → output/
 	@mkdir -p output
 	node scripts/bench.mjs output/bench-node.json
 	bun scripts/bench.mjs output/bench-bun.json
 	node scripts/yin-ab.mjs output/yin-ab-node.json
 	bun scripts/yin-ab.mjs output/yin-ab-bun.json
+	node scripts/tapping-eval.mjs --out=output/tapping-eval-node.json
+	bun scripts/tapping-eval.mjs --out=output/tapping-eval-bun.json
 test: wasm tmp/yin-direct.wasm ## DSP contracts against their specs, runtime and control-ring behavior
 	bun test tests
 coverage: wasm tmp/yin-direct.wasm ## the same tests with Bun line coverage

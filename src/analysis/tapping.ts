@@ -167,6 +167,18 @@ class Kernel {
 /** Compiles (once) and returns the tap detector's Wasm module. */
 const load = () => loadWasm({ wasm });
 
+/** One instance per sample rate for the one-shot calls (detectTaps, measureRoom, the calibration passes). Each use
+ * runs synchronously from start() to its last read, so calls never interleave on it, and reusing it saves a fresh
+ * instance per call, which JavaScriptCore measured at about 0.7 ms (Bun 1.4.3, 2026-12-05). A TapDetector or a
+ * TapSpectrum keeps a stream across calls and owns its instance. */
+const shared = new Map<number, Kernel>();
+async function sharedKernel(rate: number): Promise<Kernel> {
+  const module = await load();
+  let kernel = shared.get(rate);
+  if (!kernel) shared.set(rate, (kernel = new Kernel(module, rate)));
+  return kernel;
+}
+
 export function checkProfile(p: RoomProfile | TapProfile): void {
   const vector = (a: unknown, min: number, max: number): a is number[] =>
     Array.isArray(a) && a.length === bands && a.every((x) => Number.isFinite(x) && x >= min && x <= max);
@@ -191,7 +203,7 @@ export function checkProfile(p: RoomProfile | TapProfile): void {
  * spread from the 90th percentile, and the 80th percentile of the 1 ms energies. Rejects silence and clipping. */
 export async function measureRoom(pcm: Float32Array, rate: number): Promise<RoomProfile> {
   if (pcm.length < rate * 1.0) throw new RangeError('Record at least one second of room tone');
-  const kernel = new Kernel(await load(), rate);
+  const kernel = await sharedKernel(rate);
   const levels: number[][] = Array.from({ length: bands }, () => []), fast: number[] = [];
   let clipped = 0;
   kernel.start();
@@ -223,7 +235,7 @@ interface Observation {
 async function observe(room: RoomProfile, examples: readonly Float32Array[]): Promise<{ kernel: Kernel; observations: Observation[] }> {
   checkProfile(room);
   if (examples.length < 3 || examples.length > 32) throw new RangeError('Supply 3–32 individually labelled tap windows');
-  const kernel = new Kernel(await load(), room.sampleRate), observations: Observation[] = [];
+  const kernel = await sharedKernel(room.sampleRate), observations: Observation[] = [];
   for (const clip of examples) {
     if (clip.length < 0.08 * room.sampleRate) continue;
     kernel.start(room);
@@ -353,7 +365,7 @@ export class TapDetector {
 /** All taps in a recording. */
 export async function detectTaps(pcm: Float32Array, profile: RoomProfile | TapProfile): Promise<Tap[]> {
   checkProfile(profile);
-  return detectWith(new Kernel(await load(), profile.sampleRate), pcm, profile);
+  return detectWith(await sharedKernel(profile.sampleRate), pcm, profile);
 }
 
 /** The detector's features per hop of round(rate / 250) samples: seven band powers (mean square, full scale 1),

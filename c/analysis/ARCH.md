@@ -1,6 +1,6 @@
 # Analysis
 
-The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. All three modules are this library's own. VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
+The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin and loudness_meter are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
 
 ## Modules
 
@@ -8,9 +8,10 @@ The analysis group holds modules that measure a signal instead of changing it: a
 |---|---|---|---|
 | [fft](fft.h) | Real FFT of one fixed size, forward and inverse, unscaled; not a processor | this library, over the vendored PFFFT 1.3.2 (`c/pffft/`) | an API: `create(size)` returns a transform with `time` and `spectrum` arrays in its own Wasm instance |
 | [yin](yin.h) | YIN pitch detector whose difference function comes from the FFT | this library, after de Cheveigné and Kawahara (JASA 2002) | 1 in; 2 out: frequency in Hz and confidence, held until the next analysis |
+| [tapping](tap_detector.h) | Finds taps on a table in a microphone signal and dates them to about 1 ms, after a calibration on room tone and example taps; not a processor | defuss-drum-machine's tapping module, ported (`tap_spectrum.h`, `tap_detector.h`, `tap_calibration.h`; rhythm in `src/analysis/tap_rhythm.ts`) | an API: `detectTaps`, `TapDetector`, the calibration and rhythm functions, in one Wasm instance per stream |
 | [loudness_meter](loudness_meter.h) | Loudness meter in EBU Mode: momentary, short-term and integrated loudness, loudness range, maximum true peak | this library, after ITU-R BS.1770-4, EBU R 128 and EBU Tech 3341 and 3342 | 2 in; 7 out: the readings listed under [Loudness meter](#loudness-meter), each held for 100 ms |
 
-yin includes fft.h, and fft.h calls PFFFT. A build that includes either header also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
+yin and tap_spectrum include fft.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
 
 VERIFIED by the named tests:
 
@@ -18,6 +19,7 @@ VERIFIED by the named tests:
 |---|---|---|
 | fft | for sizes 32 to 4096, forward equals a double-precision DFT and inverse(forward(x)) equals size × x; sizes PFFFT cannot transform are rejected | `tests/analysis/fft.test.ts` |
 | yin | at windows of 512 to 4,096 samples, frequency and confidence agree with a double-precision YIN within 1e-5 at every analysis, for both the FFT and the direct difference function; tones and harmonic tones from 82 Hz to 1.76 kHz land within 2 cents; a silent window gives 0 Hz; outputs change only on every `hop`-th sample | `tests/analysis/yin.test.ts` |
+| tapping | on the original's evaluation and unit-test cases, the taps equal the original's frame for frame, with its profiles and result tables; band powers of sines, edge-bin splits and the time-domain features against references; profile checks and calibration errors; any block split gives the same taps | `tests/analysis/tapping.test.ts`, `tests/analysis/tap_rhythm.test.ts` |
 | loudness_meter | the EBU Tech 3341 and 3342 test signals that can be synthesized, within their tolerances; a double-precision BS.1770-4 reference that keeps every gating block; readings change on the last sample of each 100 ms step; a reset equals a fresh meter; stand-by freezes the integrated loudness | `tests/analysis/loudness_meter.test.ts` |
 
 ## Loudness meter
@@ -87,8 +89,63 @@ The true-peak reading lags the input by the 6 samples of the Annex 2 interpolato
 ## Shared decisions
 
 - **One vendored FFT, tuned with the rest of the code.** PFFFT is under the FFTPACK v5 license, has a WebAssembly SIMD backend and transforms real signals at every power of two from 32. `c/pffft/UPSTREAM.txt` lists the files taken and the three local changes; the one that matters lets a setup live in caller-owned memory, because a module's bump allocator owns the heap and there is no `malloc`.
-- **Caller-owned memory and scratch.** Like every core, fft.h, yin.h and loudness_meter.h allocate nothing: the FFT setup, yin's scratch buffer and the meter's histograms are carved from a caller block, and every transform passes the scratch. Without it PFFFT puts n floats on the stack, which for n = 4096 is the whole 16 KiB stack of a module.
+- **Caller-owned memory and scratch.** Like every core, fft.h, yin.h, loudness_meter.h and the tap headers allocate nothing: the FFT setup, yin's scratch buffer and the meter's histograms are carved from a caller block, and every transform passes the scratch. Without it PFFFT puts n floats on the stack, which for n = 4096 is the whole 16 KiB stack of a module.
 - **No imports.** The modules compile with `-DNDEBUG`, because a PFFFT assert pulls in WASI's `fd_write`. VERIFIED: `tests/runtime.test.ts` checks that every Wasm module imports nothing.
 - **The FFT path only.** yin ships the FFT difference function; the direct one builds with `DAP_YIN_DIRECT=1` for the tests and the A/B. VERIFIED (`make bench`, Node 26.13.1, 2026-12-04): the direct loop wins only on voiced frames of the 512-sample whistle preset, by about 0.25 µs at the median, and costs more on every other case measured; the real-time budget is set by the worst frame.
 
 Root [ARCH.md](../../ARCH.md#pitch-detection) has the difference function's derivation, its signal flow and the full A/B table.
+
+## Tap detection
+
+tapping turns a person tapping a desk into kick events. It finds the contacts of fingers or sticks in a mono microphone signal at 16 to 96 kHz, dates each one to about 1 ms, and passes the contact times to rhythm functions for a tempo, a count-in clock and MIDI kicks. It is a port of the tapping module of defuss-drum-machine, which its author relicensed from AGPL-3.0-only to GPL-3.0-or-later for it (`plans/2026-12-04_23-09_tapping.md`). The original computed its FFT in a small Wasm kernel and everything else in JavaScript; the port moves the signal path into C and keeps the original's function names, types and profile JSON. The method's research basis and the original's evaluation are in its TAPPING.md; each header names the papers its rules follow.
+
+```mermaid
+flowchart LR
+  PCM["mono PCM, 16-96 kHz"] --> SP["tap_spectrum.h, per 4 ms hop<br/>DC blocker, Hann window, PFFFT<br/>7 band powers, 4 energies of 1 ms"]
+  SP --> DET["tap_detector.h<br/>candidate, identity, attack, floor adaptation"]
+  SP --> CAL["tap_calibration.h<br/>room rows, one example tap per clip"]
+  CAL --> LEARN["tapping.ts<br/>quantiles, templates, thresholds"]
+  LEARN --> PROF["profile JSON"]
+  PROF --> DET
+  DET --> TAPS["taps: frame, velocity, SNR, similarity"]
+  TAPS --> RH["tap_rhythm.ts<br/>pulse, count-in clock, kicks, rolls"]
+```
+
+The calibration measures the room's floor per band on room tone, then learns templates of the user's taps from 3 to 32 example windows, and optionally templates of unwanted sounds. A profile holds band statistics and spectral templates, no audio. The detector proposes a tap where several bands rise above the floor, accepts it when its spectrum matches the templates, and dates it by backtracking on 1 ms energies to the attack; c/analysis/tap_detector.h has the rules.
+
+### Split between C and TypeScript
+
+What runs per sample, per bin or per hop is C: the DC blocker, window, FFT and band sums (tap_spectrum.h), the detector's decisions (tap_detector.h), and the per-clip passes of the calibration (tap_calibration.h). What runs once per calibration or on tap times stays TypeScript: the quantiles over a room recording (a sorted `Float64Array`), the template statistics over at most 32 example taps, and the rhythm (plan decision 2), which works on at most 64 tap times. The room pass returns one row of dB levels per hop to TypeScript, because exact quantiles need every value, and a Wasm module here allocates only when it starts. An example tap needs no such list: the best hop and the hops within 14 ms of it fit in a ring of 8 (tap_calibration.h).
+
+One Wasm module, `wasm/analysis/tapping.c`, serves four modes on one spectrum: detection, features, room rows and example taps. A `TapDetector` or a `TapSpectrum` owns an instance for its stream; `detectTaps`, `measureRoom` and the calibration reuse one instance per sample rate, because each use runs synchronously from its start to its last read. VERIFIED (2026-12-05): a fresh instance per call cost about 0.7 ms in Bun 1.4.3 and 0.1 ms in Node 26.13.1 on the evaluation's takes.
+
+### Equivalence with the original
+
+`scripts/tapping-reference.mjs` runs the original as it ships on `tests/analysis/tapping/evaluate.mjs`, a port of the original's evaluation and of the detector cases of its unit tests, and on the e2e example. It records every tap list and profile with their provenance in `tests/fixtures/analysis/tapping/reference.json`, so the tests run without the original's code. The recordings are CC0 and listed in `tests/fixtures/analysis/tapping/RECORDINGS.md`.
+
+VERIFIED (`tests/analysis/tapping.test.ts`, 2026-12-05): all 87 recorded tap lists, 1,827 taps in composite takes, held-out takes, natural takes, finger rolls, background noise, synthetic taps at 16, 24, 44.1, 48 and 96 kHz and the example, have the original's frames, decision frames and velocities. The reported numbers differ by at most 2.5e-6 dB in SNR, 2.3e-8 in similarity and 3.6e-6 dB in the low/high ratio, and the 25 profiles by at most 1.2e-6 relative in a template component. The cause is the FFT: the port uses PFFFT, the original its own radix-2 loop, and both round in float. Every other operation is the original's in the same order, apart from libm calls that may round the last bit differently (musl here, V8's in the original), and the time-domain features are equal bit for bit.
+
+VERIFIED (`tests/analysis/tapping.test.ts`, `scripts/tapping-eval.mjs`): the port reproduces every table of the original's evaluation exactly. The 16 composite takes hold 400 contacts: four count-in taps and three syncopated bars of real strikes over recorded office fan noise, at 74, 103, 127 and 162 BPM, from two recordings, each also high-passed at 880 Hz. A detection counts within ±25 ms.
+
+| Detector | Hits / 400 | Extra | Missed | F1 | Median / p95 timing error, ms |
+|---|---|---|---|---|---|
+| Low-band peaks with upper-band contrast | 259 | 99 | 141 | 0.6834 | 8.49 / 17.10 |
+| Positive kurtosis change (Hanna and Robine, ICASSP 2009) | 387 | 16 | 13 | 0.9639 | 4.92 / 8.10 |
+| tapping, room calibration only | 397 | 5 | 3 | 0.9900 | 0.41 / 9.09 |
+| tapping, room and tap calibration | 397 | 3 | 3 | 0.9925 | 0.41 / 8.89 |
+
+The same evaluation (`reference.json`, which the port reproduces):
+
+- **Kicks.** After the count-in, 334 of 336 kicks land on their sixteenth, with a tempo error of at most 0.357 BPM.
+- **Natural takes.** Four held-out contacts of an untouched desk recording: 4 of 4 for every detector. A second performer's 10 contacts: 9 with 2 extras calibrated, 10 with 2 extras room-only.
+- **Rolls.** Five held-out multi-finger bursts give 14 contacts, which the learned roll model groups into one kick per burst.
+- **Background.** No calibrated profile reports a tap in 37 s of fan noise or in 10 s of room tone with a rising 50 Hz hum. Typing is the hard case: the four calibrated profiles report 0, 17, 51 and 63 taps in 13.6 s of keystrokes.
+- **Latency.** The p95 time from a tap's attack to its report is 46 ms at 24 kHz. A candidate opens once the attack has entered the 42.7 ms window, a few hops after it, and closes half a window plus 8 ms (29.3 ms) later.
+
+### Speed and size
+
+VERIFIED (`scripts/tapping-eval.mjs`, 2026-12-05, Apple M5 Max under a load average near 7, 20 interleaved rounds after 3 warm-up rounds each): `detectTaps` over the 16 composite takes (153.8 s at 24 kHz) with the original's calibrated profiles took a median of 39.0 ms in Node 26.13.1 and 42.4 ms in Bun 1.4.3, 3,944 and 3,629 times realtime. The original took 289.5 and 294.5 ms, 7.4 and 6.9 times as long, with the same taps.
+
+VERIFIED (interleaved A/B builds on the same takes, Node and Bun, 2026-12-05): the FFT takes about 45% of the detector's time and the band sums, the power per bin included, about 23%. The original's per-bin scatter into one or two bands cost 14% more than contiguous per-band sums in the same order, which compute the same floats. The log10 of the dB levels, once per band per hop, costs about 5%. The band sums and the dB levels are the original's arithmetic, which the frame-for-frame equivalence needs. pow runs only when a candidate closes.
+
+VERIFIED (2026-12-05): `wasm/analysis/tapping.wasm` is 53,287 bytes and imports nothing. musl's table-driven pow accounts for 8.7 KB of it and cos for 2.8 KB; computing the window size by comparing squares instead of log2 and round saved 2.7 KB with the same size at every rate from 16 to 96 kHz. An instance holds 128 KiB of Wasm memory at 16 to 48 kHz and 192 KiB at 96 kHz.

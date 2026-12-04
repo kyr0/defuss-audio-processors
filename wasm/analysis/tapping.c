@@ -6,7 +6,9 @@
 
    Profile buffer, doubles: [0..6] floor dB, [7..13] spread dB, [14] fast floor, [15] trained (0 or 1), [16..22] band
    SNR dB, [23] similarity floor, [24] minimum SNR dB, [25] soft level dB, [26] firm level dB, [27] templates,
-   [28] distractors, then 32 templates and 32 distractors of 7 doubles each. Compiled with c/pffft/pffft.c. */
+   [28] distractors, then 32 templates and 32 distractors of 7 doubles each. Compiled with c/pffft/pffft.c.
+   VERIFIED: tests/analysis/tapping.test.ts drives every export, and tests/runtime.test.ts checks that the module
+   imports nothing. */
 #include "../../c/analysis/tap_calibration.h"
 #include "../module.h"
 

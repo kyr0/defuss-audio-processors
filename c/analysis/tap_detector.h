@@ -10,36 +10,48 @@
    - Candidate. Per band, excess max(0, L - F - s) and growth max(0, L - max(F, L two hops ago)); the smaller of the
      two times the band's weight (trained: 0.65 + 0.35 clamp(band SNR / 18 dB, 0, 1); room only: 1 for the three low
      bands, 0.86 above) is its evidence, and novelty = (largest + 0.5 second largest) / 1.5. A candidate opens when
-     novelty >= 4 dB, some band's excess reaches 7 dB and 55 ms passed since the last tap. This is positive spectral
+     novelty >= 4 dB, the largest excess reaches 7 dB and 55 ms passed since the last tap. This is positive spectral
      change (Böck and Widmer, SuperFlux, DAFx 2013) against an explicitly measured floor (adaptive whitening, Stowell
      and Plumbley, ICMC 2007), pooled over the two strongest bands so that one strong band can still propose a tap.
    - Identity. Over half a window plus 8 ms after the candidate, the per-band maxima of L form the peak spectrum. Its
-     best excess is the tap's SNR, and its signature, the unit vector of (max(0, P - F))^0.33 per band (P, F as
-     powers), is compared by dot product with the learned tap templates and, when trained, unwanted-sound templates
-     (Stefanakis, Mastorakis and Mouchtaris, ICMC/SMC 2014: learn the struck object's resonances from training
-     sounds). A trained profile needs SNR >= its minimum, similarity >= its floor, and, when the best unwanted
+     largest excess is the tap's SNR, and its signature, the unit vector of max(0, P - F)^0.33 per band (P, F as
+     powers), is compared by dot product with the learned tap templates and with the unwanted-sound templates when
+     there are any (Stefanakis, Mastorakis and Mouchtaris, ICMC/SMC 2014: learn the struck object's resonances from
+     training sounds). A trained profile needs SNR >= its minimum, similarity >= its floor and, when the best unwanted
      template reaches 0.9, a margin of 0.008 above it; a room-only profile needs SNR >= 13 dB.
-   - Time. Four time-domain energies per hop (1 ms at 4 ms hops) go into a ring of 256. Between the later of 50 ms
-     after the last tap and 0.72 windows before the candidate, and 17 ms after the candidate, the tap's frame is the
-     first slice at or above max(3.1 ambient, 0.009 peak) that is twice that or followed by another above it, where
-     ambient is the larger of the calibrated fast floor and the 60th percentile of the 45 ms before the search.
-     A peak below 3.6 ambient rejects the candidate, and so do 55 ms or less since the last tap.
-   - Adaptation. When no candidate is open, 200 ms passed since the last tap, novelty < 2.8 dB and every excess
-     < 9 dB, each floor moves 0.0015 of the way to the level (the step clamped to 3 dB), staying within 8 dB of the
-     calibrated floor.
-   Each tap reports its frame (the attack), the frame of the decision (the hop that closed the candidate: the
-   detector's latency), a MIDI velocity from its level between the learned soft and firm levels (room only: from its
-   SNR), its SNR, its similarity and its low (< 200 Hz) to high band power ratio in dB.
+   - Time. Four time-domain energies per hop (1 ms at 4 ms hops) go into a ring of 256. The search runs from the latest
+     of 0, 50 ms after the last tap and 0.72 windows before the candidate, to the earlier of the closing hop and 17 ms
+     after the candidate. The tap's frame is the first slice there at or above max(3.1 ambient, 0.009 peak) that is
+     twice that or is followed by another above it; ambient is the largest of the calibrated fast floor, the 60th
+     percentile of the 45 ms before the search and 1e-14. A peak below 3.6 ambient rejects the candidate, and so does
+     a frame less than 55 ms after the last tap's.
+   - Adaptation. When no candidate is open, more than 200 ms passed since the last tap, novelty < 2.8 dB and the largest
+     excess < 9 dB, each floor moves by 0.0015 times its distance to the level, that distance clamped to 3 dB either
+     way, and stays within 8 dB of the calibrated floor.
+   Each tap reports its frame (the attack), the frame of the decision (the hop that closed the candidate), a MIDI
+   velocity from its level between the learned soft and firm levels (room only: from its SNR), its SNR, its similarity
+   and its low (< 200 Hz) to high band power ratio above the floor in dB.
 
-   Why this design: a low-band level peak dates the table's ringing, not the contact, and misses bright taps; a
-   broadband novelty against a calibrated floor proposes taps of any color, the learned templates reject what does not
-   sound like the user's taps, and backtracking on 1 ms energies dates the contact. The original's evaluation
-   (plans/defuss-drum-machine/TAPPING.md, tests/fixtures/analysis/tapping/reference.json): 397/400 contacts with 3
-   extras against 387 with 16 for the positive kurtosis change of Hanna and Robine (ICASSP 2009).
+   Why this design: a table rings after the contact, so a low-band level peak dates the ringing; on the original's first
+   held-out strike it peaked 28 ms after the waveform mark (TAPPING.md). Novelty over all seven bands against a
+   calibrated floor proposes taps of any color, the templates reject sounds unlike the user's taps, and backtracking on
+   1 ms energies dates the contact. VERIFIED (tests/fixtures/analysis/tapping/reference.json, the original's
+   evaluation, which this port reproduces): 397 of 400 composite contacts with 3 extras, against 259 with 99 for a
+   low-band peak picker and 387 with 16 for the positive kurtosis change of Hanna and Robine (ICASSP 2009).
 
    The arithmetic stays in double, as in the original, because the decisions compare dB sums against fixed thresholds
-   and the floors integrate tiny steps; float would move both. log10 runs once per band per hop and pow only when a
-   candidate closes. Memory: the struct itself (about 7 KiB with 32 + 32 templates); no allocation. */
+   and the floors integrate steps of a few thousandths of a dB. log10 runs once per band per hop and pow only when a
+   candidate closes. VERIFIED: a build without the log10 calls ran x0.944 (Node 26.13.1) and x0.955 (Bun 1.4.3) of the
+   time on the 16 composite takes (interleaved A/B, 2026-12-05), so the dB levels the original decides on cost about
+   5%. Latency: a tap is reported when its candidate closes, half a window plus 8 ms after it opened; VERIFIED: the
+   95th percentile from attack to report is 46 ms on the composite takes at 24 kHz (reference.json, p95DecisionMs).
+   Memory: the struct itself (about 8 KiB with 32 + 32 templates); no allocation.
+
+   VERIFIED (tests/analysis/tapping.test.ts): on every recorded case of the original's evaluation and unit tests, 86
+   tap lists with 1,817 taps, plus the original's example take with its saved profile, the frames, decision frames
+   and velocities equal the original's; SNR, similarity and low/high ratio differ by at most 2.5e-6 dB, 2.3e-8 and
+   3.6e-6 dB, which the FFT's rounding explains (tap_spectrum.h). Any split of the input into blocks gives the same
+   taps. */
 #ifndef DAP_TAP_DETECTOR_H
 #define DAP_TAP_DETECTOR_H
 

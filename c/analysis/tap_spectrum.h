@@ -14,14 +14,25 @@
    hop (n = 2,048 at 48 kHz: 42.7 ms, bins of 23.4 Hz). Bin k covers (k - 1/2, k + 1/2) bin widths and goes to every
    band it overlaps with the overlapping fraction as its weight, so an edge bin splits between two bands; the weight
    also holds the power normalization 2 / (sum of window^2 * n) = 2 / (0.375 n^2), under which a sine of amplitude A
-   inside a band reads A^2 / 2. Bins from 1 to n/2 count (DC never does; the Nyquist bin as a real bin). Band sums run
-   in float in ascending bin order, as in the original.
+   inside a band reads A^2 / 2. Bins from 1 to n/2 count (DC never does; the Nyquist bin as a real bin). Each band
+   sums its weighted bins in float from its lowest bin up, the order in which the original's loop adds them.
 
-   Why this design: the bands follow the original's choice for table taps (TAPPING.md): three overlapping low bands
-   where a desk resonates, and wider ones above where a fingernail's click lives; seven numbers per hop make the
-   detector's per-hop work tiny next to the FFT. A filter bank per band would cost a filter per band per sample and
-   still need the window's resolution to separate 28-65 from 65-115 Hz; the FFT gives every band in one transform per
-   hop and fractional edge weights keep band powers continuous when a partial glides across an edge.
+   Why this design: the bands follow the original's choice for table taps (TAPPING.md): three narrow bands below
+   200 Hz, where a desk resonates and which overlap at this window's resolution, and wider ones above, where a
+   fingernail's click lives. Seven numbers per hop keep the detector's per-hop work small next to the FFT. A filter per
+   band would run seven filters per sample, while one transform per hop gives all seven bands, and the fractional edge
+   weights keep a band power continuous while a partial glides across an edge. The original scattered each bin into
+   its one or two bands through per-bin band indices; contiguous per-band sums in the same order compute the same
+   floats without the indirection. VERIFIED: interleaved A/B of the two builds on the 16 composite takes (2026-12-05):
+   35.2 against 40.7 ms in Node 26.13.1 and 35.4 against 41.2 ms in Bun 1.4.3 (x0.86), every reported number of every
+   tap bit for bit the same.
+
+   VERIFIED (tests/analysis/tapping.test.ts): a sine on a bin centre reads A^2 / 2 times the DC blocker's gain in its
+   band within 1e-5 at all five window sizes, 512 to 4,096 samples (16 to 96 kHz), and below 1e-9 of that elsewhere; at
+   24 kHz the bin across the 450 Hz edge gives 0.7 of its power to the band below and 0.3 above; a 7 kHz tone at 16 kHz
+   reads in the top band; the quarter energies, clip counts and peaks equal a float32 replay of the original's loop bit
+   for bit; window size and hop equal the original's formulas at the rates where the size changes. Against the
+   original's band powers the only difference is FFT rounding: the detector built on them reports the original's taps.
 
    Latency: a hop's features cover the samples up to its last one; the window is causal, so a band power trails the
    signal by up to n samples (42.7 ms), which the detector's backtracking (tap_detector.h) undoes for the tap times.

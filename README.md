@@ -1,10 +1,10 @@
 # defuss-audio-processors
 
-Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 41 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the other ten are this library's own and leave mixing, feedback and dry/wet balance to your own glue code. The package also holds two tools that are not processors: an FFT and a sample-rate converter. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
+Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 41 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the other ten are this library's own and leave mixing, feedback and dry/wet balance to your own glue code. The package also holds three tools that are not processors: an FFT, a sample-rate converter and a tap detector that turns taps on a table into kick events. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
 
 ## Processors
 
-Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; the FFT's path exports `create` and `fft`, the resampler's `resample`, `create` and `resampler`. "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
+Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; the FFT's path exports `create` and `fft`, the resampler's `resample`, `create` and `resampler`, and the tap detector's `detectTaps`, `TapDetector` and the calibration and rhythm functions of [Tap detection](#tap-detection). "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
 
 ### Filters ([c/filters/ARCH.md](c/filters/ARCH.md))
 
@@ -51,6 +51,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 |---|---|---|---|---|
 | `defuss-audio-processors/analysis/yin` | `yin` | YIN pitch detector | 1 in; 2 out: Hz and confidence | this library |
 | `defuss-audio-processors/analysis/fft` | `create`, `fft` | Real FFT of one size; not a processor | an API, see [FFT](#fft) | this library |
+| `defuss-audio-processors/analysis/tapping` | `detectTaps`, `TapDetector`, `measureRoom`, `learnTaps`, ... | Finds taps on a table in a microphone signal, with a tempo, a clock and kick events from them; not a processor | an API, see [Tap detection](#tap-detection) | defuss-drum-machine |
 | `defuss-audio-processors/analysis/loudness_meter` | `loudnessMeter` | EBU R 128 loudness meter: momentary, short-term and integrated loudness, loudness range, maximum true peak | 2 in; 7 out: the readings, each held for 100 ms | this library |
 
 ### Modulators ([c/modulators/ARCH.md](c/modulators/ARCH.md))
@@ -184,6 +185,29 @@ fft.time.set(block);
 const spectrum = fft.forward(); // [0] DC, [1] Nyquist, then re, im of bins 1 to 511
 ```
 
+### Tap detection
+
+The tap detector finds the contacts of fingers or sticks on a table in a mono microphone recording and dates each one to about 1 ms; its rhythm functions turn contact times into a tempo, a clock and MIDI kick events. It is ported from the tapping module of defuss-drum-machine, by the same author, with the same function names and profile JSON, so a profile saved there loads here. It is calibrated for one microphone, desk and room: about 2.4 s of room tone (`measureRoom`), then 3 to 32 short windows holding one tap each (`learnTaps`), and optionally 3 to 32 windows of sounds to ignore, such as keystrokes (`learnDistractors`). The input is mono `Float32Array` PCM at 16 to 96 kHz.
+
+```ts
+import { detectTaps, kickEvents, learnTaps, measureRoom, quantizeKicks, refineCountIn } from 'defuss-audio-processors/analysis/tapping';
+
+export async function transcribeKickTake(roomPCM: Float32Array, isolatedTapClips: Float32Array[], performancePCM: Float32Array, sampleRate: number) {
+  const room = await measureRoom(roomPCM, sampleRate);
+  const profile = await learnTaps(room, isolatedTapClips); // JSON-serializable: store it per microphone and desk
+  const raw = await detectTaps(performancePCM, profile);
+  const lead = raw.slice(0, 4).map((t) => t.time); // four count-in taps on the quarters
+  const clock = refineCountIn(lead, raw.slice(4)); // the next quarter after the count-in is beat one
+  if (!clock) return { raw, clock, profile };
+  const kicks = quantizeKicks(raw.slice(4), clock, { division: 4 }); // snapped to sixteenths, raw times kept
+  return { raw, clock, profile, kicks, midi: kickEvents(kicks, sampleRate, clock.downbeat) };
+}
+```
+
+Each tap has its `frame` and `time` (the attack), `reportedFrame` (where the detector decided), a MIDI `velocity`, `snrDb`, `similarity` to the learned taps and `lowHighDb`. For a stream, `TapDetector.open(profile)` returns a detector whose `push(block)` takes blocks of any size and returns the taps they complete, and `finish()` flushes the last one. A tap is reported once the audio to half an analysis window plus 8 ms past its onset has arrived; VERIFIED (`reference.json`, 24 kHz): 46 ms after the attack at the 95th percentile. `estimatePulse(times)` proposes tempos for free playing, `anchoredClock(bpm, downbeat)` takes a known transport, and `groupTaps(taps, profile.roll)` or a `TapGestureGrouper` keeps one kick per multi-finger roll when the calibration learned one. `TapSpectrum.open(rate)` exposes the detector's per-hop features: seven band powers, four 1 ms energies, the clip count and the peak.
+
+VERIFIED (`tests/analysis/tapping.test.ts`, against the original's output recorded in `tests/fixtures/analysis/tapping/reference.json`): on the original's evaluation, 16 takes with 400 contacts built from CC0 recordings of real taps plus natural takes, finger rolls and background noise, the port reports the original's taps frame for frame and reproduces its results: 397 of 400 contacts with 3 extras, and 334 of 336 kicks on their sixteenth after a count-in. VERIFIED (`make e2e`): Node and Chromium find the ten taps of `input/tap-example.wav` with the original's saved profile at the same frames. [c/analysis/ARCH.md](c/analysis/ARCH.md#tap-detection) has the method, the evaluation and the measurements.
+
 ### Comparing processed and dry signals
 
 An A/B comparison of a dry and a processed signal should judge the processing, not a difference in level. `loudnessMatch` takes the dry signal as its reference and the processed one as its signal, and outputs the processed signal at the dry one's loudness (ITU-R BS.1770-4, over the last `window` seconds), so switching between the two compares the processing, not the level:
@@ -272,7 +296,7 @@ static void strip_process(channel_strip *s, const float *in, float *out, uint32_
 }
 ```
 
-`wasm/abi.h` turns such a module into a Wasm processor that this package's `Engine` and worklet can drive; `wasm/effects/plate.c` shows a module with fixed I/O. `c/analysis/fft.h` and `c/analysis/yin.h` use the vendored PFFFT, so a build that includes them also compiles `c/pffft/pffft.c`.
+`wasm/abi.h` turns such a module into a Wasm processor that this package's `Engine` and worklet can drive; `wasm/effects/plate.c` shows a module with fixed I/O. `c/analysis/fft.h`, `c/analysis/yin.h` and the tap detector's `c/analysis/tap_spectrum.h` use the vendored PFFFT, so a build that includes them also compiles `c/pffft/pffft.c`.
 
 ## Build from source
 
@@ -280,7 +304,7 @@ static void strip_process(channel_strip *s, const float *in, float *out, uint32_
 make setup   # mise tools (bun, node, wasi-sdk 34), locked packages, Chromium for the e2e
 make test    # compile the Wasm modules, run the DSP and runtime tests
 make e2e     # pack, install in a clean consumer, render input/e2e.wav, compare live with offline in Chromium
-make bench   # offline render speed and YIN's FFT vs direct A/B under Node and Bun → output/bench-*.json, output/yin-ab-*.json
+make bench   # offline render speed, YIN's FFT vs direct A/B and the tap detector's evaluation under Node and Bun → output/
 make metrics # Wasm size and per-instance memory of each module
 make oracle  # rebuild Vital's original modules natively and re-record tests/fixtures/ (not needed for the tests)
 ```
@@ -336,10 +360,12 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-0
 
 VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 34 KB (legato_filter 1,045 B to yin 33,877 B, 2026-12-04).
 
+VERIFIED: `scripts/tapping-eval.mjs` on the same machine (2026-12-05, Node 26.13.1 and Bun 1.4.3, load average near 7) ran the tap detector over the 154 s of the evaluation's 16 takes at 24 kHz in 39 ms with Node (3,944 times realtime) and 42 ms with Bun, 7.4 and 6.9 times faster than defuss-drum-machine's original, which computes its FFT in Wasm and the rest in JavaScript. Its Wasm module is 53,287 bytes.
+
 VERIFIED: one YIN analysis takes 1.4 to 1.6 µs (p50) for a 512-sample window and 9.2 to 12.4 µs for 4,096 samples, with lags up to half the window (`make bench`, Node 26.13.1, 2026-12-04). [ARCH.md](ARCH.md#pitch-detection) has the full table against a direct SIMD loop.
 
 [ARCH.md](ARCH.md) covers the design, the quality measurements and the toolchain decisions.
 
 ## License
 
-GPL-3.0-or-later, because modules are ported from Vital's GPL-3.0-or-later sources (`vendor/vital/`, Copyright 2013-2019 Matt Tytel). The bundled ringbuf.js is MPL-2.0 and the vendored PFFFT (`c/pffft/`, compiled into the analysis modules) is under the FFTPACK v5 license; see [THIRD_PARTY.txt](THIRD_PARTY.txt). This package is not affiliated with Vital Audio.
+GPL-3.0-or-later, because modules are ported from Vital's GPL-3.0-or-later sources (`vendor/vital/`, Copyright 2013-2019 Matt Tytel). The tap detector derives from defuss-drum-machine, which its author relicensed from AGPL-3.0-only to GPL-3.0-or-later for this port; its test recordings are CC0 (`tests/fixtures/analysis/tapping/RECORDINGS.md`). The bundled ringbuf.js is MPL-2.0 and the vendored PFFFT (`c/pffft/`, compiled into the analysis modules) is under the FFTPACK v5 license; see [THIRD_PARTY.txt](THIRD_PARTY.txt). This package is not affiliated with Vital Audio.

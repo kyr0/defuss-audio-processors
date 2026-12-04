@@ -14,7 +14,13 @@
 
    Why streaming: the original keeps every hop of a clip and searches them afterwards. The tap and its body lie within
    14 ms, 3.5 hops, so a ring of the last 8 hops and a running maximum give the same peak spectrum in constant memory,
-   which a Wasm module needs, since it allocates only when it starts; a clip may be any length. */
+   which a Wasm module needs, since it allocates only when it starts; a clip may be any length.
+
+   VERIFIED (tests/analysis/tapping.test.ts, against the original's 25 learned profiles in
+   tests/fixtures/analysis/tapping/reference.json): floors, spreads and levels within 1e-4 dB, template components
+   within 1e-5 (measured 1.2e-6 relative), fast floors bit for bit, roll models and counts exact. Skipping the ring's
+   earlier hops when a new best arrives fails that comparison. The same tests reject a silent, a clipped and a too
+   short room recording, and silent, clipped, inconsistent and too few example taps, with the original's messages. */
 #ifndef DAP_TAP_CALIBRATION_H
 #define DAP_TAP_CALIBRATION_H
 
