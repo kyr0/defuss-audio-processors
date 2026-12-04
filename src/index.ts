@@ -9,4 +9,4 @@ export { defineProcessor, type Processor } from './processor.ts';
 export { audioRings, Control, controlRing, RECORD } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */
 export { RingBuffer } from 'ringbuf.js';
-export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec } from './spec.ts';
+export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec, type ResetEvent } from './spec.ts';

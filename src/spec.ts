@@ -33,6 +33,19 @@ export interface ParamEvent {
   readonly frame: number;
   readonly param: string;
   readonly value: number;
+  /** Absent: `reset` marks a ResetEvent. */
+  readonly reset?: never;
+}
+
+/** "Clear all internal state" (filter memory, delay lines, reverb tail) at an absolute frame of the input stream, as
+ * `Control.reset` does live; parameters keep their values. A shape of its own rather than a reserved parameter name,
+ * so no processor's parameter can collide with it and a typo in a name stays an "unknown parameter" error. Events on
+ * one frame apply in array order: a reset listed after a note-on of its frame cancels that note-on. */
+export interface ResetEvent {
+  readonly frame: number;
+  readonly reset: true;
+  readonly param?: never;
+  readonly value?: never;
 }
 
 /** Control record code for "clear all internal state" (filter memory, delay lines, reverb tail). */

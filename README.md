@@ -84,7 +84,7 @@ bun add defuss-audio-processors
 
 ## Offline rendering
 
-`render` returns one `Float32Array` per output channel. Events set a parameter at an exact frame; [Parameters](#parameters) says when a port from Vital acts on it.
+`render` returns one `Float32Array` per output channel. An event sets a parameter at an exact frame, and `{ frame, reset: true }` clears the processor's state there (filter memory, delay lines, reverb tail), as `control.reset` does live. [Parameters](#parameters) says when a port from Vital acts on a parameter event.
 
 ```ts
 import { trapezoidalSvf } from 'defuss-audio-processors/filters/trapezoidal_svf';
@@ -94,10 +94,15 @@ const [left, right] = await trapezoidalSvf.render({
   sampleRate: 48000,
   input: [inLeft, inRight],
   params: { mode: 0, cutoff: 800, q: 2 },
-  events: [{ frame: 24000, param: 'cutoff', value: 4000 }],
+  events: [
+    { frame: 24000, param: 'cutoff', value: 4000 },
+    { frame: 36000, reset: true }, // clear the filter memory
+  ],
 });
 const wet = await plate.render({ sampleRate: 48000, input: [left], params: { decay: 2.5 }, tail: 3 });
 ```
+
+Events on one frame apply in the order you list them, so a reset listed after a note-on of its frame cancels that note-on. A reset keeps the parameters. This library's own processors then continue like a fresh instance; a port from Vital resets as Vital does, so it keeps its 64-sample grid and, in some ports, part of its state (diode_filter keeps its feedback highpass). `render` rejects an event whose frame is not a finite number and a reset event that also carries `param` or `value`.
 
 `ramp(param, from, to, startFrame, frames, step)` builds the events of a linear parameter ramp, one step every `step` frames (default 32). For streaming or custom loops, `createEngine(spec, await processor.load(), sampleRate, channels)` returns the `Engine` that `render` uses: fill `engine.inputs`, call `engine.process(frames)` with at most `engine.block` frames, read `engine.outputs`.
 
@@ -139,7 +144,7 @@ const [left, right] = await sampleSource.render({
 });
 ```
 
-Playback starts on the first sample and starts again at the next 64-sample boundary after each `noteOn` event. `sampleSource.live(context, { sample })` copies the recording into the worklet before its first quantum.
+Playback starts on the first sample and starts again at the next 64-sample boundary after each `noteOn` event. `sampleSource.live(context, { sample })` copies the recording into the worklet before its first quantum, and `loadSample` swaps it while the node runs (see [Live processing](#live-processing)).
 
 ### Pitch detection
 
@@ -195,6 +200,16 @@ tone.control.reset();                                  // clear the filter memor
 ```
 
 `control.set(name, value, frame)` takes an absolute frame of the processor's input stream, and `control.position` reports how many frames the processor has consumed. Setters return `false` when the control ring is full. `graphOutput` starts playing once `prefill` frames are queued (default 256) and counts in `lost` the frames of silence it plays for lack of data; `graphInput` counts in `lost` the frames it drops because its rings are full.
+
+`loadSample(recording)` swaps the recording of a running sample_source. Playback goes on at the same position in the new recording. The worklet loads it between two render quanta, and the promise resolves with the frame from which the new recording plays. You cannot choose that frame, because it depends on when the message reaches the audio thread. The guarantee is exactness: every frame before it came from the previous recording, every frame from it on from the new one, as with an `Engine` that loads the recording after that many frames. The capacity stays what the node was created with, sized to the first `sample` unless you pass `capacity`. A longer recording is rejected with a `RangeError`, and the previous one keeps playing.
+
+```ts
+const player = await sampleSource.live(context, { sample, capacity: 10 }); // room for recordings up to 10 s
+const from = await player.loadSample(other); // the frame the new recording plays from
+player.control.set('noteOn', 1);             // then restart it from its beginning
+```
+
+The channels are copied on the main thread and their buffers transferred, so the audio thread receives them without a copy. It still copies them into the module and builds the band-limited copies there, which is the same work as loading `sample` at creation.
 
 ## C cores for glue code
 

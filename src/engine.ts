@@ -80,15 +80,20 @@ export class Engine {
     this.ex.dap_set(param, value);
   }
 
-  /** Copies a recording into a module that plays one (sample_source), replacing the one it holds. Its memory was
-   * reserved at init (the capacity), so the views stay valid. */
+  /** Copies a recording into a module that plays one (sample_source), replacing the one it holds; between `process`
+   * calls it takes effect from the next frame. Its memory was reserved at init (the capacity), so the views stay
+   * valid. A recording rejected for unequal channel lengths or for exceeding the capacity leaves the loaded one
+   * playing; one the module rejects for its channel count or rate leaves none. */
   loadSample(sample: Recording): void {
     const { dap_sample_buffer: at, dap_sample_load: take, memory } = this.ex;
     if (!at || !take) throw new RangeError('this processor takes no sample');
     const frames = sample.channels[0]?.length ?? 0;
+    // Checked before any channel is staged, because staging unloads the playing recording. The module refuses a
+    // channel 0 too long for its capacity before unloading.
+    if (sample.channels.some((x) => x.length !== frames)) throw new RangeError('sample: channels of unequal length');
     sample.channels.forEach((x, c) => {
-      const ptr = x.length === frames ? at(c, frames) : 0;
-      if (!ptr) throw new RangeError(`sample: channel ${c} (${x.length} frames) does not fit the processor's capacity`);
+      const ptr = at(c, frames);
+      if (!ptr) throw new RangeError(`sample: channel ${c} (${frames} frames) does not fit the processor's capacity`);
       new Float32Array(memory.buffer, ptr, frames).set(x);
     });
     if (take(sample.channels.length, frames, sample.sampleRate) !== 0)

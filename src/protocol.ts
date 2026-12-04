@@ -1,5 +1,5 @@
-/** processorOptions of the three worklet processors; live.ts builds them and worklet.ts reads them. VERIFIED: `make lint`
- * typechecks both sides against these types. */
+/** processorOptions of the three worklet processors and the DSP processor's port messages; live.ts builds them and
+ * worklet.ts reads them. VERIFIED: `make lint` typechecks both sides against these types. */
 
 import type { Recording } from './engine.ts';
 
@@ -20,6 +20,16 @@ export interface DspOptions {
   /** The recording a processor plays (sample_source), copied in by the worklet before the first quantum. */
   sample?: Recording;
 }
+
+/** Live.loadSample → DSP processor port: a recording to load between two quanta. Its channels' buffers are
+ * transferred, so the audio thread receives them without copying. */
+export interface SampleMessage {
+  sample: Recording;
+}
+
+/** DSP processor port → Live.loadSample, one per SampleMessage and in their order: the frame (engine position) from
+ * which the new recording plays, or why the engine rejected it. */
+export type SampleReply = { frame: number; error?: undefined } | { error: string };
 
 export interface GraphInputOptions {
   rings: SharedArrayBuffer[];

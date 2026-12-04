@@ -7,15 +7,18 @@ import { onepoleFilter } from '../src/filters/onepole_filter.ts';
 import { plate } from '../src/effects/plate.ts';
 import type { Processor } from '../src/processor.ts';
 import { audioRings, Control, controlRing, RECORD, statusBuffer } from '../src/rings.ts';
-import { ramp, RESET } from '../src/spec.ts';
+import { ramp, RESET, type ParamEvent, type ResetEvent } from '../src/spec.ts';
 import { trapezoidalSvf } from '../src/filters/trapezoidal_svf.ts';
+import { envelope } from '../src/modulators/envelope.ts';
 import { impulse, noise, same, SR } from './dsp.ts';
 import { processors, wasmFiles } from './modules.ts';
+import { fixture, runCase } from './vital.ts';
 import { compileWasm } from './cc.ts';
 import { pathToFileURL } from 'node:url';
 import { render } from '../src/offline.ts';
 
 const ALL: Processor[] = processors;
+const byName = (name: string) => ALL.find((p) => p.spec.name === name)!;
 const inputFor = (p: Processor, length: number) =>
   Array.from({ length: p.spec.inputs ?? 2 }, (_, c) => noise(length, c + 1, 0.5));
 /** render() arguments for `length` frames: noise input, or a frame count for a generator. */
@@ -116,6 +119,70 @@ describe('events and engine', () => {
     engine.schedule(40, RESET, 0);
     engine.process(256);
     expect(engine.outputs[0]!.every((v) => v === 0)).toBe(true); // the echo due at 48 was erased at 40
+  });
+
+  // This library's own designs return to a fresh instance on a reset at any frame. The Vital ports do as Vital does:
+  // their 64-sample grid runs on, and some keep state (diode_filter its feedback highpass), see ARCH.md.
+  test('a reset event at frame n gives the same samples from n on as a fresh render of the rest', async () => {
+    const n = 1000; // inside a 256-frame block, off the 64-sample grid
+    const x = noise(4096, 3, 0.5);
+    const cases = [[trapezoidalSvf, { cutoff: 300, q: 4 }], [delayLine, { time: 0.01 }], [plate, { decay: 2 }]] as const;
+    for (const [p, params] of cases) {
+      const reset = await p.render({ sampleRate: SR, input: [x], params, events: [{ frame: n, reset: true }] });
+      const plain = await p.render({ sampleRate: SR, input: [x], params });
+      const fresh = await p.render({ sampleRate: SR, input: [x.subarray(n)], params });
+      reset.forEach((c, k) => {
+        expect({ p: p.spec.name, before: same(c.subarray(0, n), plain[k]!.subarray(0, n)), after: same(c.subarray(n), fresh[k]!) })
+          .toEqual({ p: p.spec.name, before: true, after: true });
+        expect(same(plain[k]!.subarray(n), fresh[k]!)).toBe(false); // the state the reset cleared
+      });
+    }
+  });
+
+  test('events on one frame apply in array order: a reset after a note-on cancels it', async () => {
+    const gate = { frame: 1000, param: 'gate', value: 1 } as const;
+    const reset = { frame: 1000, reset: true } as const;
+    const early = { frame: 10, param: 'attack', value: 0.002 } as const; // listed between them, applied first
+    const run = async (events: (ParamEvent | ResetEvent)[]) =>
+      (await envelope.render({ sampleRate: SR, frames: 2048, params: { attack: 0.001 }, events }))[0]!;
+    const resetFirst = await run([reset, early, gate]);
+    const gateFirst = await run([gate, early, reset]);
+    expect([resetFirst[1000], resetFirst[1001]! > 0]).toEqual([0, true]);
+    expect(gateFirst.every((v) => v === 0)).toBe(true);
+  });
+
+  test("reset events replay Vital's recorded cases with a reset: the samples of reset records on the raw module", async () => {
+    const cases = [['svf_filter', 'modulation'], ['sallen_key_filter', 'modulation'], ['dirty_filter', 'modulation'],
+      ['diode_filter', 'modulation'], ['ladder_filter', 'modulation'], ['formant_filter', 'spread'], ['comb_filter', 'reset']];
+    for (const [name, c] of cases) {
+      const p = byName(name!);
+      const f = fixture(`filters/${name}`, c!);
+      const events = f.json.events.map((e) => (e.param === 'reset' ? { frame: e.frame, reset: true as const } : e));
+      expect(events.some((e) => 'reset' in e)).toBe(true);
+      const y = await p.render({ sampleRate: f.json.sampleRate, input: f.input!, params: f.json.params, events });
+      runCase(p.spec, await p.load(), f).forEach((r, k) => expect({ name, same: same(y[k]!, r) }).toEqual({ name, same: true }));
+    }
+    const f = fixture('filters/comb_filter', 'reset');
+    const [left] = await byName('comb_filter').render({
+      sampleRate: f.json.sampleRate, input: f.input!, params: f.json.params, events: [{ frame: 1536, reset: true }],
+    });
+    expect(same(left!, f.output[0]!)).toBe(true); // Vital's own output, bit for bit
+  });
+
+  test('invalid events are rejected', async () => {
+    const run = (events: object[]) =>
+      trapezoidalSvf.render({ sampleRate: SR, input: [impulse(8)], events: events as (ParamEvent | ResetEvent)[] });
+    await expect(run([{ frame: 1, reset: false }])).rejects.toThrow(/reset event is \{ frame, reset: true \}/);
+    await expect(run([{ frame: 1, reset: true, param: 'cutoff', value: 100 }])).rejects.toThrow(/without param or value/);
+    await expect(run([{ frame: 1, reset: true, value: 0 }])).rejects.toThrow(/without param or value/);
+    await expect(run([{ frame: NaN, reset: true }])).rejects.toThrow(/frame NaN is not a finite number/);
+    await expect(run([{ frame: Infinity, param: 'cutoff', value: 100 }])).rejects.toThrow(/not a finite number/);
+    await expect(run([{ frame: 1, param: 'reset', value: 1 }])).rejects.toThrow(/unknown parameter "reset"/);
+    // @ts-expect-error a reset event carries no param or value
+    const mixed: ParamEvent | ResetEvent = { frame: 1, reset: true, param: 'cutoff', value: 100 };
+    // @ts-expect-error reset is true or absent
+    const off: ResetEvent = { frame: 1, reset: false };
+    expect([mixed, off].length).toBe(2);
   });
 
   test('a late record applies at the next sample, like a direct set', async () => {

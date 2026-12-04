@@ -4,7 +4,10 @@
 
 import type { Recording } from './engine.ts';
 import { capacitySeconds, load } from './offline.ts';
-import { DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions } from './protocol.ts';
+import {
+  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type SampleMessage,
+  type SampleReply,
+} from './protocol.ts';
 import { audioRings, Control, controlRing, statusBuffer } from './rings.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
@@ -49,6 +52,15 @@ export interface Live {
   /** Output rings: read processed audio here (one consumer per ring). */
   output: SharedArrayBuffer[];
   control: Control;
+  /** Replaces the recording a running processor plays (sample_source). The worklet loads it between two quanta and
+   * resolves with the frame from which it plays: the output up to that frame came from the previous recording, from it
+   * on from this one, as from an Engine that loads it after that many frames. The frame depends on when the message
+   * reaches the audio thread, so it cannot be chosen; set parameters for it with `control.set` once it is known.
+   * Rejects with a RangeError a recording beyond the capacity fixed at creation, and any recording for a processor
+   * that plays none; the previous recording keeps playing. The channels are copied here and their buffers transferred,
+   * so the audio thread copies them only into the module, where it builds the band-limited copies (the same work and
+   * time as `sample` at creation). Calls are answered in order. */
+  loadSample(sample: Recording): Promise<number>;
 }
 
 /** Starts a processor on the audio thread, consuming its input rings and filling its output rings. */
@@ -71,7 +83,20 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
   // VERIFIED: in make e2e, Chromium 151 rejects a node with neither inputs nor outputs; with one unconnected input and
   // no output it still runs every render quantum.
   const node = new AudioWorkletNode(context, DSP, { numberOfInputs: 1, numberOfOutputs: 0, processorOptions });
-  return { node, input, output, control: new Control(spec, control, status, options.params) };
+  // The worklet answers every SampleMessage in order, so replies pair with the oldest waiting call.
+  const waiting: { resolve: (frame: number) => void; reject: (error: Error) => void }[] = [];
+  node.port.onmessage = ({ data }: MessageEvent<SampleReply>) => {
+    const call = waiting.shift();
+    if (data.error === undefined) call?.resolve(data.frame);
+    else call?.reject(new RangeError(`${spec.name}: ${data.error}`));
+  };
+  const loadSample = (sample: Recording) => new Promise<number>((resolve, reject) => {
+    const channels = sample.channels.map((c) => c.slice());
+    const message: SampleMessage = { sample: { sampleRate: sample.sampleRate, channels } };
+    node.port.postMessage(message, channels.map((c) => c.buffer)); // a throw here rejects before anything waits
+    waiting.push({ resolve, reject });
+  });
+  return { node, input, output, control: new Control(spec, control, status, options.params), loadSample };
 }
 
 export interface Bridge {

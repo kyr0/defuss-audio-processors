@@ -3,7 +3,7 @@
  * in Chromium 151. */
 
 import { Engine, type Recording } from './engine.ts';
-import { paramId, type ParamEvent, type ProcessorSpec } from './spec.ts';
+import { paramId, RESET, type ParamEvent, type ProcessorSpec, type ResetEvent } from './spec.ts';
 
 const modules = new Map<string, Promise<WebAssembly.Module>>();
 
@@ -38,8 +38,9 @@ export interface RenderOptions {
   frames?: number;
   /** Initial values by name; the rest keep their defaults. */
   params?: Readonly<Record<string, number>>;
-  /** Sample-accurate changes; frames count from the first input sample. */
-  events?: readonly ParamEvent[];
+  /** Sample-accurate parameter changes and resets; frames count from the first input sample and round to the nearest
+   * one, a frame before 0 applies at the first sample, and events on one frame apply in array order. */
+  events?: readonly (ParamEvent | ResetEvent)[];
   /** Seconds rendered after the input ends, with silent input (for delay and reverb tails). */
   tail?: number;
   /** Buffer seconds for processors with a capacity (longest delay or predelay); defaults to the spec's default. */
@@ -70,6 +71,18 @@ export function capacitySeconds(spec: ProcessorSpec, capacity?: number): number 
   return seconds;
 }
 
+/** An event as an engine record (code = parameter id or RESET), its frame rounded as the engine rounds it. Rejects a
+ * frame that is not a finite number (a NaN frame was never queued, which silently dropped its event), unknown names,
+ * non-finite values, and a reset event with anything but `{ frame, reset: true }`. */
+function record(spec: ProcessorSpec, e: ParamEvent | ResetEvent): { frame: number; code: number; value: number } {
+  if (!Number.isFinite(e.frame)) throw new RangeError(`${spec.name}: event frame ${e.frame} is not a finite number`);
+  const frame = Math.round(e.frame);
+  if (e.reset === undefined) return { frame, code: paramId(spec, e.param, e.value), value: e.value };
+  if (e.reset !== true || e.param !== undefined || e.value !== undefined)
+    throw new RangeError(`${spec.name}: a reset event is { frame, reset: true }, without param or value`);
+  return { frame, code: RESET, value: 0 };
+}
+
 /** Renders `input` through a fresh instance and returns one array per output channel, input length + tail long. */
 export async function render(spec: ProcessorSpec, options: RenderOptions): Promise<Float32Array[]> {
   const { sampleRate } = options;
@@ -87,9 +100,8 @@ export async function render(spec: ProcessorSpec, options: RenderOptions): Promi
   const channels = generator ? spec.outputs! : input.length;
   const engine = createEngine(spec, await load(spec), sampleRate, channels, options.params, options.capacity);
   if (options.sample) engine.loadSample(options.sample);
-  const events = [...(options.events ?? [])]
-    .map((e) => ({ frame: e.frame, code: paramId(spec, e.param, e.value), value: e.value }))
-    .sort((a, b) => a.frame - b.frame);
+  // A stable sort, so events on one frame keep their array order; the engine's queue keeps it too.
+  const events = (options.events ?? []).map((e) => record(spec, e)).sort((a, b) => a.frame - b.frame);
   const total = length + Math.round(Math.max(0, options.tail ?? 0) * sampleRate);
   const output = engine.outputs.map(() => new Float32Array(total));
   let next = 0;

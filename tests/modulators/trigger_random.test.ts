@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { triggerRandom } from '../../src/modulators/trigger_random.ts';
 import { SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
-import { renderRecords } from './records.ts';
 
 /** Vital computes one value per 64-sample block; the port holds it from the block's first sample. */
 const perBlock = (y: Float32Array) => Float32Array.from({ length: y.length / 64 }, (_, k) => y[64 * k]!);
@@ -45,7 +44,10 @@ describe('trigger_random (Vital port)', () => {
   });
 
   test('a reset returns the value to 0 and restarts the sequence from the seed', async () => {
-    const [y] = await renderRecords(triggerRandom, 2560, { noteOn: 1 }, [[640, 'noteOn', 1], [1000, 'reset', 0], [2048, 'noteOn', 1]]);
+    const [y] = await triggerRandom.render({
+      sampleRate: SR, frames: 2560, params: { noteOn: 1 },
+      events: [...noteOns([640]), { frame: 1000, reset: true }, ...noteOns([2048])],
+    });
     expect(y![640]).not.toBe(y![0]);
     expect(y!.subarray(1000, 2048).every((v) => v === 0)).toBe(true);
     expect(y![2048]).toBe(y![0]!);
