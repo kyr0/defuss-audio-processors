@@ -170,4 +170,66 @@ DAP_INLINE void dap_phaser_process(dap_phaser *p, const float *in_l, const float
   *p = s;
 }
 
+#ifdef __wasm_simd128__
+/* The left and right filters in lanes 0 and 1 of one dap_phaser_filter4_lanes. dap_phaser_begin gives both filters
+   the same settings but the base cutoff, so filter[0] steps the ramps for both lanes, and the lanes differ in their
+   audio, their base cutoffs and their per-sample cutoffs. Each sample computes both coefficients in one vector
+   (dap_phaser_filter4_coefficient) where the scalar tick computes them one by one. Lanes 2 and 3 run on silence with
+   coefficient 0 and stay 0. Lane c computes what dap_phaser_tick computes for channel c, operation for operation;
+   filter[0] and filter[1] keep their scalar audio state unused.
+   VERIFIED (scripts/ab.mjs probe builds, 2026-12-04, Apple M5 Max, Node 26.13.1 / Bun 1.4.3): per channel and sample
+   the scalar module spent 30.1 ns, of which the twelve stages took 17.5 (58%), the per-sample coefficient lookup 3.7
+   (12%) and the LFO 0.6 (2%, within the noise). The scalar left and right chains already overlapped in the CPU, so
+   the lanes gain less here than in the stand-alone filter: one vector chain per sample sets the speed. A probe
+   without the LFO and the lookups ran no faster than this path, and computing a block's 128 coefficients up front
+   ran 3 to 5% slower than computing them per sample, where they overlap the chain (6-round probes).
+   VERIFIED: tests/filters/phaser_simd.test.ts renders every parameter, the phase quirk, a NaN, a reset and a tail
+   down to exact zeros through this path and through the scalar one (the module built without -msimd128), in random
+   block splits: equal bit for bit. The Vital fixtures of tests/effects/phaser.test.ts run this path.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 5 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3): 30.9 -> 25.9 / 28.9 -> 25.0 (x0.84 / x0.87). */
+typedef struct {
+  dap_phaser p;
+  dap_phaser_filter4_lanes lanes;
+  dap_f32x4 base_midi, base_frequency; /* filter[0] and filter[1]'s, in lanes 0 and 1 */
+} dap_phaser4;
+
+DAP_INLINE void dap_phaser4_init(dap_phaser4 *v, float sample_rate, dap_vital_lookup lookup) {
+  dap_phaser_init(&v->p, sample_rate, lookup);
+  dap_phaser_filter4_clear(&v->lanes);
+  v->base_midi = v->base_frequency = dap_vital4_splat(0.0f);
+}
+
+DAP_INLINE void dap_phaser4_reset(dap_phaser4 *v) {
+  dap_phaser_reset(&v->p);
+  dap_phaser_filter4_clear(&v->lanes);
+}
+
+DAP_INLINE void dap_phaser4_process(dap_phaser4 *v, const float *in_l, const float *in_r, float *out_l, float *out_r,
+                                    uint32_t frames) {
+  dap_phaser4 s = *v;
+  dap_phaser_filter *f = s.p.filter;
+  for (uint32_t i = 0; i < frames; i++) {
+    if (s.p.phase == 0) {
+      dap_phaser_begin(&s.p);
+      s.base_midi = dap_vital4_make(f[0].base_midi, f[1].base_midi, 0.0f, 0.0f);
+      s.base_frequency = dap_vital4_make(f[0].base_frequency, f[1].base_frequency, 0.0f, 0.0f);
+    }
+    dap_f32x4 cutoff = dap_vital4_make(s.p.cutoff[0][s.p.phase], s.p.cutoff[1][s.p.phase], 0.0f, 0.0f);
+    dap_f32x4 coefficient = dap_phaser_filter4_coefficient(&f[0].lookup, s.base_midi, s.base_frequency, cutoff);
+    dap_f32x4 x = dap_vital4_make(in_l[i], in_r[i], 0.0f, 0.0f);
+    dap_f32x4 wet = dap_phaser_filter4_sample(&f[0], &s.lanes, x, coefficient);
+    s.p.cur_mix += s.p.d_mix;
+    dap_f32x4 y = dap_vital4_interpolate(x, wet, dap_vital4_splat(s.p.cur_mix));
+    out_l[i] = dap_vital4_lane(y, 0);
+    out_r[i] = dap_vital4_lane(y, 1);
+    if (++s.p.phase == DAP_PHASER_BLOCK) {
+      dap_phaser_filter4_end(&s.lanes);
+      s.p.phase = 0;
+    }
+  }
+  *v = s;
+}
+#endif
+
 #endif

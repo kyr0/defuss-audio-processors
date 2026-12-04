@@ -226,4 +226,87 @@ DAP_INLINE void dap_formant_filter_process(dap_formant_filter *s, const float *i
   *s = st;
 }
 
+#ifdef __wasm_simd128__
+/* c/vital/simd.h comes with svf_filter.h; its dap_vital4_lookup_cubic reads the coefficient table on every lane.
+   VERIFIED: tests/filters/formant_simd.test.ts runs it and dap_vital4_catmull_weights on the same values as their
+   scalar twins (t and frequency ratios across and beyond the table, 0, -0, subnormals, NaN, +-inf, float32's
+   extremes), every value through every lane: equal bits, NaN where the scalar result is NaN. */
+
+/* The four formants of one channel in the four lanes of dap_digital_svf4 (c/filters/svf_filter.h): formant f in lane
+   f. The parameters, operators and block settings stay in the scalar core, run at each boundary as before; the lanes
+   take its SVFs' glides, coefficients, notes and frequencies over. On the modulated path (a spread glide) the note,
+   frequency ratio and table lookup run per lane too. The four outputs are summed lane by lane in formant order from
+   0.0f, as dap_formant_filter_sample sums them, so lane f computes what the scalar core computes for formant f and the
+   sum stays bit for bit. Spreading channels over the lanes instead would leave a mono instance with one lane busy;
+   here every channel fills all four.
+   VERIFIED: tests/filters/formant_simd.test.ts renders 1 to 5 channels with every parameter, spread glides (the
+   per-sample path), resets and random block splits, at 48 kHz and at 16 kHz where the frequency ratio clamps, through
+   this path and the scalar build (no -msimd128): equal bit for bit. The recorded-table checks of
+   tests/filters/formant_filter.test.ts run this path and equal Vital's output bit for bit.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 30 rounds of 1 s, median ns per
+   sample, Node 26.13.1 / Bun 1.4.3, default parameters): mono 18.49 -> 7.76 / 17.60 -> 7.61 (x0.42 / x0.43), stereo
+   18.19 -> 7.75 / 18.07 -> 7.71 (x0.43 / x0.43). Output identical. The module shrank from 17,325 to 15,950 bytes; its
+   memory stays 64 KiB. The spread glide's per-sample path is not timed (ab.mjs holds the parameters still). */
+typedef struct {
+  dap_formant_filter s; /* parameters, operators and block settings; its SVFs' audio state stays unused */
+  dap_digital_svf4 svf;
+  dap_f32x4 coefficient, midi, base_midi, base_frequency; /* this block's, per formant */
+} dap_formant_filter4;
+
+DAP_INLINE void dap_formant_filter4_reset(dap_formant_filter4 *v) {
+  dap_formant_filter_reset(&v->s);
+  dap_digital_svf4_reset(&v->svf);
+}
+
+/* As dap_formant_filter_init. */
+DAP_INLINE void dap_formant_filter4_init(dap_formant_filter4 *v, float sample_rate, const dap_vital_lookup *lookup) {
+  *v = (dap_formant_filter4){ 0 };
+  dap_formant_filter_init(&v->s, sample_rate, lookup);
+  dap_formant_filter4_reset(v);
+}
+
+/* dap_formant_filter_block, then its SVF settings as lanes. The SVFs run the 12 dB style, which
+   dap_formant_filter_block always loads. */
+DAP_INLINE void dap_formant_filter4_block(dap_formant_filter4 *v) {
+  dap_formant_filter *s = &v->s;
+  dap_formant_filter_block(s);
+  dap_digital_svf4_begin(&v->svf, &s->svf[0], &s->svf[1], &s->svf[2], &s->svf[3]);
+  v->coefficient = dap_vital4_load(s->coefficient);
+  v->midi = dap_vital4_load(s->cur.midi);
+  v->base_midi = dap_vital4_load(s->base_midi);
+  v->base_frequency = dap_vital4_load(s->base_frequency);
+}
+
+/* dap_formant_filter_sample with the formants in lanes. */
+DAP_INLINE float dap_formant_filter4_sample(dap_formant_filter4 *v, float audio_in) {
+  dap_formant_filter_ops *o = &v->s.cur;
+  dap_f32x4 g = v->coefficient;
+  if (o->d_fraction != 0.0f) { /* the spread glides: each formant's note, frequency ratio and coefficient per sample */
+    o->fraction += o->d_fraction;
+    dap_f32x4 note = o->transpose + dap_vital4_interpolate(v->midi, dap_vital4_splat(DAP_FORMANT_FILTER_CENTER_MIDI),
+                                                           dap_vital4_splat(o->fraction));
+    dap_f32x4 delta = dap_vital4_max(note, dap_vital4_splat(0.0f)) - v->base_midi;
+    dap_f32x4 ratio = v->base_frequency * dap_vital4_f_midi_offset_to_ratio(delta);
+    g = dap_vital4_lookup_cubic(&v->s.lookup, dap_vital4_min(ratio, dap_vital4_splat(1.0f)));
+  }
+  dap_f32x4 y = dap_digital_svf4_tick_12db(&v->svf, dap_vital4_splat(audio_in), g);
+  float out = 0.0f;
+  out += dap_vital4_lane(y, 0);
+  out += dap_vital4_lane(y, 1);
+  out += dap_vital4_lane(y, 2);
+  out += dap_vital4_lane(y, 3);
+  return out;
+}
+
+DAP_INLINE void dap_formant_filter4_process(dap_formant_filter4 *v, const float *in, float *out, uint32_t frames) {
+  dap_formant_filter4 st = *v;
+  for (uint32_t i = 0; i < frames; i++) {
+    if (st.s.phase == 0) dap_formant_filter4_block(&st);
+    st.s.phase = (st.s.phase + 1u) & (DAP_FORMANT_FILTER_BLOCK - 1u);
+    out[i] = dap_formant_filter4_sample(&st, in[i]);
+  }
+  *v = st;
+}
+#endif
+
 #endif

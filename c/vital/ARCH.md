@@ -13,7 +13,7 @@
 | [one_pole.h](one_pole.h) | Vital's trapezoidal one-pole stage, with or without a saturating state | `filters/one_pole_filter.h` | onepole_filter, comb_filter, sallen_key_filter, ladder_filter, diode_filter, dirty_filter, phaser_filter, delay, reverb |
 | [memory.h](memory.h) | Vital's interpolating delay memory, one channel per struct | `lookups/memory.h` | comb_filter, delay, reverb |
 | [random_generator.h](random_generator.h) | mt19937 with libc++'s uniform float distribution | `framework/utils.h`, `RandomGenerator` | random_lfo, trigger_random, sample_source |
-| [simd.h](simd.h) | Wasm SIMD128 versions of the utils, futils and one-pole helpers, four lanes at a time, each lane equal to the scalar helper bit for bit | `framework/poly_values.h` (`poly_float`), with the sources above | ladder_filter, diode_filter, dirty_filter, sallen_key_filter, linkwitz_riley_filter, compressor, reverb |
+| [simd.h](simd.h) | Wasm SIMD128 versions of the utils, futils and one-pole helpers, four lanes at a time, each lane equal to the scalar helper bit for bit | `framework/poly_values.h` (`poly_float`), with the sources above | ladder_filter, diode_filter, dirty_filter, sallen_key_filter, svf_filter, formant_filter, phaser_filter, linkwitz_riley_filter, compressor, phaser, reverb |
 
 The "Used by" column lists the headers that call each helper's functions (`grep` of `c/*/*.h` for the helper's prefix, 2026-12-04). The helpers build on each other:
 
@@ -29,6 +29,7 @@ flowchart LR
   LT --> FS
   F --> S["simd.h"]
   OP --> S
+  LT --> S
 ```
 
 ## Verification

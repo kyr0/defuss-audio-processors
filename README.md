@@ -226,19 +226,46 @@ make oracle  # rebuild Vital's original modules natively and re-record tests/fix
 
 ## Measurements
 
-VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1, 2026-12-04) rendered 20 s of stereo noise at 48 kHz at these speeds, best of five, including the copies into and out of Wasm memory. Reading and compiling one module took 0.3 to 0.9 ms.
+VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04) rendered 20 s of stereo noise at 48 kHz through every processor (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. The Vital ports with SIMD paths (`c/vital/simd.h`) run their channels or internal lines in four lanes; each header records its interleaved A/B against the scalar build.
 
-| Processor | Times realtime | ns per sample |
-|---|---|---|
-| onepole_filter | 3,817 | 2.7 |
-| trapezoidal_svf (bell) | 2,883 | 3.6 |
-| adaa_saturate, tanh | 1,107 | 9.4 |
-| adaa_saturate, cubic | 2,102 | 5.0 |
-| delay_line | 3,770 | 2.8 |
-| plate (mono in, stereo out, per input sample) | 1,607 | 13.0 |
-| yin (window 2,048, hop 10 ms, per input sample) | 1,681 | 12.4 |
+| Processor | ns per sample, Node | ns per sample, Bun | Times realtime, Node |
+|---|---|---|---|
+| analysis/yin (window 2,048, hop 10 ms, per input sample) | 13.7 | 14.8 | 1,521 |
+| effects/adaa_saturate, tanh | 10.4 | 9.4 | 1,001 |
+| effects/adaa_saturate, cubic | 5.1 | 5.0 | 2,056 |
+| effects/compressor | 25.1 | 27.6 | 415 |
+| effects/delay | 8.8 | 6.8 | 1,190 |
+| effects/delay_line | 2.9 | 2.8 | 3,566 |
+| effects/distortion | 1.9 | 1.8 | 5,370 |
+| effects/phaser | 25.6 | 26.0 | 406 |
+| effects/plate (mono in, stereo out, per input sample) | 13.4 | 13.3 | 1,559 |
+| effects/reverb | 26.2 | 28.8 | 398 |
+| filters/comb_filter | 10.5 | 6.9 | 991 |
+| filters/dc_filter | 3.0 | 3.3 | 3,414 |
+| filters/decimator | 4.9 | 5.0 | 2,134 |
+| filters/diode_filter | 15.0 | 17.8 | 696 |
+| filters/dirty_filter | 13.9 | 15.5 | 749 |
+| filters/fir_halfband_decimator | 3.0 | 2.7 | 3,488 |
+| filters/formant_filter | 8.1 | 8.0 | 1,279 |
+| filters/iir_halfband_decimator | 2.3 | 2.4 | 4,582 |
+| filters/ladder_filter | 18.4 | 20.0 | 567 |
+| filters/linkwitz_riley_filter | 2.5 | 2.8 | 4,169 |
+| filters/onepole_filter | 2.5 | 2.6 | 4,094 |
+| filters/phaser_filter | 26.4 | 26.9 | 394 |
+| filters/sallen_key_filter | 7.7 | 7.8 | 1,360 |
+| filters/svf_filter | 3.0 | 3.0 | 3,457 |
+| filters/trapezoidal_svf | 3.6 | 3.7 | 2,912 |
+| filters/upsampler | 0.8 | 0.9 | 12,460 |
+| modulators/envelope | 6.0 | 5.5 | 3,496 |
+| modulators/random_lfo | 2.0 | 2.1 | 10,147 |
+| modulators/synth_lfo | 17.4 | 15.8 | 1,198 |
+| modulators/trigger_random | 0.8 | 0.9 | 26,083 |
+| producers/sample_source | 1.1 | 1.4 | 19,429 |
+| utilities/legato_filter | 0.7 | 0.9 | 29,808 |
+| utilities/peak_meter | 2.3 | 2.5 | 4,476 |
+| utilities/portamento_slope | 0.5 | 0.6 | 42,328 |
 
-VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 34 KB (2026-12-04).
+VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 34 KB (legato_filter 1,045 B to yin 33,877 B, 2026-12-04).
 
 VERIFIED: one YIN analysis takes 1.4 to 1.6 µs (p50) for a 512-sample window and 9.2 to 12.4 µs for 4,096 samples, with lags up to half the window (`make bench`, Node 26.13.1, 2026-12-04). [ARCH.md](ARCH.md#pitch-detection) has the full table against a direct SIMD loop.
 

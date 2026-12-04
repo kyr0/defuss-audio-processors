@@ -30,6 +30,7 @@
 #include <wasm_simd128.h>
 #include "futils.h"
 #include "one_pole.h"
+#include "lookup_table.h"
 
 typedef float dap_f32x4 __attribute__((__vector_size__(16), __aligned__(16)));
 
@@ -145,6 +146,34 @@ DAP_INLINE dap_f32x4 dap_vital4_weighted_sum(const dap_f32x4 w[4], const dap_f32
   dap_f32x4 sum = dap_vital4_mul_add(w[0] * v[0], w[1], v[1]);
   sum = dap_vital4_mul_add(sum, w[2], v[2]);
   return dap_vital4_mul_add(sum, w[3], v[3]);
+}
+
+/* Catmull-Rom weights of utils.h's dap_vital_catmull_weights, one lane per t. */
+DAP_INLINE void dap_vital4_catmull_weights(dap_f32x4 t, dap_f32x4 w[4]) {
+  dap_f32x4 half_t = t * 0.5f;
+  dap_f32x4 half_t2 = t * half_t;
+  dap_f32x4 half_t3 = half_t2 * t;
+  dap_f32x4 half_three_t3 = half_t3 * 3.0f;
+  w[0] = half_t2 * 2.0f - half_t3 - half_t;
+  w[1] = dap_vital4_mul_sub(half_three_t3, half_t2, dap_vital4_splat(5.0f)) + 1.0f;
+  w[2] = dap_vital4_mul_add(half_t, half_t2, dap_vital4_splat(4.0f)) - half_three_t3;
+  w[3] = half_t3 - half_t2;
+}
+
+/* lookup_table.h's dap_vital_lookup_cubic, one lane per value: the index truncates and is clamped unsigned, each
+   lane's four points are loaded and transposed, as in the reverb's feedback read. */
+DAP_INLINE dap_f32x4 dap_vital4_lookup_cubic(const dap_vital_lookup *l, dap_f32x4 value) {
+  dap_f32x4 boost = value * l->scale;
+  v128_t index = wasm_u32x4_min(dap_vital4_to_int(boost), wasm_i32x4_splat((int32_t)l->resolution));
+  dap_f32x4 t = boost - dap_vital4_to_float(index);
+  dap_f32x4 w[4], p[4];
+  dap_vital4_catmull_weights(t, w);
+  p[0] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 0));
+  p[1] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 1));
+  p[2] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 2));
+  p[3] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 3));
+  dap_vital4_transpose(&p[0], &p[1], &p[2], &p[3]);
+  return dap_vital4_weighted_sum(w, p);
 }
 
 /* futils.h */
