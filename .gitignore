@@ -39,4 +39,6 @@ input/*
 .vae/SWARM_STATUS.yaml
 wasm/**/*.wasm
 !input/e2e.wav
+!input/tap-example.wav
+!input/tap-example-profile.json
 __pycache__/

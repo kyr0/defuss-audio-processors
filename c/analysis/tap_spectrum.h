@@ -1,0 +1,185 @@
+/* Tap features: the per-hop analysis of the tap detector (c/analysis/tap_detector.h), derived from defuss-drum-machine's
+   tapping code (native/tap_fft.c and src/tapping/spectrum.ts; AGPL-3.0-only there, relicensed by its author to
+   GPL-3.0-or-later for this port, plans/2026-12-04_23-09_tapping.md decision 1). Its arithmetic is the original's,
+   operation for operation, except the FFT, which is PFFFT (c/analysis/fft.h) instead of the original's radix-2 loop.
+
+   Every hop of round(rate / 250) samples (4 ms) it produces 13 numbers:
+     [0..6]   the power in seven bands, 28-65-115-200-450-1,200-3,200-10,000 Hz (dap_tap_band_edges), the top one
+              bounded by the Nyquist frequency: the mean square of the signal in that band (full scale 1)
+     [7..10]  the mean square of each quarter of the hop, after the DC blocker: four 1 ms slices for the attack search
+     [11]     the hop's clip count: input samples with |x| > 0.985, before the DC blocker
+     [12]     the hop's peak |x| after the DC blocker
+   The input passes an 18 Hz one-pole DC blocker, y = x - d, d += 2 pi 18 / rate (x - d), in float. The band powers
+   come from a causal periodic-Hann window over the last n = 2^round(log2(0.042667 rate)) samples, which ends with the
+   hop (n = 2,048 at 48 kHz: 42.7 ms, bins of 23.4 Hz). Bin k covers (k - 1/2, k + 1/2) bin widths and goes to every
+   band it overlaps with the overlapping fraction as its weight, so an edge bin splits between two bands; the weight
+   also holds the power normalization 2 / (sum of window^2 * n) = 2 / (0.375 n^2), under which a sine of amplitude A
+   inside a band reads A^2 / 2. Bins from 1 to n/2 count (DC never does; the Nyquist bin as a real bin). Band sums run
+   in float in ascending bin order, as in the original.
+
+   Why this design: the bands follow the original's choice for table taps (TAPPING.md): three overlapping low bands
+   where a desk resonates, and wider ones above where a fingernail's click lives; seven numbers per hop make the
+   detector's per-hop work tiny next to the FFT. A filter bank per band would cost a filter per band per sample and
+   still need the window's resolution to separate 28-65 from 65-115 Hz; the FFT gives every band in one transform per
+   hop and fractional edge weights keep band powers continuous when a partial glides across an edge.
+
+   Latency: a hop's features cover the samples up to its last one; the window is causal, so a band power trails the
+   signal by up to n samples (42.7 ms), which the detector's backtracking (tap_detector.h) undoes for the tap times.
+   Memory: dap_tap_spectrum_bytes(rate), caller-owned, 16-byte aligned (n = 4,096 at 96 kHz). Rates 16-96 kHz. */
+#ifndef DAP_TAP_SPECTRUM_H
+#define DAP_TAP_SPECTRUM_H
+
+#include <string.h>
+#include "../dap.h"
+#include "fft.h"
+
+#define DAP_TAP_BANDS 7
+#define DAP_TAP_FEATURES 13 /* bands, 4 quarter powers, clip count, peak */
+#define DAP_TAP_MIN_RATE 16000u
+#define DAP_TAP_MAX_RATE 96000u
+
+static const double dap_tap_band_edges[DAP_TAP_BANDS + 1] = {28, 65, 115, 200, 450, 1200, 3200, 10000};
+
+typedef struct {
+  dap_fft fft;
+  float *ring;   /* the last n samples after the DC blocker; ring[head] is the oldest */
+  float *window; /* periodic Hann */
+  float *frame;  /* the windowed ring, then its spectrum in dap_fft_forward's order */
+  float *weight, *next_weight; /* per bin: the weight of its first band and of its second */
+  int8_t *band, *next_band;    /* per bin: its first band and its second, -1 for none */
+  uint32_t n, hop, head, fill;
+  uint32_t first, last;  /* the bins that reach any band */
+  uint32_t quarter[5];   /* quarter q of a hop spans samples [quarter[q], quarter[q + 1]) */
+  float dc, dc_rate;
+  double end;            /* samples consumed when the last hop completed: that hop's end */
+  float features[DAP_TAP_FEATURES];
+} dap_tap_spectrum;
+
+DAP_INLINE size_t dap_tap_spectrum_align(size_t bytes) { return (bytes + 15u) & ~(size_t)15u; }
+
+/* Window length for a rate: 2^round(log2(0.042667 rate)): 512 at 16 kHz, 1,024 at 24 kHz, 2,048 at 44.1 and 48 kHz,
+   4,096 at 96 kHz; 0 for a rate outside 16-96 kHz. */
+DAP_INLINE uint32_t dap_tap_spectrum_size(uint32_t rate) {
+  if (rate < DAP_TAP_MIN_RATE || rate > DAP_TAP_MAX_RATE) return 0;
+  return 1u << (uint32_t)round(log2(rate * 0.042667));
+}
+
+/* Hop for a rate: round(rate / 250), halves up. */
+DAP_INLINE uint32_t dap_tap_spectrum_hop(uint32_t rate) { return (rate + 125u) / 250u; }
+
+/* Bytes of memory a spectrum at `rate` needs; 0 for an unsupported rate. */
+DAP_INLINE size_t dap_tap_spectrum_bytes(uint32_t rate) {
+  uint32_t n = dap_tap_spectrum_size(rate), bins = n / 2 + 1;
+  if (!n) return 0;
+  return dap_tap_spectrum_align(dap_fft_bytes(n)) + 3 * dap_tap_spectrum_align(n * sizeof(float)) +
+         2 * dap_tap_spectrum_align(bins * sizeof(float)) + 2 * dap_tap_spectrum_align(bins);
+}
+
+/* Back to a fresh state: an empty ring, a settled-at-zero DC blocker, no samples consumed. */
+DAP_INLINE void dap_tap_spectrum_reset(dap_tap_spectrum *s) {
+  memset(s->ring, 0, s->n * sizeof(float));
+  memset(s->features, 0, sizeof s->features);
+  s->head = s->fill = 0;
+  s->dc = 0.0f;
+  s->end = 0.0;
+}
+
+/* rate: 16,000-96,000 Hz; memory: dap_tap_spectrum_bytes(rate) bytes, 16-byte aligned. Returns 0 or -1. */
+DAP_INLINE int dap_tap_spectrum_init(dap_tap_spectrum *s, uint32_t rate, void *memory) {
+  uint32_t n = dap_tap_spectrum_size(rate), hop = dap_tap_spectrum_hop(rate), bins = n / 2 + 1;
+  char *p = (char *)memory;
+  if (!n || dap_fft_init(&s->fft, n, p)) return -1;
+  p += dap_tap_spectrum_align(dap_fft_bytes(n));
+  s->ring = (float *)p, p += dap_tap_spectrum_align(n * sizeof(float));
+  s->window = (float *)p, p += dap_tap_spectrum_align(n * sizeof(float));
+  s->frame = (float *)p, p += dap_tap_spectrum_align(n * sizeof(float));
+  s->weight = (float *)p, p += dap_tap_spectrum_align(bins * sizeof(float));
+  s->next_weight = (float *)p, p += dap_tap_spectrum_align(bins * sizeof(float));
+  s->band = (int8_t *)p, p += dap_tap_spectrum_align(bins);
+  s->next_band = (int8_t *)p;
+  s->n = n;
+  s->hop = hop;
+  s->dc_rate = (float)(2 * DAP_PI * 18 / rate);
+  for (uint32_t q = 0; q <= 4; q++) s->quarter[q] = (q * hop + 3) / 4; /* the first i with 4 i / hop >= q */
+  for (uint32_t i = 0; i < n; i++) s->window[i] = (float)(.5 - .5 * cos(2 * DAP_PI * i / n));
+  /* The original's tables: a bin's first band and its second, each with the overlapping fraction of the bin times the
+     power normalization, rounded to float. */
+  s->first = bins, s->last = 0;
+  for (uint32_t k = 0; k < bins; k++) {
+    double width = (double)rate / n, a = (k - .5) * width, z = a + width;
+    s->band[k] = s->next_band[k] = -1;
+    s->weight[k] = s->next_weight[k] = 0;
+    if (k == 0) continue;
+    for (int b = 0; b < DAP_TAP_BANDS; b++) {
+      double lo = a > dap_tap_band_edges[b] ? a : dap_tap_band_edges[b];
+      double hi = z < dap_tap_band_edges[b + 1] ? z : dap_tap_band_edges[b + 1];
+      if (hi <= lo) continue;
+      float w = (float)((hi - lo) / width * 2.0 / (0.375 * n * n));
+      if (s->band[k] < 0) s->band[k] = (int8_t)b, s->weight[k] = w;
+      else s->next_band[k] = (int8_t)b, s->next_weight[k] = w;
+    }
+    if (s->band[k] >= 0) {
+      if (k < s->first) s->first = k;
+      s->last = k;
+    }
+  }
+  dap_tap_spectrum_reset(s);
+  return 0;
+}
+
+/* Completes a hop: quarter means, then the band powers of the window that ends with it. */
+DAP_INLINE void dap_tap_spectrum_analyze(dap_tap_spectrum *s) {
+  float *f = s->features, *x = s->frame;
+  const uint32_t n = s->n, older = n - s->head;
+  for (uint32_t q = 0; q < 4; q++) f[DAP_TAP_BANDS + q] /= (float)(s->quarter[q + 1] - s->quarter[q]);
+  for (uint32_t i = 0; i < older; i++) x[i] = s->ring[s->head + i] * s->window[i];
+  for (uint32_t i = older; i < n; i++) x[i] = s->ring[i - older] * s->window[i];
+  dap_fft_forward(&s->fft, x, x);
+  for (uint32_t b = 0; b < DAP_TAP_BANDS; b++) f[b] = 0.0f;
+  for (uint32_t k = s->first; k <= s->last; k++) {
+    float re = k < n / 2 ? x[2 * k] : x[1], im = k < n / 2 ? x[2 * k + 1] : 0.0f;
+    float v = re * re + im * im;
+    f[s->band[k]] += s->weight[k] * v;
+    if (s->next_band[k] >= 0) f[s->next_band[k]] += s->next_weight[k] * v;
+  }
+  s->end += s->hop;
+}
+
+/* Takes samples until a hop completes or `count` run out; returns how many it took. When it took the last sample of a
+   hop, s->features holds that hop's features and s->end its end, and the next call starts the next hop: a caller
+   reads the features whenever s->fill is 0 after a call that took samples. */
+DAP_INLINE uint32_t dap_tap_spectrum_write(dap_tap_spectrum *s, const float *in, uint32_t count) {
+  uint32_t take = s->hop - s->fill < count ? s->hop - s->fill : count;
+  float *f = s->features, dc = s->dc;
+  const float rate = s->dc_rate;
+  const uint32_t mask = s->n - 1;
+  if (s->fill == 0)
+    for (uint32_t j = 0; j < DAP_TAP_FEATURES; j++) f[j] = 0.0f;
+  for (uint32_t q = 0, i = 0; q < 4 && i < take; q++) {
+    uint32_t stop = s->quarter[q + 1] - s->fill;
+    if (s->quarter[q + 1] <= s->fill) continue;
+    if (stop > take) stop = take;
+    float energy = f[DAP_TAP_BANDS + q], clips = f[DAP_TAP_BANDS + 4], peak = f[DAP_TAP_BANDS + 5];
+    for (; i < stop; i++) {
+      float x = in[i];
+      if (x > .985f || x < -.985f) ++clips;
+      dc += rate * (x - dc);
+      x -= dc;
+      s->ring[s->head] = x;
+      s->head = (s->head + 1) & mask;
+      energy += x * x;
+      float a = x < 0 ? -x : x;
+      if (a > peak) peak = a;
+    }
+    f[DAP_TAP_BANDS + q] = energy, f[DAP_TAP_BANDS + 4] = clips, f[DAP_TAP_BANDS + 5] = peak;
+  }
+  s->dc = dc;
+  s->fill += take;
+  if (s->fill == s->hop) {
+    s->fill = 0;
+    dap_tap_spectrum_analyze(s);
+  }
+  return take;
+}
+
+#endif
