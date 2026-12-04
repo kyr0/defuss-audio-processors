@@ -121,4 +121,131 @@ DAP_INLINE void dap_linkwitz_riley_filter_process(dap_linkwitz_riley_filter *f, 
   *f = s;
 }
 
+#ifdef __wasm_simd128__
+#include "../vital/simd.h"
+
+/* Two crossovers in the four lanes of one f32x4: lane 2k runs crossover k's low band, lane 2k + 1 its high band, so the
+   four biquads of one stage (a or b) tick as one vector, each lane with its own coefficients. (Vital's compressor
+   likewise runs two signals through one four-lane filter, its band_high_filter_.) Lane l computes what
+   dap_linkwitz_riley_stage_tick computes for its biquad, operation for operation (c/vital/simd.h), so the split equals
+   dap_linkwitz_riley_filter_split bit for bit. A core loads the scalar filters' state into this struct, runs a
+   stretch of samples and stores it back, so dap_linkwitz_riley_filter keeps its layout and its scalar path, which
+   builds without SIMD128 take. effects/compressor uses it for its crossovers, the module for its two channels.
+   VERIFIED: tests/effects/compressor_simd.test.ts renders the module with cutoff events, a reset and a tail through the
+   flush threshold, in random block splits, through this path and through the scalar one (the module built without
+   -msimd128): equal bit for bit. The fixture tests of tests/filters/linkwitz_riley_filter.test.ts run this path.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 1 s after 20 s of
+   warm-up, median ns per sample, stereo, identical output): Node 26.13.1 4.15 -> 1.94 (x0.47), Bun 1.4.3
+   6.37 -> 2.11 (x0.33). The control step runs once per stretch up to the next boundary: checked per sample, as the
+   scalar process does, it measured x0.70 (Node) and x0.52 (Bun) instead (20 rounds). */
+typedef struct {
+  dap_f32x4 in1, in2, out1, out2;
+} dap_linkwitz_riley_stage4;
+
+typedef struct {
+  dap_f32x4 in_0, in_1, in_2, out_1, out_2;
+  dap_linkwitz_riley_stage4 a, b;
+} dap_linkwitz_riley_filter4;
+
+DAP_INLINE dap_linkwitz_riley_stage4 dap_linkwitz_riley_stage4_make(const dap_linkwitz_riley_stage *s0,
+                                                                    const dap_linkwitz_riley_stage *s1,
+                                                                    const dap_linkwitz_riley_stage *s2,
+                                                                    const dap_linkwitz_riley_stage *s3) {
+  return (dap_linkwitz_riley_stage4){ dap_vital4_make(s0->in1, s1->in1, s2->in1, s3->in1),
+                                      dap_vital4_make(s0->in2, s1->in2, s2->in2, s3->in2),
+                                      dap_vital4_make(s0->out1, s1->out1, s2->out1, s3->out1),
+                                      dap_vital4_make(s0->out2, s1->out2, s2->out2, s3->out2) };
+}
+
+/* Lanes `from` and `from + 1` of s into the scalar stages low and high. */
+DAP_INLINE void dap_linkwitz_riley_stage4_store(const dap_linkwitz_riley_stage4 *s, int from,
+                                                dap_linkwitz_riley_stage *low, dap_linkwitz_riley_stage *high) {
+  float in1[4], in2[4], out1[4], out2[4];
+  dap_vital4_store(in1, s->in1);
+  dap_vital4_store(in2, s->in2);
+  dap_vital4_store(out1, s->out1);
+  dap_vital4_store(out2, s->out2);
+  *low = (dap_linkwitz_riley_stage){ in1[from], in2[from], out1[from], out2[from] };
+  *high = (dap_linkwitz_riley_stage){ in1[from + 1], in2[from + 1], out1[from + 1], out2[from + 1] };
+}
+
+/* The coefficients of f0 (lanes 0, 1) and f1 (lanes 2, 3). */
+DAP_INLINE void dap_linkwitz_riley_filter4_coefficients(dap_linkwitz_riley_filter4 *v, const dap_linkwitz_riley_filter *f0,
+                                                        const dap_linkwitz_riley_filter *f1) {
+  v->in_0 = dap_vital4_make(f0->low_in_0, f0->high_in_0, f1->low_in_0, f1->high_in_0);
+  v->in_1 = dap_vital4_make(f0->low_in_1, f0->high_in_1, f1->low_in_1, f1->high_in_1);
+  v->in_2 = dap_vital4_make(f0->low_in_2, f0->high_in_2, f1->low_in_2, f1->high_in_2);
+  v->out_1 = dap_vital4_make(f0->out_1, f0->out_1, f1->out_1, f1->out_1);
+  v->out_2 = dap_vital4_make(f0->out_2, f0->out_2, f1->out_2, f1->out_2);
+}
+
+/* f0 in lanes 0 and 1, f1 in lanes 2 and 3; f1 may be f0, for a core with one crossover. */
+DAP_INLINE void dap_linkwitz_riley_filter4_load(dap_linkwitz_riley_filter4 *v, const dap_linkwitz_riley_filter *f0,
+                                                const dap_linkwitz_riley_filter *f1) {
+  dap_linkwitz_riley_filter4_coefficients(v, f0, f1);
+  v->a = dap_linkwitz_riley_stage4_make(&f0->low_a, &f0->high_a, &f1->low_a, &f1->high_a);
+  v->b = dap_linkwitz_riley_stage4_make(&f0->low_b, &f0->high_b, &f1->low_b, &f1->high_b);
+}
+
+/* Lanes 0 and 1 back into f0 and, unless f1 is NULL, lanes 2 and 3 into f1. */
+DAP_INLINE void dap_linkwitz_riley_filter4_store(const dap_linkwitz_riley_filter4 *v, dap_linkwitz_riley_filter *f0,
+                                                 dap_linkwitz_riley_filter *f1) {
+  dap_linkwitz_riley_stage4_store(&v->a, 0, &f0->low_a, &f0->high_a);
+  dap_linkwitz_riley_stage4_store(&v->b, 0, &f0->low_b, &f0->high_b);
+  if (f1) {
+    dap_linkwitz_riley_stage4_store(&v->a, 2, &f1->low_a, &f1->high_a);
+    dap_linkwitz_riley_stage4_store(&v->b, 2, &f1->low_b, &f1->high_b);
+  }
+}
+
+DAP_INLINE dap_f32x4 dap_linkwitz_riley_stage4_tick(dap_linkwitz_riley_stage4 *s, dap_f32x4 x, dap_f32x4 in_0,
+                                                    dap_f32x4 in_1, dap_f32x4 in_2, dap_f32x4 out_1, dap_f32x4 out_2) {
+  dap_f32x4 in01 = dap_vital4_mul_add(x * in_0, s->in1, in_1);
+  dap_f32x4 in = dap_vital4_mul_add(in01, s->in2, in_2);
+  dap_f32x4 in_out1 = dap_vital4_mul_add(in, s->out1, out_1);
+  dap_f32x4 y = dap_vital4_mul_add(in_out1, s->out2, out_2);
+  s->in2 = s->in1;
+  s->in1 = x;
+  s->out2 = s->out1;
+  s->out1 = dap_vital4_flush(y);
+  return y;
+}
+
+/* x: lanes (x0, x0, x1, x1); returns (low0, high0, low1, high1), dap_linkwitz_riley_filter_split of both crossovers. */
+DAP_INLINE dap_f32x4 dap_linkwitz_riley_filter4_split(dap_linkwitz_riley_filter4 *v, dap_f32x4 x) {
+  dap_f32x4 y = dap_linkwitz_riley_stage4_tick(&v->a, x, v->in_0, v->in_1, v->in_2, v->out_1, v->out_2);
+  return dap_linkwitz_riley_stage4_tick(&v->b, y, v->in_0, v->in_1, v->in_2, v->out_1, v->out_2);
+}
+
+/* dap_linkwitz_riley_filter_process of two crossovers at once, f0 on in0 and f1 on in1, with the 64-sample control
+   step of both. They must share their phase, which they do when they are initialized and run together, as a module's
+   channels are. */
+DAP_INLINE void dap_linkwitz_riley_filter4_process(dap_linkwitz_riley_filter *f0, dap_linkwitz_riley_filter *f1,
+                                                   const float *in0, const float *in1, float *low0, float *high0,
+                                                   float *low1, float *high1, uint32_t frames) {
+  dap_linkwitz_riley_filter s0 = *f0, s1 = *f1;
+  dap_linkwitz_riley_filter4 v;
+  dap_linkwitz_riley_filter4_load(&v, &s0, &s1);
+  for (uint32_t i = 0; i < frames;) {
+    /* Up to the next boundary: the control step of the stretch's first sample; the others only count. */
+    uint32_t phase = s0.phase, n = DAP_LINKWITZ_RILEY_FILTER_BLOCK - phase;
+    n = n < frames - i ? n : frames - i;
+    dap_linkwitz_riley_filter_control(&s0);
+    dap_linkwitz_riley_filter_control(&s1);
+    dap_linkwitz_riley_filter4_coefficients(&v, &s0, &s1);
+    for (uint32_t end = i + n; i < end; i++) {
+      dap_f32x4 y = dap_linkwitz_riley_filter4_split(&v, dap_vital4_make(in0[i], in0[i], in1[i], in1[i]));
+      low0[i] = dap_vital4_lane(y, 0);
+      high0[i] = dap_vital4_lane(y, 1);
+      low1[i] = dap_vital4_lane(y, 2);
+      high1[i] = dap_vital4_lane(y, 3);
+    }
+    s0.phase = s1.phase = (phase + n) % DAP_LINKWITZ_RILEY_FILTER_BLOCK;
+  }
+  dap_linkwitz_riley_filter4_store(&v, &s0, &s1);
+  *f0 = s0;
+  *f1 = s1;
+}
+#endif
+
 #endif

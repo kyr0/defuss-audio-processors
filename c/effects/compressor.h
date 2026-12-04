@@ -54,7 +54,8 @@
    boundary, from which it ramps in again. Vital's meter outputs (the input and output mean squares per band) are
    not ported: nothing in its audio path reads them. The envelopes go through dap_flush, which Vital does not do;
    that changes the gain only where the input has stayed below -200 dBFS.
-   Channels are independent in Vital (each lane has its own envelopes), so the module runs one core per channel.
+   Channels are independent in Vital (each lane has its own envelopes), so the module runs one core per channel. With
+   SIMD128 a core computes its three bands in vector lanes, with the same bits (see the SIMD section below).
    VERIFIED: per tests/effects/compressor.test.ts, the port equals Vital's output bit for bit on noise, sweeps, a sine
    and a step across the four band layouts, with attack, release, gain, mix and layout changes; on an impulse it
    differs by at most 8.0e-18, where the crossovers' flushed tails meet the lifting of the lower thresholds. For the
@@ -268,9 +269,169 @@ DAP_INLINE float dap_compressor_tick(dap_compressor *c, float x) {
   }
 }
 
+#ifdef __wasm_simd128__
+#include "../vital/simd.h"
+
+/* The SIMD128 path: one channel's three bands in the lanes of f32x4s, lane 0 low, 1 band, 2 high, much as Vital's
+   two four-lane Compressors hold a stereo pair's bands, and the crossovers' biquads in lanes as well
+   (dap_linkwitz_riley_filter4). dap_compressor_process loads the state into vectors for each stretch up to the next
+   64-sample boundary and stores it back, so dap_compressor keeps its layout and dap_compressor_tick its scalar path,
+   which builds without SIMD128 take. Lane 3, and the lane of a band the layout leaves out, repeat the band lane's
+   settings and state: they compute numbers that nothing reads and that are never stored back.
+   Why this layout: on main's scalar build the bands dominate, and within them the two f_pow calls per band, which
+   alone took 42% / 37% of the time (scripts/ab.mjs on stereo builds with parts removed, 2026-12-04, Node / Bun, ns
+   per sample: all 74.9 / 83.8, without the f_pow calls 43.2 / 52.4, the bands without crossovers 37.4 / 32.3, the
+   crossovers without bands 22.1 / 21.1; the parts do not add up, as they overlap in the pipeline). Bands in lanes
+   turn three band ticks into one and twelve biquad ticks into four for every channel count. The alternative, channels in lanes as in
+   ladder_filter, fills all four lanes only with four channels: a prototype measured, against main in the same runs,
+   x0.39 / x0.41 for stereo, x0.76 / x0.80 for mono and x0.20 / x0.21 for four channels (Node / Bun), where this layout
+   gives x0.31 / x0.33 for each.
+   VERIFIED: tests/effects/compressor_simd.test.ts renders 1 to 5 channels through every band layout, every parameter,
+   resets, a burst past the gain clamp and a tail through the flush threshold, in random block splits, through this
+   path and through the scalar one (the module built without -msimd128): equal bit for bit. The fixture tests of
+   tests/effects/compressor.test.ts run this path and keep their tolerances.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 1 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, identical output): stereo 77.9 -> 24.3 / 79.5 -> 26.1
+   (x0.31 / x0.33), mono 78.4 -> 24.4 / 79.9 -> 26.3 (x0.31 / x0.33), four channels 75.8 -> 23.6 / 79.4 -> 26.1
+   (x0.31 / x0.33). */
+typedef struct {
+  dap_f32x4 high_env, low_env, current_output_mult, delta_output_mult, current_mix, delta_mix;
+  dap_f32x4 attack_samples, release_samples, attack_scale, release_scale;
+  dap_f32x4 upper_threshold, lower_threshold, upper_ratio, lower_ratio;
+} dap_compressor_bands4;
+
+DAP_INLINE int dap_compressor_low_enabled(int32_t enabled) {
+  return enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_LOW_BAND;
+}
+DAP_INLINE int dap_compressor_high_enabled(int32_t enabled) {
+  return enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_HIGH_BAND;
+}
+
+DAP_INLINE void dap_compressor_bands4_load(dap_compressor_bands4 *v, const dap_compressor *c) {
+  const dap_compressor_band *b = c->bands;
+  const dap_compressor_band *l = dap_compressor_low_enabled(c->enabled_bands) ? &b[DAP_COMPRESSOR_LOW] : &b[1];
+  const dap_compressor_band *h = dap_compressor_high_enabled(c->enabled_bands) ? &b[DAP_COMPRESSOR_HIGH] : &b[1];
+#define DAP_COMPRESSOR_LANES(field) dap_vital4_make(l->field, b[1].field, h->field, b[1].field)
+  *v = (dap_compressor_bands4){
+    DAP_COMPRESSOR_LANES(high_env),        DAP_COMPRESSOR_LANES(low_env),
+    DAP_COMPRESSOR_LANES(current_output_mult), DAP_COMPRESSOR_LANES(delta_output_mult),
+    DAP_COMPRESSOR_LANES(current_mix),     DAP_COMPRESSOR_LANES(delta_mix),
+    DAP_COMPRESSOR_LANES(attack_samples),  DAP_COMPRESSOR_LANES(release_samples),
+    DAP_COMPRESSOR_LANES(attack_scale),    DAP_COMPRESSOR_LANES(release_scale),
+    DAP_COMPRESSOR_LANES(upper_threshold), DAP_COMPRESSOR_LANES(lower_threshold),
+    DAP_COMPRESSOR_LANES(upper_ratio),     DAP_COMPRESSOR_LANES(lower_ratio),
+  };
+#undef DAP_COMPRESSOR_LANES
+}
+
+/* The state that the ticks change, back into the bands the layout uses. */
+DAP_INLINE void dap_compressor_bands4_store(const dap_compressor_bands4 *v, dap_compressor *c) {
+  float high_env[4], low_env[4], output_mult[4], mix[4];
+  dap_vital4_store(high_env, v->high_env);
+  dap_vital4_store(low_env, v->low_env);
+  dap_vital4_store(output_mult, v->current_output_mult);
+  dap_vital4_store(mix, v->current_mix);
+  for (int k = 0; k < 3; k++) {
+    if ((k == DAP_COMPRESSOR_LOW && !dap_compressor_low_enabled(c->enabled_bands)) ||
+        (k == DAP_COMPRESSOR_HIGH && !dap_compressor_high_enabled(c->enabled_bands)))
+      continue;
+    c->bands[k].high_env = high_env[k];
+    c->bands[k].low_env = low_env[k];
+    c->bands[k].current_output_mult = output_mult[k];
+    c->bands[k].current_mix = mix[k];
+  }
+}
+
+/* dap_compressor_band_tick in every lane, operation for operation (c/vital/simd.h). */
+DAP_INLINE dap_f32x4 dap_compressor_bands4_tick(dap_compressor_bands4 *b, dap_f32x4 sample) {
+  dap_f32x4 sample_squared = sample * sample;
+
+  v128_t high_attack = wasm_f32x4_gt(DAP_V(sample_squared), DAP_V(b->high_env));
+  dap_f32x4 high_samples = dap_vital4_mask_load(b->release_samples, b->attack_samples, high_attack);
+  dap_f32x4 high_scale = dap_vital4_mask_load(b->release_scale, b->attack_scale, high_attack);
+  dap_f32x4 high_env = (sample_squared + b->high_env * high_samples) * high_scale;
+  high_env = dap_vital4_max(high_env, b->upper_threshold);
+  dap_f32x4 upper_mult = dap_vital4_f_pow(b->upper_threshold / high_env, b->upper_ratio);
+
+  v128_t low_attack = wasm_f32x4_gt(DAP_V(sample_squared), DAP_V(b->low_env));
+  dap_f32x4 low_samples = dap_vital4_mask_load(b->release_samples, b->attack_samples, low_attack);
+  dap_f32x4 low_scale = dap_vital4_mask_load(b->release_scale, b->attack_scale, low_attack);
+  dap_f32x4 low_env = (sample_squared + b->low_env * low_samples) * low_scale;
+  low_env = dap_vital4_min(low_env, b->lower_threshold);
+  dap_f32x4 lower_mult = dap_vital4_f_pow(b->lower_threshold / low_env, b->lower_ratio);
+
+  b->high_env = dap_vital4_flush(high_env);
+  b->low_env = dap_vital4_flush(low_env);
+  dap_f32x4 compressed =
+      dap_vital4_clamp(upper_mult * lower_mult, dap_vital4_splat(0.0f), dap_vital4_splat(32.0f)) * sample;
+
+  b->current_output_mult += b->delta_output_mult;
+  b->current_mix += b->delta_mix;
+  return dap_vital4_interpolate(sample, compressed * b->current_output_mult, b->current_mix);
+}
+
+/* Up to 64 - phase samples of one band layout: dap_compressor_tick's routing with the crossovers' biquads and the bands
+   in lanes. The 120 Hz split runs its low and high stages in lanes 0 and 1 (2 and 3 repeat them); in the multiband
+   layout the two 2500 Hz splits then run on its low (lanes 0, 1) and high (lanes 2, 3) output, as Vital's
+   band_high_filter_ does. The sums take the scalar tick's operands in its order. */
+DAP_INLINE void dap_compressor4_run(dap_compressor *c, const float *in, float *out, uint32_t frames) {
+  dap_compressor_bands4 b;
+  dap_linkwitz_riley_filter4 first, second;
+  dap_compressor_bands4_load(&b, c);
+  switch (c->enabled_bands) {
+    case DAP_COMPRESSOR_MULTIBAND:
+      dap_linkwitz_riley_filter4_load(&first, &c->low_split, &c->low_split);
+      dap_linkwitz_riley_filter4_load(&second, &c->high_split, &c->band_split);
+      for (uint32_t i = 0; i < frames; i++) {
+        dap_f32x4 split = dap_linkwitz_riley_filter4_split(&first, dap_vital4_splat(in[i]));
+        /* (low_low, low_high, band, band_high) */
+        dap_f32x4 bands = dap_linkwitz_riley_filter4_split(&second, __builtin_shufflevector(split, split, 0, 0, 1, 1));
+        dap_f32x4 low = bands + __builtin_shufflevector(bands, bands, 1, 1, 1, 1);
+        dap_f32x4 y = dap_compressor_bands4_tick(&b, __builtin_shufflevector(low, bands, 0, 6, 7, 7));
+        out[i] = (dap_vital4_lane(y, 0) + dap_vital4_lane(y, 1)) + dap_vital4_lane(y, 2);
+      }
+      dap_linkwitz_riley_filter4_store(&first, &c->low_split, NULL);
+      dap_linkwitz_riley_filter4_store(&second, &c->high_split, &c->band_split);
+      break;
+    case DAP_COMPRESSOR_LOW_BAND:
+      dap_linkwitz_riley_filter4_load(&first, &c->low_split, &c->low_split);
+      for (uint32_t i = 0; i < frames; i++) {
+        dap_f32x4 y = dap_compressor_bands4_tick(&b, dap_linkwitz_riley_filter4_split(&first, dap_vital4_splat(in[i])));
+        out[i] = dap_vital4_lane(y, 0) + dap_vital4_lane(y, 1);
+      }
+      dap_linkwitz_riley_filter4_store(&first, &c->low_split, NULL);
+      break;
+    case DAP_COMPRESSOR_HIGH_BAND:
+      dap_linkwitz_riley_filter4_load(&first, &c->high_split, &c->high_split);
+      for (uint32_t i = 0; i < frames; i++) {
+        dap_f32x4 split = dap_linkwitz_riley_filter4_split(&first, dap_vital4_splat(in[i]));
+        dap_f32x4 y = dap_compressor_bands4_tick(&b, __builtin_shufflevector(split, split, 0, 0, 1, 1));
+        out[i] = dap_vital4_lane(y, 1) + dap_vital4_lane(y, 2);
+      }
+      dap_linkwitz_riley_filter4_store(&first, &c->high_split, NULL);
+      break;
+    default:
+      for (uint32_t i = 0; i < frames; i++)
+        out[i] = dap_vital4_lane(dap_compressor_bands4_tick(&b, dap_vital4_splat(in[i])), 1);
+      break;
+  }
+  dap_compressor_bands4_store(&b, c);
+}
+#endif
+
 DAP_INLINE void dap_compressor_process(dap_compressor *c, const float *in, float *out, uint32_t frames) {
   dap_compressor s = *c;
+#ifdef __wasm_simd128__
+  for (uint32_t i = 0; i < frames;) {
+    if (s.phase == 0) dap_compressor_block(&s);
+    uint32_t n = DAP_COMPRESSOR_BLOCK - s.phase < frames - i ? DAP_COMPRESSOR_BLOCK - s.phase : frames - i;
+    dap_compressor4_run(&s, in + i, out + i, n);
+    s.phase = (s.phase + n) % DAP_COMPRESSOR_BLOCK;
+    i += n;
+  }
+#else
   for (uint32_t i = 0; i < frames; i++) out[i] = dap_compressor_tick(&s, in[i]);
+#endif
   *c = s;
 }
 
