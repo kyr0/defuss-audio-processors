@@ -1,7 +1,7 @@
 /** The SIMD build of synth_lfo (left and right in two lanes of one f32x4) against its scalar build (the same module
- * compiled without -msimd128). Outputs must hold equal bits wherever the scalar output is a number and a NaN wherever
+ * compiled without -msimd128), after its vector table read against the scalar one. Outputs must hold equal bits wherever the scalar output is a number and a NaN wherever
  * it is NaN: Wasm leaves a NaN result's sign and payload to the engine (.vae/MEMORY.md, c/lib/simd.h). */
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { synthLfo } from '../../src/modulators/synth_lfo.ts';
 import { createEngine } from '../../src/offline.ts';
@@ -13,6 +13,26 @@ const isNaN32 = (bits: number) => (bits & 0x7f800000) === 0x7f800000 && (bits & 
 const firstDifference = (v: Uint32Array, s: Uint32Array) =>
   v.length !== s.length ? 0 : v.findIndex((x, i) => x !== s[i] && !(isNaN32(x) && isNaN32(s[i]!)));
 const bits = (x: Float32Array) => new Uint32Array(x.buffer, x.byteOffset, x.length);
+
+describe('dap_synth_lfo4_value_at equals dap_synth_lfo_value_at bit for bit', () => {
+  const { wasm, stderr } = compileWasm('tests/modulators/synth_lfo_simd.c', ['-msimd128', '-fno-slp-vectorize']);
+  const ex = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasm)), {}).exports as unknown as
+    Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
+  const N = 4096;
+  let seed = 4;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  // Phases across [0, 1] with its ends and the table's last cells, outside it (clamped), +-0, +-inf and NaN.
+  const edges = [0, -0, 1, 0.99999994, 2047 / 2048, 2046.5 / 2048, 1 / 2048, -0.25, 1.5, Infinity, -Infinity, NaN];
+  const phases = Float32Array.from({ length: N }, (_, i) => edges[i] ?? random());
+  test('the helper module compiles without warnings', () => expect(stderr).toBe(''));
+  for (let shape = 0; shape < 6; shape++)
+    test(`shape ${shape}`, () => {
+      new Float32Array(ex.memory.buffer, ex.a_ptr!(), N).set(phases);
+      ex.value_at!(N, shape);
+      const v = new Uint32Array(ex.memory.buffer, ex.vo_ptr!(), 2 * N), s = new Uint32Array(ex.memory.buffer, ex.so_ptr!(), 2 * N);
+      expect({ shape, at: firstDifference(v, s) }).toEqual({ shape, at: -1 });
+    });
+});
 
 type Event = { frame: number; param: string; value: number };
 

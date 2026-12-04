@@ -29,7 +29,7 @@ const firstDifference = (v: Uint32Array, s: Uint32Array) =>
   v.length !== s.length ? 0 : v.findIndex((x, i) => x !== s[i] && !(isNaN32(x) && isNaN32(s[i]!)));
 const bits = (x: Float32Array) => new Uint32Array(x.buffer, x.byteOffset, x.length);
 
-describe('the vector line reads equal memory.h\'s scalar read bit for bit, in every lane', () => {
+describe('the vector line reads and helpers equal their scalar twins bit for bit, in every lane', () => {
   const helpers = build(['-msimd128', '-fno-slp-vectorize']);
   const ex = new WebAssembly.Instance(helpers.module, {}).exports as unknown as
     Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
@@ -45,6 +45,27 @@ describe('the vector line reads equal memory.h\'s scalar read bit for bit, in ev
     [2, size - 3, 2.5, size - 3.5, 3, 10][i] ?? (i % 7 === 0 ? 2 + Math.floor(random() * (size - 4)) : 2 + random() * (size - 5)));
 
   test('the helper module compiles without warnings', () => expect(helpers.stderr).toBe(''));
+  // The edges, then values over a wide range of magnitudes, every element in every lane over four rotations.
+  const rotate = (x: Float32Array, r: number) => Float32Array.from({ length: x.length }, (_, i) => x[(i + r) % x.length]!);
+  const unary = Float32Array.from({ length: N }, (_, i) => edges[i] ?? [1e-21, -1e-21, 7.9, -8.1, 5.28, -5.28][i - 9] ??
+    (random() - 0.5) * 2 ** (40 * random() - 20));
+  test('saturate_large', () => {
+    for (let r = 0; r < 4; r++) {
+      new Float32Array(ex.memory.buffer, ex.a_ptr!(), N).set(rotate(unary, r));
+      ex.saturate_large!(N);
+      const v = new Uint32Array(ex.memory.buffer, ex.vo_ptr!(), N), s = new Uint32Array(ex.memory.buffer, ex.so_ptr!(), N);
+      expect({ r, at: firstDifference(v, s) }).toEqual({ r, at: -1 });
+    }
+  });
+  test('hermite (the plate\'s modulated read)', () => {
+    // Points from the line contents above, t in [0, 1) with its ends, 0.5 and the edge values.
+    const b = new Float32Array(ex.memory.buffer, ex.b_ptr!(), 5 * N);
+    for (let k = 0; k < 4; k++) for (let i = 0; i < N; i++) b[k * N + i] = value((i * 7 + k * 13) % 97);
+    for (let i = 0; i < N; i++) b[4 * N + i] = [0, 0.99999994, 0.5][i] ?? (i < 30 ? value(i % 9) : random());
+    ex.hermite!(N);
+    const v = new Uint32Array(ex.memory.buffer, ex.vo_ptr!(), N), s = new Uint32Array(ex.memory.buffer, ex.so_ptr!(), N);
+    expect(firstDifference(v, s)).toBe(-1);
+  });
   for (const [name, words] of [['delay_get', N], ['comb_get', 4 * N]] as const)
     test(name, () => {
       for (const offset of [0, 1, 17, size - 1]) {
