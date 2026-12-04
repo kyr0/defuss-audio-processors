@@ -60,14 +60,22 @@ describe('formant_filter (Vital port)', () => {
     ['I', 1, [61.7825925179, 94.049554095, 101.03821678, 103.618371471]],
   ] as const)
     test(`vowel ${vowel}: peaks at its four formants`, async () => {
-      const ir = await impulseResponse({ x });
+      const ir = await impulseResponse({ x, y: 0, resonance: 0.5 });
       for (const note of notes) expect(Math.abs(peak(ir, hz(note)) / hz(note) - 1)).toBeLessThan(0.03);
     });
 
   test('spread 1 puts every formant on MIDI note 80 (831 Hz): one peak there', async () => {
-    const ir = await impulseResponse({ spread: 1 });
+    const ir = await impulseResponse({ x: 0, y: 0, resonance: 0.5, spread: 1 });
     expect(Math.abs(peak(ir, hz(80)) / hz(80) - 1)).toBeLessThan(0.005);
     expect(db(...response(ir, hz(80)))).toBeGreaterThan(db(...response(ir, 400)) + 10);
+  });
+
+  // Vital's spread runs -1 to 1 and its Interpolate takes the fraction unclamped, so -1 mirrors each note around 80.
+  test('spread -1 moves the formants of vowel A away from note 80, to 2 note - 80', async () => {
+    const ir = await impulseResponse({ x: 0, y: 0, resonance: 0.5, spread: -1 });
+    // Measured on 2026-12-04: within 1.1% of each mirrored note.
+    for (const note of [75.7552343327, 84.5454706023, 100.08500317, 101.645729657])
+      expect(Math.abs(peak(ir, hz(2 * note - 80)) / hz(2 * note - 80) - 1)).toBeLessThan(0.03);
   });
 
   test('a setting reaches the filters one 64-sample block after the boundary it lands on', async () => {

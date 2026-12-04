@@ -12,6 +12,10 @@
    changes, Vital resets the active stages and reassigns the sharp one, except on a return from 0 to the count before
    it; this port does the same. A reset clears every stage, the waiting inputs and the held output at once, so the
    output from then on is what a fresh instance gives for input that was silent until the reset.
+   VERIFIED: range and default are Vital's `oversampling` parameter (vendor/vital/src/common/synth_parameters.cpp:
+   indexed, 0 to 3, default 1), which the synth's sound engine turns into the factor 1 << oversampling. The engine
+   halves that factor once per power of two in sample_rate / 44,100 (integer division: once at 88.2 and 96 kHz); this
+   port leaves that choice to the caller.
 
    Mapping onto this library's frame contract (one output frame per input frame), as for the half-band decimators: with
    F = 2^oversampling, each output y[m] is held for F frames from the frame that completes its group of F inputs,

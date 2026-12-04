@@ -65,7 +65,7 @@ describe('comb_filter (Vital port)', () => {
       return 20 * Math.log10(Math.hypot(h[0], h[1]));
     };
     const measured = async (hz: number) => {
-      const [y] = await combFilter.render({ sampleRate: SR, input: [sine(2 * SR, hz, 0.02)], params: { cutoff, resonance, blend: 1 } });
+      const [y] = await combFilter.render({ sampleRate: SR, input: [sine(2 * SR, hz, 0.02)], params: { cutoff, resonance, blend: 1, transpose: 0 } });
       const tail = y!.subarray(SR);
       const [re, im] = response(tail, hz, SR);
       return 20 * Math.log10((2 * Math.hypot(re, im)) / tail.length / 0.02);
@@ -77,7 +77,7 @@ describe('comb_filter (Vital port)', () => {
 
   test('a reset silences the block from the next 64-sample boundary, and a ring does not come back', async () => {
     const input = [fixture('filters/comb_filter', 'reset').input![0]!];
-    const params = { cutoff: 220, resonance: 0.98 };
+    const params = fixture('filters/comb_filter', 'reset').json.params; // a low/high comb at 220 Hz, resonance 0.98
     const [ringing] = await combFilter.render({ sampleRate: SR, input, params });
     const [cut] = await renderWithResets(input, params, [1536]);
     const [late] = await renderWithResets(input, params, [1500]);

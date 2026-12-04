@@ -20,8 +20,16 @@
 
    Parameters, Vital's units: cutoff in MIDI notes (Hz = 8.1758 * 2^(note / 12)); resonance 0 to 1; drive in dB, 0 to
    36 (Vital's clamp; the gain is futils::dbToMagnitude), scaled by (1 + resonance / 2) as in Vital; blend 0 to 2 (the
-   pass blend); style 0 positive or 1 negative; clean 0 or 1. The cutoff range, 0 to 140 notes, is this port's.
-   UNKNOWN: whether it matches Vital's own range in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
+   pass blend); style 0 positive or 1 negative; clean 0 or 1.
+   VERIFIED: the ranges and defaults are Vital's filter parameters in vendor/vital/src/common/synth_parameters.cpp
+   (filter_parameter_list; all linear, so FilterModule passes the stored values on unscaled): filter_N_cutoff 8 to 136
+   notes, default 60, filter_N_resonance 0 to 1, default 0.5, filter_N_blend 0 to 2, default 0 (4 stages), and
+   filter_N_style default 0 (PhaserFilter::setupFilter inverts the allpass path for any nonzero style). The drive range
+   stays wider than filter_N_drive's 0 to 20 dB (default 0), explicitly: SynthFilter's FilterState::loadSettings clamps
+   the drive to [0, 36] dB and scales it over that span, and modulation adds to the stored value unclamped
+   (cr::VariableAdd). `clean` has no parameter: FilterModule builds PhaserFilter(false) (off, the default) and the
+   phaser effect PhaserFilter(true). Vital also plugs filter_N_blend_transpose into the phaser filter, which never reads
+   it.
 
    Vital ramps resonance, drive and the three tap gains linearly across each process() call and reads the cutoff per
    sample relative to the last sample of the call. The port does that per 64-sample block counted from the stream
@@ -89,7 +97,7 @@ DAP_INLINE dap_vital_lookup dap_phaser_filter_table(float *table) {
 DAP_INLINE void dap_phaser_filter_set(dap_phaser_filter *f, uint32_t param, float value) {
   dap_phaser_filter_params *n = &f->next;
   switch (param) {
-    case DAP_PHASER_FILTER_CUTOFF: n->cutoff = dap_clamp(value, 0.0f, 140.0f); break;
+    case DAP_PHASER_FILTER_CUTOFF: n->cutoff = dap_clamp(value, 8.0f, 136.0f); break;
     case DAP_PHASER_FILTER_RESONANCE: n->resonance = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_PHASER_FILTER_DRIVE: n->drive = dap_clamp(value, 0.0f, 36.0f); break;
     case DAP_PHASER_FILTER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
@@ -117,7 +125,7 @@ DAP_INLINE void dap_phaser_filter_reset(dap_phaser_filter *f) {
 DAP_INLINE void dap_phaser_filter_init(dap_phaser_filter *f, float sample_rate, dap_vital_lookup lookup) {
   f->sample_rate = sample_rate;
   f->lookup = lookup;
-  f->next = (dap_phaser_filter_params){ .cutoff = 60.0f, .resonance = 0.0f, .drive = 0.0f, .blend = 1.0f };
+  f->next = (dap_phaser_filter_params){ .cutoff = 60.0f, .resonance = 0.5f, .drive = 0.0f, .blend = 0.0f };
   f->invert_mult = 1.0f;
   f->cur_resonance = f->cur_drive = f->cur_peak1 = f->cur_peak3 = f->cur_peak5 = 0.0f;
   f->d_resonance = f->d_drive = f->d_peak1 = f->d_peak3 = f->d_peak5 = 0.0f;

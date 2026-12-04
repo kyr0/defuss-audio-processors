@@ -10,9 +10,17 @@
      Style 1: A at (0, 0), O at (1, 0), I at (0, 1), E at (1, 1).
    - transpose, semitones [-12, 12], added to every formant.
    - resonance, [0, 1]: scales each formant's table resonance (Q = 4 + 26 (resonance r)^3, r the table's 0.66 to 1).
-   - spread, [0, 1]: moves each formant's note toward 80, fully at 1.
+   - spread, [-1, 1]: moves each formant's note toward 80, fully at 1; below 0 it moves the notes away from 80, to
+     2 note - 80 at -1.
    - style, [0, 1] (integer part): the vowel set.
    Each formant's table gain (0 to -20 dB) goes through the SVF's gain clamp of -15 dB, as in Vital.
+   VERIFIED: the ranges and defaults are Vital's in vendor/vital/src/common/synth_parameters.cpp (filter_parameter_list;
+   all linear, so FormantModule passes the stored values on unscaled): filter_N_formant_x and _y 0 to 1, default 0.5
+   (the middle of the four vowels), filter_N_formant_transpose -12 to 12, default 0, filter_N_formant_spread -1 to 1,
+   default 0 (Interpolate takes the fraction unclamped), filter_N_formant_resonance default 0.85, and filter_N_style
+   default 0 (FormantModule::process clamps it to the two vowel sets and the vocal tract, an empty stub not ported).
+   The resonance range stays 0 to 1, wider than the parameter's 0.3 to 1, explicitly: Vital multiplies it by the table
+   resonance and DigitalSvf clamps that product to [0, 1], so the processor runs every value from 0.
 
    How Vital wires it (FormantFilter::init, which this port follows): x, y and transpose arrive audio-rate, resonance
    and spread control-rate. Per formant, the gain and Q are the control-rate bilinear interpolation of the table at x
@@ -111,7 +119,7 @@ DAP_INLINE void dap_formant_filter_set(dap_formant_filter *s, uint32_t param, fl
     case DAP_FORMANT_FILTER_Y: n->y = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_FORMANT_FILTER_TRANSPOSE: n->transpose = dap_clamp(value, -12.0f, 12.0f); break;
     case DAP_FORMANT_FILTER_RESONANCE: n->resonance = dap_clamp(value, 0.0f, 1.0f); break;
-    case DAP_FORMANT_FILTER_SPREAD: n->spread = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_FORMANT_FILTER_SPREAD: n->spread = dap_clamp(value, -1.0f, 1.0f); break;
     case DAP_FORMANT_FILTER_STYLE: n->style = dap_clamp(value, 0.0f, 1.0f); break;
     default: break;
   }
@@ -126,7 +134,7 @@ DAP_INLINE void dap_formant_filter_reset(dap_formant_filter *s) {
    the operators' initial outputs, all 0 (note 0, resonance 0, 0 dB), as Vital's does. */
 DAP_INLINE void dap_formant_filter_init(dap_formant_filter *s, float sample_rate, const dap_vital_lookup *lookup) {
   *s = (dap_formant_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
-  s->next = (dap_formant_filter_params){ .resonance = 0.5f };
+  s->next = (dap_formant_filter_params){ .x = 0.5f, .y = 0.5f, .resonance = 0.85f };
   for (int i = 0; i < DAP_FORMANT_FILTER_FORMANTS; i++)
     dap_digital_svf_init(&s->svf[i], 4.0f, 30.0f); /* FormantManager::kMinResonance, kMaxResonance */
   dap_formant_filter_reset(s);

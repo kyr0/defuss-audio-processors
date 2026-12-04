@@ -30,6 +30,8 @@
    clears the memories, the waiting even sample and the held output at once and keeps the pair phase, so the output
    from then on is what a fresh instance gives for input that was silent until the reset.
    Recursive state passes through dap_flush, which Vital does not do.
+   VERIFIED: no Vital parameter feeds sharp (synth_parameters.cpp has none; Decimator sets it on its last stage), so the
+   default 0 is this port's.
    VERIFIED: per tests/filters/iir_halfband_decimator.test.ts, every decimated sample equals Vital's on a sweep with
    both filters and on noise across sharp switches, bit for bit; on an order-25 impulse response the flushed tail
    differs by 4.9e-21 at most, from decimated sample 1,764 on. The double-precision formula agrees within 1.9e-7 on

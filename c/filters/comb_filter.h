@@ -12,17 +12,26 @@
    values carry over unchanged, where separate feedback and filter style parameters would need a mapping.
 
    Parameters, in Vital's units unless stated: style 0 to 5 (low/high comb, low/high positive flange, low/high
-   negative flange, band-spread comb, band-spread positive flange, band-spread negative flange); cutoff in Hz from 10
-   to 20000, which the port turns into Vital's MIDI note with Vital's frequencyToMidiNote; resonance 0 to 1, the
-   feedback (for the combs 0.5 is none, 0 and 1 the strongest negative and positive feedback; for the flanges 0 is
-   none); blend 0 to 2 (Vital's pass blend); transpose in semitones from -48 to 48, the shift of the feedback filters
-   against the cutoff. UNKNOWN: whether they match Vital's own in vendor/vital/src/common/synth_parameters.cpp (not compared yet);
-   these ranges and defaults (440 Hz, resonance 0.75, blend 1) are this port's. Like every Vital port here, parameters
-   take effect at the next 64-sample boundary counted from the stream start. There the port computes Vital's
-   setupFilter and then, as Vital does within one process() call, moves feedback, scale, filter gains and coefficients
-   linearly to the new values over the 64 samples; the stream starts from zeros, so the first block fades in. A reset
-   (Vital's kReset trigger) also waits for that boundary: it clears the one-poles and the recent end of the delay line
-   as Vital does, holds scale and filter gains at 0 for that block and fades them in over the next.
+   negative flange, band-spread comb, band-spread positive flange, band-spread negative flange); cutoff in Hz from
+   12.98 to 21096 (MIDI notes 8 to 136), which the port turns into Vital's MIDI note with Vital's frequencyToMidiNote;
+   resonance 0 to 1, the feedback (for the combs 0.5 is none, 0 and 1 the strongest negative and positive feedback; for
+   the flanges 0 is none); blend 0 to 2 (Vital's pass blend); transpose in semitones from -48 to 84, the shift of the
+   feedback filters against the cutoff.
+   VERIFIED: the ranges and defaults are Vital's filter parameters in vendor/vital/src/common/synth_parameters.cpp
+   (filter_parameter_list, all linear, so no scale applies; FilterModule and CombModule pass them to CombFilter as they
+   are): filter_N_style, default 0 (CombFilter splits it into style % 3 and style / 3, so the comb uses 0 to 5),
+   filter_N_cutoff 8 to 136, default 60 (12.978, 21096.16 and 261.63 Hz, utils::midiNoteToFrequency in float),
+   filter_N_resonance 0 to 1, default 0.5, filter_N_blend 0 to 2, default 0, and filter_N_blend_transpose ("Comb Blend
+   Offset") 0 to 84, default 42: Vital puts the feedback filters 42 semitones above the cutoff by default. The
+   transpose range keeps the port's -48 below Vital's 0, explicitly: CombFilter::setupFilter adds the transpose
+   unclamped (only the resulting frequencies are clamped to 1 Hz and the Nyquist margin), and the recordings drive it
+   down to -24.
+   Like every Vital port here, parameters take effect at the next 64-sample boundary counted from the stream start.
+   There the port computes Vital's setupFilter and then, as Vital does within one process() call, moves feedback,
+   scale, filter gains and coefficients linearly to the new values over the 64 samples; the stream starts from zeros,
+   so the first block fades in. A reset (Vital's kReset trigger) also waits for that boundary: it clears the
+   one-poles and the recent end of the delay line as Vital does, holds scale and filter gains at 0 for that block and
+   fades them in over the next.
 
    The loop is one sample longer than the period P = sample_rate / cutoff, because Vital reads the delay line before
    it writes the current sample: the comb's response is scale HP / (1 - feedback HP z^-(P + 1)), HP the four-octaves-
@@ -85,10 +94,12 @@ DAP_INLINE uint32_t dap_comb_filter_floats(void) { return dap_vital_memory_float
 DAP_INLINE void dap_comb_filter_set(dap_comb_filter *c, uint32_t param, float value) {
   switch (param) {
     case DAP_COMB_FILTER_STYLE: c->style = dap_vital_to_int(dap_clamp(value, 0.0f, 5.0f)); break;
-    case DAP_COMB_FILTER_CUTOFF: c->midi = dap_vital_frequency_to_midi_note(dap_clamp(value, 10.0f, 20000.0f)); break;
+    case DAP_COMB_FILTER_CUTOFF: /* Vital's notes 8 and 136, as utils::midiNoteToFrequency computes them */
+      c->midi = dap_vital_frequency_to_midi_note(dap_clamp(value, 12.978272438049316f, 21096.16015625f));
+      break;
     case DAP_COMB_FILTER_RESONANCE: c->resonance = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_COMB_FILTER_BLEND: c->blend = dap_clamp(value, 0.0f, 2.0f); break;
-    case DAP_COMB_FILTER_TRANSPOSE: c->transpose = dap_clamp(value, -48.0f, 48.0f); break;
+    case DAP_COMB_FILTER_TRANSPOSE: c->transpose = dap_clamp(value, -48.0f, 84.0f); break;
     default: break;
   }
 }
@@ -102,10 +113,10 @@ DAP_INLINE void dap_comb_filter_init(dap_comb_filter *c, float sample_rate, floa
   dap_vital_one_pole_reset(&c->filter1);
   dap_vital_one_pole_reset(&c->filter2);
   dap_comb_filter_set(c, DAP_COMB_FILTER_STYLE, 0.0f);
-  dap_comb_filter_set(c, DAP_COMB_FILTER_CUTOFF, 440.0f);
-  dap_comb_filter_set(c, DAP_COMB_FILTER_RESONANCE, 0.75f);
-  dap_comb_filter_set(c, DAP_COMB_FILTER_BLEND, 1.0f);
-  dap_comb_filter_set(c, DAP_COMB_FILTER_TRANSPOSE, 0.0f);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_CUTOFF, 261.62557983398438f); /* Vital's note 60 */
+  dap_comb_filter_set(c, DAP_COMB_FILTER_RESONANCE, 0.5f);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_BLEND, 0.0f);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_TRANSPOSE, 42.0f);
   c->reset_pending = 0;
   /* CombFilter's constructor: everything 0, max_period_ = Memory::kMinPeriod */
   c->feedback_style = DAP_COMB_FILTER_COMB;
