@@ -71,7 +71,7 @@ tmp/yin-direct.wasm: wasm/analysis/yin.c wasm/abi.h wasm/module.h c/dap.h c/anal
 ORACLE_CXX  ?= clang++
 VITAL_SRC   := vendor/vital/src
 VITAL_CPP   := $(addprefix $(VITAL_SRC)/synthesis/framework/,processor.cpp processor_router.cpp value.cpp utils.cpp feedback.cpp operators.cpp) \
-               $(wildcard $(addprefix $(VITAL_SRC)/synthesis/,effects/*.cpp filters/*.cpp modulators/*.cpp utilities/*.cpp)) \
+               $(wildcard $(addprefix $(VITAL_SRC)/synthesis/,effects/*.cpp filters/*.cpp modulators/*.cpp producers/sample_source.cpp utilities/*.cpp)) \
                $(VITAL_SRC)/common/line_generator.cpp
 ORACLE_CXXFLAGS := -std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle \
                $(addprefix -I$(VITAL_SRC)/synthesis/,framework lookups effects filters modulators producers utilities) \

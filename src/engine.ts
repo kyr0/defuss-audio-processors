@@ -14,6 +14,17 @@ interface Exports {
   dap_set(param: number, value: number): void;
   dap_reset(): void;
   dap_process(offset: number, frames: number): void;
+  /** Only in modules that play a recording (sample_source): where channel `channel` goes, 0 if it does not fit. */
+  dap_sample_buffer?(channel: number, frames: number): number;
+  /** Takes the recording written at dap_sample_buffer; 0 on success. */
+  dap_sample_load?(channels: number, frames: number, sampleRate: number): number;
+}
+
+/** A recording as Web Audio delivers it (AudioBuffer.getChannelData, an AudioWorklet input): planar float32 PCM, one
+ * array per channel, at the recording's own sample rate. */
+export interface Recording {
+  readonly sampleRate: number;
+  readonly channels: readonly Float32Array[];
 }
 
 const ERRORS: Record<number, string> = {
@@ -67,6 +78,21 @@ export class Engine {
   /** Applies a parameter now, between samples. */
   set(param: number, value: number): void {
     this.ex.dap_set(param, value);
+  }
+
+  /** Copies a recording into a module that plays one (sample_source), replacing the one it holds. Its memory was
+   * reserved at init (the capacity), so the views stay valid. */
+  loadSample(sample: Recording): void {
+    const { dap_sample_buffer: at, dap_sample_load: take, memory } = this.ex;
+    if (!at || !take) throw new RangeError('this processor takes no sample');
+    const frames = sample.channels[0]?.length ?? 0;
+    sample.channels.forEach((x, c) => {
+      const ptr = x.length === frames ? at(c, frames) : 0;
+      if (!ptr) throw new RangeError(`sample: channel ${c} (${x.length} frames) does not fit the processor's capacity`);
+      new Float32Array(memory.buffer, ptr, frames).set(x);
+    });
+    if (take(sample.channels.length, frames, sample.sampleRate) !== 0)
+      throw new RangeError(`sample: ${sample.channels.length} channel(s) at ${sample.sampleRate} Hz rejected`);
   }
 
   /** Clears all internal state now. */

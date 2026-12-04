@@ -2,6 +2,7 @@
  * Worker per processor, because a Worker costs a thread, its memory and a ring hop each way for work that takes
  * microseconds per quantum. */
 
+import type { Recording } from './engine.ts';
 import { capacitySeconds, load } from './offline.ts';
 import { DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions } from './protocol.ts';
 import { audioRings, Control, controlRing, statusBuffer } from './rings.ts';
@@ -34,6 +35,10 @@ export interface LiveOptions {
   output?: SharedArrayBuffer[];
   /** Capacity in frames of rings created here (default 8192). */
   frames?: number;
+  /** The recording a processor plays (sample_source); the worklet copies it in before the first quantum, on the audio
+   * thread. HYPOTHESIS: that takes about 1 ms per second of stereo (10.9 ms for 10 s in Node); not measured in a
+   * browser. */
+  sample?: Recording;
 }
 
 export interface Live {
@@ -61,6 +66,7 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
   const status = statusBuffer();
   const processorOptions: DspOptions = {
     module, channels, capacity: capacitySeconds(spec, options.capacity), params, input, output, control, status,
+    sample: options.sample,
   };
   // VERIFIED: in make e2e, Chromium 151 rejects a node with neither inputs nor outputs; with one unconnected input and
   // no output it still runs every render quantum.

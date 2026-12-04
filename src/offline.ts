@@ -2,7 +2,7 @@
  * drives the same engine, so offline and live output agree sample for sample. VERIFIED: make e2e finds them identical
  * in Chromium 151. */
 
-import { Engine } from './engine.ts';
+import { Engine, type Recording } from './engine.ts';
 import { paramId, type ParamEvent, type ProcessorSpec } from './spec.ts';
 
 const modules = new Map<string, Promise<WebAssembly.Module>>();
@@ -44,6 +44,8 @@ export interface RenderOptions {
   tail?: number;
   /** Buffer seconds for processors with a capacity (longest delay or predelay); defaults to the spec's default. */
   capacity?: number;
+  /** The recording a processor plays (sample_source), copied in before the first sample. */
+  sample?: Recording;
 }
 
 /** Validated instance setup shared by offline and live use: the engine with its initial parameters applied. */
@@ -84,6 +86,7 @@ export async function render(spec: ProcessorSpec, options: RenderOptions): Promi
     throw new RangeError(`${spec.name}: takes ${spec.inputs} input channel(s), got ${input.length}`);
   const channels = generator ? spec.outputs! : input.length;
   const engine = createEngine(spec, await load(spec), sampleRate, channels, options.params, options.capacity);
+  if (options.sample) engine.loadSample(options.sample);
   const events = [...(options.events ?? [])]
     .map((e) => ({ frame: e.frame, code: paramId(spec, e.param, e.value), value: e.value }))
     .sort((a, b) => a.frame - b.frame);

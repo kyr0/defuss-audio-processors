@@ -30,6 +30,7 @@ class DspProcessor extends AudioWorkletProcessor {
   constructor({ processorOptions: o }: { processorOptions: DspOptions }) {
     super();
     this.engine = new Engine(o.module, sampleRate, o.channels, o.capacity);
+    if (o.sample) this.engine.loadSample(o.sample);
     for (const [id, value] of o.params) this.engine.set(id, value);
     this.input = o.input.map(f32);
     this.output = o.output.map(f32);

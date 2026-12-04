@@ -1,6 +1,8 @@
 /** processorOptions of the three worklet processors; live.ts builds them and worklet.ts reads them. VERIFIED: `make lint`
  * typechecks both sides against these types. */
 
+import type { Recording } from './engine.ts';
+
 export const DSP = 'dap-processor';
 export const GRAPH_INPUT = 'dap-graph-input';
 export const GRAPH_OUTPUT = 'dap-graph-output';
@@ -15,6 +17,8 @@ export interface DspOptions {
   output: SharedArrayBuffer[];
   control: SharedArrayBuffer;
   status: SharedArrayBuffer;
+  /** The recording a processor plays (sample_source), copied in by the worklet before the first quantum. */
+  sample?: Recording;
 }
 
 export interface GraphInputOptions {

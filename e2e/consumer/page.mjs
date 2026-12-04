@@ -19,7 +19,7 @@ function noise(length, seed) {
 const errors = [];
 const watch = (node, name) => node.addEventListener('processorerror', (e) => errors.push(`${name}: ${e.message ?? 'processorerror'}`));
 
-async function liveEqualsOffline(context, processor, params, event, sweep) {
+async function liveEqualsOffline(context, processor, params, event, sweep, sample) {
   const { spec } = processor;
   const input = Array.from({ length: spec.inputs ?? 2 }, (_, c) => noise(FRAMES, c + 3));
   const events = event ? [{ frame: 7777, ...event }] : [];
@@ -27,8 +27,8 @@ async function liveEqualsOffline(context, processor, params, event, sweep) {
   const swept = sweep ? ramp(sweep.param, params[sweep.param], sweep.to, 0, FRAMES, 8) : [];
   // A generator (no inputs) renders FRAMES frames offline and runs on the audio clock live.
   const source = input.length ? { input } : { frames: FRAMES };
-  const offline = await processor.render({ sampleRate: SR, ...source, params, events: [...events, ...swept], capacity: spec.capacity && 0.5 });
-  const live = await processor.live(context, { params, capacity: spec.capacity && 0.5, frames: 32768 });
+  const offline = await processor.render({ sampleRate: SR, ...source, params, events: [...events, ...swept], capacity: spec.capacity && 0.5, sample });
+  const live = await processor.live(context, { params, capacity: spec.capacity && 0.5, frames: 32768, sample });
   watch(live.node, spec.name);
   for (const e of events) if (!live.control.set(e.param, e.value, e.frame)) throw new Error('control ring full');
   if (sweep && !live.control.ramp(sweep.param, sweep.to, FRAMES, 8)) throw new Error('control ring full');
@@ -99,11 +99,13 @@ try {
     yin: [{ hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }],
     distortion: [{ type: 3, drive: 12 }, { param: 'type', value: 5 }],
     compressor: [{}, { param: 'enabledBands', value: 2 }], // a band layout change resets the state
+    // A looped 0.25 s recording at 44.1 kHz (resampled to 48 kHz), retriggered by the note-on.
+    sample_source: [{ loop: 1 }, { param: 'noteOn', value: 1 }, { sampleRate: 44100, channels: [noise(11025, 5), noise(11025, 6)] }],
   };
   const runs = [];
   for (const p of all) {
-    const [params, event] = chosen[p.spec.name] ?? [{}, defaultEvent(p.spec)];
-    runs.push(await liveEqualsOffline(context, p, params, event));
+    const [params, event, sample] = chosen[p.spec.name] ?? [{}, defaultEvent(p.spec)];
+    runs.push(await liveEqualsOffline(context, p, params, event, undefined, sample));
   }
   runs.push(await liveEqualsOffline(context, byName.trapezoidal_svf, { mode: 0, cutoff: 200, q: 2 }, { param: 'q', value: 8 }, { param: 'cutoff', to: 9000 }));
   const fft = await createFFT(512);

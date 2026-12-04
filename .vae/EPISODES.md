@@ -59,3 +59,10 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T16:36:45Z s=b1183a63 FINDING c/effects/compressor.h, c/effects/distortion.h, c/filters/linkwitz_riley_filter.h learn=none: covered by tests and the runtime contracts
 2026-12-04T16:36:45Z s=b1183a63 FINDING c/effects/compressor.h:49, c/effects/distortion.h:29, c/filters/linkwitz_riley_filter.h:19 learn=none: the docs gate rejects files without the prefix, so a recurrence is caught there
 2026-12-04T16:36:45Z s=b1183a63 FINDING tests/fixtures/**/*.json:oracle.harness learn=none: provenance refresh only
+2026-12-04T16:41:00Z s=b1183a63 DONE fp=eab41c5ea370 cov=96.1% paths=Makefile,c/producers/sample_source.h,c/vital/mt19937.h,e2e/consumer/offline.mjs(+106)
+2026-12-04T16:41:00Z s=b1183a63 FINDING wt/producers staged changes learn=none: orchestrator merges staged worktree work through the main gate
+2026-12-04T16:41:00Z s=b1183a63 FINDING src/live.ts:processorOptions, src/worklet.ts:constructor learn=none: bun run lint typechecks both sides
+2026-12-04T16:41:00Z s=b1183a63 FINDING src/index.ts learn=none: e2e consumer typecheck passes
+2026-12-04T16:41:00Z s=b1183a63 FINDING Makefile:VITAL_CPP learn=none: make oracle fails on recurrence
+2026-12-04T16:41:00Z s=b1183a63 FINDING e2e/consumer/page.mjs, e2e/consumer/offline.mjs learn=none: make e2e covers it
+2026-12-04T16:41:00Z s=b1183a63 FINDING src/live.ts:LiveOptions.sample learn=none: no browser measurement yet

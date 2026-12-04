@@ -21,6 +21,7 @@ const chosen = {
   yin: { input: [channels[1]], params: { hop: 0.005, fmax: 20000 } }, // the right channel holds the sweep alone
   legato_filter: { events: [{ frame: 1000, param: 'trigger', value: 2 }] }, // passes this note-on; silent otherwise
   distortion: { params: { type: 2, drive: 12 } },
+  sample_source: { sample: { sampleRate, channels }, params: { transpose: 7 } }, // plays the input recording a fifth up
 };
 // The package does not export its package.json, so read it next to the resolved entry point (dist/index.js).
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('defuss-audio-processors')), 'utf8'));

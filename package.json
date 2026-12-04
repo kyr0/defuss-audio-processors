@@ -68,6 +68,10 @@
       "types": "./dist/filters/trapezoidal_svf.d.ts",
       "import": "./dist/filters/trapezoidal_svf.js"
     },
+    "./producers/sample_source": {
+      "types": "./dist/producers/sample_source.d.ts",
+      "import": "./dist/producers/sample_source.js"
+    },
     "./utilities/legato_filter": {
       "types": "./dist/utilities/legato_filter.d.ts",
       "import": "./dist/utilities/legato_filter.js"

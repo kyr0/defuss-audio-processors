@@ -2,7 +2,7 @@
  * entry point, so an app loads and fetches only the Wasm modules it imports. VERIFIED: pkgroll emits one dist file per
  * processor, each holding only its own Wasm URL. */
 
-export { Engine } from './engine.ts';
+export { Engine, type Recording } from './engine.ts';
 export { graphInput, graphOutput, install, type Bridge, type Live, type LiveOptions } from './live.ts';
 export { createEngine, load, render, type RenderOptions } from './offline.ts';
 export { defineProcessor, type Processor } from './processor.ts';
