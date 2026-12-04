@@ -60,6 +60,26 @@ Recording phaserFilter(Run run) {
   return {run, drive(filter, vital::PhaserFilter::kAudio, run, {{0, 0}, {0, 1}})};
 }
 
+// Phaser with the port's parameters, all Vital's inputs in Vital's units; the filter runs at the recording's rate (see
+// the include of phaser.h above).
+Recording phaser(Run run) {
+  vital::Phaser phaser;
+  Values v;
+  v.add(phaser, run, "mix", vital::Phaser::kMix, 1);
+  v.add(phaser, run, "rate", vital::Phaser::kRate, 0.5);
+  v.add(phaser, run, "feedback", vital::Phaser::kFeedbackGain, 0.5);
+  v.add(phaser, run, "center", vital::Phaser::kCenter, 80);
+  v.add(phaser, run, "modDepth", vital::Phaser::kModDepth, 24);
+  v.add(phaser, run, "phaseOffset", vital::Phaser::kPhaseOffset, 0.33);
+  v.add(phaser, run, "blend", vital::Phaser::kBlend, 1);
+  phaser.init();
+  phaser.setSampleRate(kSampleRate);
+  phaser.phaser_filter_->setSampleRate(kSampleRate);
+  run.sources = kPhaserFilterSources;
+  run.sources.insert(run.sources.begin(), {"src/synthesis/effects/phaser.h", "src/synthesis/effects/phaser.cpp"});
+  return {run, drive(phaser, vital::Phaser::kAudio, run, {{vital::Phaser::kAudioOutput, 0}, {vital::Phaser::kAudioOutput, 1}})};
+}
+
 Run make(const std::string& input, std::map<std::string, double> params, std::vector<Event> events,
          const std::string& note) {
   Run run;
@@ -88,4 +108,19 @@ ORACLE_CASE("filters/phaser_filter", "impulse") {
   return phaserFilter(make("impulse", {{"cutoff", 60}, {"clean", 1}},
                            {}, "clean on, no resonance: the linear 8-stage allpass mix at note 60; the first block "
                                "ramps the tap gains in from 0"));
+}
+
+ORACLE_CASE("effects/phaser", "noise") {
+  return phaser(make("noise", {{"mix", 1}, {"rate", 12}, {"feedback", 0.7}, {"center", 70}, {"modDepth", 24},
+                               {"phaseOffset", 0.25}, {"blend", 1}},
+                     {{2048, "rate", 6}, {2048, "blend", 2}, {2048, "modDepth", 12}},
+                     "fully wet, one LFO cycle (12 Hz) of three peaks swept +-24 notes around note 70, channels a "
+                     "quarter cycle apart; from frame 2048 rate 6 Hz, five peaks, +-12 notes"));
+}
+ORACLE_CASE("effects/phaser", "sweep") {
+  return phaser(make("sweep", {{"mix", 0.6}, {"rate", 0.8}, {"feedback", 0.3}, {"center", 60}, {"modDepth", 36},
+                               {"phaseOffset", 0.5}, {"blend", 0}},
+                     {{1024, "mix", 1}, {2048, "phaseOffset", 0}, {3072, "center", 90}, {3072, "feedback", 0.9}},
+                     "mix 0.6, one peak, slow LFO; fully wet from frame 1024, channels in phase from 2048, note 90 and "
+                     "feedback 0.9 from 3072"));
 }
