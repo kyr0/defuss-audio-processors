@@ -1,0 +1,189 @@
+{
+  "block": 64,
+  "case": "legato",
+  "events": [
+    {
+      "frame": 0,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 1024,
+      "param": "notesHeld",
+      "value": 2
+    },
+    {
+      "frame": 1024,
+      "param": "source",
+      "value": 62
+    },
+    {
+      "frame": 1024,
+      "param": "target",
+      "value": 67
+    },
+    {
+      "frame": 1024,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "notesHeld",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "source",
+      "value": 67
+    },
+    {
+      "frame": 2048,
+      "param": "target",
+      "value": 55
+    },
+    {
+      "frame": 2048,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 3072,
+      "param": "force",
+      "value": 1
+    },
+    {
+      "frame": 3072,
+      "param": "source",
+      "value": 55
+    },
+    {
+      "frame": 3072,
+      "param": "target",
+      "value": 60
+    },
+    {
+      "frame": 3072,
+      "param": "noteOn",
+      "value": 1
+    }
+  ],
+  "frames": 4096,
+  "input": null,
+  "module": "utilities/portamento_slope",
+  "note": "force off: one key held jumps (frames 0, 2048), two keys glide (1024); force on glides (3072); one value per 64-sample block",
+  "oracle": {
+    "arch": "arm64",
+    "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
+    "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
+    "harness": "c61ca7010f2d8569"
+  },
+  "output": {
+    "channels": 1,
+    "file": "legato.f32",
+    "layout": "planar float32 little-endian",
+    "sha256": "c2b7edb281c7c5d80048f39dc3806a0436279c78e73c8261ddc2548a8305ce41",
+    "stats": [
+      {
+        "rms": 60.03430732147078,
+        "peak": 67,
+        "dc": 59.90625,
+        "histogram": {
+          "min": 55,
+          "max": 67,
+          "bins": [
+            16,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+            2,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            16,
+            0,
+            1,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            0,
+            1,
+            0,
+            1,
+            2
+          ]
+        },
+        "bands": [
+          -300,
+          -300,
+          -300,
+          -300,
+          -300,
+          25.0243,
+          20.2361,
+          15.7146,
+          12.6689,
+          10.4948
+        ]
+      }
+    ]
+  },
+  "params": {
+    "source": 50,
+    "target": 62,
+    "time": 0.02
+  },
+  "sampleRate": 48000,
+  "vital": {
+    "commit": "636ca0ef517a4db087a6a08a6a8a5e704e21f836",
+    "sources": [
+      "src/synthesis/utilities/portamento_slope.h",
+      "src/synthesis/utilities/portamento_slope.cpp"
+    ]
+  }
+}

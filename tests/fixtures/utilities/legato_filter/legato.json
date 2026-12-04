@@ -1,0 +1,202 @@
+{
+  "block": 64,
+  "case": "legato",
+  "events": [
+    {
+      "frame": 100,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 500,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 900,
+      "param": "trigger",
+      "value": 5
+    },
+    {
+      "frame": 1000,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 1300,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 1500,
+      "param": "trigger",
+      "value": 6
+    },
+    {
+      "frame": 1700,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 2100,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 2500,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 3100,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 3500,
+      "param": "trigger",
+      "value": 3
+    },
+    {
+      "frame": 3600,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 3900,
+      "param": "trigger",
+      "value": 2
+    },
+    {
+      "frame": 4000,
+      "param": "trigger",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "legato",
+      "value": 0
+    },
+    {
+      "frame": 3072,
+      "param": "legato",
+      "value": 1
+    }
+  ],
+  "frames": 4096,
+  "input": null,
+  "module": "utilities/legato_filter",
+  "note": "legato on: a note-on after a note-on is dropped; legato off from frame 2048, on again from 3072; the code of each retrigger on its sample, 0 elsewhere",
+  "oracle": {
+    "arch": "arm64",
+    "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
+    "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
+    "harness": "c61ca7010f2d8569"
+  },
+  "output": {
+    "channels": 1,
+    "file": "legato.f32",
+    "layout": "planar float32 little-endian",
+    "sha256": "1a6c4e74ad8d51314adfac603e9a5838ace567fb8942652e2b40c61c3d48627f",
+    "stats": [
+      {
+        "rms": 0.15229366163764005,
+        "peak": 6,
+        "dc": 0.006591796875,
+        "histogram": {
+          "min": 0,
+          "max": 6,
+          "bins": [
+            4086,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            6,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "bands": [
+          -16.3895,
+          -10.1498,
+          -7.948,
+          -5.5662,
+          -1.5048,
+          1.3432,
+          4.5425,
+          7.4398,
+          10.5198,
+          13.5052
+        ]
+      }
+    ]
+  },
+  "params": {
+    "legato": 1
+  },
+  "sampleRate": 48000,
+  "vital": {
+    "commit": "636ca0ef517a4db087a6a08a6a8a5e704e21f836",
+    "sources": [
+      "src/synthesis/utilities/legato_filter.h",
+      "src/synthesis/utilities/legato_filter.cpp"
+    ]
+  }
+}

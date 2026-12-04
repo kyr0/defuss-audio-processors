@@ -1,0 +1,155 @@
+{
+  "block": 64,
+  "case": "bypass",
+  "events": [
+    {
+      "frame": 0,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 1024,
+      "param": "target",
+      "value": 72
+    },
+    {
+      "frame": 2048,
+      "param": "time",
+      "value": 0.0011
+    },
+    {
+      "frame": 2048,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "source",
+      "value": 72
+    },
+    {
+      "frame": 2048,
+      "param": "target",
+      "value": 50
+    }
+  ],
+  "frames": 4096,
+  "input": null,
+  "module": "utilities/portamento_slope",
+  "note": "time 1 ms is bypassed (the target, at once); 1.1 ms glides within one block; one value per 64-sample block",
+  "oracle": {
+    "arch": "arm64",
+    "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
+    "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
+    "harness": "c61ca7010f2d8569"
+  },
+  "output": {
+    "channels": 1,
+    "file": "bypass.f32",
+    "layout": "planar float32 little-endian",
+    "sha256": "dcce41139f79bab45b292820f40ee2ca7380ea1e715dec53a4415ac2ffcf809f",
+    "stats": [
+      {
+        "rms": 58.70264048575669,
+        "peak": 72,
+        "dc": 58,
+        "histogram": {
+          "min": 50,
+          "max": 72,
+          "bins": [
+            32,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            16,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            16
+          ]
+        },
+        "bands": [
+          -300,
+          -300,
+          -300,
+          -300,
+          -300,
+          32.7761,
+          26.4944,
+          21.5891,
+          19.0801,
+          17.2601
+        ]
+      }
+    ]
+  },
+  "params": {
+    "force": 1,
+    "source": 48,
+    "target": 60,
+    "time": 0.001
+  },
+  "sampleRate": 48000,
+  "vital": {
+    "commit": "636ca0ef517a4db087a6a08a6a8a5e704e21f836",
+    "sources": [
+      "src/synthesis/utilities/portamento_slope.h",
+      "src/synthesis/utilities/portamento_slope.cpp"
+    ]
+  }
+}
