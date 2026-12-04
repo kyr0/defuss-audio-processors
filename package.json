@@ -128,6 +128,22 @@
       "types": "./dist/filters/upsampler.d.ts",
       "import": "./dist/filters/upsampler.js"
     },
+    "./modulators/envelope": {
+      "types": "./dist/modulators/envelope.d.ts",
+      "import": "./dist/modulators/envelope.js"
+    },
+    "./modulators/random_lfo": {
+      "types": "./dist/modulators/random_lfo.d.ts",
+      "import": "./dist/modulators/random_lfo.js"
+    },
+    "./modulators/synth_lfo": {
+      "types": "./dist/modulators/synth_lfo.d.ts",
+      "import": "./dist/modulators/synth_lfo.js"
+    },
+    "./modulators/trigger_random": {
+      "types": "./dist/modulators/trigger_random.d.ts",
+      "import": "./dist/modulators/trigger_random.js"
+    },
     "./producers/sample_source": {
       "types": "./dist/producers/sample_source.d.ts",
       "import": "./dist/producers/sample_source.js"

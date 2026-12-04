@@ -21,7 +21,7 @@
    expansion, where a classic design would chain a compressor and an expander.
 
    Parameters (Vital's MultibandCompressor inputs, in its order; ranges are the clamps compressor.cpp applies, defaults
-   are Vital's preset defaults from src/common/synth_parameters.cpp at the vendored commit, which is not vendored):
+   are Vital's preset defaults from vendor/vital/src/common/synth_parameters.cpp):
    - lowUpperRatio, bandUpperRatio, highUpperRatio: r_up in [0, 1]; defaults 0.9, 0.857, 1.
    - lowLowerRatio, bandLowerRatio, highLowerRatio: r_low in [-1, 1]; defaults 0.8 each.
    - lowUpperThreshold, bandUpperThreshold, highUpperThreshold: dB in [-100, 12]; defaults -28, -25, -30.

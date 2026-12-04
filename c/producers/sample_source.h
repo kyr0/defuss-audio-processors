@@ -29,8 +29,8 @@
    triggers kVoiceOn on the voice's reset output when a dead voice starts). A reset also returns the bounce direction,
    the glides and the random generator (std::mt19937, seed 0) to their initial state; the loaded recording stays.
    - transpose: semitones, -96 to 96 (Vital clamps transpose + tune to this range).
-   - tune: semitones, -1 to 1. UNKNOWN: Vital's own parameter ranges and defaults (synth_parameters.cpp is not
-     vendored); these ranges and defaults (level 1, loop off) are this port's.
+   - tune: semitones, -1 to 1. These ranges and defaults (level 1, loop off) are this port's. UNKNOWN: whether they
+     match Vital's own in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
    - level: Vital's amplitude control, 0 to sqrt 2; the gain is level^2 (2, or +6 dB, at most).
    - pan: -1 (left) to 1 (right), Vital's equal-power pan: gain sqrt 2 * sin1(1/8 -+ pan / 8), 1.0013 per side at 0.
    - loop, bounce, randomStart: switches (Vital's kLoop, kBounce, kRandomPhase). With loop and bounce on, playback runs
@@ -61,7 +61,7 @@
 #endif
 
 #include "../vital/futils.h"
-#include "../vital/mt19937.h"
+#include "../vital/random_generator.h"
 
 enum {
   DAP_SAMPLE_SOURCE_TRANSPOSE = 0,

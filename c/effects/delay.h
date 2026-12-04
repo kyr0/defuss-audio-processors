@@ -30,8 +30,8 @@
    Parameters, in Vital's input order and units: wet 0 to 1 (equal-power crossfade, futils::equalPowerFade); frequency
    and frequencyAux in Hz (frequencyAux is the right channel's in the stereo and both ping-pong styles); feedback -1 to
    1; damping 0 to 1; style as above; filterCutoff in MIDI notes; filterSpread 0 to 1 (the band's half-width in units of
-   8 octaves). Ranges beyond Vital's clamps and the defaults are this port's. UNKNOWN: Vital's own ranges and defaults,
-   which live in synth_parameters.cpp (not vendored). Vital ramps wet, dry, feedback, period and the filter coefficients
+   8 octaves). Ranges beyond Vital's clamps and the defaults are this port's. UNKNOWN: whether they match Vital's own ranges
+   and defaults in vendor/vital/src/common/synth_parameters.cpp (not compared yet). Vital ramps wet, dry, feedback, period and the filter coefficients
    across each process() call; the port does that per 64-sample block counted from the stream start, with the parameters
    latched at the block's start. The state after init is Vital's after construction: the frequency starts at 2 Hz (so a
    target of 2 Hz does not glide), the period at 100 samples, wet and dry at 0. A reset is Vital's hardReset: it clears

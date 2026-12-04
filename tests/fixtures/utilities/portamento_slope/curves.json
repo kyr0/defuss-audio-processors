@@ -36,7 +36,7 @@
     "arch": "arm64",
     "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
     "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
-    "harness": "7d6f862126a138ed"
+    "harness": "b1d27aff4e2cb157"
   },
   "output": {
     "channels": 1,

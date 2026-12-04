@@ -16,7 +16,7 @@
    to 20000, which the port turns into Vital's MIDI note with Vital's frequencyToMidiNote; resonance 0 to 1, the
    feedback (for the combs 0.5 is none, 0 and 1 the strongest negative and positive feedback; for the flanges 0 is
    none); blend 0 to 2 (Vital's pass blend); transpose in semitones from -48 to 48, the shift of the feedback filters
-   against the cutoff. UNKNOWN: Vital's own ranges and defaults, which live in synth_parameters.cpp, not vendored;
+   against the cutoff. UNKNOWN: whether they match Vital's own in vendor/vital/src/common/synth_parameters.cpp (not compared yet);
    these ranges and defaults (440 Hz, resonance 0.75, blend 1) are this port's. Like every Vital port here, parameters
    take effect at the next 64-sample boundary counted from the stream start. There the port computes Vital's
    setupFilter and then, as Vital does within one process() call, moves feedback, scale, filter gains and coefficients

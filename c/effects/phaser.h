@@ -15,7 +15,7 @@
    (the filter's resonance); center in MIDI notes (Hz = 8.1758 * 2^(note / 12)); modDepth in semitones (the sweep is
    center +- modDepth); phaseOffset 0 to 1 (stereo LFO offset, in half cycles: 0.5 puts the channels a quarter cycle
    apart each way); blend 0 to 2 (the filter's pass blend: one, three or five peaks). The ranges and defaults are this
-   port's. UNKNOWN: Vital's own ranges and defaults, which live in synth_parameters.cpp (not vendored). Vital ramps mix,
+   port's. UNKNOWN: whether they match Vital's own in vendor/vital/src/common/synth_parameters.cpp (not compared yet). Vital ramps mix,
    depth and offset across each process() call; the port does that per 64-sample block counted from the stream start,
    with parameters latched at the block's start, so a change takes effect at the next 64-sample boundary. A reset is
    Vital's hardReset: it clears the filters and makes the depth and offset jump to their parameters; the LFO phase runs

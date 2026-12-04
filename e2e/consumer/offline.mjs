@@ -23,6 +23,9 @@ const chosen = {
   distortion: { params: { type: 2, drive: 12 } },
   delay: { params: { frequency: 4, feedback: 0.4, wet: 0.4, style: 2 }, tail: 1 }, // ping-pong echoes every 0.25 s
   reverb: { params: { wet: 0.4 }, tail: 3 },
+  // Generators that stay silent without a trigger: a gate held for 0.5 s, two note-ons.
+  envelope: { params: { gate: 1, sustain: 0.5 }, events: [{ frame: sampleRate / 2, param: 'gate', value: 0 }] },
+  trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
   sample_source: { sample: { sampleRate, channels }, params: { transpose: 7 } }, // plays the input recording a fifth up
 };
 // The package does not export its package.json, so read it next to the resolved entry point (dist/index.js).

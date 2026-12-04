@@ -72,3 +72,10 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T16:45:42Z s=b1183a63 FINDING ARCH.md:Quality, Filters learn=none: docs corrected
 2026-12-04T16:45:42Z s=b1183a63 FINDING e2e/consumer/page.mjs:chosen.delay, e2e/consumer/offline.mjs:chosen.delay,reverb learn=none: make e2e covers it
 2026-12-04T16:45:42Z s=b1183a63 FINDING c/filters/*.h, c/effects/{phaser,delay,reverb}.h learn=none: covered by tests/runtime.test.ts
+2026-12-04T16:49:51Z s=b1183a63 DONE fp=abc4d07552ac cov=97.8% paths=c/effects/compressor.h,c/effects/delay.h,c/effects/phaser.h,c/effects/reverb.h(+206)
+2026-12-04T16:49:51Z s=b1183a63 FINDING c/vital/mt19937.h vs c/vital/random_generator.h learn=none: one owner per helper; the brief now says to check c/vital before adding
+2026-12-04T16:49:51Z s=b1183a63 FINDING wt/modulators uncommitted work learn=none: orchestrator merges worktree work through the main gate
+2026-12-04T16:49:51Z s=b1183a63 FINDING e2e/consumer/offline.mjs:chosen.envelope,trigger_random learn=none: make e2e covers it
+2026-12-04T16:49:51Z s=b1183a63 FINDING c/modulators/*.h learn=none: covered by tests/runtime.test.ts
+2026-12-04T16:49:51Z s=b1183a63 FINDING tests/modulators/records.ts learn=none: follow-up, not a defect
+2026-12-04T16:49:51Z s=b1183a63 FINDING c/effects/{compressor,delay,phaser,reverb}.h, c/filters/{comb,phaser}_filter.h, c/modulators/{envelope,random_lfo,synth_lfo}.h, c/producers/sample_source.h, c/utilities/portamento_slope.h, tools/vital-oracle/cases/effects_dynamics.cpp learn=none: git grep 'not vendored' finds none; the range comparison is a follow-up

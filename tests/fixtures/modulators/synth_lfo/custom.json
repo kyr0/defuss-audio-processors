@@ -1,0 +1,407 @@
+{
+  "block": 64,
+  "case": "custom",
+  "events": [
+    {
+      "frame": 0,
+      "param": "customPoints",
+      "value": 5
+    },
+    {
+      "frame": 0,
+      "param": "customIndex",
+      "value": 0
+    },
+    {
+      "frame": 0,
+      "param": "customX",
+      "value": 0
+    },
+    {
+      "frame": 0,
+      "param": "customY",
+      "value": 0
+    },
+    {
+      "frame": 0,
+      "param": "customPower",
+      "value": 3
+    },
+    {
+      "frame": 0,
+      "param": "customIndex",
+      "value": 1
+    },
+    {
+      "frame": 0,
+      "param": "customX",
+      "value": 0.25
+    },
+    {
+      "frame": 0,
+      "param": "customY",
+      "value": 1
+    },
+    {
+      "frame": 0,
+      "param": "customPower",
+      "value": -2
+    },
+    {
+      "frame": 0,
+      "param": "customIndex",
+      "value": 2
+    },
+    {
+      "frame": 0,
+      "param": "customX",
+      "value": 0.6
+    },
+    {
+      "frame": 0,
+      "param": "customY",
+      "value": 0.4
+    },
+    {
+      "frame": 0,
+      "param": "customPower",
+      "value": 0
+    },
+    {
+      "frame": 0,
+      "param": "customIndex",
+      "value": 3
+    },
+    {
+      "frame": 0,
+      "param": "customX",
+      "value": 0.6
+    },
+    {
+      "frame": 0,
+      "param": "customY",
+      "value": 0.9
+    },
+    {
+      "frame": 0,
+      "param": "customPower",
+      "value": 8
+    },
+    {
+      "frame": 0,
+      "param": "customIndex",
+      "value": 4
+    },
+    {
+      "frame": 0,
+      "param": "customX",
+      "value": 1
+    },
+    {
+      "frame": 0,
+      "param": "customY",
+      "value": 0
+    },
+    {
+      "frame": 0,
+      "param": "customPower",
+      "value": 0
+    },
+    {
+      "frame": 0,
+      "param": "customSmooth",
+      "value": 0
+    },
+    {
+      "frame": 0,
+      "param": "shape",
+      "value": 6
+    },
+    {
+      "frame": 0,
+      "param": "gate",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "customPoints",
+      "value": 3
+    },
+    {
+      "frame": 2048,
+      "param": "customIndex",
+      "value": 0
+    },
+    {
+      "frame": 2048,
+      "param": "customX",
+      "value": 0
+    },
+    {
+      "frame": 2048,
+      "param": "customY",
+      "value": 0.2
+    },
+    {
+      "frame": 2048,
+      "param": "customPower",
+      "value": 0
+    },
+    {
+      "frame": 2048,
+      "param": "customIndex",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "customX",
+      "value": 0.5
+    },
+    {
+      "frame": 2048,
+      "param": "customY",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "customPower",
+      "value": 0
+    },
+    {
+      "frame": 2048,
+      "param": "customIndex",
+      "value": 2
+    },
+    {
+      "frame": 2048,
+      "param": "customX",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "customY",
+      "value": 0.2
+    },
+    {
+      "frame": 2048,
+      "param": "customPower",
+      "value": 0
+    },
+    {
+      "frame": 2048,
+      "param": "customSmooth",
+      "value": 1
+    },
+    {
+      "frame": 2048,
+      "param": "shape",
+      "value": 6
+    }
+  ],
+  "frames": 4096,
+  "input": null,
+  "module": "modulators/synth_lfo",
+  "note": "custom shapes at 50 Hz: 5 points with powers 3, -2, 0, 8 and a vertical step; smooth 3 points from 2048; outputs: left, right",
+  "oracle": {
+    "arch": "arm64",
+    "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
+    "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
+    "harness": "b1d27aff4e2cb157"
+  },
+  "output": {
+    "channels": 2,
+    "file": "custom.f32",
+    "layout": "planar float32 little-endian",
+    "sha256": "8f12334544ec69ce66a275b7e25ea27e122a627230fabf55a37b5b2d7f7783ac",
+    "stats": [
+      {
+        "rms": 0.6478452619886041,
+        "peak": 0.9999998807907104,
+        "dc": 0.5782422937612284,
+        "histogram": {
+          "min": -2.608757654343208e-10,
+          "max": 0.9999998807907104,
+          "bins": [
+            65,
+            53,
+            44,
+            33,
+            32,
+            32,
+            26,
+            23,
+            23,
+            20,
+            20,
+            17,
+            95,
+            123,
+            78,
+            68,
+            56,
+            52,
+            46,
+            44,
+            44,
+            46,
+            46,
+            49,
+            43,
+            67,
+            89,
+            82,
+            81,
+            72,
+            73,
+            68,
+            64,
+            62,
+            62,
+            58,
+            56,
+            60,
+            56,
+            56,
+            56,
+            50,
+            48,
+            48,
+            50,
+            48,
+            50,
+            52,
+            48,
+            54,
+            52,
+            60,
+            60,
+            66,
+            74,
+            88,
+            140,
+            378,
+            50,
+            52,
+            60,
+            64,
+            82,
+            182
+          ]
+        },
+        "bands": [
+          12.5772,
+          19.5854,
+          17.1546,
+          7.5698,
+          3.3768,
+          -0.6772,
+          -3.8809,
+          -6.8401,
+          -9.4424,
+          -10.8419
+        ]
+      },
+      {
+        "rms": 0.6478452619886041,
+        "peak": 0.9999998807907104,
+        "dc": 0.5782422937612284,
+        "histogram": {
+          "min": -2.608757654343208e-10,
+          "max": 0.9999998807907104,
+          "bins": [
+            65,
+            53,
+            44,
+            33,
+            32,
+            32,
+            26,
+            23,
+            23,
+            20,
+            20,
+            17,
+            95,
+            123,
+            78,
+            68,
+            56,
+            52,
+            46,
+            44,
+            44,
+            46,
+            46,
+            49,
+            43,
+            67,
+            89,
+            82,
+            81,
+            72,
+            73,
+            68,
+            64,
+            62,
+            62,
+            58,
+            56,
+            60,
+            56,
+            56,
+            56,
+            50,
+            48,
+            48,
+            50,
+            48,
+            50,
+            52,
+            48,
+            54,
+            52,
+            60,
+            60,
+            66,
+            74,
+            88,
+            140,
+            378,
+            50,
+            52,
+            60,
+            64,
+            82,
+            182
+          ]
+        },
+        "bands": [
+          12.5772,
+          19.5854,
+          17.1546,
+          7.5698,
+          3.3768,
+          -0.6772,
+          -3.8809,
+          -6.8401,
+          -9.4424,
+          -10.8419
+        ]
+      }
+    ]
+  },
+  "params": {
+    "frequency": 50
+  },
+  "sampleRate": 48000,
+  "vital": {
+    "commit": "636ca0ef517a4db087a6a08a6a8a5e704e21f836",
+    "sources": [
+      "src/synthesis/modulators/synth_lfo.h",
+      "src/synthesis/modulators/synth_lfo.cpp",
+      "src/common/line_generator.h",
+      "src/common/line_generator.cpp",
+      "src/synthesis/framework/operators.cpp"
+    ]
+  }
+}

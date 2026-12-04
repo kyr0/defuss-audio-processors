@@ -22,7 +22,7 @@
    Vital's clamp); lowGain and highGain in dB (-24 to 0, Vital's clamp; the shelves' cut); chorusAmount 0 to 1;
    chorusFrequency in Hz (0 to 16, Vital's clamp); size 0 to 1; delay (the predelay) in seconds; wet 0 to 1. Vital's
    kStereoWidth input is declared but never read, so the port has no such parameter. Defaults are this port's.
-   UNKNOWN: Vital's own defaults, which live in synth_parameters.cpp (not vendored).
+   UNKNOWN: whether they match Vital's own defaults in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
 
    Vital ramps wet, dry, decays, chorus depth, high-shelf coefficient and gain across each process() call, and the
    lookup wrap-around and the chorus phase advance once per call; the port does all of that per 64-sample block counted

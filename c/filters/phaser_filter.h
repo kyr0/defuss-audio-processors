@@ -20,8 +20,8 @@
 
    Parameters, Vital's units: cutoff in MIDI notes (Hz = 8.1758 * 2^(note / 12)); resonance 0 to 1; drive in dB, 0 to
    36 (Vital's clamp; the gain is futils::dbToMagnitude), scaled by (1 + resonance / 2) as in Vital; blend 0 to 2 (the
-   pass blend); style 0 positive or 1 negative; clean 0 or 1. The cutoff range, 0 to 140 notes, is this port's:
-   Vital's parameter ranges live in synth_parameters.cpp, which is not vendored.
+   pass blend); style 0 positive or 1 negative; clean 0 or 1. The cutoff range, 0 to 140 notes, is this port's.
+   UNKNOWN: whether it matches Vital's own range in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
 
    Vital ramps resonance, drive and the three tap gains linearly across each process() call and reads the cutoff per
    sample relative to the last sample of the call. The port does that per 64-sample block counted from the stream

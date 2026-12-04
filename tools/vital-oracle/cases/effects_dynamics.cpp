@@ -28,8 +28,8 @@ Recording linkwitzRiley(float cutoff, const std::string& input, const std::strin
   return {run, output};
 }
 
-// MultibandCompressor inputs by the port's parameter name, and Vital's preset defaults (src/common/
-// synth_parameters.cpp at the vendored commit, not vendored), which every case starts from: an unset Value reads 0.
+// MultibandCompressor inputs by the port's parameter name, and Vital's preset defaults
+// (vendor/vital/src/common/synth_parameters.cpp), which every case starts from: an unset Value reads 0.
 const std::vector<std::pair<std::string, int>> kCompressorInputs = {
   {"lowUpperRatio", vital::MultibandCompressor::kLowUpperRatio},
   {"bandUpperRatio", vital::MultibandCompressor::kBandUpperRatio},

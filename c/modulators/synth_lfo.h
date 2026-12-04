@@ -1,0 +1,328 @@
+/* Shape LFO, ported from Vital (vendor/vital/src/synthesis/modulators/synth_lfo.cpp, SynthLfo, Copyright 2013-2019
+   Matt Tytel, GPL-3.0-or-later). It plays a drawn shape (line_generator.h) at a rate from tempo_chooser.h: the
+   output at phase p in [0, 1) is the shape's value there, read from a 2048-value table with Catmull-Rom
+   interpolation, so it lies in [0, 1] (a step in the shape overshoots slightly). Two outputs, left and right: the
+   right channel's phase is offset by `stereo` (left at phase + stereo / 2, right at phase - stereo / 2).
+
+   Parameters (Vital input -> parameter):
+   - Rate (TempoChooser): `sync` picks time (`frequency` in Hz, 0 to 1000), tempo, dotted or triplet (`tempo`, index
+     0 to 12 into Vital's synced ratios, at `bpm` 1 to 999; Vital's beats per second is bpm / 60), or keytrack (the
+     frequency of MIDI `note`, 0 to 127).
+   - kSyncType -> `mode`, Vital's six: trigger (free-running, a note-on restarts the cycle at `phase`), sync (a note-on
+     jumps to where the cycle would be had it run since the stream started: Vital's host song position, here the
+     module's own sample clock), envelope (one pass from `phase`, then holds the end), sustainEnvelope (one pass that
+     stops at `phase` while the gate is held), loopPoint (one pass, then loops from `phase` to the end), loopHold
+     (loops from the start to `phase` while held, then plays on to the end).
+   - kPhase -> `phase` (0 to 1), kStereoPhase -> `stereo` (-0.5 to 0.5).
+   - kFade -> `fade` in s (0 to 32): the amplitude ramps from 0 to 1 after each note-on; kDelay -> `delay` in s (0 to
+     32): the cycle and the fade wait after a note-on.
+   - kSmoothMode, kSmoothTime -> `smoothMode` (switch), `smoothTime` in s (0 to 32): a one-pole smoother with a
+     half-life of smoothTime / 5 (none below a 0.2 ms half-life), which replaces the fade (the amplitude is then 1).
+   - The shape: `shape` picks one of Vital's default shapes (LineGenerator's linear, triangle, square, sin, sawUp,
+     sawDown; triangle is Vital's default LFO) or `custom`. A custom shape is the minimum this port adds for drawn
+     shapes: `customPoints` sets the point count (1 to 100), and `customX` (phase, 0 to 1), `customY` (the LFO's
+     value there, 0 to 1; Vital stores 1 - value, so the port writes y = 1 - customY) and `customPower` (-20 to 20,
+     the curve to the next point) write to the point numbered `customIndex` (0 to 99) on each event, so a shape is a
+     run of events (src/modulators/synth_lfo.ts customShape builds them); `customSmooth` eases every segment. Points
+     must be in x order, as Vital requires. The custom table starts as Vital's LineGenerator does (2 points, values 0
+     at phase 0 to 1 at phase 1), and the parameters' defaults write those same values. Writing through one index
+     beats a parameter per point coordinate, which would need 300 parameters for Vital's 100 points or cap the count.
+   - kNoteTrigger -> `gate`: an event of 0.5 or more is a note-on (kVoiceOn: restart, and the gate is held), below
+     0.5 a note-off (kVoiceOff: releases the hold of the sustainEnvelope and loopHold modes).
+   kAmplitude and kNoteCount have no effect on Vital's output value, and the phase and frequency outputs are not
+   ported.
+
+   Vital resets an LFO at the start of the process() call that carries the note trigger and offsets its phase by
+   the trigger's sample within the call. The port runs Vital's process() every 64 samples counted from the stream
+   start, so every parameter, shape change and gate event takes effect at the next 64-sample boundary, as Vital does
+   with a trigger at offset 0; the last gate event before a boundary wins (Vital carries one trigger per call).
+   Acting on the event's own sample instead would mean recomputing Vital's call from its start, where Vital applies
+   the reset, and the samples before the event are already out; the boundary keeps every sample Vital's.
+   Vital runs LFOs at control rate (one value per call) unless they modulate an audio-rate destination; this port
+   is the audio-rate path, one value per sample. A reset returns to Vital's initial state and keeps the shape; the
+   sample clock of the sync mode keeps running. The ranges and defaults are this port's; UNKNOWN: whether they match Vital's
+   own in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
+   VERIFIED: tests/modulators/synth_lfo.test.ts matches Vital sample for sample in ten cases covering the six modes,
+   the seven shapes, the five rate modes, fade, delay, smoothing and stereo phase: bit for bit except the smooth
+   shapes (sinf: 1.19e-7 at most). It also checks the job: a 100 Hz triangle with stereo 0.5 follows its ideal phase
+   +-0.25 over one second within 1.5e-3 (the table's resolution); the envelope mode holds its end after one cycle;
+   the sustainEnvelope mode holds phase 0.5 while the gate is held; a gate event at 1000 restarts at 1024.
+   No local copy of the state in process(), unlike the house style: it is 10 KB with the line table, and the
+   per-sample loop only reads the block computed at the boundary. */
+#ifndef DAP_SYNTH_LFO_H
+#define DAP_SYNTH_LFO_H
+
+#include "line_generator.h"
+#include "tempo_chooser.h"
+
+enum {
+  DAP_SYNTH_LFO_FREQUENCY = 0,
+  DAP_SYNTH_LFO_SYNC = 1,
+  DAP_SYNTH_LFO_TEMPO = 2,
+  DAP_SYNTH_LFO_BPM = 3,
+  DAP_SYNTH_LFO_NOTE = 4,
+  DAP_SYNTH_LFO_MODE = 5,
+  DAP_SYNTH_LFO_PHASE = 6,
+  DAP_SYNTH_LFO_STEREO = 7,
+  DAP_SYNTH_LFO_FADE = 8,
+  DAP_SYNTH_LFO_DELAY = 9,
+  DAP_SYNTH_LFO_SMOOTH_MODE = 10,
+  DAP_SYNTH_LFO_SMOOTH_TIME = 11,
+  DAP_SYNTH_LFO_SHAPE = 12,
+  DAP_SYNTH_LFO_CUSTOM_POINTS = 13,
+  DAP_SYNTH_LFO_CUSTOM_INDEX = 14,
+  DAP_SYNTH_LFO_CUSTOM_X = 15,
+  DAP_SYNTH_LFO_CUSTOM_Y = 16,
+  DAP_SYNTH_LFO_CUSTOM_POWER = 17,
+  DAP_SYNTH_LFO_CUSTOM_SMOOTH = 18,
+  DAP_SYNTH_LFO_GATE = 19,
+  DAP_SYNTH_LFO_PARAMS = 20
+};
+/* SynthLfo::SyncType */
+enum { DAP_SYNTH_LFO_TRIGGER = 0, DAP_SYNTH_LFO_CLOCK = 1, DAP_SYNTH_LFO_ENVELOPE = 2, DAP_SYNTH_LFO_SUSTAIN_ENVELOPE = 3,
+       DAP_SYNTH_LFO_LOOP_POINT = 4, DAP_SYNTH_LFO_LOOP_HOLD = 5, DAP_SYNTH_LFO_MODES = 6 };
+#define DAP_SYNTH_LFO_CUSTOM DAP_LINE_SHAPES
+#define DAP_SYNTH_LFO_BLOCK 64u
+#define DAP_SYNTH_LFO_MAX_TIME 32.0f
+#define DAP_SYNTH_LFO_HALF_LIFE_RATIO 0.2f /* SynthLfo::kHalfLifeRatio */
+#define DAP_SYNTH_LFO_MIN_HALF_LIFE 0.0002f /* SynthLfo::kMinHalfLife */
+
+typedef struct {
+  float frequency, tempo, bpm, note, phase, stereo, fade, delay, smooth_time;
+  uint32_t sync, mode, smooth_mode, shape;
+} dap_synth_lfo_params;
+
+/* SynthLfo::LfoState for one lane (the audio-rate state). */
+typedef struct {
+  float delay_time_passed, fade_amplitude, smooth_value, offset, phase;
+} dap_synth_lfo_lane;
+
+typedef struct {
+  float sample_rate;
+  dap_synth_lfo_params next;
+  uint32_t shape; /* the shape in the line table; DAP_LINE_SHAPES + 1 forces a rebuild */
+  struct {
+    float x[DAP_LINE_GENERATOR_MAX_POINTS], y[DAP_LINE_GENERATOR_MAX_POINTS], power[DAP_LINE_GENERATOR_MAX_POINTS];
+    uint32_t count, index, smooth, changed;
+  } custom;
+  dap_line_generator line;
+  dap_synth_lfo_lane lane[2];
+  int held;          /* held_mask_ */
+  float pending;     /* gate trigger for the next boundary: a VoiceEvent code or 0 */
+  uint64_t clock;    /* samples from the stream start to the current block */
+  float out[2][DAP_SYNTH_LFO_BLOCK];
+  uint32_t phase;    /* samples into the current 64-sample block */
+} dap_synth_lfo;
+
+DAP_INLINE void dap_synth_lfo_set(dap_synth_lfo *l, uint32_t param, float value) {
+  dap_synth_lfo_params *n = &l->next;
+  uint32_t i = l->custom.index;
+  switch (param) {
+    case DAP_SYNTH_LFO_FREQUENCY: n->frequency = dap_clamp(value, 0.0f, 1000.0f); break;
+    case DAP_SYNTH_LFO_SYNC: n->sync = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)DAP_TEMPO_KEYTRACK); break;
+    case DAP_SYNTH_LFO_TEMPO: n->tempo = dap_clamp(value, 0.0f, (float)(DAP_TEMPO_RATIOS - 1)); break;
+    case DAP_SYNTH_LFO_BPM: n->bpm = dap_clamp(value, 1.0f, 999.0f); break;
+    case DAP_SYNTH_LFO_NOTE: n->note = dap_clamp(value, 0.0f, 127.0f); break;
+    case DAP_SYNTH_LFO_MODE: n->mode = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)(DAP_SYNTH_LFO_MODES - 1)); break;
+    case DAP_SYNTH_LFO_PHASE: n->phase = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_SYNTH_LFO_STEREO: n->stereo = dap_clamp(value, -0.5f, 0.5f); break;
+    case DAP_SYNTH_LFO_FADE: n->fade = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_TIME); break;
+    case DAP_SYNTH_LFO_DELAY: n->delay = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_TIME); break;
+    case DAP_SYNTH_LFO_SMOOTH_MODE: n->smooth_mode = dap_clamp(value, 0.0f, 1.0f) >= 0.5f; break;
+    case DAP_SYNTH_LFO_SMOOTH_TIME: n->smooth_time = dap_clamp(value, 0.0f, DAP_SYNTH_LFO_MAX_TIME); break;
+    case DAP_SYNTH_LFO_SHAPE: n->shape = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)DAP_SYNTH_LFO_CUSTOM); break;
+    case DAP_SYNTH_LFO_CUSTOM_POINTS:
+      l->custom.count = (uint32_t)dap_clamp(value + 0.5f, 1.0f, (float)DAP_LINE_GENERATOR_MAX_POINTS);
+      l->custom.changed = 1;
+      break;
+    case DAP_SYNTH_LFO_CUSTOM_INDEX:
+      l->custom.index = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)(DAP_LINE_GENERATOR_MAX_POINTS - 1));
+      break;
+    case DAP_SYNTH_LFO_CUSTOM_X: l->custom.x[i] = dap_clamp(value, 0.0f, 1.0f), l->custom.changed = 1; break;
+    case DAP_SYNTH_LFO_CUSTOM_Y: l->custom.y[i] = 1.0f - dap_clamp(value, 0.0f, 1.0f), l->custom.changed = 1; break;
+    case DAP_SYNTH_LFO_CUSTOM_POWER: l->custom.power[i] = dap_clamp(value, -20.0f, 20.0f), l->custom.changed = 1; break;
+    case DAP_SYNTH_LFO_CUSTOM_SMOOTH: l->custom.smooth = dap_clamp(value, 0.0f, 1.0f) >= 0.5f, l->custom.changed = 1; break;
+    case DAP_SYNTH_LFO_GATE:
+      l->pending = (float)(dap_clamp(value, 0.0f, 1.0f) >= 0.5f ? DAP_VITAL_VOICE_ON : DAP_VITAL_VOICE_OFF);
+      break;
+    default: break;
+  }
+}
+
+DAP_INLINE void dap_synth_lfo_reset(dap_synth_lfo *l) {
+  for (uint32_t c = 0; c < 2; c++) l->lane[c] = (dap_synth_lfo_lane){ 0 };
+  l->held = 0;
+  l->pending = 0.0f;
+}
+
+DAP_INLINE void dap_synth_lfo_init(dap_synth_lfo *l, float sample_rate) {
+  l->sample_rate = sample_rate;
+  l->next = (dap_synth_lfo_params){ .frequency = 2.0f, .tempo = 8.0f, .bpm = 120.0f, .note = 60.0f,
+                                    .sync = DAP_TEMPO_TIME, .mode = DAP_SYNTH_LFO_TRIGGER, .shape = DAP_LINE_TRIANGLE };
+  for (uint32_t i = 0; i < DAP_LINE_GENERATOR_MAX_POINTS; i++)
+    l->custom.x[i] = l->custom.y[i] = l->custom.power[i] = 0.0f;
+  l->custom.x[1] = 1.0f; /* LineGenerator's constructor: initLinear, (0, 1) to (1, 0) */
+  l->custom.y[0] = 1.0f;
+  l->custom.count = 2;
+  l->custom.index = l->custom.smooth = l->custom.changed = 0;
+  l->shape = DAP_LINE_SHAPES + 1;
+  l->clock = 0;
+  l->phase = 0;
+  dap_synth_lfo_reset(l);
+}
+
+/* SynthLfo::getValueAtPhase on the line table: Catmull-Rom between the two values around phase * 2048. */
+DAP_INLINE float dap_synth_lfo_value_at(const float *buffer, float phase) {
+  const float resolution = (float)DAP_LINE_GENERATOR_RESOLUTION;
+  const int32_t max_index = (int32_t)DAP_LINE_GENERATOR_RESOLUTION - 1;
+  float boost = dap_vital_clamp(phase * resolution, 0.0f, resolution);
+  int32_t index = dap_vital_to_int(boost);
+  index = index < max_index ? index : max_index;
+  index = index > 0 ? index : 0;
+  float t = boost - (float)index, w[4];
+  dap_vital_catmull_weights(t, w);
+  return dap_vital_weighted_sum(w, buffer + index);
+}
+
+/* One lane of SynthLfo::processAudioRate for a 64-sample block, after processTrigger. */
+DAP_INLINE void dap_synth_lfo_lane_block(dap_synth_lfo *l, uint32_t c, int reset, float frequency) {
+  const dap_synth_lfo_params *p = &l->next;
+  const float *table = l->line.buffer;
+  dap_synth_lfo_lane *s = &l->lane[c];
+  float *dest = l->out[c];
+  const uint32_t n = DAP_SYNTH_LFO_BLOCK;
+  const float tick_time = 1.0f / l->sample_rate;
+
+  /* processAudioRate */
+  float current_phase = s->phase;
+  s->phase = p->phase + p->stereo * (c ? -0.5f : 0.5f);
+  if (p->mode == DAP_SYNTH_LFO_SUSTAIN_ENVELOPE) current_phase = dap_vital_mask_load(current_phase, 0.0f, reset);
+  else current_phase = dap_vital_mask_load(current_phase, s->phase, reset);
+  float delta_offset = frequency * tick_time;
+  float current_offset = dap_vital_max(0.0f, s->offset);
+
+  /* the shared start of the processAudioRate* functions */
+  float delta_phase = (s->phase - current_phase) * (1.0f / (float)n);
+  float delay_time = p->delay + 0.0f; /* + trigger_delay_, which is 0 for a trigger at a block's start */
+  float delay_time_passed = s->delay_time_passed;
+  float current_amplitude = s->fade_amplitude;
+  float fade_increase = tick_time / dap_vital_max(tick_time, p->fade);
+  float smooth_mult = 0.0f;
+  if (p->smooth_mode) {
+    float half_life = p->smooth_time * DAP_SYNTH_LFO_HALF_LIFE_RATIO;
+    int smooth_mask = half_life > DAP_SYNTH_LFO_MIN_HALF_LIFE;
+    float exponent = -tick_time / dap_vital_max(half_life, DAP_SYNTH_LFO_MIN_HALF_LIFE);
+    smooth_mult = smooth_mask ? dap_vital_f_exp2(exponent) : 0.0f;
+    current_amplitude = 1.0f;
+  }
+  /* The smoother is recursive state: dap_flush zeroes it below 1e-20, where Vital's would turn subnormal. */
+  float current_value = s->smooth_value;
+  int delaying = delay_time > delay_time_passed;
+  int hold = 0; /* current_hold_mask, set at trigger_sample_, which is 0 here */
+
+  for (uint32_t i = 0; i < n; i++) {
+    delay_time_passed += tick_time;
+    int past_delay = delay_time_passed >= delay_time;
+    current_amplitude = dap_vital_clamp(current_amplitude + (past_delay ? fade_increase : 0.0f), 0.0f, 1.0f);
+    float step = past_delay ? delta_offset : 0.0f, read;
+    switch (p->mode) {
+      case DAP_SYNTH_LFO_ENVELOPE:
+        read = dap_vital_min(current_offset + current_phase, 1.0f);
+        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, read), current_value, smooth_mult));
+        current_offset = dap_vital_min(current_offset + step, 1.0f);
+        break;
+      case DAP_SYNTH_LFO_SUSTAIN_ENVELOPE: {
+        if (i == 0) hold = l->held;
+        float max = dap_vital_mask_load(1.0f, current_phase, hold);
+        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
+        current_offset = dap_vital_min(current_offset + step, max);
+        break;
+      }
+      case DAP_SYNTH_LFO_LOOP_POINT: {
+        current_offset += step;
+        int over = current_offset >= 1.0f;
+        current_offset = dap_vital_min(dap_vital_mask_load(current_offset, current_offset - 1.0f + current_phase, over), 1.0f);
+        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
+        break;
+      }
+      case DAP_SYNTH_LFO_LOOP_HOLD: {
+        current_offset += step;
+        int over = l->held && current_offset >= current_phase;
+        current_offset = dap_vital_min(dap_vital_mask_load(current_offset, current_offset - current_phase, over), 1.0f);
+        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
+        break;
+      }
+      default: /* trigger and sync */
+        read = dap_vital_mod(current_offset + current_phase);
+        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, read), current_value, smooth_mult));
+        current_offset = dap_vital_mod(current_offset + step);
+        break;
+    }
+    dest[i] = current_amplitude * current_value;
+    current_phase += delta_phase;
+  }
+
+  s->smooth_value = current_value;
+  s->fade_amplitude = current_amplitude;
+  s->delay_time_passed = delay_time_passed;
+  switch (p->mode) {
+    case DAP_SYNTH_LFO_ENVELOPE: s->offset = dap_vital_min(current_offset, 1.0f); break;
+    case DAP_SYNTH_LFO_SUSTAIN_ENVELOPE:
+      s->offset = dap_vital_min(current_offset, dap_vital_mask_load(1.0f, current_phase, hold));
+      break;
+    case DAP_SYNTH_LFO_LOOP_POINT:
+    case DAP_SYNTH_LFO_LOOP_HOLD: s->offset = current_offset; break;
+    default: {
+      /* Vital advances the stored offset by a whole block in one step unless the block started in the delay. */
+      float undelayed_offset = dap_vital_mod(s->offset + delta_offset * (float)n);
+      s->offset = dap_vital_mask_load(undelayed_offset, current_offset, delaying);
+      break;
+    }
+  }
+}
+
+/* SynthLfo::process for one 64-sample block, with the parameters set before its start. */
+DAP_INLINE void dap_synth_lfo_block(dap_synth_lfo *l) {
+  const dap_synth_lfo_params *p = &l->next;
+  uint32_t shape = p->shape;
+  if (shape != l->shape || (shape == DAP_SYNTH_LFO_CUSTOM && l->custom.changed)) {
+    if (shape == DAP_SYNTH_LFO_CUSTOM) {
+      dap_line_generator_set(&l->line, l->custom.count, l->custom.x, l->custom.y, l->custom.power, l->custom.smooth);
+      l->custom.changed = 0;
+    } else {
+      dap_line_generator_init_shape(&l->line, shape);
+    }
+    l->shape = shape;
+  }
+  float frequency = dap_tempo_chooser(p->frequency, p->tempo, p->bpm / 60.0f, p->sync, p->note);
+
+  /* processTrigger, with the trigger at the block's first sample */
+  int reset = l->pending == (float)DAP_VITAL_VOICE_ON, release = l->pending == (float)DAP_VITAL_VOICE_OFF;
+  l->pending = 0.0f;
+  l->held = (l->held || reset) && !release;
+  if (reset) {
+    float offset = p->mode == DAP_SYNTH_LFO_CLOCK
+                       ? dap_tempo_cycle_offset((double)l->clock / (double)l->sample_rate, frequency)
+                       : 0.0f; /* -(frequency * offset / sample_rate) with offset 0 */
+    for (uint32_t c = 0; c < 2; c++) {
+      dap_synth_lfo_lane *s = &l->lane[c];
+      s->delay_time_passed = s->fade_amplitude = s->smooth_value = 0.0f;
+      s->offset = dap_vital_mask_load(s->offset, offset, 1); /* Vital's maskLoad: -0 becomes +0 */
+    }
+  }
+  for (uint32_t c = 0; c < 2; c++) dap_synth_lfo_lane_block(l, c, reset, frequency);
+  l->clock += DAP_SYNTH_LFO_BLOCK;
+}
+
+DAP_INLINE void dap_synth_lfo_tick(dap_synth_lfo *l, float *left, float *right) {
+  if (l->phase == 0) dap_synth_lfo_block(l);
+  *left = l->out[0][l->phase];
+  *right = l->out[1][l->phase];
+  l->phase = (l->phase + 1u) % DAP_SYNTH_LFO_BLOCK;
+}
+
+DAP_INLINE void dap_synth_lfo_process(dap_synth_lfo *l, float *left, float *right, uint32_t frames) {
+  for (uint32_t i = 0; i < frames; i++) dap_synth_lfo_tick(l, &left[i], &right[i]);
+}
+
+#endif
