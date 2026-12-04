@@ -46,3 +46,8 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T15:38:22Z s=b1183a63 FINDING Makefile:VITAL_CPP learn=none: oracle build fails on recurrence
 2026-12-04T15:38:22Z s=b1183a63 FINDING c/*/*.h, wasm/*/*.c, c/pffft/*, ARCH.md:104, THIRD_PARTY.txt:14, tests/dsp.ts:108 learn=none: a check for dangling path references in comments would need a parser for prose paths; one-off after a move
 2026-12-04T15:38:22Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md learn=none: documentation only
+2026-12-04T16:10:32Z s=b1183a63 DONE fp=ccd0e14d7757 cov=95.2% paths=e2e/consumer/offline.mjs,e2e/consumer/page.mjs,e2e/run.ts,package.json(+3)
+2026-12-04T16:10:32Z s=b1183a63 FINDING e2e/run.ts:runs check learn=none: make e2e exercises both branches on every run (two generators, eight processors)
+2026-12-04T16:10:32Z s=b1183a63 FINDING e2e/consumer/offline.mjs:chosen.legato_filter learn=none: make e2e fails on recurrence
+2026-12-04T16:10:32Z s=b1183a63 FINDING package.json:exports learn=none: the e2e discovers modules from these exports
+2026-12-04T16:10:32Z s=b1183a63 FINDING tests/fixtures/filters/dc_filter/*.json:oracle.harness learn=none: provenance refresh only

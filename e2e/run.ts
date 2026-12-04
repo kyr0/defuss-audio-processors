@@ -72,7 +72,7 @@ try {
   const report = { chromium: browser.version(), ...result, problems };
   writeFileSync(join(output, 'e2e-browser.json'), JSON.stringify(report, null, 2));
   log('browser run', { report: 'output/e2e-browser.json' });
-  const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number }[];
+  const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number; generator: boolean }[];
   const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
   const failures = [
@@ -80,7 +80,8 @@ try {
     ...((result.errors as string[]) ?? []),
     ...(runs.length === result.expectedRuns ? [] : [`expected ${result.expectedRuns} live runs, got ${runs.length}`]),
     ...(fft && fft.roundTrip < 1e-6 ? [] : [`fft round trip in Chromium: ${JSON.stringify(fft)}`]),
-    ...runs.filter((r) => r.differing !== 0 || r.position !== r.frames).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
+    // A processor consumes exactly its input; a generator keeps running on the audio clock past the compared frames.
+    ...runs.filter((r) => r.differing !== 0 || (r.generator ? r.position < r.frames : r.position !== r.frames)).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
   ];
   if (failures.length) {

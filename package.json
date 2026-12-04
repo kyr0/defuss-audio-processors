@@ -56,6 +56,18 @@
       "types": "./dist/filters/trapezoidal_svf.d.ts",
       "import": "./dist/filters/trapezoidal_svf.js"
     },
+    "./utilities/legato_filter": {
+      "types": "./dist/utilities/legato_filter.d.ts",
+      "import": "./dist/utilities/legato_filter.js"
+    },
+    "./utilities/peak_meter": {
+      "types": "./dist/utilities/peak_meter.d.ts",
+      "import": "./dist/utilities/peak_meter.js"
+    },
+    "./utilities/portamento_slope": {
+      "types": "./dist/utilities/portamento_slope.d.ts",
+      "import": "./dist/utilities/portamento_slope.js"
+    },
     "./worklet": {
       "types": "./dist/worklet.d.ts",
       "import": "./dist/worklet.js"

@@ -54,7 +54,7 @@ async function liveEqualsOffline(context, processor, params, event, sweep) {
   let differing = 0;
   output.forEach((c, k) => c.forEach((v, i) => { if (Object.is(v, offline[k][i]) === false) differing++; }));
   live.node.disconnect();
-  return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing };
+  return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing, generator: spec.inputs === 0 };
 }
 
 async function graphChain(context, saturate, svf) {
