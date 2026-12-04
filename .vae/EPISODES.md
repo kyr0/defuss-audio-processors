@@ -88,3 +88,11 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T17:16:00Z s=b1183a63 FINDING ARCH.md:Ports from Vital; c/*/ARCH.md learn=none: page facts verified against repo and fixtures
 2026-12-04T17:16:00Z s=b1183a63 FINDING README.md, c/*/ARCH.md vs c/effects/compressor.h and src/effects/distortion.ts learn=none: tracked for the ranges merge
 2026-12-04T17:16:00Z s=b1183a63 FINDING c/vital/filter_state.h:11 learn=none: the docs gate rejects the form
+2026-12-04T17:19:44Z s=b1183a63 DONE fp=6b570997a7f0 cov=97.8% paths=c/effects/compressor.h,c/effects/delay.h,c/effects/distortion.h,c/effects/phaser.h(+222)
+2026-12-04T17:19:44Z s=b1183a63 FINDING src/*/*.ts specs and c/*/*.h clamps (28 ports) learn=none: headers now say VERIFIED with the entry names and conversion
+2026-12-04T17:19:44Z s=b1183a63 FINDING c/effects/compressor.h, src/effects/distortion.ts learn=none: doc facts corrected
+2026-12-04T17:19:44Z s=b1183a63 FINDING c/filters/phaser_filter.h learn=none: design reason documented
+2026-12-04T17:19:44Z s=b1183a63 FINDING tests/{synth_lfo,random_lfo,sample_source,comb_filter,formant_filter,phaser_filter}.test.ts learn=none: tests assert recorded inputs, not defaults
+2026-12-04T17:19:44Z s=b1183a63 FINDING tools/vital-oracle/cases/{modulators,producers,utilities}.cpp, e2e/consumer/page.mjs:102 learn=none: comments match the code
+2026-12-04T17:19:44Z s=b1183a63 FINDING c/utilities/legato_filter.h learn=none: stays open
+2026-12-04T17:19:44Z s=b1183a63 FINDING tools/vital-oracle/cases/utilities.cpp:6 learn=none: docs gate requires a claim per changed file

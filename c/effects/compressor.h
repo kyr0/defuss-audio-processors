@@ -1,7 +1,11 @@
 /* Multiband compressor, ported from Vital (vendor/vital/src/synthesis/effects/compressor.cpp, MultibandCompressor and
-   Compressor, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). Two Linkwitz-Riley crossovers (filters/
-   linkwitz_riley_filter) at 120 Hz and 2500 Hz split the signal into a low, a band and a high band; each band has its
-   own compressor, and the compressed bands are summed. Per band:
+   Compressor, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). Three Linkwitz-Riley crossovers (filters/
+   linkwitz_riley_filter) split the signal into a low, a band and a high band: one at 120 Hz on the input, one at
+   2500 Hz on its high output, which gives the band and the high band, and one at 2500 Hz on its low output, whose two
+   outputs are summed again, so the low band passes the same 2500 Hz allpass as the other two and stays in phase with
+   them. Vital does this with two four-lane filters: its 2500 Hz filter runs the 120 Hz filter's low and high outputs
+   in separate lanes (MultibandCompressor::packFilterOutput), and packLowBandCompressor sums the low lanes' outputs.
+   Each band has its own compressor, and the compressed bands are summed. Per band:
 
    - Two envelopes follow the squared input, env = (x^2 + env N) / (N + 1), with N the attack length in samples while
      x^2 rises above the envelope and the release length otherwise. The upper envelope is held at or above the upper
@@ -37,6 +41,11 @@
      crossover, band settings). Default 0. Changing it resets the filters and envelopes, as in Vital.
    - mix: 0 (dry) to 1 (compressed), shared by the bands; default 1. Each band mixes its own filtered input, so with
      more than one band, mix 0 gives the input through the crossovers' allpass, not the input itself.
+   VERIFIED: compared on 2026-12-04 with the compressor_* entries of vendor/vital/src/common/synth_parameters.cpp, all
+   linear or indexed, which CompressorModule passes on unscaled: every default above is the parameter's default, and
+   every range the parameter's range (ratios 0 to 1 and -1 to 1, gains -30 to 30 dB, attack, release and mix 0 to 1,
+   compressor_enabled_bands 0 to 3) except the thresholds, which stay at compressor.cpp's kMinThreshold and
+   kMaxThreshold, explicitly: the recordings drive them to 0 and 12 dB, and the processor takes them.
 
    Vital reads its inputs once per process() call and ramps the output gain and the mix linearly across the call;
    the port does that every 64 samples counted from the stream start, ramping over those 64 samples. A stream starts

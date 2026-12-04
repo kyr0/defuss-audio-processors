@@ -3,6 +3,8 @@
 // - peak_meter and portamento_slope record one value per block (frame b's block in sample b / 64 of the recording);
 // - legato_filter records its retriggers as a signal: the trigger's value on the sample of its offset, 0 elsewhere.
 // Events land on block boundaries, except triggers, which carry their sample offset as in Vital.
+// VERIFIED: a full `make oracle` on 2026-12-04 rewrote these 11 recordings byte for byte; tests/utilities/*.test.ts
+// compare the ports with them at tolerance 0.
 #include "../oracle.h"
 
 #include "legato_filter.h"
@@ -51,6 +53,8 @@ Recording portamento(Run run) {
     {"force", vital::PortamentoSlope::kPortamentoForce}, {"scale", vital::PortamentoSlope::kPortamentoScale},
     {"time", vital::PortamentoSlope::kRunSeconds}, {"slope", vital::PortamentoSlope::kSlopePower},
     {"notesHeld", vital::PortamentoSlope::kNumNotesPressed}};
+  // Inputs for the parameters a case leaves unset: the port's defaults when the cases were recorded. The spec's
+  // defaults now follow Vital's (synth_parameters.cpp); the module's test sets any recorded value that differs.
   std::map<std::string, double> defaults = {{"target", 60}, {"source", 60}, {"time", 0}, {"slope", 0},
                                             {"scale", 0}, {"force", 0}, {"notesHeld", 1}};
   std::vector<std::unique_ptr<vital::Value>> values;

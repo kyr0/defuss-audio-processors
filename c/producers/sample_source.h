@@ -29,14 +29,21 @@
    triggers kVoiceOn on the voice's reset output when a dead voice starts). A reset also returns the bounce direction,
    the glides and the random generator (std::mt19937, seed 0) to their initial state; the loaded recording stays.
    - transpose: semitones, -96 to 96 (Vital clamps transpose + tune to this range).
-   - tune: semitones, -1 to 1. These ranges and defaults (level 1, loop off) are this port's. UNKNOWN: whether they
-     match Vital's own in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
+   - tune: semitones, -1 to 1.
    - level: Vital's amplitude control, 0 to sqrt 2; the gain is level^2 (2, or +6 dB, at most).
    - pan: -1 (left) to 1 (right), Vital's equal-power pan: gain sqrt 2 * sin1(1/8 -+ pan / 8), 1.0013 per side at 0.
    - loop, bounce, randomStart: switches (Vital's kLoop, kBounce, kRandomPhase). With loop and bounce on, playback runs
      forward and backward without end; with bounce alone it plays forward, backward and stops.
    - noteOn: the trigger (Vital's kVoiceOn on kReset); an event setting it to 1 (0.5 or more) restarts playback.
    Left out: keytracking (a single generator has transpose for that), transpose quantize, the phase output.
+   VERIFIED: the defaults are Vital's sample parameters in vendor/vital/src/common/synth_parameters.cpp, which
+   SampleModule passes on unscaled (sample_level is an audio-rate control, so its quadratic scale is not applied
+   there; SampleSource squares it): sample_transpose -48 to 48, default 0; sample_tune -1 to 1, default 0;
+   sample_level 0 to 1, default 0.70710678 (gain 0.5); sample_pan -1 to 1, default 0; sample_loop default 1 (on);
+   sample_bounce and sample_random_phase default 0; sample_keytrack default 0 (off), which is what leaving keytracking
+   out gives. Two ranges stay at SampleSource's clamps, wider than the parameters', explicitly: transpose -96 to 96
+   (kMinTranspose, kMaxTranspose, applied to transpose plus tune) and level 0 to sqrt 2 (kMaxAmplitude); the
+   recordings drive the level to 1.3. noteOn is the voice's note event.
 
    Vital's quirks this port keeps, because the recordings contain them: reading starts 3 samples of the chosen copy
    late (the copies carry 4 samples of padding, read from index 0); a sample that ends without loop holds its third
@@ -401,7 +408,7 @@ DAP_INLINE void dap_sample_source_init(dap_sample_source *s, float sample_rate, 
   s->sample = sample;
   s->random = random;
   s->sample_rate = sample_rate;
-  s->next = (dap_sample_source_params){ .level = 1.0f };
+  s->next = (dap_sample_source_params){ .level = 0.70710678f, .loop = 1 };
   s->cur = s->next;
   s->phase = 0;
   dap_sample_source_reset(s);

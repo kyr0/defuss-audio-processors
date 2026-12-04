@@ -5,10 +5,10 @@
    and dual styles saturate their output with Vital's hard tanh (linear within +-0.66); shelving does not.
 
    Parameters (units of the spec, src/filters/svf_filter.ts):
-   - cutoff, Hz [10, 20000]. Vital takes a MIDI note; it computes Hz = 8.1757989156 * 2^(note / 12) and reads the
-     integrator gain tan(pi * min(Hz / sample rate, 1)) (capped at tan(0.499 pi)) from a 2,048-point Catmull-Rom table.
-     The port takes the Hz itself, so Hz values that Vital computes from a note give Vital's frequency ratio bit for
-     bit, and any other value is exact too.
+   - cutoff, Hz [12.978, 21096.16], default 261.63. Vital takes a MIDI note; it computes Hz = 8.1757989156 *
+     2^(note / 12) and reads the integrator gain tan(pi * min(Hz / sample rate, 1)) (capped at tan(0.499 pi)) from a
+     2,048-point Catmull-Rom table. The port takes the Hz itself, so Hz values that Vital computes from a note give
+     Vital's frequency ratio bit for bit, and any other value is exact too.
    - resonance, [0, 1]: Q = 0.5 + 15.5 resonance^3 (the damping is 1 / Q).
    - drive, dB [0, 36]: input gain 2^(dB / 6.02) (Vital's fast dbToMagnitude), divided by 1 + 2 resonance^3, with the
      output divided by the square root of the drive gain. Shelving ignores drive.
@@ -17,6 +17,15 @@
    - gain, dB [-15, 15]: output gain 10^(dB / 20); for shelving the shelf or bell gain.
    Vital's shelving style also moves the cutoff it displays (midi_cutoff_), which its audio path never reads; the port
    leaves it out.
+   VERIFIED: the ranges and defaults are Vital's filter parameters in vendor/vital/src/common/synth_parameters.cpp
+   (filter_parameter_list; all linear, so FilterModule passes the stored values on unscaled): filter_N_cutoff 8 to 136
+   notes, default 60 (12.978, 21096.16 and 261.63 Hz, utils::midiNoteToFrequency in float), filter_N_resonance 0 to 1,
+   default 0.5, filter_N_blend 0 to 2, default 0, filter_N_style default 0 (0 to 9 for all models; DigitalSvf reads 0 to
+   5). The drive range stays wider than filter_N_drive's 0 to 20 dB (default 0), explicitly: SynthFilter's
+   FilterState::loadSettings clamps the drive to [0, 36] dB (kMinDriveGain, kMaxDriveGain) and scales it over that span,
+   and modulation adds to the stored value unclamped (cr::VariableAdd). The gain range is DigitalSvf::kMinGain to
+   kMaxGain, which the equalizer's eq_*_gain parameters use (default 0); the filter module leaves the input unplugged,
+   so a Vital filter runs at 0 dB.
 
    Control rate. Vital applies a parameter change over one process() call: resonance, drive, output gain and the
    blend weights glide linearly from their old to their new value across the call, while the cutoff steps. The port
@@ -54,8 +63,11 @@ enum {
 };
 #define DAP_SVF_FILTER_BLOCK 64u
 #define DAP_SVF_FILTER_INCREMENT (1.0f / 64.0f) /* Vital's 1 / num_samples */
-#define DAP_SVF_FILTER_MIN_CUTOFF 10.0f
-#define DAP_SVF_FILTER_MAX_CUTOFF 20000.0f
+/* Vital's filter cutoff range, MIDI notes 8 to 136, and its default, note 60, in Hz as utils::midiNoteToFrequency
+   computes them (float); the filter models svf, sallen_key, ladder, diode and dirty share them. */
+#define DAP_SVF_FILTER_MIN_CUTOFF 12.978272438049316f
+#define DAP_SVF_FILTER_MAX_CUTOFF 21096.16015625f
+#define DAP_SVF_FILTER_DEFAULT_CUTOFF 261.62557983398438f
 
 /* DigitalSvf::computeSvfOnePoleFilterCoefficient: the SVF's own table function, tan(pi min(ratio, 0.499)). */
 DAP_INLINE float dap_svf_filter_coefficient(float frequency_ratio) {
@@ -263,7 +275,7 @@ DAP_INLINE void dap_svf_filter_reset(dap_svf_filter *s) {
 DAP_INLINE void dap_svf_filter_init(dap_svf_filter *s, float sample_rate, const dap_vital_lookup *lookup) {
   s->lookup = *lookup;
   s->inv_sample_rate = 1.0f / sample_rate;
-  s->next = (dap_svf_filter_params){ .cutoff = 1000.0f, .resonance = 0.5f };
+  s->next = (dap_svf_filter_params){ .cutoff = DAP_SVF_FILTER_DEFAULT_CUTOFF, .resonance = 0.5f };
   dap_digital_svf_init(&s->svf, 0.5f, 16.0f); /* DigitalSvf::kDefaultMinResonance, kDefaultMaxResonance */
   s->coefficient = 0.0f;
   s->phase = 0;

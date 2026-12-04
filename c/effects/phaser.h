@@ -14,12 +14,20 @@
    Parameters, in Vital's input order and units: mix 0 to 1 (dry to wet, linear crossfade); rate in Hz; feedback 0 to 1
    (the filter's resonance); center in MIDI notes (Hz = 8.1758 * 2^(note / 12)); modDepth in semitones (the sweep is
    center +- modDepth); phaseOffset 0 to 1 (stereo LFO offset, in half cycles: 0.5 puts the channels a quarter cycle
-   apart each way); blend 0 to 2 (the filter's pass blend: one, three or five peaks). The ranges and defaults are this
-   port's. UNKNOWN: whether they match Vital's own in vendor/vital/src/common/synth_parameters.cpp (not compared yet). Vital ramps mix,
-   depth and offset across each process() call; the port does that per 64-sample block counted from the stream start,
-   with parameters latched at the block's start, so a change takes effect at the next 64-sample boundary. A reset is
-   Vital's hardReset: it clears the filters and makes the depth and offset jump to their parameters; the LFO phase runs
-   on.
+   apart each way); blend 0 to 2 (the filter's pass blend: one, three or five peaks).
+   VERIFIED: the ranges and defaults are Vital's phaser parameters in vendor/vital/src/common/synth_parameters.cpp,
+   which PhaserModule passes on unscaled (all linear but the rate): phaser_dry_wet 0 to 1, default 1; phaser_feedback 0
+   to 1, default 0.5; phaser_center 8 to 136 notes, default 80; phaser_mod_depth 0 to 48 semitones, default 24;
+   phaser_phase_offset 0 to 1, default 0.33333333; phaser_blend 0 to 2, default 1. The rate is phaser_frequency, -5 to
+   2, default -3, exponential: ExponentialScale clamps it and computes 2^x Hz, so 1/32 to 4 Hz, default 0.125 Hz
+   (futils::pow gives 0.12499994). The rate range stays 0 to 20 Hz, explicitly: Vital's phaser reaches its rate through
+   a TempoChooser whose synced rates (phaser_tempo 0 to 10, up to 4 cycles per beat) run from 0 (freeze) to 20 Hz at the
+   300 bpm top of beats_per_minute; the port has no tempo sync, so `rate` stands for both. (Vital's default patch syncs,
+   phaser_sync 1: phaser_tempo 3, 1/32 cycle per beat, is 0.0625 Hz at 120 bpm.)
+   Vital ramps mix, depth and offset across each process() call; the port does that per 64-sample block counted from the
+   stream start, with parameters latched at the block's start, so a change takes effect at the next 64-sample boundary.
+   A reset is Vital's hardReset: it clears the filters and makes the depth and offset jump to their parameters; the LFO
+   phase runs on.
 
    Deviations from Vital, both deliberate. Vital's phaser never passes its sample rate on to its filter (an idle
    processor, which ProcessorRouter::setSampleRate skips), so at any host rate the filter places its cutoff as if the
@@ -74,7 +82,7 @@ DAP_INLINE void dap_phaser_set(dap_phaser *p, uint32_t param, float value) {
     case DAP_PHASER_MIX: n->mix = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_PHASER_RATE: n->rate = dap_clamp(value, 0.0f, 20.0f); break;
     case DAP_PHASER_FEEDBACK: n->feedback = dap_clamp(value, 0.0f, 1.0f); break;
-    case DAP_PHASER_CENTER: n->center = dap_clamp(value, 0.0f, 140.0f); break;
+    case DAP_PHASER_CENTER: n->center = dap_clamp(value, 8.0f, 136.0f); break;
     case DAP_PHASER_MOD_DEPTH: n->mod_depth = dap_clamp(value, 0.0f, 48.0f); break;
     case DAP_PHASER_PHASE_OFFSET: n->phase_offset = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_PHASER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
@@ -94,8 +102,8 @@ DAP_INLINE void dap_phaser_reset(dap_phaser *p) {
    after construction: mix, depth, offset and LFO phase 0, the filters' ramp targets 0. */
 DAP_INLINE void dap_phaser_init(dap_phaser *p, float sample_rate, dap_vital_lookup lookup) {
   p->sample_rate = sample_rate;
-  p->next = (dap_phaser_params){ .mix = 1.0f, .rate = 0.5f, .feedback = 0.5f, .center = 80.0f, .mod_depth = 24.0f,
-                                 .phase_offset = 0.33f, .blend = 1.0f };
+  p->next = (dap_phaser_params){ .mix = 1.0f, .rate = 0.125f, .feedback = 0.5f, .center = 80.0f, .mod_depth = 24.0f,
+                                 .phase_offset = 0.33333333f, .blend = 1.0f };
   dap_phaser_filter_init(&p->filter[0], sample_rate, lookup);
   dap_phaser_filter_init(&p->filter[1], sample_rate, lookup);
   p->mix = p->mod_depth = p->phase_offset = 0.0f;

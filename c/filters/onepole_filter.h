@@ -8,7 +8,9 @@
 
    Parameters: mode (0 lowpass, 1 highpass) and cutoff in Hz, clamped to [1, 20000] and to 0.49 * sample_rate (NaN
    becomes 1 Hz). Both take effect on the next sample, not on a 64-sample boundary: nothing here comes from Vital's
-   block-wise parameter handling.
+   block-wise parameter handling. VERIFIED: no Vital parameter feeds either (OnePoleFilter is a building block inside
+   Vital's filters and effects; vendor/vital/src/common/synth_parameters.cpp has no entry for it), so the ranges and
+   defaults are this port's.
 
    The coefficient is the exact one, G = t / (1 + t) with t = tan(pi cutoff / sample_rate): the bilinear transform of
    1 / (1 + s / wc) prewarped at the cutoff. Vital computes tan(w / (w + 1)) with w = pi cutoff / sample_rate instead,

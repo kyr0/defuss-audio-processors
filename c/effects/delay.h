@@ -30,13 +30,24 @@
    Parameters, in Vital's input order and units: wet 0 to 1 (equal-power crossfade, futils::equalPowerFade); frequency
    and frequencyAux in Hz (frequencyAux is the right channel's in the stereo and both ping-pong styles); feedback -1 to
    1; damping 0 to 1; style as above; filterCutoff in MIDI notes; filterSpread 0 to 1 (the band's half-width in units of
-   8 octaves). Ranges beyond Vital's clamps and the defaults are this port's. UNKNOWN: whether they match Vital's own ranges
-   and defaults in vendor/vital/src/common/synth_parameters.cpp (not compared yet). Vital ramps wet, dry, feedback, period and the filter coefficients
-   across each process() call; the port does that per 64-sample block counted from the stream start, with the parameters
-   latched at the block's start. The state after init is Vital's after construction: the frequency starts at 2 Hz (so a
-   target of 2 Hz does not glide), the period at 100 samples, wet and dry at 0. A reset is Vital's hardReset: it clears
-   the memory and the filters; the time smoothers keep their values. Values written to the memory and the filter states
-   below 1e-20 become 0 (Wasm has no flush-to-zero mode).
+   8 octaves).
+   VERIFIED: the defaults and most ranges are Vital's delay parameters in vendor/vital/src/common/synth_parameters.cpp,
+   which DelayModule passes on unscaled (all linear but the frequencies): delay_dry_wet 0 to 1, default 0.3334;
+   delay_feedback -1 to 1, default 0.5; delay_filter_cutoff 8 to 136 notes, default 60; delay_filter_spread 0 to 1,
+   default 1; delay_style 0 to 3, default 0. The frequencies are delay_frequency and delay_aux_frequency, -2 to 9,
+   default 2, exponential: ExponentialScale clamps them and computes 2^x Hz, so 0.25 to 512 Hz, default 4 Hz
+   (futils::pow gives 4.0000014). Vital's default patch syncs them instead (delay_sync 1, delay_tempo 9: 2 cycles per
+   beat), which at the default 120 bpm is 4 Hz too. Three ranges stay wider, explicitly, because Vital's Delay
+   processor gets more than the delay parameters give it: the frequencies span 0.01 to 20,000 Hz, since tempo sync
+   reaches down to 1/72 Hz (dotted 1/16 cycle per beat at 20 bpm) and Vital's flanger drives this delay up to its
+   kMaxFrequency of 20,000 Hz; styles 4 to 6 are Delay's own (the flanger uses kClampedUnfiltered); and damping, 0 to
+   1, has no parameter at all (no module plugs Delay::kDamping, so Vital runs it at 0, the default here).
+   Vital ramps wet, dry, feedback, period and the filter coefficients across each process() call; the port does that per
+   64-sample block counted from the stream start, with the parameters latched at the block's start. The state after init
+   is Vital's after construction: the frequency starts at 2 Hz (so a target of 2 Hz does not glide, and the default of 4
+   Hz glides in from it, as in Vital), the period at 100 samples, wet and dry at 0. A reset is Vital's hardReset: it
+   clears the memory and the filters; the time smoothers keep their values. Values written to the memory and the filter
+   states below 1e-20 become 0 (Wasm has no flush-to-zero mode).
    VERIFIED: per tests/effects/delay.test.ts, the port equals Vital's output bit for bit on noise, a burst and a sine
    across all seven styles with parameter steps, and on an impulse through a frequency glide up to the flushed tail (at
    most 6.7e-22 apart).
@@ -107,7 +118,7 @@ DAP_INLINE void dap_delay_set(dap_delay *d, uint32_t param, float value) {
     case DAP_DELAY_FEEDBACK: n->feedback = dap_clamp(value, -1.0f, 1.0f); break;
     case DAP_DELAY_DAMPING: n->damping = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_DELAY_STYLE: n->style = (uint32_t)(dap_clamp(value, 0.0f, (float)(DAP_DELAY_STYLES - 1)) + 0.5f); break;
-    case DAP_DELAY_FILTER_CUTOFF: n->filter_cutoff = dap_clamp(value, 0.0f, 140.0f); break;
+    case DAP_DELAY_FILTER_CUTOFF: n->filter_cutoff = dap_clamp(value, 8.0f, 136.0f); break;
     case DAP_DELAY_FILTER_SPREAD: n->filter_spread = dap_clamp(value, 0.0f, 1.0f); break;
     default: break;
   }
@@ -127,7 +138,7 @@ DAP_INLINE void dap_delay_reset(dap_delay *d) {
 DAP_INLINE void dap_delay_init(dap_delay *d, float sample_rate, float *mem, float capacity) {
   int32_t size = dap_delay_request(sample_rate, capacity);
   d->sample_rate = sample_rate;
-  d->next = (dap_delay_params){ .wet = 0.3f, .frequency = 2.0f, .frequency_aux = 2.0f, .feedback = 0.5f,
+  d->next = (dap_delay_params){ .wet = 0.3334f, .frequency = 4.0f, .frequency_aux = 4.0f, .feedback = 0.5f,
                                 .damping = 0.0f, .filter_cutoff = 60.0f, .filter_spread = 1.0f,
                                 .style = DAP_DELAY_MONO };
   dap_vital_memory_init(&d->memory[0], mem, size);

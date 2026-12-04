@@ -99,7 +99,7 @@ try {
     yin: [{ hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }],
     distortion: [{ type: 3, drive: 12 }, { param: 'type', value: 5 }],
     compressor: [{}, { param: 'enabledBands', value: 2 }], // a band layout change resets the state
-    // The default 2 Hz echo would arrive after the 20,000 compared frames.
+    // Short stereo echoes inside the 20,000 compared frames, then a switch to ping-pong.
     delay: [{ frequency: 20, frequencyAux: 30, style: 1, wet: 0.5 }, { param: 'style', value: 2 }],
     reverb: [{ decay: 1, wet: 0.5 }, { param: 'size', value: 0.8 }],
     // A looped 0.25 s recording at 44.1 kHz (resampled to 48 kHz), retriggered by the note-on.

@@ -12,8 +12,8 @@ export const randomLfo = defineProcessor({
   inputs: 0,
   outputs: 2,
   params: [
-    { name: 'frequency', default: 1, min: 0, max: 1000, unit: 'Hz' },
-    { name: 'sync', default: 0, min: 0, max: 4, values: ['time', 'tempo', 'dotted', 'triplet', 'keytrack'] },
+    { name: 'frequency', default: 2, min: 0, max: 1000, unit: 'Hz' },
+    { name: 'sync', default: 1, min: 0, max: 4, values: ['time', 'tempo', 'dotted', 'triplet', 'keytrack'] },
     { name: 'tempo', default: 8, min: 0, max: 12, values: TEMPO_NOTES },
     { name: 'bpm', default: 120, min: 1, max: 999, unit: 'bpm' },
     { name: 'note', default: 60, min: 0, max: 127, unit: 'note' },

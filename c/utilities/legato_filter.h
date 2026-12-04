@@ -12,6 +12,11 @@
    elsewhere. Vital carries one trigger per process() call; here two triggers on one sample keep the last, and
    triggers on different samples of a block are filtered one after the other. A reset forgets the last passed event
    (Vital's initial kVoiceOff) and drops a pending trigger.
+   VERIFIED: no module of this Vital commit builds a LegatoFilter (synth_voice_handler.h only declares the class), so
+   no parameter reaches it; the synth's `legato` parameter in vendor/vital/src/common/synth_parameters.cpp (indexed,
+   0 to 1, default 0) goes to VoiceHandler::setLegato and has the port's range and default. HYPOTHESIS: it is the
+   switch LegatoFilter::kLegato was meant for; falsifier: a Vital version that plugs another control into kLegato.
+   `trigger` is the voice's event, not a parameter.
    VERIFIED: tests/utilities/legato_filter.test.ts matches Vital's retriggers sample for sample with legato off, on, and
    switched within a run. */
 #ifndef DAP_LEGATO_FILTER_H

@@ -5,16 +5,23 @@
    in front, mixed by the same low, band and high weights.
 
    Parameters (units of the spec, src/filters/sallen_key_filter.ts):
-   - cutoff, Hz [10, 20000]. Vital takes a MIDI note and computes Hz = 8.1757989156 * 2^(note / 12); the one-pole gain
-     tan(w / (w + 1)), w = pi min(Hz / sample rate, 1), comes from SynthFilter's 2,048-point table
-     (c/vital/filter_state.h). The port takes the Hz itself, so Hz values Vital computes from a note give Vital's
-     frequency ratio bit for bit.
+   - cutoff, Hz [12.978, 21096.16], default 261.63. Vital takes a MIDI note and computes Hz = 8.1757989156 *
+     2^(note / 12); the one-pole gain tan(w / (w + 1)), w = pi min(Hz / sample rate, 1), comes from SynthFilter's
+     2,048-point table (c/vital/filter_state.h). The port takes the Hz itself, so Hz values Vital computes from a note
+     give Vital's frequency ratio bit for bit.
    - resonance, [0, 1]: feedback 2.15 sqrt(resonance), plus 1.1 resonance (drive dB / 36), tuned down near Nyquist.
    - drive, dB [0, 36]: input gain 2^(dB / 6.02), divided by 1 + 2 resonance; the output is divided by the square root
      of that scale times the drive.
    - blend, [0, 2]: Vital's pass blend, 0 lowpass, 1 bandpass, 2 highpass (equal-power) for 12 and 24 dB.
    - style, [0, 4] (integer part): 12 dB, 24 dB, notch swap, dual notch band, band peak notch. Vital's shelving style
      belongs to its digital SVF; this model would run it as 24 dB.
+   VERIFIED: the ranges and defaults are Vital's filter parameters in vendor/vital/src/common/synth_parameters.cpp
+   (filter_parameter_list; all linear, so FilterModule passes the stored values on unscaled): filter_N_cutoff 8 to 136
+   notes, default 60 (12.978, 21096.16 and 261.63 Hz, utils::midiNoteToFrequency in float), filter_N_resonance 0 to 1,
+   default 0.5, filter_N_blend 0 to 2, default 0, filter_N_style default 0 (0 to 9 for all models; this model reads 0 to
+   4). The drive range stays wider than filter_N_drive's 0 to 20 dB (default 0), explicitly: SynthFilter's
+   FilterState::loadSettings clamps the drive to [0, 36] dB (kMinDriveGain, kMaxDriveGain) and scales it over that span,
+   and modulation adds to the stored value unclamped (cr::VariableAdd).
 
    Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): Vital's glide of
    resonance, drive, output gain and the blend weights across each 64-sample block counted from the stream start, a
@@ -68,7 +75,9 @@ typedef struct {
 DAP_INLINE void dap_sallen_key_filter_set(dap_sallen_key_filter *s, uint32_t param, float value) {
   dap_sallen_key_filter_params *n = &s->next;
   switch (param) {
-    case DAP_SALLEN_KEY_FILTER_CUTOFF: n->cutoff = dap_clamp(value, 10.0f, 20000.0f); break;
+    case DAP_SALLEN_KEY_FILTER_CUTOFF:
+      n->cutoff = dap_clamp(value, 12.978272438049316f, 21096.16015625f); /* Vital's notes 8 and 136 */
+      break;
     case DAP_SALLEN_KEY_FILTER_RESONANCE: n->resonance = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_SALLEN_KEY_FILTER_DRIVE: n->drive = dap_clamp(value, 0.0f, 36.0f); break;
     case DAP_SALLEN_KEY_FILTER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
@@ -89,7 +98,7 @@ DAP_INLINE void dap_sallen_key_filter_reset(dap_sallen_key_filter *s) {
 /* lookup: filled by dap_vital_coefficient_lookup_init; its table must outlive the core. */
 DAP_INLINE void dap_sallen_key_filter_init(dap_sallen_key_filter *s, float sample_rate, const dap_vital_lookup *lookup) {
   *s = (dap_sallen_key_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
-  s->next = (dap_sallen_key_filter_params){ .cutoff = 1000.0f, .resonance = 0.5f };
+  s->next = (dap_sallen_key_filter_params){ .cutoff = 261.62557983398438f, .resonance = 0.5f }; /* note 60 */
   dap_sallen_key_filter_reset(s);
 }
 

@@ -12,10 +12,16 @@
    more) is a note-on (Vital's kVoiceOn on kReset). Parameters and note-ons take effect at the next 64-sample boundary,
    counted from the stream start, where the port computes Vital's process(64) and holds that value for the 64 samples.
    A reset returns the glide position to 0 (Vital's initial state) and drops a pending note-on; the value already
-   computed for the current block stays until its end. The ranges (notes 0 to 127, time 0 to 16 s, slope -8 to 8) are
-   this port's; UNKNOWN: whether they match Vital's own in
-   vendor/vital/src/common/synth_parameters.cpp (not compared yet). Within them exp() in
-   powerScale stays far from float overflow.
+   computed for the current block stays until its end. Within the ranges exp() in powerScale stays far from float
+   overflow.
+   VERIFIED: time, slope, scale and force are Vital's portamento parameters in
+   vendor/vital/src/common/synth_parameters.cpp, converted as SynthVoiceHandler's controls do: portamento_time -10 to 4,
+   default -10, exponential (ExponentialScale clamps it and computes 2^x s: 2^-10 to 16 s, default 2^-10 s, 0.98 ms);
+   portamento_slope -8 to 8, default 0; portamento_scale and portamento_force switches, default 0. The time range starts
+   at 0 instead of 2^-10 s, explicitly: PortamentoSlope glides only above kMinPortamentoTime, 1 ms, so every time up to
+   it, Vital's default included, is the same bypass. target, source and notesHeld have no parameter: they are the
+   voice's note, its last note and the pressed-note count (the port's MIDI ranges 0 to 127 and 0 to 128); noteOn is
+   the voice's note event.
    VERIFIED: tests/utilities/portamento_slope.test.ts matches Vital's values block for block on a linear glide, curved
    glides, the octave scaling, legato jumps and the bypass, bit for bit. */
 #ifndef DAP_PORTAMENTO_SLOPE_H
@@ -72,7 +78,7 @@ DAP_INLINE void dap_portamento_slope_reset(dap_portamento_slope *p) {
 
 DAP_INLINE void dap_portamento_slope_init(dap_portamento_slope *p, float sample_rate) {
   p->sample_rate = sample_rate;
-  p->next = (dap_portamento_slope_params){ .target = 60.0f, .source = 60.0f, .notes_held = 1.0f };
+  p->next = (dap_portamento_slope_params){ .target = 60.0f, .source = 60.0f, .time = 0.0009765625f, .notes_held = 1.0f };
   p->cur = p->next;
   p->phase = 0;
   p->value = 60.0f;

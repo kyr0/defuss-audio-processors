@@ -46,6 +46,8 @@ Recording play(const Take& take, std::map<std::string, double> params, std::vect
     {"level", vital::SampleSource::kLevel}, {"pan", vital::SampleSource::kPan},
     {"loop", vital::SampleSource::kLoop}, {"bounce", vital::SampleSource::kBounce},
     {"randomStart", vital::SampleSource::kRandomPhase}};
+  // Inputs for the parameters a case leaves unset: the port's defaults when the cases were recorded. The spec's
+  // defaults now follow Vital's (synth_parameters.cpp); the module's test sets any recorded value that differs.
   std::map<std::string, double> defaults = {{"transpose", 0}, {"tune", 0}, {"level", 1}, {"pan", 0},
                                             {"loop", 0}, {"bounce", 0}, {"randomStart", 0}};
   std::vector<std::unique_ptr<vital::Value>> values;

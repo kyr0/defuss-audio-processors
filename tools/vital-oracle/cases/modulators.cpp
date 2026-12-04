@@ -46,7 +46,8 @@ void checkBoundary(const Event& e) {
 Recording envelope(Run run) {
   vital::Envelope env;
   env.setSampleRate(kSampleRate);
-  // The port's defaults (src/modulators/envelope.ts).
+  // Inputs for the parameters a case leaves unset: the port's defaults when the cases were recorded. The spec's
+  // defaults now follow Vital's (synth_parameters.cpp); the module's test sets any recorded value that differs.
   std::vector<std::tuple<std::string, int, float>> map = {
     {"delay", vital::Envelope::kDelay, 0.0f}, {"attack", vital::Envelope::kAttack, 0.01f},
     {"hold", vital::Envelope::kHold, 0.0f}, {"decay", vital::Envelope::kDecay, 1.0f},

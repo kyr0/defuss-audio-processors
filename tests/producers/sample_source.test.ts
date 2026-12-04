@@ -15,6 +15,11 @@ const CENTER = (() => {
 })();
 const rms = (x: Float32Array) => Math.sqrt(x.reduce((e, v) => e + v * v, 0) / x.length);
 const mono = (x: Float32Array, sampleRate = SR) => ({ sampleRate, channels: [x] });
+/** The inputs the recordings ran with (tools/vital-oracle/cases/producers.cpp) where the spec's defaults, Vital's,
+ * differ: level 1 (unity gain) and no loop. Every case here starts from them. */
+const RECORDED = { level: 1, loop: 0 };
+const play = (options: Parameters<typeof sampleSource.render>[0]) =>
+  sampleSource.render({ ...options, params: { ...RECORDED, ...options.params } });
 
 /** Frequency from the rising zero crossings in [from, to), interpolated linearly between samples. */
 function hz(y: Float32Array, from: number, to: number): number {
@@ -39,13 +44,13 @@ describe('sample_source (Vital port)', () => {
       const { recordingFrames, recordingChannels, recordingRate, ...params } = f.json.params;
       const channels = f.input!.slice(0, recordingChannels).map((c) => c.slice(0, recordingFrames));
       const { frames, events } = f.json;
-      const y = await sampleSource.render({ sampleRate: SR, frames, params, events, sample: { sampleRate: recordingRate!, channels } });
+      const y = await play({ sampleRate: SR, frames, params, events, sample: { sampleRate: recordingRate!, channels } });
       await expectFixture(y, f, 0);
     });
 
   test('at its own rate and pitch it plays each recorded sample 3 samples late, times the pan gain, then holds', async () => {
     const x = noise(1000, 5, 0.5);
-    const [y] = await sampleSource.render({ sampleRate: SR, frames: 1200, sample: mono(x) });
+    const [y] = await play({ sampleRate: SR, frames: 1200, sample: mono(x) });
     // Catmull-Rom at t = 0 returns the sample itself, so the output is exact.
     expect([y![0], y![1], y![2]]).toEqual([0, 0, 0]);
     for (let i = 3; i <= 1000; i++) expect(y![i]).toBe(f32(CENTER * x[i - 3]!));
@@ -55,7 +60,7 @@ describe('sample_source (Vital port)', () => {
 
   test('transpose and the recording rate set the pitch: 440 Hz * 2^(semitones / 12)', async () => {
     for (const [transpose, rate] of [[0, SR], [12, SR], [7, SR], [-12, SR], [0, 44100], [5, 96000]] as const) {
-      const [y] = await sampleSource.render({
+      const [y] = await play({
         sampleRate: SR, frames: 12000, params: { transpose }, sample: mono(sine(rate, 440, 0.5, rate), rate),
       });
       expect({ transpose, rate, hz: Math.abs(hz(y!, 200, 11000) - 440 * 2 ** (transpose / 12)) < 0.01 })
@@ -68,7 +73,7 @@ describe('sample_source (Vital port)', () => {
     // octave of the copy read, Vital's scheme folds back (9 kHz at +23 measured -2 dB), so only whole octaves are checked.
     const gain = async (tone: number, transpose: number) => {
       const x = sine(SR, tone, 0.5);
-      const [y] = await sampleSource.render({ sampleRate: SR, frames: 8000, params: { transpose, loop: 1 }, sample: mono(x) });
+      const [y] = await play({ sampleRate: SR, frames: 8000, params: { transpose, loop: 1 }, sample: mono(x) });
       return 20 * Math.log10(rms(y!.subarray(2000)) / rms(x));
     };
     expect(await gain(9000, 24)).toBeLessThan(-60); // 36 kHz: measured -61.3 dB
@@ -79,13 +84,13 @@ describe('sample_source (Vital port)', () => {
 
   test('a loop at its own pitch repeats every recording length, the seam included', async () => {
     const x = noise(1000, 6, 0.5);
-    const [y] = await sampleSource.render({ sampleRate: SR, frames: 5000, params: { loop: 1 }, sample: mono(x) });
+    const [y] = await play({ sampleRate: SR, frames: 5000, params: { loop: 1 }, sample: mono(x) });
     for (let i = 1000; i < 5000; i++) expect(y![i]).toBe(f32(CENTER * x[(i - 3) % 1000]!));
   });
 
   test('bounce without loop plays forward, backward, then silence', async () => {
     const n = 1000, x = noise(n, 7, 0.5);
-    const [y] = await sampleSource.render({ sampleRate: SR, frames: 2 * n + 200, params: { bounce: 1 }, sample: mono(x) });
+    const [y] = await play({ sampleRate: SR, frames: 2 * n + 200, params: { bounce: 1 }, sample: mono(x) });
     for (let i = 3; i < n; i++) expect(y![i]).toBe(f32(CENTER * x[i - 3]!));
     for (let k = 0; k <= n - 2; k++) expect(y![n + k]).toBe(f32(CENTER * x[n - 2 - k]!));
     expect(y!.subarray(2 * n - 1).every((v) => v === 0)).toBe(true);
@@ -93,24 +98,24 @@ describe('sample_source (Vital port)', () => {
 
   test('stereo recordings keep their channels; mono ones play on both', async () => {
     const left = noise(500, 8, 0.5), right = noise(500, 9, 0.5);
-    const [l, r] = await sampleSource.render({ sampleRate: SR, frames: 400, sample: { sampleRate: SR, channels: [left, right] } });
+    const [l, r] = await play({ sampleRate: SR, frames: 400, sample: { sampleRate: SR, channels: [left, right] } });
     for (let i = 3; i < 400; i++) expect([l![i], r![i]]).toEqual([f32(CENTER * left[i - 3]!), f32(CENTER * right[i - 3]!)]);
-    const [ml, mr] = await sampleSource.render({ sampleRate: SR, frames: 400, sample: mono(left) });
+    const [ml, mr] = await play({ sampleRate: SR, frames: 400, sample: mono(left) });
     expect(same(ml!, mr!)).toBe(true);
   });
 
   test('a note-on restarts playback at the next 64-sample boundary', async () => {
     const sample = mono(noise(3000, 10, 0.5));
-    const [plain] = await sampleSource.render({ sampleRate: SR, frames: 2048, sample });
-    const [y] = await sampleSource.render({ sampleRate: SR, frames: 2048, sample, events: [{ frame: 1000, param: 'noteOn', value: 1 }] });
+    const [plain] = await play({ sampleRate: SR, frames: 2048, sample });
+    const [y] = await play({ sampleRate: SR, frames: 2048, sample, events: [{ frame: 1000, param: 'noteOn', value: 1 }] });
     expect(same(y!.subarray(0, 1024), plain!.subarray(0, 1024))).toBe(true);
     expect(same(y!.subarray(1024), plain!.subarray(0, 1024))).toBe(true);
   });
 
   test('a reset record returns to a fresh instance, the recording kept', async () => {
     const sample = mono(noise(3000, 11, 0.5));
-    const params = { transpose: 3, randomStart: 1, loop: 1 };
-    const [fresh] = await sampleSource.render({ sampleRate: SR, frames: 1024, params, sample });
+    const params = { ...RECORDED, transpose: 3, randomStart: 1, loop: 1 };
+    const [fresh] = await play({ sampleRate: SR, frames: 1024, params, sample });
     const engine = createEngine(sampleSource.spec, await sampleSource.load(), SR, 2, params, 0.1);
     engine.loadSample(sample);
     engine.schedule(1024, RESET, 0);
@@ -126,13 +131,13 @@ describe('sample_source (Vital port)', () => {
   test('any split into process calls gives the same samples, with a recording and events', async () => {
     const length = 5000;
     const sample = { sampleRate: 44100, channels: [noise(2000, 12, 0.5), noise(2000, 13, 0.5)] };
-    const params = { loop: 1, bounce: 1, randomStart: 1 };
+    const params = { ...RECORDED, loop: 1, bounce: 1, randomStart: 1 };
     const events = [
       { frame: 700, param: 'transpose', value: 9.5 },
       { frame: 1500, param: 'noteOn', value: 1 },
       { frame: 3001, param: 'pan', value: -0.7 },
     ];
-    const whole = await sampleSource.render({ sampleRate: SR, frames: length, params, events, sample });
+    const whole = await play({ sampleRate: SR, frames: length, params, events, sample });
     const { spec } = sampleSource;
     const engine = createEngine(spec, await sampleSource.load(), SR, 2, params, 0.05);
     engine.loadSample(sample);
@@ -151,14 +156,14 @@ describe('sample_source (Vital port)', () => {
   });
 
   test('without a recording it outputs silence', async () => {
-    const y = await sampleSource.render({ sampleRate: SR, frames: 512, params: { noteOn: 1 } });
+    const y = await play({ sampleRate: SR, frames: 512, params: { noteOn: 1 } });
     expect(y.every((c) => c.every((v) => v === 0))).toBe(true);
   });
 
   test('the capacity is sized to the recording when omitted', async () => {
     for (const rate of [22050, 44100, 48000, 96000])
       for (const frames of [1, 3, 4, 4097, 44101, 300001]) {
-        const [y] = await sampleSource.render({ sampleRate: rate, frames: 1, sample: mono(new Float32Array(frames), SR) });
+        const [y] = await play({ sampleRate: rate, frames: 1, sample: mono(new Float32Array(frames), SR) });
         expect(y!.length).toBe(1);
       }
   });
@@ -166,7 +171,7 @@ describe('sample_source (Vital port)', () => {
   test('bad recordings and too small a capacity are rejected', async () => {
     const x = new Float32Array(100);
     const render = (sample: { sampleRate: number; channels: Float32Array[] }, capacity?: number) =>
-      sampleSource.render({ sampleRate: SR, frames: 64, sample, capacity });
+      play({ sampleRate: SR, frames: 64, sample, capacity });
     await expect(render({ sampleRate: SR, channels: [x, x, x] })).rejects.toThrow(/1 or 2 channels/);
     await expect(render({ sampleRate: SR, channels: [] })).rejects.toThrow(/1 or 2 channels/);
     await expect(render({ sampleRate: SR, channels: [x, new Float32Array(99)] })).rejects.toThrow(/equal length/);

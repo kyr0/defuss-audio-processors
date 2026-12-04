@@ -11,14 +11,20 @@
 
    Mapping onto this library's model. Vital's inputs are control-rate times and powers plus a trigger carrying a
    VoiceEvent. Here every input is a parameter, so the module is a generator (no audio input, one output in [0, 1]):
-   times in seconds (delay, attack, hold, decay, release: 0 to 32 s), sustain as a level from 0 to 1, the three
-   powers in Vital's units (-20 to 20). `gate` is the trigger: each event that sets it to 0.5 or more is a note-on
+   times in seconds (delay and hold 0 to 4 s, attack, decay and release 0 to 32 s), sustain as a level from 0 to 1, the
+   three powers in Vital's units (-20 to 20). `gate` is the trigger: each event that sets it to 0.5 or more is a note-on
    (kVoiceOn), each event below 0.5 a note-off (kVoiceOff), on the event's own sample as Vital handles a trigger's
-   sample offset; `kill` events of 0.5 or more are kills (kVoiceKill). Two triggers on one sample keep the last.
-   Times, sustain and powers take effect at the next 64-sample boundary counted from the stream start, where Vital
-   would start a process() call; the powers and the sustain glide linearly across that block from their old values,
-   as in Vital. The ranges and defaults are this port's; UNKNOWN: whether they match Vital's own in
-   vendor/vital/src/common/synth_parameters.cpp (not compared yet). A reset returns to Vital's initial state (output 0, no stage) and drops a pending trigger.
+   sample offset; `kill` events of 0.5 or more are kills (kVoiceKill). Two triggers on one sample keep the last. Times,
+   sustain and powers take effect at the next 64-sample boundary counted from the stream start, where Vital would start
+   a process() call; the powers and the sustain glide linearly across that block from their old values, as in Vital. A
+   reset returns to Vital's initial state (output 0, no stage) and drops a pending trigger.
+   VERIFIED: the ranges and defaults are Vital's envelope parameters (env_parameter_list in
+   vendor/vital/src/common/synth_parameters.cpp), converted as EnvelopeModule's controls do: the times are quartic, so
+   the processor gets the stored value to the fourth power. env_N_delay and env_N_hold, 0 to 1.4142135624: 0 to 4 s,
+   default 0; env_N_attack, env_N_decay and env_N_release, 0 to 2.37842: 0 to 32 s (32.0003), defaults 0.1495, 1 and
+   0.5476: 0.4995 ms, 1 s and 89.92 ms; env_N_sustain 0 to 1, default 1; env_N_attack_power, _decay_power and
+   _release_power -20 to 20, defaults 0, -2 and -2, linear. gate and kill have no parameter: they are the voice's note
+   events.
 
    Vital runs an envelope either once per block (control rate) or per sample (audio rate, always for its amplitude
    envelope). This port is the audio-rate one, because a per-sample output is what this library's modules produce;
@@ -54,7 +60,8 @@ enum {
   DAP_ENVELOPE_PARAMS = 11
 };
 #define DAP_ENVELOPE_BLOCK 64u
-#define DAP_ENVELOPE_MAX_TIME 32.0f
+#define DAP_ENVELOPE_MAX_TIME 32.0f /* attack, decay, release: Vital's 2.37842^4 */
+#define DAP_ENVELOPE_MAX_WAIT 4.0f  /* delay, hold: Vital's 1.4142135624^4 */
 #define DAP_ENVELOPE_MAX_POWER 20.0f
 #define DAP_ENVELOPE_KILL_TIME 0.05f /* kVoiceKillTime */
 
@@ -82,9 +89,9 @@ typedef struct {
 DAP_INLINE void dap_envelope_set(dap_envelope *e, uint32_t param, float value) {
   dap_envelope_params *n = &e->next;
   switch (param) {
-    case DAP_ENVELOPE_DELAY: n->delay = dap_clamp(value, 0.0f, DAP_ENVELOPE_MAX_TIME); break;
+    case DAP_ENVELOPE_DELAY: n->delay = dap_clamp(value, 0.0f, DAP_ENVELOPE_MAX_WAIT); break;
     case DAP_ENVELOPE_ATTACK: n->attack = dap_clamp(value, 0.0f, DAP_ENVELOPE_MAX_TIME); break;
-    case DAP_ENVELOPE_HOLD: n->hold = dap_clamp(value, 0.0f, DAP_ENVELOPE_MAX_TIME); break;
+    case DAP_ENVELOPE_HOLD: n->hold = dap_clamp(value, 0.0f, DAP_ENVELOPE_MAX_WAIT); break;
     case DAP_ENVELOPE_DECAY: n->decay = dap_clamp(value, 0.0f, DAP_ENVELOPE_MAX_TIME); break;
     case DAP_ENVELOPE_SUSTAIN: n->sustain = dap_clamp(value, 0.0f, 1.0f); break;
     case DAP_ENVELOPE_RELEASE: n->release = dap_clamp(value, 0.0f, DAP_ENVELOPE_MAX_TIME); break;
@@ -110,7 +117,7 @@ DAP_INLINE void dap_envelope_reset(dap_envelope *e) {
 
 DAP_INLINE void dap_envelope_init(dap_envelope *e, float sample_rate) {
   e->sample_rate = sample_rate;
-  e->next = (dap_envelope_params){ .attack = 0.01f, .decay = 1.0f, .sustain = 1.0f, .release = 0.1f,
+  e->next = (dap_envelope_params){ .attack = 0.00049953366f, .decay = 1.0f, .sustain = 1.0f, .release = 0.08991945f,
                                    .decay_power = -2.0f, .release_power = -2.0f };
   e->phase = 0;
   dap_envelope_reset(e);

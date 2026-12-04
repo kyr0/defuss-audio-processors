@@ -12,9 +12,9 @@ const base = defineProcessor({
   params: [
     { name: 'transpose', default: 0, min: -96, max: 96, unit: 'semitone' },
     { name: 'tune', default: 0, min: -1, max: 1, unit: 'semitone' },
-    { name: 'level', default: 1, min: 0, max: 1.41421356237 },
+    { name: 'level', default: 0.70710678, min: 0, max: 1.41421356237 },
     { name: 'pan', default: 0, min: -1, max: 1 },
-    { name: 'loop', default: 0, min: 0, max: 1, values: ['off', 'on'] },
+    { name: 'loop', default: 1, min: 0, max: 1, values: ['off', 'on'] },
     { name: 'bounce', default: 0, min: 0, max: 1, values: ['off', 'on'] },
     { name: 'randomStart', default: 0, min: 0, max: 1, values: ['off', 'on'] },
     { name: 'noteOn', default: 0, min: 0, max: 1 },

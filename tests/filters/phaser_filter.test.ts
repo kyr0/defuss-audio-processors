@@ -41,7 +41,7 @@ describe('phaser_filter (Vital port)', () => {
 
   // Linear settings (clean on, no resonance, no drive), an impulse after the first block's ramp.
   const ir = async (params: Record<string, number>) => {
-    const [y] = await phaserFilter.render({ sampleRate: SR, input: [impulse(16384, 256)], params: { clean: 1, ...params } });
+    const [y] = await phaserFilter.render({ sampleRate: SR, input: [impulse(16384, 256)], params: { clean: 1, resonance: 0, ...params } });
     return y!.subarray(256);
   };
   const level = (h: Float32Array, hz: number) => db(...response(h, hz));

@@ -13,10 +13,12 @@ export const combFilter = defineProcessor({
       name: 'style', default: 0, min: 0, max: 5,
       values: ['lowHighComb', 'lowHighPositiveFlange', 'lowHighNegativeFlange', 'bandSpreadComb', 'bandSpreadPositiveFlange', 'bandSpreadNegativeFlange'],
     },
-    { name: 'cutoff', default: 440, min: 10, max: 20000, unit: 'Hz' },
-    { name: 'resonance', default: 0.75, min: 0, max: 1 },
-    { name: 'blend', default: 1, min: 0, max: 2 },
-    { name: 'transpose', default: 0, min: -48, max: 48, unit: 'st' },
+    // Vital's filter cutoff: MIDI notes 8 to 136, default 60, in Hz as utils::midiNoteToFrequency computes them.
+    { name: 'cutoff', default: 261.62557983398438, min: 12.978272438049316, max: 21096.16015625, unit: 'Hz' },
+    { name: 'resonance', default: 0.5, min: 0, max: 1 },
+    { name: 'blend', default: 0, min: 0, max: 2 },
+    // Vital's comb blend offset (0 to 84, default 42); -48 to 0 kept from this port, see c/filters/comb_filter.h.
+    { name: 'transpose', default: 42, min: -48, max: 84, unit: 'st' },
   ],
 });
 export const { spec, load, render, live } = combFilter;

@@ -12,7 +12,7 @@ export const portamentoSlope = defineProcessor({
   params: [
     { name: 'target', default: 60, min: 0, max: 127, unit: 'note' },
     { name: 'source', default: 60, min: 0, max: 127, unit: 'note' },
-    { name: 'time', default: 0, min: 0, max: 16, unit: 's' },
+    { name: 'time', default: 0.0009765625, min: 0, max: 16, unit: 's' }, // Vital's 2^-10 s: no glide below 1 ms
     { name: 'slope', default: 0, min: -8, max: 8 },
     { name: 'scale', default: 0, min: 0, max: 1, values: ['off', 'on'] },
     { name: 'force', default: 0, min: 0, max: 1, values: ['off', 'on'] },

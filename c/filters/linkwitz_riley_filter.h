@@ -10,6 +10,8 @@
    when it constructs the filter (its compressor uses 120 Hz and 2500 Hz); here it is a parameter that takes effect at
    the next 64-sample boundary counted from the stream start, where the coefficients are recomputed with Vital's
    formula (warp = 1 / tanf(pi cutoff / sample_rate), in float) and the filter state carries over.
+   VERIFIED: no Vital parameter feeds the cutoff (vendor/vital/src/common/synth_parameters.cpp has none; compressor.cpp
+   constructs the two crossovers with fixed frequencies), so its range and its default of 1000 Hz are this port's.
 
    Per sample, the arithmetic is Vital's in Vital's order: y = (((b0 x + b1 x1) + b2 x2) + a1 y1) + a2 y2 with two
    roundings per multiply-add, low stage a then b, high stage a then b. The recursive state goes through dap_flush,

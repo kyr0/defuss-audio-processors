@@ -16,6 +16,10 @@
    Parameter: oversampling, Vital's own control (0 to 3), the factor F = 2^oversampling; 0 passes the input through.
    It takes effect at the next 64-sample boundary counted from the stream start, which is also a group boundary for
    every F. A reset changes nothing: Vital's upsampler keeps no state.
+   VERIFIED: range and default are Vital's `oversampling` parameter (vendor/vital/src/common/synth_parameters.cpp:
+   indexed, 0 to 3, default 1), which the effects engine (sound_engine.cpp) turns into the factor 1 << oversampling. The
+   engine halves that factor once per power of two in sample_rate / 44,100 (integer division: once at 88.2 and 96 kHz);
+   this port leaves that choice to the caller.
    VERIFIED: per tests/filters/upsampler.test.ts, the output equals Vital's frame for frame by 2 and 8 and across
    switches between 4, pass-through and 8, bit for bit; after a decimator at the same factor it is the decimator's
    output delayed by one frame. */
