@@ -114,3 +114,11 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T21:17:07Z s=b1183a63 FINDING c/effects/limiter.h:40, c/utilities/loudness_match.h:34 learn=none: claims attributed to their evidence
 2026-12-04T21:17:07Z s=b1183a63 FINDING README.md, ARCH.md, c/{analysis,effects,utilities,producers,lib}/ARCH.md learn=none: pages cover the new modules
 2026-12-04T21:17:07Z s=b1183a63 FINDING README.md:speed table learn=none: open
+2026-12-04T21:23:00Z s=b1183a63 FINDING tests/runtime.test.ts:reset contract learn=none: contract for every processor, new ones included by discovery
+2026-12-04T21:23:00Z s=b1183a63 FINDING c/filters/comb_filter.h:dap_comb_filter_reset learn=none: audio state cleared at the reset's sample
+2026-12-04T21:23:00Z s=b1183a63 FINDING c/filters/diode_filter.h learn=none: deviation from Vital by the audio-state rule, recorded
+2026-12-04T21:23:00Z s=b1183a63 FINDING c/filters/upsampler.h learn=none: port-only state cleared
+2026-12-04T21:23:00Z s=b1183a63 FINDING tools/vital-oracle/cases/resets.cpp, tests/fixtures learn=none: provenance stays consistent
+2026-12-04T21:23:00Z s=b1183a63 FINDING c/filters/comb_filter.h:38, c/filters/diode_filter.h:240 learn=none: prefix form
+2026-12-04T21:23:00Z s=b1183a63 FINDING README.md:114, ARCH.md Resets, c/filters/ARCH.md learn=none: pages follow the new behavior
+2026-12-04T21:23:00Z s=b1183a63 FINDING tools/vital-oracle/cases/resets.cpp:12 learn=none: claim added

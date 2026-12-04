@@ -23,6 +23,12 @@ describe('upsampler (Vital port)', () => {
     }
   });
 
+  test('a reset off a group start gives 0 until the next group start, then the input again', async () => {
+    const x = noise(512, 7, 0.5);
+    const [y] = await upsampler.render({ sampleRate: SR, input: [x], params: { oversampling: 3 }, events: [{ frame: 101, reset: true }] });
+    expect([y![100], y![101], y![103], y![104]]).toEqual([x[96]!, 0, 0, x[104]!]);
+  });
+
   test('oversampling takes effect at the next 64-sample boundary', async () => {
     const x = noise(512, 5, 0.5);
     const [y] = await upsampler.render({ sampleRate: SR, input: [x], events: [{ frame: 100, param: 'oversampling', value: 0 }] });

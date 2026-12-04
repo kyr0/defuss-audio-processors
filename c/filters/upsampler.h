@@ -15,7 +15,13 @@
 
    Parameter: oversampling, Vital's own control (0 to 3), the factor F = 2^oversampling; 0 passes the input through.
    It takes effect at the next 64-sample boundary counted from the stream start, which is also a group boundary for
-   every F. A reset changes nothing: Vital's upsampler keeps no state.
+   every F. A reset zeroes the held sample, so an output frame never repeats input from before the reset: after a
+   reset off a group start the output is 0 until the next group start, where silence would have given 0 anyway. The
+   oversampling setting and the 64-sample grid are control state and stay. Vital's upsampler has no state to reset:
+   it repeats each sample of one process() call within that call, so the held sample exists only in this port's
+   frame mapping.
+   VERIFIED: per tests/runtime.test.ts, after a reset on an odd frame (off every group) silence gives a fresh
+   instance's output bit for bit; with the held sample kept, the same test failed (2026-12-04).
    VERIFIED: range and default are Vital's `oversampling` parameter (vendor/vital/src/common/synth_parameters.cpp:
    indexed, 0 to 3, default 1), which the effects engine (sound_engine.cpp) turns into the factor 1 << oversampling. The
    engine halves that factor once per power of two in sample_rate / 44,100 (integer division: once at 88.2 and 96 kHz);
@@ -41,7 +47,8 @@ DAP_INLINE void dap_upsampler_set(dap_upsampler *u, uint32_t param, float value)
   if (param == DAP_UPSAMPLER_OVERSAMPLING) u->next_oversampling = (uint32_t)dap_clamp(value, 0.0f, 3.0f);
 }
 
-DAP_INLINE void dap_upsampler_reset(dap_upsampler *u) { (void)u; }
+/* The held sample is past input: a reset zeroes it. */
+DAP_INLINE void dap_upsampler_reset(dap_upsampler *u) { u->held = 0.0f; }
 
 DAP_INLINE void dap_upsampler_init(dap_upsampler *u, float sample_rate) {
   (void)sample_rate;

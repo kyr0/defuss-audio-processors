@@ -111,7 +111,7 @@ const [left, right] = await trapezoidalSvf.render({
 const wet = await plate.render({ sampleRate: 48000, input: [left], params: { decay: 2.5 }, tail: 3 });
 ```
 
-Events on one frame apply in the order you list them, so a reset listed after a note-on of its frame cancels that note-on. A reset keeps the parameters. This library's own processors then continue like a fresh instance; a port from Vital resets as Vital does, so it keeps its 64-sample grid and, in some ports, part of its state (diode_filter keeps its feedback highpass). `render` rejects an event whose frame is not a finite number and a reset event that also carries `param` or `value`.
+Events on one frame apply in the order you list them, so a reset listed after a note-on of its frame cancels that note-on. A reset keeps the parameters. A reset clears all audio state, so silence after a reset gives exactly a fresh instance's output (`tests/runtime.test.ts` checks every processor). A port from Vital keeps the control state Vital's reset keeps: its 64-sample grid, parameter glides and LFO phases. `render` rejects an event whose frame is not a finite number and a reset event that also carries `param` or `value`.
 
 `ramp(param, from, to, startFrame, frames, step)` builds the events of a linear parameter ramp, one step every `step` frames (default 32). For streaming or custom loops, `createEngine(spec, await processor.load(), sampleRate, channels)` returns the `Engine` that `render` uses: fill `engine.inputs`, call `engine.process(frames)` with at most `engine.block` frames, read `engine.outputs`.
 

@@ -10,15 +10,26 @@ import { audioRings, Control, controlRing, RECORD, statusBuffer } from '../src/r
 import { ramp, RESET, type ParamEvent, type ResetEvent } from '../src/spec.ts';
 import { trapezoidalSvf } from '../src/filters/trapezoidal_svf.ts';
 import { envelope } from '../src/modulators/envelope.ts';
+import { gate } from '../src/effects/gate.ts';
+import { limiter } from '../src/effects/limiter.ts';
+import { loudnessMatch } from '../src/utilities/loudness_match.ts';
 import { impulse, noise, same, SR } from './dsp.ts';
 import { processors, wasmFiles } from './modules.ts';
-import { fixture, runCase } from './vital.ts';
+import { expectFixture, fixture, runCase } from './vital.ts';
 import { compileWasm } from './cc.ts';
 import { pathToFileURL } from 'node:url';
 import { render } from '../src/offline.ts';
 
 const ALL: Processor[] = processors;
 const byName = (name: string) => ALL.find((p) => p.spec.name === name)!;
+/** Index of the first sample where a and b differ in their bits, NaN matching any NaN (Wasm leaves a NaN's sign and
+ * payload open); -1 when none does. */
+const firstDifference = (a: Float32Array, b: Float32Array) => {
+  if (a.length !== b.length) return 0;
+  const x = new Uint32Array(a.buffer, a.byteOffset, a.length);
+  const y = new Uint32Array(b.buffer, b.byteOffset, b.length);
+  return x.findIndex((v, i) => v !== y[i] && !(Number.isNaN(a[i]) && Number.isNaN(b[i])));
+};
 const inputFor = (p: Processor, length: number) =>
   Array.from({ length: p.spec.inputs ?? 2 }, (_, c) => noise(length, c + 1, 0.5));
 /** render() arguments for `length` frames: noise input, or a frame count for a generator. */
@@ -76,6 +87,40 @@ describe('every processor', () => {
       }
       whole.forEach((c, i) => expect(same(c, out[i]!)).toBe(true));
     });
+
+    // A reset erases all past input (filter and delay memory, tails, envelopes, histories): after it, silence gives
+    // what a fresh instance gives for that silence. Control state a reset keeps (glides, LFO phases, the Vital ports'
+    // 64-sample grid) cannot show here, because silence through cleared audio state stays silent. Three settings: the
+    // defaults with the reset on the grid; then, with the reset on an odd frame (off the grid and off every upsampler
+    // group), every parameter at its middle (enumerations at their middle value), and a random setting (seeded per
+    // module) whose parameters all move to other random values after the reset, so that a delay reading further back
+    // than before the reset finds any memory left uncleared.
+    if (spec.inputs !== 0)
+      test(`${spec.name}: after a reset, silence gives a fresh instance's output, bit for bit`, async () => {
+        const silence = 24000; // 0.5 s: longer than every default delay
+        let seed = [...spec.name].reduce((s, ch) => Math.imul(s, 31) + ch.charCodeAt(0), 7) >>> 0;
+        const at = (q: (typeof spec.params)[number], u: number) =>
+          q.values ? Math.floor(u * q.values.length) : q.min + u * (q.max - q.min);
+        const random = (q: (typeof spec.params)[number]) => at(q, (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+        const settings = [
+          { n: 4096, params: {}, later: [] },
+          { n: 4003, params: Object.fromEntries(spec.params.map((q) => [q.name, at(q, 0.5)])), later: [] },
+          { n: 4003, params: Object.fromEntries(spec.params.map((q) => [q.name, random(q)])),
+            later: spec.params.map((q, k) => ({ frame: 128 + 192 * k, param: q.name, value: random(q) })) },
+        ];
+        for (const { n, params, later } of settings) {
+          const input = inputFor(p, n).map((x) => {
+            const y = new Float32Array(n + silence);
+            y.set(x);
+            return y;
+          });
+          const events = [{ frame: n, reset: true as const }, ...later.map((e) => ({ ...e, frame: n + e.frame }))];
+          const reset = await p.render({ sampleRate: SR, input, params, events });
+          const fresh = await p.render({ sampleRate: SR, input: input.map(() => new Float32Array(silence)), params, events: later });
+          reset.forEach((c, k) => expect({ n, channel: k, differsAt: firstDifference(c.subarray(n), fresh[k]!) })
+            .toEqual({ n, channel: k, differsAt: -1 }));
+        }
+      });
   }
 });
 
@@ -121,16 +166,19 @@ describe('events and engine', () => {
     expect(engine.outputs[0]!.every((v) => v === 0)).toBe(true); // the echo due at 48 was erased at 40
   });
 
-  // This library's own designs return to a fresh instance on a reset at any frame. The Vital ports do as Vital does:
-  // their 64-sample grid runs on, and some keep state (diode_filter its feedback highpass), see ARCH.md.
+  // This library's own designs return to a fresh instance on a reset at any frame. The Vital ports clear their audio
+  // state as well (the reset-then-silence test above) but keep the control state Vital's reset keeps: the 64-sample
+  // grid, parameter glides and LFO phases, so a fresh render of the rest differs from them (see each header). The
+  // dynamics modules are here because their envelopes act only as a gain on the input, which silence cannot show.
   test('a reset event at frame n gives the same samples from n on as a fresh render of the rest', async () => {
     const n = 1000; // inside a 256-frame block, off the 64-sample grid
-    const x = noise(4096, 3, 0.5);
-    const cases = [[trapezoidalSvf, { cutoff: 300, q: 4 }], [delayLine, { time: 0.01 }], [plate, { decay: 2 }]] as const;
+    const cases = [[trapezoidalSvf, { cutoff: 300, q: 4 }], [delayLine, { time: 0.01 }], [plate, { decay: 2 }],
+      [gate, { threshold: -20, release: 0.5 }], [limiter, { ceiling: -12 }], [loudnessMatch, { window: 0.05 }]] as const;
     for (const [p, params] of cases) {
-      const reset = await p.render({ sampleRate: SR, input: [x], params, events: [{ frame: n, reset: true }] });
-      const plain = await p.render({ sampleRate: SR, input: [x], params });
-      const fresh = await p.render({ sampleRate: SR, input: [x.subarray(n)], params });
+      const x = Array.from({ length: p.spec.inputs ?? 1 }, (_, c) => noise(4096, 3 + c, 0.5));
+      const reset = await p.render({ sampleRate: SR, input: x, params, events: [{ frame: n, reset: true }] });
+      const plain = await p.render({ sampleRate: SR, input: x, params });
+      const fresh = await p.render({ sampleRate: SR, input: x.map((c) => c.subarray(n)), params });
       reset.forEach((c, k) => {
         expect({ p: p.spec.name, before: same(c.subarray(0, n), plain[k]!.subarray(0, n)), after: same(c.subarray(n), fresh[k]!) })
           .toEqual({ p: p.spec.name, before: true, after: true });
@@ -167,6 +215,21 @@ describe('events and engine', () => {
       sampleRate: f.json.sampleRate, input: f.input!, params: f.json.params, events: [{ frame: 1536, reset: true }],
     });
     expect(same(left!, f.output[0]!)).toBe(true); // Vital's own output, bit for bit
+  });
+
+  // Where no other recording has a reset: Vital's hardReset in the middle of noise, while the delay's time glide and
+  // the phaser's LFO run on through it. The reverb's recorder also clears Vital's predelay memory, which the port's
+  // reset clears and Vital's hardReset leaves. The nonzero tolerances sit above the measured libm differences (musl
+  // against Apple's: phaser 4.5e-7, reverb 3.7e-8); both cores compiled natively with Apple's libm equal these
+  // recordings bit for bit (2026-12-04).
+  test("a reset of the delay, phaser and reverb ports keeps the control state Vital's hardReset keeps", async () => {
+    for (const [name, tolerance] of [['delay', 0], ['phaser', 5e-7], ['reverb', 1e-7]] as const) {
+      const f = fixture(`effects/${name}`, 'reset');
+      const events = f.json.events.map((e) => (e.param === 'reset' ? { frame: e.frame, reset: true as const } : e));
+      const tail = (f.json.frames - f.input![0]!.length) / f.json.sampleRate;
+      const y = await byName(name).render({ sampleRate: f.json.sampleRate, input: f.input!, params: f.json.params, events, tail });
+      await expectFixture(y, f, tolerance);
+    }
   });
 
   test('invalid events are rejected', async () => {

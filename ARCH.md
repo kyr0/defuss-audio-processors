@@ -153,9 +153,13 @@ flowchart LR
 
 Vital's composite modules (chorus, flanger, equalizer) do not compile here, because their framework headers `synth_types.h` and `synth_parameters.h` are not vendored; their cases drive Vital's own MultiDelay, StereoDelay, DigitalSvf and SmoothValue line for line as each module's `processWithInput` does (`tools/vital-oracle/cases/effects_composites.cpp`).
 
-VERIFIED: rerunning `make oracle` on 2026-12-04 (arm64, Apple clang 21.0.0, macOS 26.5 SDK) reproduced every file under `tests/fixtures/` byte for byte: the 7 inputs, 184 recordings (136 of the 31 ports, 48 of the shared helpers) and all JSON files. The oracle compiles with `-ffp-contract=off`, because a fused multiply-add rounds once where the Wasm port rounds twice. VERIFIED: with it, the `dc_filter` port equals Vital's output bit for bit on all three cases.
+VERIFIED: rerunning `make oracle` on 2026-12-04 (arm64, Apple clang 21.0.0, macOS 26.5 SDK) reproduced every file under `tests/fixtures/` byte for byte: the 7 inputs, 190 recordings (142 of the 31 ports, 48 of the shared helpers) and all JSON files. A new or changed case file changes the harness hash, so a rerun then rewrites the `oracle.harness` field of every JSON file and nothing else (2026-12-04, adding `resets.cpp`: 189 JSON files, no `.f32`). The oracle compiles with `-ffp-contract=off`, because a fused multiply-add rounds once where the Wasm port rounds twice. VERIFIED: with it, the `dc_filter` port equals Vital's output bit for bit on all three cases.
 
 VERIFIED (the `oracle.arch` field of every fixture, 2026-12-04): all recordings come from arm64, so they record Vital's NEON build, and `c/lib/utils.h` follows its lane semantics: truncating float-to-int conversion, NaN-propagating `min` and `max`, two roundings per multiply-add. Vital's SSE2 build rounds in that conversion instead; utils.h names what that changes, and no x86 recording has been compared.
+
+### Resets
+
+A reset clears all audio state, the state through which past input stays audible: filter and delay memory, tails, held samples. Control state follows Vital: the 64-sample grid, glides, LFO phases, wet and dry fading in. Three ports deviate from Vital's reset for this, each documented in its header: comb_filter clears its whole line at the reset's sample, diode_filter also clears its feedback highpass, upsampler zeroes its held sample. VERIFIED: `tests/runtime.test.ts` renders every processor with input through noise, a reset and silence, in three settings, and requires a fresh instance's output bit for bit; the cores before the fix failed it for exactly these three modules. VERIFIED: `tools/vital-oracle/cases/resets.cpp` records Vital's hardReset in the middle of noise; the delay port matches it bit for bit, phaser within 4.5e-7 and reverb within 3.7e-8 (libm).
 
 ### The 64-sample control rate
 

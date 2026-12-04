@@ -5,8 +5,16 @@ import { db, impulse, response, SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase } from '../vital.ts';
 
 const { spec } = diodeFilter;
-/** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). */
-const TOLERANCE: Record<string, number> = { styles: 0, resonance: 0, modulation: 1e-7 };
+/** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). The modulation
+ * case resets at frame 3584, where Vital leaves the feedback highpass and the port clears it; modulation_cleared is
+ * that case recorded with Vital's feedback highpass cleared too, and the modulation recording is compared up to the
+ * reset. */
+const TOLERANCE: Record<string, number> = { styles: 0, resonance: 0, modulation_cleared: 1e-7 };
+const MODULATION_RESET = 3584;
+
+/** Largest absolute difference over frames [0, end) of every channel. */
+const maxError = (a: Float32Array[], b: Float32Array[], end: number) =>
+  Math.max(...a.map((x, c) => x.subarray(0, end).reduce((m, v, i) => Math.max(m, Math.abs(v - b[c]![i]!)), 0)));
 
 /** A test build of the module that exports its coefficient table (DAP_TEST_TABLE). */
 const testBuild = compileWasm('wasm/filters/diode_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE']);
@@ -32,6 +40,12 @@ describe('diode_filter (Vital port)', () => {
       await expectFixture(runCase(spec, await diodeFilter.load(), f), f, tolerance);
     });
 
+  test("modulation: matches Vital's output within 1e-7 up to the reset", async () => {
+    const f = fixture('filters/diode_filter', 'modulation');
+    expect(f.json.events.at(-1)).toEqual({ frame: MODULATION_RESET, param: 'reset', value: 0 });
+    expect(maxError(runCase(spec, await diodeFilter.load(), f), f.output, MODULATION_RESET)).toBeLessThanOrEqual(1e-7);
+  });
+
   test("with Vital's recorded coefficient table, every case equals Vital's output bit for bit", async () => {
     const table = fixture('lib/one_pole_filter_coefficient', 'grid').output[1]!;
     const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
@@ -39,6 +53,22 @@ describe('diode_filter (Vital port)', () => {
       const f = fixture('filters/diode_filter', name);
       await expectFixture(runCase(spec, module, f, table), f, 0);
     }
+    const f = fixture('filters/diode_filter', 'modulation');
+    expect(maxError(runCase(spec, module, f, table), f.output, MODULATION_RESET)).toBe(0);
+  });
+
+  // Vital's DiodeFilter::reset leaves the 20 Hz feedback highpass, whose state holds the past input; the port clears
+  // it, so a reset followed by silence gives a fresh instance's silence (tests/runtime.test.ts) where Vital's filter
+  // goes on sounding.
+  test("reset_silence: Vital's reset leaves the feedback highpass sounding; the port's output is 0 after it", async () => {
+    const f = fixture('filters/diode_filter', 'reset_silence');
+    const reset = f.json.events[0]!.frame;
+    const out = runCase(spec, await diodeFilter.load(), f);
+    expect(maxError(out, f.output, reset)).toBe(0);
+    out.forEach((y, c) => {
+      expect(f.output[c]!.subarray(reset).some((v) => Math.abs(v) > 1e-3)).toBe(true); // measured 8.4e-3 and 2.8e-3
+      expect(y.subarray(reset).every((v) => v === 0)).toBe(true);
+    });
   });
   // Far above the cutoff an n-pole lowpass falls 6n dB per octave; from 2 to 4 kHz at a 500 Hz cutoff (48 kHz) the
   // bilinear warping adds a little. 1e-3 keeps the saturators linear.

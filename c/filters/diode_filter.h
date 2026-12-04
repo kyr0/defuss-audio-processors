@@ -26,14 +26,21 @@
    Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): Vital's glide of
    resonance, drive, output gain and the highpass ratio and amount across each 64-sample block counted from the stream
    start, a stepped cutoff, a reset that clears the state at its sample and makes the next boundary jump to the
-   parameters. As in Vital, a reset leaves the 20 Hz feedback highpass alone (DiodeFilter::reset skips it); a new
-   instance starts with it at 0.
+   parameters. The state a reset clears is all of it: the input highpass, the four stages and the 20 Hz feedback
+   highpass. The glides' targets, the coefficients and the 64-sample grid are control state and stay, as in Vital.
+   A deliberate deviation from Vital: DiodeFilter::reset skips the feedback highpass, whose state holds a lowpass of
+   the past signal, so Vital's filter goes on sounding on silence after a reset (a new instance starts it at 0); here
+   a reset erases all past input, so after it silence gives a fresh instance's silence.
 
    VERIFIED: per tests/filters/diode_filter.test.ts, with Vital's recorded coefficient table written into a test build,
-   the port equals Vital's output bit for bit on both styles, blend changes, parameter glides, a reset and a
-   self-oscillating impulse response. The shipped table, filled with musl's tanf, differs from Apple's (the
-   recording's) by 1 ULP on 258 of 2,052 entries; a cutoff that leans on one of them gave 3.3e-8 at worst, the other
-   cases 0.
+   the port equals Vital's output bit for bit on both styles, blend changes, parameter glides and a self-oscillating
+   impulse response, and on a reset with Vital's feedback highpass cleared too (modulation_cleared, recorded by
+   tools/vital-oracle/cases/resets.cpp); the modulation recording, where Vital keeps it, up to its reset. The shipped
+   table, filled with musl's tanf, differs from Apple's (the recording's) by 1 ULP on 258 of 2,052 entries; a cutoff
+   that leans on one of them gave 3.3e-8 at worst, the other cases 0.
+   VERIFIED: per the same test (reset_silence), after Vital's reset at the end of a noise burst its filter goes on
+   sounding on the silence, up to 8.4e-3, where the port gives exact zeros; per tests/runtime.test.ts, after a reset
+   silence gives a fresh instance's output bit for bit.
    VERIFIED: per the same test, the lowpass falls 24 dB per octave within 1 dB from 2 to 4 kHz at a 500 Hz cutoff, and
    style 0 at blend 2 adds a 12 dB highpass at half the cutoff (24 +- 2 dB more loss two octaves below it). */
 #ifndef DAP_DIODE_FILTER_H
@@ -86,9 +93,10 @@ DAP_INLINE void dap_diode_filter_set(dap_diode_filter *s, uint32_t param, float 
   }
 }
 
-/* DiodeFilter::reset: every stage but the feedback highpass. */
+/* DiodeFilter::reset, and the feedback highpass, which Vital's leaves. */
 DAP_INLINE void dap_diode_filter_reset(dap_diode_filter *s) {
   dap_lib_one_pole_reset(&s->high_pass_1);
+  dap_lib_one_pole_reset(&s->high_pass_feedback);
   dap_lib_one_pole_reset(&s->high_pass_2);
   dap_lib_one_pole_reset(&s->stage1);
   dap_lib_one_pole_reset(&s->stage2);
@@ -229,8 +237,8 @@ DAP_INLINE void dap_diode_filter_process(dap_diode_filter *s, const float *in, f
    block splits and a tail through the flush threshold through this path and through the scalar one (the module built
    without -msimd128): equal bit for bit. The recorded-table check of tests/filters/diode_filter.test.ts runs this
    path, two lanes.
-   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 4 s after 20 s of
-   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, outputs identical): stereo 28.5 -> 14.5 / 28.9 -> 17.0
+   VERIFIED: per scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 4 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, outputs identical, stereo 28.5 -> 14.5 / 28.9 -> 17.0
    (x0.51 / x0.59), four channels 28.7 -> 7.4 / 29.2 -> 8.6 (x0.26 / x0.29), mono on the scalar core 28.9 -> 28.9 /
    29.2 -> 32.6 (x1.00 / x1.12); mono on one vector lane measured x1.07 to x1.09 in both runtimes (20 to 60 rounds).
    The mono loss under Bun comes with the vector paths, not with the scalar code: in a probe build with the mono path
@@ -247,10 +255,11 @@ DAP_INLINE dap_f32x4 dap_diode_filter4_clip(dap_f32x4 value) {
   return dap_lib4_clamp(value, dap_lib4_splat(-1.0f), dap_lib4_splat(1.0f));
 }
 
-/* As dap_diode_filter_reset, the feedback highpass excepted. */
+/* As dap_diode_filter_reset. */
 DAP_INLINE void dap_diode_filter4_reset(dap_diode_filter4 *v) {
   dap_diode_filter_reset(&v->s);
   dap_lib4_one_pole_reset(&v->high_pass_1);
+  dap_lib4_one_pole_reset(&v->high_pass_feedback);
   dap_lib4_one_pole_reset(&v->high_pass_2);
   dap_lib4_one_pole_reset(&v->stage1);
   dap_lib4_one_pole_reset(&v->stage2);
@@ -260,7 +269,6 @@ DAP_INLINE void dap_diode_filter4_reset(dap_diode_filter4 *v) {
 
 DAP_INLINE void dap_diode_filter4_init(dap_diode_filter4 *v, float sample_rate, const dap_lib_lookup *lookup) {
   dap_diode_filter_init(&v->s, sample_rate, lookup);
-  dap_lib4_one_pole_reset(&v->high_pass_feedback);
   dap_diode_filter4_reset(v);
 }
 

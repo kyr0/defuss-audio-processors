@@ -131,9 +131,10 @@ The ports keep Vital's numbers, quirks included, because the recordings contain 
 
 | Module | Kept from Vital | Deviation |
 |---|---|---|
-| [comb_filter](comb_filter.h) | the loop is one sample longer than the period, so the first peak sits 18 cents below a 1 kHz cutoff; the period is capped at 32,760 samples, so below 1.5 Hz at 48 kHz the comb stops following the cutoff | none |
+| [comb_filter](comb_filter.h) | the loop is one sample longer than the period, so the first peak sits 18 cents below a 1 kHz cutoff; the period is capped at 32,760 samples, so below 1.5 Hz at 48 kHz the comb stops following the cutoff | a reset clears the whole delay line and both one-pole filters at its own sample; Vital clears the newest max_period + 1 samples at the next block, so a longer period after its reset reads older input (recording `reset_period`: up to 0.96 on silence) |
+| [upsampler](upsampler.h) | none: Vital's upsampler has no state | a reset zeroes the sample this port holds between group starts |
 | [dirty_filter](dirty_filter.h) | the dual style's drive multiplier does not glide; the unresonant front stages run without feedback | none |
-| [diode_filter](diode_filter.h) | a reset leaves the 20 Hz feedback highpass alone | none |
+| [diode_filter](diode_filter.h) | the 20 Hz feedback highpass and its coefficients | a reset also clears the feedback highpass, which holds past input; Vital leaves it, and keeps sounding on silence after a reset (recording `reset_silence`: up to 8.4e-3) |
 | [formant_filter](formant_filter.h) | the one-block lag and a first block with every setting 0 | a style change glides to the new vowels, where Vital switches between two instances and clears the new one |
 | [linkwitz_riley_filter](linkwitz_riley_filter.h) | Vital's float32 direct form, which loses accuracy at low cutoffs (0.01 dB at 120 Hz) | the cutoff is a parameter; Vital fixes it at construction |
 | [onepole_filter](onepole_filter.h) | Vital's one-pole stage, operation for operation | the exact bilinear coefficient; no saturation curve |

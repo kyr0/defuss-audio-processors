@@ -29,9 +29,14 @@
    Like every Vital port here, parameters take effect at the next 64-sample boundary counted from the stream start.
    There the port computes Vital's setupFilter and then, as Vital does within one process() call, moves feedback,
    scale, filter gains and coefficients linearly to the new values over the 64 samples; the stream starts from zeros,
-   so the first block fades in. A reset (Vital's kReset trigger) also waits for that boundary: it clears the
-   one-poles and the recent end of the delay line as Vital does, holds scale and filter gains at 0 for that block and
-   fades them in over the next.
+   so the first block fades in.
+   A reset clears the audio state at its own sample: the whole delay line (both halves) and the two one-poles. Its
+   control part waits for the next boundary, as Vital's kReset trigger does: scale and filter gains are held at 0 for
+   that block and fade in over the next, feedback and coefficients jump to their targets, and the 64-sample grid runs
+   on. A deliberate deviation from Vital: CombFilter::reset clears only the max_period + 1 newest samples of the line,
+   so a longer period after the reset reads input from before it; here a reset erases all past input, so after it
+   silence gives a fresh instance's silence. VERIFIED: per a probe timing 20,000 Engine.reset()
+   calls (Bun 1.4.3, Apple M5 Max, 2026-12-04), clearing the whole line costs 2.1 us per stereo reset.
 
    The loop is one sample longer than the period P = sample_rate / cutoff, because Vital reads the delay line before
    it writes the current sample: the comb's response is scale HP / (1 - feedback HP z^-(P + 1)), HP the four-octaves-
@@ -47,8 +52,13 @@
    VERIFIED: per tests/filters/comb_filter.test.ts, the output equals Vital's bit for bit on all six styles, on
    parameter changes across a style switch and on a reset, except two band-spread cases (800 Hz and 2 kHz), where
    musl's tanf rounds the feedback filter's coefficient 1 ULP away from Apple's and the output differs by 2.8e-7 at
-   most. After a reset at a boundary, a ringing comb with silent input gives exact zeros, and a reset record 36 frames
-   before the boundary acts on it. */
+   most. After a reset, at a boundary or 36 frames before one, a ringing comb with silent input gives exact zeros from
+   the reset's sample on.
+   VERIFIED: per the same tests (reset_period), after Vital's reset at a 2 kHz cutoff a 30 Hz cutoff reads the old
+   input back, up to 0.96 on silence, where the port gives exact zeros; before the reset the two agree within 3.0e-7
+   (musl's tanf in the 2 kHz coefficient; the core compiled natively with Apple's libm matched bit for bit). Per
+   tests/runtime.test.ts, after a reset silence gives a fresh instance's output bit for bit, also off the grid and
+   with every parameter moved after the reset. */
 #ifndef DAP_COMB_FILTER_H
 #define DAP_COMB_FILTER_H
 
@@ -104,7 +114,15 @@ DAP_INLINE void dap_comb_filter_set(dap_comb_filter *c, uint32_t param, float va
   }
 }
 
-DAP_INLINE void dap_comb_filter_reset(dap_comb_filter *c) { c->reset_pending = 1; }
+/* Clears the audio state at its sample: the whole delay line (both halves) and the two one-poles. Vital's own reset
+   (CombFilter::reset) clears only the max_period + 1 newest samples, which a longer period after the reset reads
+   again; its control part (gains to 0, coefficients jump) waits for the next boundary, as in Vital. */
+DAP_INLINE void dap_comb_filter_reset(dap_comb_filter *c) {
+  dap_lib_memory_clear_all(&c->memory);
+  dap_lib_one_pole_reset(&c->filter1);
+  dap_lib_one_pole_reset(&c->filter2);
+  c->reset_pending = 1;
+}
 
 /* buffer: dap_comb_filter_floats() floats, owned by the caller. */
 DAP_INLINE void dap_comb_filter_init(dap_comb_filter *c, float sample_rate, float *buffer) {
@@ -186,13 +204,8 @@ DAP_INLINE void dap_comb_filter_block(dap_comb_filter *c) {
   float memory_max = (float)dap_lib_memory_max_period(&c->memory) - 5.0f;
   c->max_period = dap_lib_clamp(c->max_period, min_period, memory_max);
 
-  if (c->reset_pending) { /* CombFilter::reset, then the current values jump to the targets */
-    int32_t clear = (int32_t)c->memory.size - 1;
-    int32_t needed = (int32_t)c->max_period + 1;
-    dap_lib_memory_clear(&c->memory, needed < clear ? needed : clear);
+  if (c->reset_pending) { /* CombFilter::reset's gains (its state was cleared at the reset), then the jump */
     c->scale = c->low_gain = c->high_gain = 0.0f;
-    dap_lib_one_pole_reset(&c->filter1);
-    dap_lib_one_pole_reset(&c->filter2);
     feedback = dap_lib_mask_load(feedback, c->feedback, 1);
     coefficient = dap_lib_mask_load(coefficient, c->filter_coefficient, 1);
     coefficient2 = dap_lib_mask_load(coefficient2, c->filter2_coefficient, 1);

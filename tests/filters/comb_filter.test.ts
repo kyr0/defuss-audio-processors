@@ -59,15 +59,34 @@ describe('comb_filter (Vital port)', () => {
     expect(expected(989.5)).toBeGreaterThan(expected(1000) + 1); // the loop is 49 samples, not 48, plus the highpass lead
   });
 
-  test('a reset silences the block from the next 64-sample boundary, and a ring does not come back', async () => {
+  test('a reset silences the ring from its own sample, also off the 64-sample grid, and the ring does not come back', async () => {
     const input = [fixture('filters/comb_filter', 'reset').input![0]!];
     const params = fixture('filters/comb_filter', 'reset').json.params; // a low/high comb at 220 Hz, resonance 0.98
     const [ringing] = await combFilter.render({ sampleRate: SR, input, params });
     const [cut] = await renderWithResets(input, params, [1536]);
-    const [late] = await renderWithResets(input, params, [1500]);
-    expect(ringing!.subarray(1536).some((v) => Math.abs(v) > 0.01)).toBe(true);
+    const [early] = await renderWithResets(input, params, [1500]);
+    expect(ringing!.subarray(1500).some((v) => Math.abs(v) > 0.01)).toBe(true);
     expect(cut!.subarray(1536).every((v) => v === 0)).toBe(true);
-    expect(same(late!, cut!)).toBe(true);
+    expect(early!.subarray(1500).every((v) => v === 0)).toBe(true);
+    expect(same(early!.subarray(0, 1500), ringing!.subarray(0, 1500))).toBe(true);
+  });
+
+  // Vital's CombFilter::reset clears only the newest max_period + 1 samples (28 here, at 2 kHz), so the 30 Hz period
+  // set after it reads input from before the reset. The port clears the whole delay line: a deliberate deviation.
+  // Before the reset the difference is libm's: musl's tanf against Apple's in the 2 kHz feedback filter's coefficient
+  // (measured 3.0e-7; the same core compiled natively with Apple's libm equals the recording bit for bit).
+  test("reset_period: Vital's reset leaves old input that a longer period reads; the port's leaves none", async () => {
+    const f = fixture('filters/comb_filter', 'reset_period');
+    const out = await renderCase(f);
+    out.forEach((y, c) => {
+      const vital = f.output[c]!;
+      let before = 0;
+      for (let i = 0; i < 1536; i++) before = Math.max(before, Math.abs(y[i]! - vital[i]!));
+      expect({ c, before: before <= 5e-7 }).toEqual({ c, before: true });
+      expect(vital.subarray(1536, 2048).every((v) => v === 0)).toBe(true);
+      expect(vital.subarray(2048).some((v) => Math.abs(v) > 0.5)).toBe(true); // measured 0.96 and 0.98
+      expect(y.subarray(1536).every((v) => v === 0)).toBe(true);
+    });
   });
 
   test('a parameter event takes effect at the next 64-sample boundary', async () => {
