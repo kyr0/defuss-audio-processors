@@ -1,5 +1,6 @@
 // Times offline rendering of the built package (dist/) in whatever runtime runs this file: 20 s of stereo noise at
-// 48 kHz per processor (mono for single-input ones, 20 s of output for generators), best of 5 renders after one warm-up.
+// 48 kHz per processor (mono for single-input ones, four channels for loudness_match, 20 s of output for generators),
+// best of 5 renders after one warm-up.
 // Every processor in the package's exports runs; `chosen` gives some of them non-default settings. Writes JSON to argv[2].
 // VERIFIED: the README speed table comes from this script (Node 26.13.1, 2026-12-04).
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -31,7 +32,9 @@ for (const [key, e] of Object.entries(exports)) {
     if (v && v.spec && typeof v.render === 'function' && !all.includes(v)) all.push(v);
 }
 for (const [p, params] of all.flatMap((p) => (chosen[p.spec.name] ?? [{}]).map((params) => [p, params]))) {
-  const input = p.spec.inputs === 0 ? [] : p.spec.inputs === 1 ? [stereo[0]] : stereo;
+  // More than two inputs (loudness_match: reference and signal pairs) get one noise per extra channel.
+  const input = p.spec.inputs === 0 ? [] : p.spec.inputs === 1 ? [stereo[0]]
+    : p.spec.inputs > 2 ? Array.from({ length: p.spec.inputs }, (_, c) => stereo[c] ?? noise(c + 1)) : stereo;
   let t0 = performance.now();
   await WebAssembly.compile(await (await import('node:fs/promises')).readFile(p.spec.wasm));
   const compileMs = performance.now() - t0;

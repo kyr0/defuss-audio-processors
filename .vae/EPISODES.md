@@ -122,3 +122,11 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T21:23:00Z s=b1183a63 FINDING c/filters/comb_filter.h:38, c/filters/diode_filter.h:240 learn=none: prefix form
 2026-12-04T21:23:00Z s=b1183a63 FINDING README.md:114, ARCH.md Resets, c/filters/ARCH.md learn=none: pages follow the new behavior
 2026-12-04T21:23:00Z s=b1183a63 FINDING tools/vital-oracle/cases/resets.cpp:12 learn=none: claim added
+2026-12-04T22:02:01Z s=b1183a63 FINDING c/effects/delay.h:dap_multi_delay4, c/effects/chorus.h learn=none: claim reproduced
+2026-12-04T22:02:01Z s=b1183a63 FINDING c/lib/true_peak.h:dap_true_peak4_tick, c/effects/limiter.h learn=none: claim reproduced
+2026-12-04T22:02:01Z s=b1183a63 FINDING tests/effects/delay_simd.test.ts, tests/modulators/synth_lfo_simd.test.ts, tests/lib/true_peak_simd.test.ts learn=none: bit-exactness proven by tests
+2026-12-04T22:02:01Z s=b1183a63 FINDING c/filters/diode_filter.h learn=none: open cause
+2026-12-04T22:02:01Z s=b1183a63 FINDING scripts/bench.mjs learn=none: bench covers every processor
+2026-12-04T22:02:01Z s=b1183a63 FINDING 8 core headers learn=none: prefix form
+2026-12-04T22:02:01Z s=b1183a63 FINDING README.md speed table, c/lib/ARCH.md learn=none: pages follow the measurements
+2026-12-04T22:02:01Z s=b1183a63 FINDING yin, adaa_saturate tanh, loudness_meter K-weighting, mono comb_filter under Bun learn=none: bit-exact rule limits these

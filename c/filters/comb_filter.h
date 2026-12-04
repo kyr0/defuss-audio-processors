@@ -276,4 +276,167 @@ DAP_INLINE void dap_comb_filter_process(dap_comb_filter *c, const float *in, flo
   *c = s;
 }
 
+#ifdef __wasm_simd128__
+#include "../lib/simd.h"
+
+/* Up to four channels in the four lanes of one f32x4, as in ladder_filter.h. A module sets and resets all its channels
+   alike, so the lanes share one scalar core for the block setup (four powf and two tanf per block), the ramps and the
+   period, stepped once per sample and splatted; only the delay lines and the one-poles are per lane. Lane c computes
+   what dap_comb_filter_tick computes for channel c, operation for operation (c/lib/simd.h). The lines stay one per
+   lane, each dap_comb_filter_floats() floats; since every lane reads the same period, a read loads the same four
+   positions of each line and transposes them. Lanes past the group's channels read lane 0's line and write nothing.
+   VERIFIED: tests/effects/delay_simd.test.ts renders 1 to 5 channels with all six styles, parameter steps and two
+   resets in random block splits through this path and through the scalar one (the module built without -msimd128):
+   equal bit for bit.
+   VERIFIED: per scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 20 rounds of 1 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, stereo 9.28 -> 3.45 (x0.37) / 6.43 -> 3.45 (x0.54), four
+   channels 12.2 -> 3.03 (x0.25) / 8.46 -> 2.98 (x0.35; this pair under other host load), mono 9.10 -> 6.32 (x0.70) / 6.24 -> 6.13 (x0.98, inside the
+   self-noise). The module grows from 12.9 to 16.6 KB. */
+typedef struct {
+  dap_comb_filter s; /* parameters, ramps and period; s.memory is lane 0's line, s.filter1 and s.filter2 stay unused */
+  float *line[4];    /* each lane's line; lane 0's for unused lanes */
+  uint32_t lanes;
+  dap_lib4_one_pole filter1, filter2;
+} dap_comb_filter4;
+
+/* Floats between one lane's line and the next: one 64-byte cache line, so the lanes' writes (power-of-two lines, one
+   offset) do not all fall into one cache set. */
+#define DAP_COMB_FILTER4_PAD 16u
+
+/* Floats of caller memory for a group of `lanes` channels. */
+DAP_INLINE uint32_t dap_comb_filter4_floats(uint32_t lanes) {
+  return lanes * (dap_comb_filter_floats() + DAP_COMB_FILTER4_PAD);
+}
+
+/* dap_comb_filter_reset on every lane. */
+DAP_INLINE void dap_comb_filter4_reset(dap_comb_filter4 *v) {
+  dap_comb_filter_reset(&v->s);
+  for (uint32_t l = 1; l < v->lanes; ++l)
+    for (uint32_t i = 0; i < 2u * v->s.memory.size; ++i) v->line[l][i] = 0.0f;
+  dap_lib4_one_pole_reset(&v->filter1);
+  dap_lib4_one_pole_reset(&v->filter2);
+}
+
+/* mem: dap_comb_filter4_floats(lanes) floats; lanes 1 to 4. */
+DAP_INLINE void dap_comb_filter4_init(dap_comb_filter4 *v, float sample_rate, float *mem, uint32_t lanes) {
+  dap_comb_filter_init(&v->s, sample_rate, mem);
+  v->lanes = lanes;
+  for (uint32_t l = 0; l < 4; ++l) v->line[l] = l < lanes ? mem + l * (dap_comb_filter_floats() + DAP_COMB_FILTER4_PAD) : mem;
+  for (uint32_t l = 1; l < lanes; ++l)
+    for (uint32_t i = 0; i < 2u * v->s.memory.size; ++i) v->line[l][i] = 0.0f;
+  dap_lib4_one_pole_reset(&v->filter1);
+  dap_lib4_one_pole_reset(&v->filter2);
+}
+
+/* memory.h's dap_lib_memory_get at one `past` for every lane: the scalar weights splatted, lane l from line[l]. */
+DAP_INLINE dap_f32x4 dap_comb_filter4_get(const dap_comb_filter4 *v, float past) {
+  const dap_lib_memory *m = &v->s.memory;
+  int32_t past_index = dap_lib_to_int(past);
+  float t = dap_lib_to_float(past_index) - past + 1.0f;
+  float weights[4];
+  dap_lib_catmull_weights(t, weights);
+  uint32_t index = (m->offset - (uint32_t)past_index - 2u) & m->bitmask;
+  dap_f32x4 w[4] = { dap_lib4_splat(weights[0]), dap_lib4_splat(weights[1]), dap_lib4_splat(weights[2]),
+                     dap_lib4_splat(weights[3]) };
+  dap_f32x4 p[4] = { dap_lib4_load(v->line[0] + index), dap_lib4_load(v->line[1] + index),
+                     dap_lib4_load(v->line[2] + index), dap_lib4_load(v->line[3] + index) };
+  dap_lib4_transpose(&p[0], &p[1], &p[2], &p[3]);
+  return dap_lib4_weighted_sum(w, p);
+}
+
+/* memory.h's dap_lib_memory_push on every active lane. */
+DAP_INLINE void dap_comb_filter4_push(dap_comb_filter4 *v, dap_f32x4 sample, uint32_t lanes) {
+  dap_lib_memory *m = &v->s.memory;
+  m->offset = (m->offset + 1u) & m->bitmask;
+  uint32_t offset = m->offset, size = m->size;
+  for (uint32_t l = 0; l < lanes; ++l) {
+    float value = l == 0 ? dap_lib4_lane(sample, 0) : l == 1 ? dap_lib4_lane(sample, 1)
+                : l == 2 ? dap_lib4_lane(sample, 2) : dap_lib4_lane(sample, 3);
+    v->line[l][offset] = value;
+    v->line[l][offset + size] = value;
+  }
+}
+
+DAP_INLINE dap_f32x4 dap_comb_filter4_shape(dap_comb_filter4 *v, dap_f32x4 x) {
+  const dap_comb_filter *c = &v->s;
+  dap_f32x4 low_output = dap_lib4_one_pole_tick_basic(&v->filter1, x, dap_lib4_splat(c->cur_coefficient));
+  dap_f32x4 high_output = x - low_output;
+  dap_f32x4 stage1_output = dap_lib4_mul_add(c->cur_low_gain * low_output, dap_lib4_splat(c->cur_high_gain),
+                                             high_output);
+  dap_f32x4 stage2_output = dap_lib4_one_pole_tick_basic(&v->filter2, stage1_output,
+                                                         dap_lib4_splat(c->cur_coefficient2));
+  return stage1_output - stage2_output;
+}
+
+/* dap_comb_filter_tick after the block setup, on every lane; `style` (the block's feedback style) is a constant of the
+   caller's loop, `lanes` the group's channels. */
+DAP_INLINE dap_f32x4 dap_comb_filter4_tick(dap_comb_filter4 *v, dap_f32x4 x, int32_t style, uint32_t lanes) {
+  dap_comb_filter *c = &v->s;
+  c->phase = (c->phase + 1u) % DAP_COMB_FILTER_BLOCK;
+  c->cur_feedback += c->step_feedback;
+  c->cur_coefficient += c->step_coefficient;
+  c->cur_coefficient2 += c->step_coefficient2;
+  c->cur_scale += c->step_scale;
+  c->cur_low_gain += c->step_low_gain;
+  c->cur_high_gain += c->step_high_gain;
+
+  if (style == DAP_COMB_FILTER_COMB) {
+    dap_f32x4 read = dap_comb_filter4_get(v, c->period);
+    dap_f32x4 result = dap_comb_filter4_shape(v, dap_lib4_mul_add(c->cur_scale * x, read,
+                                                                  dap_lib4_splat(c->cur_feedback)));
+    dap_comb_filter4_push(v, dap_lib4_flush(dap_lib4_f_hard_tanh(result)), lanes);
+    return result;
+  }
+  dap_f32x4 scaled_input = x * DAP_COMB_FILTER_FLANGE_SCALE;
+  if (style == DAP_COMB_FILTER_POSITIVE_FLANGE) {
+    dap_f32x4 filter_output = dap_comb_filter4_shape(v, dap_comb_filter4_get(v, c->period));
+    dap_comb_filter4_push(v, dap_lib4_flush(scaled_input + dap_lib4_f_hard_tanh(filter_output * c->cur_feedback)),
+                          lanes);
+    return scaled_input * c->cur_scale + filter_output;
+  }
+  dap_f32x4 filter_output = dap_comb_filter4_shape(v, dap_comb_filter4_get(v, c->period * 0.5f));
+  dap_comb_filter4_push(v, dap_lib4_flush(scaled_input - dap_lib4_f_hard_tanh(filter_output * c->cur_feedback)),
+                        lanes);
+  return scaled_input * c->cur_scale - filter_output;
+}
+
+/* `frames` samples of one block's style from in[c] to out[c], c < lanes; the lanes above run on silence. */
+DAP_INLINE void dap_comb_filter4_run(dap_comb_filter4 *v, const float *const *in, float *const *out, uint32_t from,
+                                     uint32_t frames, int32_t style, uint32_t lanes) {
+  for (uint32_t i = from; i < from + frames; i++) {
+    dap_f32x4 x = dap_lib4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
+                                lanes > 3 ? in[3][i] : 0.0f);
+    dap_f32x4 y = dap_comb_filter4_tick(v, x, style, lanes);
+    out[0][i] = dap_lib4_lane(y, 0);
+    if (lanes > 1) out[1][i] = dap_lib4_lane(y, 1);
+    if (lanes > 2) out[2][i] = dap_lib4_lane(y, 2);
+    if (lanes > 3) out[3][i] = dap_lib4_lane(y, 3);
+  }
+}
+
+/* Channel c < lanes reads in[c] and writes out[c]. One loop per style; a loop per lane count as well ran no faster in
+   stereo and made the module 29 KB instead of 17 KB (scripts/ab.mjs, 2026-12-04). */
+DAP_INLINE void dap_comb_filter4_process(dap_comb_filter4 *v, const float *const *in, float *const *out,
+                                         uint32_t lanes, uint32_t frames) {
+  dap_comb_filter4 st = *v;
+  for (uint32_t i = 0; i < frames;) {
+    if (st.s.phase == 0) {
+      dap_comb_filter_block(&st.s);
+      dap_lib4_one_pole_flush(&st.filter1);
+      dap_lib4_one_pole_flush(&st.filter2);
+    }
+    uint32_t n = frames - i < DAP_COMB_FILTER_BLOCK - st.s.phase ? frames - i : DAP_COMB_FILTER_BLOCK - st.s.phase;
+    switch (st.s.feedback_style) {
+      case DAP_COMB_FILTER_COMB: dap_comb_filter4_run(&st, in, out, i, n, DAP_COMB_FILTER_COMB, lanes); break;
+      case DAP_COMB_FILTER_POSITIVE_FLANGE:
+        dap_comb_filter4_run(&st, in, out, i, n, DAP_COMB_FILTER_POSITIVE_FLANGE, lanes);
+        break;
+      default: dap_comb_filter4_run(&st, in, out, i, n, DAP_COMB_FILTER_NEGATIVE_FLANGE, lanes); break;
+    }
+    i += n;
+  }
+  *v = st;
+}
+#endif
+
 #endif

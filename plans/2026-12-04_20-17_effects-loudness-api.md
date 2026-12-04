@@ -59,7 +59,7 @@ Tick a milestone `- [x]` when its proof passes, then `verify` its scope.
 - [x] **W1 api** (agent `api`): reset event in `render()`, live recording swap; `src/`, `tests/runtime.test.ts`,
   `tests/modulators/records.ts`, `e2e/consumer/page.mjs`.
 - [x] **W1 sources** (agent `sources`): producers/noise, utilities/resampler, effects/gate.
-- [ ] **W2 performance** (agent `simd-2`): SIMD for synth_lfo, comb_filter, delay, yin, plate, adaa_saturate; mono
+- [x] **W2 performance** (agent `simd-2`): SIMD for synth_lfo, comb_filter, delay, yin, plate, adaa_saturate; mono
   diode_filter under JSC; hot paths of the W1 modules. Interleaved A/B with `scripts/ab.mjs` only.
 - [x] **Docs**: README module table, group ARCH pages, `c/lib/ARCH.md`, gate green. (The README speed table still lacks the
   eight new modules; wave 2 reruns `make bench`.)

@@ -287,44 +287,52 @@ make oracle  # rebuild Vital's original modules natively and re-record tests/fix
 
 ## Measurements
 
-VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04) rendered 20 s of stereo noise at 48 kHz through each processor in the table (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. The Vital ports with SIMD paths (`c/lib/simd.h`) run their channels or internal lines in four lanes; each header records its interleaved A/B against the scalar build.
+VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04, while other jobs held the load average near 7, so absolute figures may read up to 20% high) rendered 20 s of stereo noise at 48 kHz through each processor in the table (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. Modules with SIMD paths run their channels, voices, internal lines, consecutive samples or true-peak phases in four lanes; each header records its interleaved A/B against the scalar build, which load does not skew, because the builds alternate round by round.
 
 | Processor | ns per sample, Node | ns per sample, Bun | Times realtime, Node |
 |---|---|---|---|
-| analysis/yin (window 2,048, hop 10 ms, per input sample) | 13.7 | 14.8 | 1,521 |
-| effects/adaa_saturate, tanh | 10.4 | 9.4 | 1,001 |
-| effects/adaa_saturate, cubic | 5.1 | 5.0 | 2,056 |
-| effects/compressor | 25.1 | 27.6 | 415 |
-| effects/delay | 8.8 | 6.8 | 1,190 |
-| effects/delay_line | 2.9 | 2.8 | 3,566 |
-| effects/distortion | 1.9 | 1.8 | 5,370 |
-| effects/phaser | 25.6 | 26.0 | 406 |
-| effects/plate (mono in, stereo out, per input sample) | 13.4 | 13.3 | 1,559 |
-| effects/reverb | 26.2 | 28.8 | 398 |
-| filters/comb_filter | 10.5 | 6.9 | 991 |
-| filters/dc_filter | 3.0 | 3.3 | 3,414 |
-| filters/decimator | 4.9 | 5.0 | 2,134 |
-| filters/diode_filter | 15.0 | 17.8 | 696 |
-| filters/dirty_filter | 13.9 | 15.5 | 749 |
-| filters/fir_halfband_decimator | 3.0 | 2.7 | 3,488 |
-| filters/formant_filter | 8.1 | 8.0 | 1,279 |
-| filters/iir_halfband_decimator | 2.3 | 2.4 | 4,582 |
-| filters/ladder_filter | 18.4 | 20.0 | 567 |
-| filters/linkwitz_riley_filter | 2.5 | 2.8 | 4,169 |
-| filters/onepole_filter | 2.5 | 2.6 | 4,094 |
-| filters/phaser_filter | 26.4 | 26.9 | 394 |
-| filters/sallen_key_filter | 7.7 | 7.8 | 1,360 |
-| filters/svf_filter | 3.0 | 3.0 | 3,457 |
-| filters/trapezoidal_svf | 3.6 | 3.7 | 2,912 |
-| filters/upsampler | 0.8 | 0.9 | 12,460 |
-| modulators/envelope | 6.0 | 5.5 | 3,496 |
-| modulators/random_lfo | 2.0 | 2.1 | 10,147 |
-| modulators/synth_lfo | 17.4 | 15.8 | 1,198 |
-| modulators/trigger_random | 0.8 | 0.9 | 26,083 |
-| producers/sample_source | 1.1 | 1.4 | 19,429 |
-| utilities/legato_filter | 0.7 | 0.9 | 29,808 |
-| utilities/peak_meter | 2.3 | 2.5 | 4,476 |
-| utilities/portamento_slope | 0.5 | 0.6 | 42,328 |
+| analysis/loudness_meter (stereo in, 7 readings out) | 6.9 | 8.4 | 1,518 |
+| analysis/yin (window 2,048, hop 10 ms, per input sample) | 12.5 | 13.3 | 1,669 |
+| effects/adaa_saturate, tanh | 9.3 | 8.7 | 1,122 |
+| effects/adaa_saturate, cubic | 5.0 | 5.3 | 2,095 |
+| effects/chorus | 21.8 | 21.6 | 477 |
+| effects/compressor | 23.6 | 26.8 | 442 |
+| effects/delay | 4.9 | 5.0 | 2,125 |
+| effects/delay_line | 2.7 | 2.6 | 3,882 |
+| effects/distortion | 1.8 | 1.8 | 5,692 |
+| effects/equalizer | 9.3 | 10.4 | 1,114 |
+| effects/flanger | 3.8 | 4.1 | 2,725 |
+| effects/gate | 2.8 | 2.9 | 3,697 |
+| effects/limiter (5 ms lookahead) | 5.6 | 5.9 | 1,850 |
+| effects/phaser | 25.6 | 25.5 | 407 |
+| effects/plate (mono in, stereo out, per input sample) | 7.3 | 7.5 | 2,839 |
+| effects/reverb | 24.6 | 26.8 | 424 |
+| filters/comb_filter | 3.7 | 3.6 | 2,822 |
+| filters/dc_filter | 3.0 | 3.2 | 3,510 |
+| filters/decimator | 4.8 | 4.8 | 2,152 |
+| filters/diode_filter | 15.1 | 17.3 | 692 |
+| filters/dirty_filter | 13.4 | 15.2 | 779 |
+| filters/fir_halfband_decimator | 2.8 | 2.5 | 3,695 |
+| filters/formant_filter | 7.7 | 7.7 | 1,359 |
+| filters/iir_halfband_decimator | 2.2 | 2.3 | 4,804 |
+| filters/ladder_filter | 17.6 | 19.4 | 590 |
+| filters/linkwitz_riley_filter | 2.4 | 2.5 | 4,318 |
+| filters/onepole_filter | 2.4 | 2.5 | 4,364 |
+| filters/phaser_filter | 26.4 | 26.5 | 395 |
+| filters/sallen_key_filter | 7.4 | 7.5 | 1,403 |
+| filters/svf_filter | 2.8 | 2.9 | 3,709 |
+| filters/trapezoidal_svf | 3.4 | 3.6 | 3,025 |
+| filters/upsampler | 0.8 | 0.9 | 12,996 |
+| modulators/envelope | 5.4 | 4.9 | 3,829 |
+| modulators/random_lfo | 2.0 | 2.0 | 10,648 |
+| modulators/synth_lfo | 7.3 | 6.9 | 2,834 |
+| modulators/trigger_random | 0.8 | 0.9 | 26,726 |
+| producers/noise | 2.4 | 2.5 | 8,672 |
+| producers/sample_source | 1.3 | 1.2 | 16,596 |
+| utilities/legato_filter | 0.7 | 0.8 | 29,388 |
+| utilities/loudness_match (4 inputs, per input sample) | 2.6 | 2.7 | 2,030 |
+| utilities/peak_meter | 2.1 | 2.2 | 5,022 |
+| utilities/portamento_slope | 0.5 | 0.8 | 42,205 |
 
 VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 34 KB (legato_filter 1,045 B to yin 33,877 B, 2026-12-04).
 

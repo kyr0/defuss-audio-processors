@@ -123,7 +123,17 @@ DAP_INLINE void dap_limiter_init(dap_limiter *l, float sample_rate, uint32_t lat
 
 /* The gain for the output sample of this tick, from the input pair of this tick. */
 DAP_INLINE float dap_limiter_gain(dap_limiter *l, float left, float right) {
+#ifdef __wasm_simd128__
+  /* Each channel's four true-peak phases in the lanes of an f32x4 (c/lib/true_peak.h). VERIFIED: tests/lib/
+     true_peak_simd.test.ts renders 44.1 to 192 kHz with every parameter and a reset in random block splits through this
+     path and through the scalar one (the module built without -msimd128): equal bit for bit. VERIFIED: per scripts/ab.mjs
+     against main's scalar build, 2026-12-04, Apple M5 Max, 20 rounds of 1 s after 20 s of warm-up, median ns per
+     sample, stereo, 48 kHz, Node 26.13.1 9.13 -> 5.37 (x0.59), Bun 1.4.3 9.22 -> 5.45 (x0.59), with identical
+     output. The module grows from 6.1 to 7.5 KB. */
+  float p = fmaxf(dap_true_peak4_tick(&l->tp[0], left), dap_true_peak4_tick(&l->tp[1], right));
+#else
   float p = fmaxf(dap_true_peak_tick(&l->tp[0], left), dap_true_peak_tick(&l->tp[1], right));
+#endif
   float r = p > l->ceiling ? l->ceiling / p : 1.0f;
   uint32_t qm = l->qmask;
   /* Expire ticks older than H first, so the deque never holds more than H entries (its capacity is >= H). */
