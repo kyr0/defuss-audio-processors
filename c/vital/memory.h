@@ -1,6 +1,6 @@
 /* Vital's interpolating delay memory, ported from Vital (vendor/vital/src/synthesis/lookups/memory.h, MemoryTemplate,
-   Memory and StereoMemory, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). The delay, reverb, comb filter,
-   FIR half-band decimator and sample source ports read their past samples through it.
+   Memory and StereoMemory, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). The delay, reverb and comb filter
+   ports read their past samples through it.
 
    One struct is one channel: Vital's Memory (4 lanes) and StereoMemory (2 lanes) run the same arithmetic per lane on a
    shared write offset, so a port keeps one per channel and pushes them together. The buffer is caller-owned, 2 * size

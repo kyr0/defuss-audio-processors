@@ -1,6 +1,6 @@
 /* Vital's one-pole lowpass stage, ported from Vital (vendor/vital/src/synthesis/filters/one_pole_filter.h,
-   OnePoleFilter, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). Vital's comb, dirty, sallen-key and diode filters
-   build on it, so its ports share this one. It is a trapezoidal integrator: delta = g (x - s), the output s + delta,
+   OnePoleFilter, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). The ports of the comb, sallen-key,
+   ladder, diode, dirty and phaser filters, onepole_filter, delay and reverb build on it. It is a trapezoidal integrator: delta = g (x - s), the output s + delta,
    the new state s + 2 delta, with g from compute_coefficient (or a filter's coefficient lookup).
 
    Vital passes a saturation function as a template parameter (identity or futils::quickTanh); here it is a function

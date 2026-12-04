@@ -79,3 +79,12 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T16:49:51Z s=b1183a63 FINDING c/modulators/*.h learn=none: covered by tests/runtime.test.ts
 2026-12-04T16:49:51Z s=b1183a63 FINDING tests/modulators/records.ts learn=none: follow-up, not a defect
 2026-12-04T16:49:51Z s=b1183a63 FINDING c/effects/{compressor,delay,phaser,reverb}.h, c/filters/{comb,phaser}_filter.h, c/modulators/{envelope,random_lfo,synth_lfo}.h, c/producers/sample_source.h, c/utilities/portamento_slope.h, tools/vital-oracle/cases/effects_dynamics.cpp learn=none: git grep 'not vendored' finds none; the range comparison is a follow-up
+2026-12-04T16:52:11Z s=b1183a63 DONE fp=1afe9c6c7381 cov=97.8% paths=plans/2026-12-04_14-54_vital-port.md
+2026-12-04T16:52:11Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:83 B (evidence), P (precision) learn=none: counts in pages are now taken from the repo, not recalled
+2026-12-04T17:16:00Z s=b1183a63 DONE fp=2ccc3a338d5a cov=97.8% paths=ARCH.md,Makefile,README.md,c/analysis/ARCH.md(+9)
+2026-12-04T17:16:00Z s=b1183a63 FINDING c/vital/memory.h:3, c/vital/filter_state.h:3, c/vital/one_pole.h:2 learn=none: comment facts; c/vital/ARCH.md's used-by column comes from the same grep
+2026-12-04T17:16:00Z s=b1183a63 FINDING Makefile:oracle learn=none: make oracle fails visibly on recurrence; no rule needed
+2026-12-04T17:16:00Z s=b1183a63 FINDING README.md:examples learn=none: examples checked by running them
+2026-12-04T17:16:00Z s=b1183a63 FINDING ARCH.md:Ports from Vital; c/*/ARCH.md learn=none: page facts verified against repo and fixtures
+2026-12-04T17:16:00Z s=b1183a63 FINDING README.md, c/*/ARCH.md vs c/effects/compressor.h and src/effects/distortion.ts learn=none: tracked for the ranges merge
+2026-12-04T17:16:00Z s=b1183a63 FINDING c/vital/filter_state.h:11 learn=none: the docs gate rejects the form

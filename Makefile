@@ -85,7 +85,7 @@ tmp/vital-oracle/%.o: $(VITAL_SRC)/%.cpp
 tmp/vital-oracle/oracle: $(ORACLE_OBJ) $(ORACLE_HARNESS) Makefile
 	@printf '#define ORACLE_FLAGS "%s"\n#define ORACLE_HARNESS "%s"\n' "$(ORACLE_CXXFLAGS)" "$$(cat $(ORACLE_HARNESS) | shasum -a 256 | cut -c1-16)" > tmp/vital-oracle/build.h
 	$(ORACLE_CXX) $(ORACLE_CXXFLAGS) -include tmp/vital-oracle/build.h -o $@ $(filter %.cpp,$(ORACLE_HARNESS)) $(ORACLE_OBJ)
-oracle: tmp/vital-oracle/oracle ## record Vital's reference output into tests/fixtures/ (ORACLE_ONLY=<group>[/<module>])
+oracle: tmp/vital-oracle/oracle wasm/analysis/fft.wasm ## record Vital's reference output into tests/fixtures/ (ORACLE_ONLY=<group>[/<module>])
 	tmp/vital-oracle/oracle tests/fixtures $(ORACLE_ONLY)
 	bun scripts/fixture-stats.ts tests/fixtures
 

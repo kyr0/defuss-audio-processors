@@ -11,11 +11,11 @@ flowchart LR
   E --> L["AudioWorklet processor<br/>rings in, rings out"]
 ```
 
-Modules sit in groups by what they do, the same groups in every layer: `c/<group>/`, `wasm/<group>/`, `src/<group>/`, `tests/<group>/` and the export `defuss-audio-processors/<group>/<name>`. The groups are `filters`, `effects` and `analysis` now, and `modulators`, `producers` and `utilities` for the ports from Vital. Each group's `c/<group>/ARCH.md` says what the group means and documents its modules. Nothing lists the modules by hand except the package exports: the Makefile builds every `wasm/*/*.c`, and the runtime contract tests, `make bench`, `make metrics` and the e2e find the modules themselves. A grouped layer per layer beats one folder per module because the Makefile pattern rule, the npm `files` list and the TypeScript bundler each see one tree they already understand.
+Modules sit in groups by what they do, the same groups in every layer: `c/<group>/`, `wasm/<group>/`, `src/<group>/`, `tests/<group>/` and the export `defuss-audio-processors/<group>/<name>`. The groups are `filters`, `effects`, `analysis`, `modulators`, `producers` and `utilities`; `c/vital/` holds the helpers that the ports from Vital share. Each group's `c/<group>/ARCH.md` says what the group means and documents its modules. Nothing lists the modules by hand except the package exports: the Makefile builds every `wasm/*/*.c`, and the runtime contract tests, `make bench`, `make metrics` and the e2e find the modules themselves. A grouped layer per layer beats one folder per module because the Makefile pattern rule, the npm `files` list and the TypeScript bundler each see one tree they already understand.
 
 ## Cores
 
-A core is a plain struct and `static inline` functions in one header. It owns no memory: the delay and the plate carve their lines from a block the caller passes in, so glue code can embed cores by value, allocate once and keep every address fixed. The per-sample `tick` is what glue code composes. A block `process` copies the struct into a local, runs the loop and writes the state back, which lets the compiler keep the state in registers instead of reloading it after every output store. Mode switches sit outside the loops.
+A core is a plain struct and `static inline` functions in one header. It owns no memory: cores with delay lines, coefficient tables or a recording (delay_line, plate, delay, reverb, comb_filter, the table-driven filters, sample_source) carve them from a block the caller passes in, so glue code can embed cores by value, allocate once and keep every address fixed. The per-sample `tick` is what glue code composes. A block `process` copies the struct into a local, runs the loop and writes the state back, which lets the compiler keep the state in registers instead of reloading it after every output store. Mode switches sit outside the loops.
 
 A shared runtime alternative, chaining compiled modules from JavaScript or describing graphs in a wiring language, would put a block boundary and a copy between every pair of processors and would rule out per-sample feedback across modules. Glue in C has neither cost. VERIFIED: `tests/glue.test.ts` compiles the README's example (saturation fused into an SVF loop) and its output equals the two processors run one after the other, bit for bit.
 
@@ -23,10 +23,12 @@ Parameters are set by id. Every core clamps its inputs and maps NaN to the lower
 
 ### Quality
 
-- **Filters.** The SVF uses Simper's linear trapezoidal form and the one-pole Zavalishin's topology-preserving transform. Both are bilinear transforms prewarped at the cutoff. VERIFIED: all eight SVF responses match the RBJ Audio EQ Cookbook biquads in magnitude and phase at 20 Hz to 20 kHz within 2e-4 of the complex response (observed about 1.5e-6, where a 0.1 dB gain error measures 1e-2); a 20 Hz lowpass at Q 10 stays within 0.01 dB. The state-variable form keeps that accuracy at low cutoffs and under per-sample modulation, where a direct-form biquad in float32 loses it. The SVF computes its coefficients in double; the one-pole uses float `tanf`, which costs 0.001 cents of accuracy and makes a per-sample modulated cutoff about 40% cheaper (`c/filters/onepole_filter.h`).
-- **Saturation.** First-order antiderivative antialiasing (ADAA): the output is the mean of the curve between consecutive inputs, which costs one antiderivative per sample and half a sample of delay. VERIFIED: with a 4988 Hz tone at +18 dB drive, the aliases that fold below 4 kHz are 27 to 29 dB weaker than from the plain curve for all three shapes. The averaging also lowpasses: small signals pass through (1 + z⁻¹)/2, which at 48 kHz is −0.5 dB at 5 kHz, −2.0 dB at 10 kHz and −11.7 dB at 20 kHz (verified at 1 and 10 kHz). Oversampling would avoid that loss; it is not part of this processor.
-- **Delay.** 4-point Hermite interpolation; a time change glides with a 50 ms one-pole, so the read position never jumps. VERIFIED: a whole-sample time delays exactly, a fractional time of 10.37 samples measures 10.37 at 1 kHz, and a jump from 0.1 to 0.2 s leaves no step larger than a tone played 3.1 times faster. A large jump does play backwards briefly: the glide's first step moves the read position by up to twice the sample rate.
-- **Plate.** Dattorro's 1997 topology with his delay lengths and output taps, scaled to the sample rate. `decay` is the RT60: the tank gain per pass follows from the loop length. Each allpass rings on its own (at the paper's coefficient 0.70 for about 0.44 s), so every allpass coefficient is capped to decay within the requested time. VERIFIED (Schroeder integral, −5 to −35 dB, damping and bandwidth 20 kHz, no modulation, 48 kHz): settings of 0.1, 0.5, 1, 3 and 10 s measure 0.175, 0.56, 1.074, 3.10 and 9.73 s, and 1 s measures 1.086, 1.085, 1.024 and 1.002 s at 22.05, 44.1, 96 and 192 kHz. The residual excess comes from modes near the allpasses' group-delay peaks, which ring longer. Every line length comes from one function in both the memory sizing and the init, so init never carves more memory than it was given.
+This section covers this library's own modules; the ports from Vital are measured against Vital's output (see [Ports from Vital](#ports-from-vital)).
+
+- **Filters.** trapezoidal_svf uses Simper's linear trapezoidal form and onepole_filter Zavalishin's topology-preserving transform, which is also Vital's one-pole stage. Both are bilinear transforms prewarped at the cutoff. VERIFIED: all eight SVF responses match the RBJ Audio EQ Cookbook biquads in magnitude and phase at 20 Hz to 20 kHz within 2e-4 of the complex response (observed about 1.5e-6, where a 0.1 dB gain error measures 1e-2); a 20 Hz lowpass at Q 10 stays within 0.01 dB. The state-variable form keeps that accuracy at low cutoffs and under per-sample modulation, where a direct-form biquad in float32 loses it. trapezoidal_svf computes its coefficients in double; onepole_filter uses float `tanf`, which costs 0.001 cents of accuracy and makes a per-sample modulated cutoff about 40% cheaper (`c/filters/onepole_filter.h`).
+- **Saturation.** adaa_saturate uses first-order antiderivative antialiasing (ADAA): the output is the mean of the curve between consecutive inputs, which costs one antiderivative per sample and half a sample of delay. VERIFIED: with a 4988 Hz tone at +18 dB drive, the aliases that fold below 4 kHz are 27 to 29 dB weaker than from the plain curve for all three shapes. The averaging also lowpasses: small signals pass through (1 + z⁻¹)/2, which at 48 kHz is −0.5 dB at 5 kHz, −2.0 dB at 10 kHz and −11.7 dB at 20 kHz (verified at 1 and 10 kHz). Oversampling would avoid that loss; it is not part of this processor.
+- **Delay.** delay_line reads with 4-point Hermite interpolation; a time change glides with a 50 ms one-pole, so the read position never jumps. VERIFIED: a whole-sample time delays exactly, a fractional time of 10.37 samples measures 10.37 at 1 kHz, and a jump from 0.1 to 0.2 s leaves no step larger than a tone played 3.1 times faster. A large jump does play backwards briefly: the glide's first step moves the read position by up to twice the sample rate.
+- **Plate.** plate follows Dattorro's 1997 topology with his delay lengths and output taps, scaled to the sample rate. `decay` is the RT60: the tank gain per pass follows from the loop length. Each allpass rings on its own (at the paper's coefficient 0.70 for about 0.44 s), so every allpass coefficient is capped to decay within the requested time. VERIFIED (Schroeder integral, −5 to −35 dB, damping and bandwidth 20 kHz, no modulation, 48 kHz): settings of 0.1, 0.5, 1, 3 and 10 s measure 0.175, 0.56, 1.074, 3.10 and 9.73 s, and 1 s measures 1.086, 1.085, 1.024 and 1.002 s at 22.05, 44.1, 96 and 192 kHz. The residual excess comes from modes near the allpasses' group-delay peaks, which ring longer. Every line length comes from one function in both the memory sizing and the init, so init never carves more memory than it was given.
 
 ### Subnormal numbers
 
@@ -36,9 +38,9 @@ Wasm has no flush-to-zero mode, and subnormal arithmetic is far slower on x86. E
 
 One module per processor, plus the FFT, compiled from `wasm/<group>/<name>.c` by the wasi-sdk clang that `mise.toml` pins, with musl's libm linked in. A module imports nothing: it cannot call out of its sandbox, and instantiating it needs no JavaScript glue. One instance is one processor. Its input and output buffers (256 frames per channel) and its state sit at addresses fixed at init, and memory grows only inside `dap_init`, so the engine's typed-array views stay valid for the instance's life.
 
-VERIFIED: the modules are 5 to 34 KB, and `tests/runtime.test.ts` checks that each imports nothing; reading and compiling one took about 0.3 ms in V8 and JavaScriptCore, and up to 1.6 ms for the first module of a process (`make bench`). Their size keeps instantiation in a worklet constructor cheap; per-channel filters hold 64 KiB of memory per instance.
+VERIFIED: the processor modules are 1 to 34 KB (`make metrics`, 2026-12-04: legato_filter 1,045 bytes, yin 33,877), and `tests/runtime.test.ts` checks that each module imports nothing; reading and compiling one took about 0.3 ms in V8 and JavaScriptCore, and up to 1.6 ms for the first module of a process (`make bench`). Their size keeps instantiation in a worklet constructor cheap. A stereo instance of a per-channel filter holds 64 KiB of memory, except comb_filter with its delay memory, which holds 576 KiB (`make metrics`, 48 kHz).
 
-Delay lines use power-of-two lengths, so indexing is a mask instead of a compare and wrap. That trades memory for speed: a 2 s stereo delay at 48 kHz allocates 1,088 KiB where exact lengths would need about 750 KiB.
+Delay lines use power-of-two lengths, so indexing is a mask instead of a compare and wrap. That trades memory for speed: a 2 s stereo delay_line at 48 kHz allocates 1,088 KiB where exact lengths would need about 750 KiB.
 
 ### Compiler decisions
 
@@ -70,7 +72,7 @@ flowchart LR
   T -->|control ring| P2
 ```
 
-Because the DSP processor computes the same samples in the same order as `render`, live and offline output agree exactly. VERIFIED (`make e2e`, Chromium 151): every processor the package exports (seven on 2026-12-04), fed 20,000 frames in 3,001-frame pieces with a parameter event at frame 7,777, produced output identical to its offline render, sample for sample, and so did the svf under a ramp of 2,501 control records. A graph source through `graphInput`, saturate, svf and `graphOutput` ran 1.5 s with no dropped frames and no underrun.
+Because the DSP processor computes the same samples in the same order as `render`, live and offline output agree exactly. VERIFIED (`make e2e`, Chromium 151, `output/e2e-browser.json` of 2026-12-04): every processor the package exports, 33 that day, produced 20,000 frames identical to its offline render, sample for sample, with a parameter event at frame 7,777. Processors with inputs were fed in 3,001-frame pieces, and the seven generators ran on the audio clock. trapezoidal_svf under a ramp of 2,501 control records matched too. A graph source through `graphInput`, saturate, svf and `graphOutput` ran 1.5 s with no dropped frames and no underrun.
 
 Chromium rejects an AudioWorkletNode with neither inputs nor outputs. VERIFIED: a DSP node with one unconnected input and no output runs every quantum, which the e2e relies on.
 
@@ -86,7 +88,7 @@ The worklet moves records into preallocated arrays (1,024 pending), so a quantum
 
 ## Pitch detection
 
-`yin` is YIN (de Cheveigné and Kawahara, 2002) with its difference function computed by FFT. The FFT is PFFFT 1.3.2, vendored in `c/pffft/` so that it can be changed and tuned like the rest of the code. PFFFT is under the permissive FFTPACK v5 license, has a WebAssembly SIMD backend and does real transforms at every power of two from 32. FFTW would also handle arbitrary sizes, but it is GPL-2.0 or a paid license, which this MIT package cannot ship. `c/pffft/UPSTREAM.txt` lists the files taken and the three local changes; the one that matters is that a setup can live in caller-owned memory, because the module's bump allocator owns the heap and there is no `malloc`.
+`yin` is YIN (de Cheveigné and Kawahara, 2002) with its difference function computed by FFT. The FFT is PFFFT 1.3.2, vendored in `c/pffft/` so that it can be changed and tuned like the rest of the code. PFFFT is under the permissive FFTPACK v5 license, has a WebAssembly SIMD backend and does real transforms at every power of two from 32. FFTW would also handle arbitrary sizes; it was ruled out while this package was MIT-licensed, before 2026-12-04, because FFTW is GPL-2.0 or a paid license. `c/pffft/UPSTREAM.txt` lists the files taken and the three local changes; the one that matters is that a setup can live in caller-owned memory, because the module's bump allocator owns the heap and there is no `malloc`.
 
 ```mermaid
 flowchart LR
@@ -127,25 +129,54 @@ Relaxed SIMD stays off. PFFFT's README reports 6 to 11% more FFT throughput with
 
 ## Ports from Vital
 
-Modules ported from Vital (`vendor/vital/`, commit `636ca0e`, GPL-3.0-or-later) are rewritten as cores in this repository's style, not wrapped: Vital's processor graph, its 4-lane `poly_float` and JUCE stay out of the package. Each port names the Vital file it comes from and is tested against what the original computes.
+Modules ported from Vital (`vendor/vital/`, commit `636ca0e`, GPL-3.0-or-later) are rewritten as cores in this repository's style, not wrapped: Vital's processor graph, its 4-lane `poly_float` and JUCE stay out of the package. Compiling Vital's C++ framework to Wasm instead would need a Wasm backend for `poly_float`, libc++ in every module and the processor graph at run time (`plans/2026-12-04_14-54_vital-port.md`, decision 1). Each port names the Vital file it comes from and is tested against what the original computes.
+
+VERIFIED (the headers that name a Vital source file, 2026-12-04): 28 modules are ports, in the five groups that match the folders of Vital's `src/synthesis`: 15 filters (onepole_filter included), 5 effects, 4 modulators, 3 utilities and 1 producer. Two more modulator headers, line_generator.h and tempo_chooser.h, are private helpers of the LFOs, and the seven headers of `c/vital/` hold what several ports share. The analysis group holds no port; trapezoidal_svf, adaa_saturate, delay_line, plate, fft and yin are this library's own. Each group's `c/<group>/ARCH.md` lists its modules with their Vital source and their verification, and `c/vital/ARCH.md` the shared helpers.
+
+### The oracle
+
+The reference for a port is what Vital's own code computes, recorded once and committed:
 
 ```mermaid
 flowchart LR
   V["vendor/vital<br/>original C++"] --> O["tools/vital-oracle<br/>native build, JUCE stand-in"]
-  I["shared inputs<br/>impulse, noise, sweep, sine, burst, step"] --> O
+  I["shared inputs<br/>impulse, noise, sweep, sine, burst, step, silence"] --> O
   O --> F["tests/fixtures/&lt;group&gt;/&lt;module&gt;<br/>.f32 output + JSON provenance"]
   F --> S["scripts/fixture-stats.ts<br/>SHA-256, RMS, peak, DC, histogram, octave bands"]
   S --> T["tests/&lt;group&gt;/&lt;module&gt;.test.ts<br/>port vs recording"]
   P["c/&lt;group&gt;/&lt;module&gt;.h port"] --> T
 ```
 
-`make oracle` compiles the original modules natively with an empty stand-in for JUCE, drives each one through named cases at 48 kHz and writes the output with its provenance: Vital commit and source files, compiler, architecture and flags, a hash of the recorder, parameters, events and the input used. `scripts/fixture-stats.ts` adds a SHA-256 and the statistics of every recorded input and output. The gate does not run the oracle; it reads the committed fixtures, so the tests need no C++ toolchain. VERIFIED: rerunning `make oracle` reproduced all 20 fixture files byte for byte on 2026-12-04. The oracle compiles with `-ffp-contract=off`, because a fused multiply-add rounds once where the Wasm port rounds twice. VERIFIED: with it, the `dc_filter` port equals Vital's output bit for bit on all three cases.
+`make oracle` compiles the original modules natively with an empty stand-in for JUCE, drives each one through named cases at 48 kHz and writes the output with its provenance: Vital commit and source files, compiler, architecture and flags, a hash of the recorder, parameters, events and the input used. `scripts/fixture-stats.ts` adds a SHA-256 and the statistics of every recorded input and output. The gate does not run the oracle; it reads the committed fixtures, so the tests need no C++ toolchain.
 
-Vital spreads a parameter change across each `process()` call, so its output depends on the block size. VERIFIED: `ladder_filter.cpp` steps its coefficients by `1 / num_samples` per sample. Ports therefore update control parameters every 64 samples, counted from the start of the stream rather than per `process()` call, and the oracle drives the originals in 64-sample blocks with changes on those boundaries. The ports keep the split invariance that `tests/runtime.test.ts` checks, and their recordings stay comparable. A parameter event on a port takes effect at the next 64-sample boundary.
+VERIFIED: rerunning `make oracle` on 2026-12-04 (arm64, Apple clang 21.0.0, macOS 26.5 SDK) reproduced every file under `tests/fixtures/` byte for byte: the 7 inputs, 174 recordings (126 of the 28 ports, 48 of the shared helpers) and all JSON files. The oracle compiles with `-ffp-contract=off`, because a fused multiply-add rounds once where the Wasm port rounds twice. VERIFIED: with it, the `dc_filter` port equals Vital's output bit for bit on all three cases.
+
+VERIFIED (the `oracle.arch` field of every fixture, 2026-12-04): all recordings come from arm64, so they record Vital's NEON build, and `c/vital/utils.h` follows its lane semantics: truncating float-to-int conversion, NaN-propagating `min` and `max`, two roundings per multiply-add. Vital's SSE2 build rounds in that conversion instead; utils.h names what that changes, and no x86 recording has been compared.
+
+### The 64-sample control rate
+
+Vital spreads a parameter change across each `process()` call, so its output depends on the block size. VERIFIED: `ladder_filter.cpp` steps its coefficients by `1 / num_samples` per sample. Ports therefore update control parameters every 64 samples, counted from the start of the stream rather than per `process()` call, and the oracle drives the originals in 64-sample blocks with changes on those boundaries. The ports keep the split invariance that `tests/runtime.test.ts` checks, and their recordings stay comparable. A parameter event on a port takes effect at the next 64-sample boundary, with three kinds of exception, each explained in its header:
+
+- onepole_filter applies its cutoff on the next sample, as this library's own modules do, because nothing in it comes from Vital's block-wise handling.
+- envelope and legato_filter act on a trigger's own sample, because Vital's code for them reads the trigger's sample offset within the call.
+- formant_filter applies a change one block late, because Vital's router runs its filters before the operators that compute their settings.
+
+`render()` takes no reset event, so the tests that replay a recorded reset drive the module's exports directly, in the oracle's 64-sample blocks (`tests/vital.ts`, `runCase`).
+
+### Tolerances
+
+A port's test compares its output with the recording sample by sample within an absolute tolerance, and compares its RMS and its octave bands within 40 dB of the strongest one with the recorded statistics (`tests/vital.ts`, `expectFixture`). The tolerance is 0 unless the test names a measured cause; then it sits above the measured worst case. VERIFIED (the group pages list every case): two causes account for every nonzero tolerance.
+
+- **libm.** The Wasm modules link musl's libm and the oracle Apple's; `tanf`, `sinf`, `cosf` and `powf` round some arguments 1 ULP apart. Coefficient tables filled with `tanf` carry that into every lookup: 258 of the 2,052 entries of Vital's one-pole table differ. Measured effects on the output run from 3.3e-8 (diode_filter) to 1.7e-6 (dirty_filter, whose saturating loop amplifies it). Two checks isolate the cause: a test build that loads Vital's recorded table matches bit for bit (svf_filter, sallen_key_filter, ladder_filter, diode_filter, dirty_filter, formant_filter), and the phaser and reverb cores compiled natively with Apple's libm equal their recordings bit for bit (phaser.h, reverb.h).
+- **Flushing.** The ports zero recursive state below 1e-20 (see [Subnormal numbers](#subnormal-numbers)); Vital keeps computing subnormal values. The outputs differ only in decayed tails, by 6.7e-22 to 2.4e-19, and by 8.0e-18 in the compressor, whose lower thresholds lift the tail.
 
 ### Generators
 
-A module without audio input (`inputs: 0`), such as an envelope or an oscillator, renders offline with `render({ frames })`. Live, the worklet makes one render quantum (128 frames) per callback for it instead of filling its output rings as far as they have room, so a generator follows the audio clock. VERIFIED: `tests/runtime.test.ts` renders a test-only generator with events and checks it rejects input.
+A module without audio input (`inputs: 0`), such as an envelope or a sample player, renders offline with `render({ frames })`. Live, the worklet makes one render quantum (128 frames) per callback for it instead of filling its output rings as far as they have room, so a generator follows the audio clock. Vital's trigger inputs become parameters: each event on `gate`, `noteOn`, `kill` or `trigger` is one trigger. VERIFIED: `tests/runtime.test.ts` renders a test-only generator with events and checks it rejects input. VERIFIED (specs, `make e2e` of 2026-12-04): seven exported modules are generators, envelope, synth_lfo, random_lfo, trigger_random, sample_source, legato_filter and portamento_slope, and each produced live output identical to its offline render.
+
+### Not ported
+
+The human deferred `smooth_value`, `value_switch`, `line_map`, `synth_oscillator`, `spectral_morph` and `synth_filter` on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status). Parts of two of them exist as private helpers: line_map's line generator as `c/modulators/line_generator.h`, synth_filter's filter state as `c/vital/filter_state.h`. `vocal_tract` is skipped: VERIFIED (the plan's grounding), Vital's `VocalTract::processWithInput` is empty.
 
 ## Operations
 

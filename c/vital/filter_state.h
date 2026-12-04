@@ -1,16 +1,16 @@
 /* The settings every Vital filter model reads, and the shared one-pole coefficient table, ported from Vital
    (vendor/vital/src/synthesis/filters/synth_filter.h and synth_filter.cpp, SynthFilter::FilterState and
-   SynthFilter::coefficient_lookup_, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). The ladder, diode, dirty,
-   sallen-key and comb ports take their settings from dap_vital_filter_state_load, which converts the raw inputs the
+   SynthFilter::coefficient_lookup_, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). The svf, sallen-key, ladder,
+   diode, dirty, formant and phaser filter ports take their settings from dap_vital_filter_state_load, which converts the raw inputs the
    way Vital's loadSettings does (drive in dB clamped to [0, 36] and turned into a gain by the fast dbToMagnitude, pass
    blend clamped to [0, 2], style truncated to an integer). Vital's filters read the cutoff per sample from
    midi_cutoff_buffer; a port points it at its own buffer of MIDI-note cutoffs.
 
    The coefficient table holds tan(min(0.499 pi, w / (w + 1))), w = pi * frequency ratio, at 2048 + 4 points over the
    ratio range [0, 1], read by dap_vital_coefficient_lookup with Catmull-Rom interpolation. It is filled once with
-   libm's tanf, as Vital fills it at startup, so the table depends on the libm. VERIFIED (tests/vital/helpers.test.ts):
-   filled with musl's tanf in Wasm, 258 of the 2052 entries differ from the oracle's (Apple libm) by 1 ULP, and lookups
-   at ratios in [0, 1] by up to 2 ULP; read through Vital's recorded table, the lookups match bit for bit. A port that
+   libm's tanf, as Vital fills it at startup, so the table depends on the libm. VERIFIED: per
+   tests/vital/helpers.test.ts, filled with musl's tanf in Wasm, 258 of the 2052 entries differ from the oracle's
+   (Apple libm) by 1 ULP, and lookups at ratios in [0, 1] by up to 2 ULP; read through Vital's recorded table, the lookups match bit for bit. A port that
    needs Vital's numbers exactly can pass a recorded table to dap_vital_lookup_init instead. */
 #ifndef DAP_VITAL_FILTER_STATE_H
 #define DAP_VITAL_FILTER_STATE_H

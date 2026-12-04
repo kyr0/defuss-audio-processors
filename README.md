@@ -1,22 +1,80 @@
 # defuss-audio-processors
 
-Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures, and mixing, feedback or dry/wet balance stay in your own glue code. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
+Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 33 processors, 28 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the other five leave mixing, feedback and dry/wet balance to your own glue code. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
 
-| Export | Job | Parameters | Channels |
-|---|---|---|---|
-| `defuss-audio-processors/filters/onepole_filter` | First-order lowpass or highpass, 6 dB per octave | `mode` (lowpass, highpass), `cutoff` Hz | one per input |
-| `defuss-audio-processors/filters/dc_filter` | DC blocker ported from Vital: fixed highpass, one-second time constant | none | one per input |
-| `defuss-audio-processors/filters/trapezoidal_svf` | Second-order state-variable filter with the eight RBJ cookbook responses | `mode` (lowpass, highpass, bandpass, notch, allpass, bell, lowshelf, highshelf), `cutoff` Hz, `q`, `gain` dB | one per input |
-| `defuss-audio-processors/effects/adaa_saturate` | Antialiased waveshaper | `shape` (tanh, hard, cubic), `drive` dB | one per input |
-| `defuss-audio-processors/effects/delay_line` | Fractional delay line | `time` s; capacity `maxTime` s | one per input |
-| `defuss-audio-processors/effects/plate` | Dattorro plate reverb, wet signal only | `predelay` s, `decay` (RT60) s, `damping` Hz, `bandwidth` Hz, `modDepth` ms, `modRate` Hz; capacity `maxPredelay` s | 1 in, 2 out |
-| `defuss-audio-processors/analysis/yin` | YIN pitch detector | `fmin` Hz, `fmax` Hz, `threshold`, `hop` s; capacity `window` s | 1 in, 2 out (Hz, confidence) |
+## Processors
 
-`defuss-audio-processors/analysis/fft` is not a processor: it exposes the real FFT that the pitch detector uses.
+Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; the FFT's path exports `create` and `fft`. "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
 
-Modules are grouped by what they do: `filters`, `effects` and `analysis`, with `modulators`, `producers` and `utilities` for the Vital ports to come. Each group's `c/<group>/ARCH.md` explains its modules.
+### Filters ([c/filters/ARCH.md](c/filters/ARCH.md))
 
-Each processor's `spec.params` lists every parameter with its default, range and unit. The Wasm module clamps values to those ranges, and frequencies also to 0.49 × the sample rate. Enumerated parameters take the index of their value name.
+| Import path | Export | Job | Channels | Origin |
+|---|---|---|---|---|
+| `defuss-audio-processors/filters/dc_filter` | `dcFilter` | DC blocker: a fixed highpass with a one-second time constant | one per input | Vital |
+| `defuss-audio-processors/filters/onepole_filter` | `onepoleFilter` | Lowpass or highpass, 6 dB per octave, with an exact cutoff | one per input | Vital's stage, exact coefficient |
+| `defuss-audio-processors/filters/trapezoidal_svf` | `trapezoidalSvf` | State-variable filter with the eight RBJ cookbook responses | one per input | this library |
+| `defuss-audio-processors/filters/svf_filter` | `svfFilter` | Vital's digital state-variable filter: pass blend, six styles, drive | one per input | Vital |
+| `defuss-audio-processors/filters/sallen_key_filter` | `sallenKeyFilter` | Vital's "analog" Sallen-Key filter with saturating resonance | one per input | Vital |
+| `defuss-audio-processors/filters/ladder_filter` | `ladderFilter` | Vital's Moog-style ladder filter | one per input | Vital |
+| `defuss-audio-processors/filters/diode_filter` | `diodeFilter` | Vital's 24 dB diode ladder filter | one per input | Vital |
+| `defuss-audio-processors/filters/dirty_filter` | `dirtyFilter` | Vital's "dirty" filter, which saturates harder as it resonates | one per input | Vital |
+| `defuss-audio-processors/filters/formant_filter` | `formantFilter` | Four bandpasses on vowel formants, moved between vowels | one per input | Vital |
+| `defuss-audio-processors/filters/comb_filter` | `combFilter` | Comb and flanger with filtered feedback | one per input | Vital |
+| `defuss-audio-processors/filters/phaser_filter` | `phaserFilter` | 4, 8 or 12 allpass stages summed with the dry signal | one per input | Vital |
+| `defuss-audio-processors/filters/linkwitz_riley_filter` | `linkwitzRileyFilter` | Crossover into a low and a high band that sum to an allpass | 2 in; 4 out: low left, low right, high left, high right | Vital |
+| `defuss-audio-processors/filters/iir_halfband_decimator` | `iirHalfbandDecimator` | Decimation by 2 through allpass chains, each output held for 2 frames | one per input | Vital |
+| `defuss-audio-processors/filters/fir_halfband_decimator` | `firHalfbandDecimator` | Decimation by 2 through a linear-phase FIR, each output held for 2 frames | one per input | Vital |
+| `defuss-audio-processors/filters/decimator` | `decimator` | Decimation by 1, 2, 4 or 8, each output held for as many frames | one per input | Vital |
+| `defuss-audio-processors/filters/upsampler` | `upsampler` | Upsampling by 1, 2, 4 or 8 through sample repetition | one per input | Vital |
+
+### Effects ([c/effects/ARCH.md](c/effects/ARCH.md))
+
+| Import path | Export | Job | Channels | Origin |
+|---|---|---|---|---|
+| `defuss-audio-processors/effects/adaa_saturate` | `adaaSaturate` | Antialiased waveshaper (tanh, hard clip, cubic) | one per input | this library |
+| `defuss-audio-processors/effects/distortion` | `distortion` | Vital's six waveshapers and degraders behind one drive control | one per input | Vital |
+| `defuss-audio-processors/effects/compressor` | `compressor` | Three-band compressor with upward compression or expansion | one per input | Vital |
+| `defuss-audio-processors/effects/phaser` | `phaser` | Phaser filter swept by a triangle LFO, mixed with the dry signal | 2 in, 2 out | Vital |
+| `defuss-audio-processors/effects/delay_line` | `delayLine` | Fractional delay line with a gliding time | one per input | this library |
+| `defuss-audio-processors/effects/delay` | `delay` | Vital's stereo feedback delay, ping-pong styles included | 2 in, 2 out | Vital |
+| `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb, wet signal only | 1 in, 2 out | this library |
+| `defuss-audio-processors/effects/reverb` | `reverb` | Vital's 16-line feedback-delay-network reverb with chorus and predelay | 2 in, 2 out | Vital |
+
+### Analysis ([c/analysis/ARCH.md](c/analysis/ARCH.md))
+
+| Import path | Export | Job | Channels | Origin |
+|---|---|---|---|---|
+| `defuss-audio-processors/analysis/yin` | `yin` | YIN pitch detector | 1 in; 2 out: Hz and confidence | this library |
+| `defuss-audio-processors/analysis/fft` | `create`, `fft` | Real FFT of one size; not a processor | an API, see [FFT](#fft) | this library |
+
+### Modulators ([c/modulators/ARCH.md](c/modulators/ARCH.md))
+
+| Import path | Export | Job | Channels | Origin |
+|---|---|---|---|---|
+| `defuss-audio-processors/modulators/envelope` | `envelope` | DAHDSR envelope with curved stages | generator, 1 out | Vital |
+| `defuss-audio-processors/modulators/synth_lfo` | `synthLfo`, `customShape` | LFO with Vital's shapes or a drawn one, free, tempo-synced or keytracked | generator, 2 out | Vital |
+| `defuss-audio-processors/modulators/random_lfo` | `randomLfo` | Random LFO: perlin noise, sample and hold, half sine or Lorenz attractor | generator, 2 out | Vital |
+| `defuss-audio-processors/modulators/trigger_random` | `triggerRandom` | A random value per note-on | generator, 1 out | Vital |
+
+### Producers ([c/producers/ARCH.md](c/producers/ARCH.md))
+
+| Import path | Export | Job | Channels | Origin |
+|---|---|---|---|---|
+| `defuss-audio-processors/producers/sample_source` | `sampleSource` | Plays a recording, transposed, once, looped or bouncing | generator, 2 out | Vital |
+
+### Utilities ([c/utilities/ARCH.md](c/utilities/ARCH.md))
+
+| Import path | Export | Job | Channels | Origin |
+|---|---|---|---|---|
+| `defuss-audio-processors/utilities/peak_meter` | `peakMeter` | Peak, RMS and remembered peak per channel | 2 in; 6 out: peak, RMS, remembered peak, each left then right | Vital |
+| `defuss-audio-processors/utilities/legato_filter` | `legatoFilter` | Passes voice triggers, dropping a note-on after a note-on while legato is on | generator, 1 out | Vital |
+| `defuss-audio-processors/utilities/portamento_slope` | `portamentoSlope` | A pitch in MIDI notes that glides to its target after a note-on | generator, 1 out | Vital |
+
+### Parameters
+
+Each processor's `spec.params` lists every parameter with its default, range and unit; the source is `src/<group>/<module>.ts`. The Wasm module clamps values to those ranges. trapezoidal_svf, onepole_filter, linkwitz_riley_filter and the plate also clamp their frequencies to 0.49 × the sample rate. Enumerated parameters take the index of their value name.
+
+A parameter event reaches the processor on its exact frame. This library's own processors and onepole_filter act on that sample. The other ports from Vital apply it at the next 64-sample boundary counted from the stream start, because Vital applies a change once per `process()` call; envelope and legato_filter act on a trigger's own sample. [ARCH.md](ARCH.md#ports-from-vital) explains the rule and its exceptions.
 
 ## Install
 
@@ -26,7 +84,7 @@ bun add defuss-audio-processors
 
 ## Offline rendering
 
-`render` returns one `Float32Array` per output channel. Events change a parameter at an exact frame.
+`render` returns one `Float32Array` per output channel. Events set a parameter at an exact frame; [Parameters](#parameters) says when a port from Vital acts on it.
 
 ```ts
 import { trapezoidalSvf } from 'defuss-audio-processors/filters/trapezoidal_svf';
@@ -42,6 +100,46 @@ const wet = await plate.render({ sampleRate: 48000, input: [left], params: { dec
 ```
 
 `ramp(param, from, to, startFrame, frames, step)` builds the events of a linear parameter ramp, one step every `step` frames (default 32). For streaming or custom loops, `createEngine(spec, await processor.load(), sampleRate, channels)` returns the `Engine` that `render` uses: fill `engine.inputs`, call `engine.process(frames)` with at most `engine.block` frames, read `engine.outputs`.
+
+### Generators
+
+The modulators, sample_source, legato_filter and portamento_slope are generators: they take no input, so `render` takes a number of `frames` instead. A trigger is a parameter event, such as a `gate` of 1 for a note-on and 0 for a note-off:
+
+```ts
+import { envelope } from 'defuss-audio-processors/modulators/envelope';
+
+const [env] = await envelope.render({
+  sampleRate: 48000,
+  frames: 48000,
+  params: { attack: 0.01, decay: 0.2, sustain: 0.5, release: 0.3 },
+  events: [
+    { frame: 0, param: 'gate', value: 1 },     // note-on
+    { frame: 24000, param: 'gate', value: 0 }, // note-off
+  ],
+});
+```
+
+envelope and legato_filter act on a trigger's own sample; synth_lfo, random_lfo, trigger_random, sample_source and portamento_slope act on a note-on at the next 64-sample boundary. `customShape(points)` from the synth_lfo entry point returns the events that draw a custom LFO shape. Live, a generator has no input rings and makes one render quantum per audio callback.
+
+### Playing a recording
+
+`sampleSource` plays a recording in the layout Web Audio uses: planar float32 channels at the recording's own sample rate. It takes 1 or 2 channels at 1 kHz to 768 kHz, and sizes its capacity to the recording unless you pass `capacity`.
+
+```ts
+import { sampleSource } from 'defuss-audio-processors/producers/sample_source';
+
+// buffer: any AudioBuffer, for example from AudioContext.decodeAudioData
+const sample = { sampleRate: buffer.sampleRate, channels: [buffer.getChannelData(0)] };
+const [left, right] = await sampleSource.render({
+  sampleRate: 48000,
+  frames: 96000,
+  sample,
+  params: { transpose: 7 },                              // a fifth up
+  events: [{ frame: 48000, param: 'noteOn', value: 1 }], // play again from the start
+});
+```
+
+Playback starts on the first sample and starts again at the next 64-sample boundary after each `noteOn` event. `sampleSource.live(context, { sample })` copies the recording into the worklet before its first quantum.
 
 ### Pitch detection
 
@@ -100,7 +198,7 @@ tone.control.reset();                                  // clear the filter memor
 
 ## C cores for glue code
 
-The DSP lives in header-only C under `c/` in the published package. Each core is a struct plus `static inline` functions: `init(state, sample_rate)`, `set(state, param, value)`, `reset(state)`, a per-sample `tick` and a block `process`. Cores allocate nothing (the delay and the plate take caller-owned memory), so glue code embeds them by value and the compiler fuses their ticks into one loop:
+The DSP lives in header-only C under `c/` in the published package. Each core is a struct plus `static inline` functions: `init(state, sample_rate)`, `set(state, param, value)`, `reset(state)`, a per-sample `tick` and a block `process`. Cores allocate nothing (cores with delay lines, coefficient tables or a recording take caller-owned memory), so glue code embeds them by value and the compiler fuses their ticks into one loop:
 
 ```c
 #include "c/filters/trapezoidal_svf.h"
@@ -140,7 +238,7 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1, 2026-12-04) rendered 20
 | plate (mono in, stereo out, per input sample) | 1,607 | 13.0 |
 | yin (window 2,048, hop 10 ms, per input sample) | 1,681 | 12.4 |
 
-VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The Wasm files are 5 to 34 KB.
+VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 34 KB (2026-12-04).
 
 VERIFIED: one YIN analysis takes 1.4 to 1.6 µs (p50) for a 512-sample window and 9.2 to 12.4 µs for 4,096 samples, with lags up to half the window (`make bench`, Node 26.13.1, 2026-12-04). [ARCH.md](ARCH.md#pitch-detection) has the full table against a direct SIMD loop.
 
