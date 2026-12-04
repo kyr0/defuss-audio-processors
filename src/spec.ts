@@ -1,0 +1,57 @@
+/** Processor descriptions and the control helpers that need only a spec. Ramps are built here, on the producer side,
+ * so the C cores carry no per-parameter smoothing. VERIFIED: tests/runtime.test.ts checks ramp's frames and exact
+ * final value. */
+
+/** One parameter of a processor. Its index in `ProcessorSpec.params` is its id in the Wasm module and on the
+ * control ring. The Wasm module clamps every value to [min, max]. */
+export interface ParamSpec {
+  readonly name: string;
+  readonly default: number;
+  readonly min: number;
+  readonly max: number;
+  readonly unit?: string;
+  /** Names of the integer values of an enumerated parameter, starting at 0. */
+  readonly values?: readonly string[];
+}
+
+/** Static description of a processor module. */
+export interface ProcessorSpec {
+  readonly name: string;
+  /** Location of the module's Wasm binary. */
+  readonly wasm: URL;
+  readonly params: readonly ParamSpec[];
+  /** Fixed input channel count (a reverb takes 1); omitted = one input per channel. */
+  readonly inputs?: number;
+  /** Fixed output channel count (a reverb gives 2); omitted = one output per channel. */
+  readonly outputs?: number;
+  /** Buffer the instance allocates once, in seconds (the longest delay or predelay). Fixed for the instance's life. */
+  readonly capacity?: { readonly name: string; readonly default: number; readonly max: number };
+}
+
+/** A parameter change at an absolute frame of the processor's input stream. */
+export interface ParamEvent {
+  readonly frame: number;
+  readonly param: string;
+  readonly value: number;
+}
+
+/** Control record code for "clear all internal state" (filter memory, delay lines, reverb tail). */
+export const RESET = -1;
+
+/** Resolves a parameter name to its id, rejecting unknown names and non-finite values. */
+export function paramId(spec: Pick<ProcessorSpec, 'name' | 'params'>, name: string, value: number): number {
+  const id = spec.params.findIndex((p) => p.name === name);
+  if (id < 0) throw new RangeError(`${spec.name}: unknown parameter "${name}"`);
+  if (!Number.isFinite(value)) throw new RangeError(`${spec.name}.${name}: value ${value} is not finite`);
+  return id;
+}
+
+/** Events that step `param` from `from` to `to` across `frames` frames starting at `start`, one every `step` frames.
+ * Ramps are a control-plane feature: the DSP core only ever sees sample-accurate steps. */
+export function ramp(param: string, from: number, to: number, start: number, frames: number, step = 32): ParamEvent[] {
+  if (!(frames > 0) || !(step >= 1)) throw new RangeError('ramp: frames and step must be positive');
+  const events: ParamEvent[] = [];
+  for (let t = 0; t < frames; t += step) events.push({ frame: start + t, param, value: from + ((to - from) * t) / frames });
+  events.push({ frame: start + frames, param, value: to });
+  return events;
+}

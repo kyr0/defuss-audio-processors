@@ -1,0 +1,73 @@
+{
+  "name": "defuss-audio-processors",
+  "version": "0.1.0",
+  "description": "Single-purpose audio processors in C compiled to Wasm: offline rendering and AudioWorklets wired by ringbuf.js rings",
+  "type": "module",
+  "license": "MIT",
+  "author": "Aron Homberg and contributors",
+  "packageManager": "bun@1.4.3",
+  "keywords": [
+    "audio",
+    "dsp",
+    "webassembly",
+    "audioworklet",
+    "ringbuf",
+    "filter",
+    "reverb",
+    "saturation"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./onepole": {
+      "types": "./dist/onepole.d.ts",
+      "import": "./dist/onepole.js"
+    },
+    "./svf": {
+      "types": "./dist/svf.d.ts",
+      "import": "./dist/svf.js"
+    },
+    "./saturate": {
+      "types": "./dist/saturate.d.ts",
+      "import": "./dist/saturate.js"
+    },
+    "./delay": {
+      "types": "./dist/delay.d.ts",
+      "import": "./dist/delay.js"
+    },
+    "./plate": {
+      "types": "./dist/plate.d.ts",
+      "import": "./dist/plate.js"
+    },
+    "./worklet": {
+      "types": "./dist/worklet.d.ts",
+      "import": "./dist/worklet.js"
+    }
+  },
+  "files": [
+    "dist",
+    "c",
+    "wasm/*.c",
+    "wasm/*.h",
+    "wasm/*.wasm",
+    "README.md",
+    "ARCH.md",
+    "LICENSE",
+    "THIRD_PARTY.txt"
+  ],
+  "scripts": {
+    "build": "make wasm && pkgroll --clean-dist",
+    "test": "bun test tests",
+    "lint": "oxlint --deny-warnings src tests scripts e2e && tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "oxlint": "1.96.0",
+    "pkgroll": "2.29.1",
+    "playwright": "1.62.0",
+    "ringbuf.js": "0.4.0",
+    "typescript": "5.9.3"
+  }
+}

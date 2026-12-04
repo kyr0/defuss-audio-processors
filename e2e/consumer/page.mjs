@@ -1,0 +1,103 @@
+// Runs in Chromium: every processor live (AudioWorklet between rings) against its offline render, then a graph chain.
+// VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
+import { graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
+import { delay } from 'defuss-audio-processors/delay';
+import { onepole } from 'defuss-audio-processors/onepole';
+import { plate } from 'defuss-audio-processors/plate';
+import { saturate } from 'defuss-audio-processors/saturate';
+import { svf } from 'defuss-audio-processors/svf';
+
+const SR = 48000;
+const FRAMES = 20000; // not a multiple of the 128-frame quantum or the 256-frame block
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function noise(length, seed) {
+  const x = new Float32Array(length);
+  let s = seed >>> 0;
+  for (let i = 0; i < length; i++) x[i] = 0.5 * ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 31 - 1);
+  return x;
+}
+
+const errors = [];
+const watch = (node, name) => node.addEventListener('processorerror', (e) => errors.push(`${name}: ${e.message ?? 'processorerror'}`));
+
+async function liveEqualsOffline(context, processor, params, event, sweep) {
+  const { spec } = processor;
+  const input = Array.from({ length: spec.inputs ?? 2 }, (_, c) => noise(FRAMES, c + 3));
+  const events = [{ frame: 7777, ...event }];
+  // A sweep over the whole input in 8-frame steps is 2,501 records: more than the worklet queues at once (1,024).
+  const swept = sweep ? ramp(sweep.param, params[sweep.param], sweep.to, 0, FRAMES, 8) : [];
+  const offline = await processor.render({ sampleRate: SR, input, params, events: [...events, ...swept], capacity: spec.capacity && 0.5 });
+  const live = await processor.live(context, { params, capacity: spec.capacity && 0.5, frames: 32768 });
+  watch(live.node, spec.name);
+  for (const e of events) if (!live.control.set(e.param, e.value, e.frame)) throw new Error('control ring full');
+  if (sweep && !live.control.ramp(sweep.param, sweep.to, FRAMES, 8)) throw new Error('control ring full');
+  // Feed in uneven pieces while the worklet runs, as a producer thread would.
+  const writers = live.input.map((s) => new RingBuffer(s, Float32Array));
+  for (let at = 0; at < FRAMES; ) {
+    const n = Math.min(FRAMES - at, 3001);
+    if (writers.every((w) => w.available_write() >= n)) {
+      writers.forEach((w, c) => w.push(input[c].subarray(at, at + n), n));
+      at += n;
+    } else await sleep(5);
+  }
+  const readers = live.output.map((s) => new RingBuffer(s, Float32Array));
+  for (let t = 0; readers.some((r) => r.available_read() < FRAMES); t++) {
+    if (t > 400) throw new Error(`${spec.name}: live output stalled at ${readers.map((r) => r.available_read())}`);
+    await sleep(10);
+  }
+  const output = readers.map((r) => {
+    const out = new Float32Array(FRAMES);
+    r.pop(out, FRAMES);
+    return out;
+  });
+  let differing = 0;
+  output.forEach((c, k) => c.forEach((v, i) => { if (Object.is(v, offline[k][i]) === false) differing++; }));
+  live.node.disconnect();
+  return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing };
+}
+
+async function graphChain(context) {
+  const osc = new OscillatorNode(context, { frequency: 440, type: 'sawtooth' });
+  const source = await graphInput(context, { channels: 2 });
+  const drive = await saturate.live(context, { input: source.rings, params: { drive: 6 } });
+  const filter = await svf.live(context, { input: drive.output, params: { cutoff: 1500, q: 2 } });
+  const sink = await graphOutput(context, { rings: filter.output });
+  watch(source.node, 'graphInput');
+  watch(drive.node, 'saturate chain');
+  watch(filter.node, 'svf chain');
+  watch(sink.node, 'graphOutput');
+  const analyser = new AnalyserNode(context, { fftSize: 4096 });
+  osc.connect(source.node);
+  sink.node.connect(analyser).connect(context.destination);
+  osc.start();
+  await sleep(1500);
+  const buffer = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(buffer);
+  const rms = Math.sqrt(buffer.reduce((e, v) => e + v * v, 0) / buffer.length);
+  const lostAfterStart = sink.lost;
+  osc.stop();
+  return {
+    captured: source.frames, saturated: drive.control.position, filtered: filter.control.position, played: sink.frames,
+    dropped: source.lost, underrunFrames: lostAfterStart, rms,
+  };
+}
+
+try {
+  if (!crossOriginIsolated) throw new Error('page is not cross-origin isolated');
+  const context = new AudioContext({ sampleRate: SR });
+  await context.resume();
+  const runs = [];
+  runs.push(await liveEqualsOffline(context, onepole, { mode: 1, cutoff: 300 }, { param: 'cutoff', value: 3000 }));
+  runs.push(await liveEqualsOffline(context, svf, { mode: 5, cutoff: 1200, q: 3, gain: 9 }, { param: 'gain', value: -6 }));
+  runs.push(await liveEqualsOffline(context, svf, { mode: 0, cutoff: 200, q: 2 }, { param: 'q', value: 8 }, { param: 'cutoff', to: 9000 }));
+  runs.push(await liveEqualsOffline(context, saturate, { shape: 2, drive: 12 }, { param: 'shape', value: 0 }));
+  runs.push(await liveEqualsOffline(context, delay, { time: 0.003 }, { param: 'time', value: 0.01 }));
+  runs.push(await liveEqualsOffline(context, plate, { decay: 1.2, predelay: 0.02 }, { param: 'damping', value: 3000 }));
+  const chain = await graphChain(context);
+  await context.close();
+  window.__result = { ok: errors.length === 0, errors, runs, chain, sampleRate: context.sampleRate };
+} catch (e) {
+  window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
+}
+document.getElementById('state').textContent = 'done';

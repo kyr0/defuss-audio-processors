@@ -1,0 +1,81 @@
+/** Ring layouts every thread shares: float32 audio rings per channel and float64 control records. The ringbuf.js
+ * SharedArrayBuffer layout is the contract, so a producer in any thread needs only ringbuf.js to feed a processor.
+ * VERIFIED: tests/runtime.test.ts reads the control records back through a plain ringbuf.js consumer. */
+
+import { RingBuffer } from 'ringbuf.js';
+import { paramId, ramp, RESET, type ProcessorSpec } from './spec.ts';
+
+/** Doubles per control record: [frame, code, value]; frame -1 = next processed sample, code = param id or RESET. */
+export const RECORD = 3;
+
+/** One single-producer single-consumer ringbuf.js queue of float32 samples per channel. */
+export function audioRings(channels: number, frames = 8192): SharedArrayBuffer[] {
+  if (!(Number.isInteger(channels) && channels >= 1)) throw new RangeError(`channels ${channels} must be a positive integer`);
+  return Array.from({ length: channels }, () => RingBuffer.getStorageForCapacity(frames, Float32Array));
+}
+
+/** A ringbuf.js queue of float64 control records. 4096 hold a ramp of 2.7 s at 48 kHz in 32-frame steps. */
+export function controlRing(records = 4096): SharedArrayBuffer {
+  return RingBuffer.getStorageForCapacity(records * RECORD, Float64Array);
+}
+
+/** Counters a node publishes for other threads: [frames processed or played, frames dropped or missing]. */
+export function statusBuffer(): SharedArrayBuffer {
+  return new SharedArrayBuffer(2 * Float64Array.BYTES_PER_ELEMENT);
+}
+
+/** Producer side of a processor's control ring. Any thread may own it, one at a time. */
+export class Control {
+  private readonly ring: RingBuffer;
+  private readonly status: Float64Array;
+  private readonly record = new Float64Array(RECORD);
+  private readonly last = new Map<string, number>();
+
+  constructor(
+    private readonly spec: Pick<ProcessorSpec, 'name' | 'params'>,
+    ring: SharedArrayBuffer,
+    status: SharedArrayBuffer,
+    /** The values the processor started with, so the first ramp starts there. */
+    initial: Readonly<Record<string, number>> = {},
+  ) {
+    this.ring = new RingBuffer(ring, Float64Array);
+    this.status = new Float64Array(status);
+    for (const p of spec.params) this.last.set(p.name, initial[p.name] ?? p.default);
+  }
+
+  /** Frames the processor has consumed so far: the clock that `frame` arguments refer to. */
+  get position(): number {
+    return this.status[0]!;
+  }
+
+  /** Sets `name` at absolute input frame `frame` (default: the next processed sample). False if the ring is full. */
+  set(name: string, value: number, frame = -1): boolean {
+    const ok = this.push(frame, paramId(this.spec, name, value), value);
+    if (ok) this.last.set(name, value);
+    return ok;
+  }
+
+  /** Steps `name` from its last set value to `to` over `frames` frames from now, one event every `step` frames. All or
+   * nothing: false if the ring lacks room for every step. */
+  ramp(name: string, to: number, frames: number, step = 32): boolean {
+    paramId(this.spec, name, to);
+    const events = ramp(name, this.last.get(name)!, to, Math.ceil(this.position), frames, step);
+    if (this.ring.available_write() < events.length * RECORD) return false;
+    for (const e of events) this.set(e.param, e.value, e.frame);
+    return true;
+  }
+
+  /** Clears the processor's internal state (filter memory, delay lines, reverb tail) at `frame`. */
+  reset(frame = -1): boolean {
+    return this.push(frame, RESET, 0);
+  }
+
+  private push(frame: number, code: number, value: number): boolean {
+    // A record is written whole or not at all, so the consumer always reads complete records.
+    if (this.ring.available_write() < RECORD) return false;
+    this.record[0] = frame;
+    this.record[1] = code;
+    this.record[2] = value;
+    return this.ring.push(this.record, RECORD) === RECORD;
+  }
+}

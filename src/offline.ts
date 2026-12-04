@@ -1,0 +1,99 @@
+/** Offline rendering: the engine driven from a plain loop, with each block's events queued just in time. The worklet
+ * drives the same engine, so offline and live output agree sample for sample. VERIFIED: make e2e finds them identical
+ * in Chromium 151. */
+
+import { Engine } from './engine.ts';
+import { paramId, type ParamEvent, type ProcessorSpec } from './spec.ts';
+
+const modules = new Map<string, Promise<WebAssembly.Module>>();
+
+/** Compiles a processor's Wasm binary once per URL: read from disk for file: URLs (Node, Bun), fetched otherwise. */
+export function load(spec: Pick<ProcessorSpec, 'wasm'>): Promise<WebAssembly.Module> {
+  const href = spec.wasm.href;
+  let module = modules.get(href);
+  if (!module) {
+    module = (async () => {
+      if (spec.wasm.protocol === 'file:') {
+        // Node >= 22.3 and Bun; not an import, so browser bundlers never try to resolve node:fs.
+        const fs = globalThis.process?.getBuiltinModule?.('node:fs/promises') as typeof import('node:fs/promises') | undefined;
+        if (!fs) throw new Error(`${href}: file: URLs need Node >= 22.3 or Bun`);
+        return WebAssembly.compile(await fs.readFile(spec.wasm));
+      }
+      const response = await fetch(spec.wasm);
+      if (!response.ok) throw new Error(`${href}: HTTP ${response.status}`);
+      return WebAssembly.compile(await response.arrayBuffer());
+    })();
+    modules.set(href, module);
+    module.catch(() => modules.delete(href));
+  }
+  return module;
+}
+
+export interface RenderOptions {
+  sampleRate: number;
+  /** One array per input channel, all the same length. A processor with fixed inputs (reverb: 1) needs exactly that. */
+  input: readonly Float32Array[];
+  /** Initial values by name; the rest keep their defaults. */
+  params?: Readonly<Record<string, number>>;
+  /** Sample-accurate changes; frames count from the first input sample. */
+  events?: readonly ParamEvent[];
+  /** Seconds rendered after the input ends, with silent input (for delay and reverb tails). */
+  tail?: number;
+  /** Buffer seconds for processors with a capacity (longest delay or predelay); defaults to the spec's default. */
+  capacity?: number;
+}
+
+/** Validated instance setup shared by offline and live use: the engine with its initial parameters applied. */
+export function createEngine(
+  spec: ProcessorSpec,
+  module: WebAssembly.Module,
+  sampleRate: number,
+  channels: number,
+  params: Readonly<Record<string, number>> = {},
+  capacity?: number,
+): Engine {
+  const engine = new Engine(module, sampleRate, channels, capacitySeconds(spec, capacity));
+  for (const [name, value] of Object.entries(params)) engine.set(paramId(spec, name, value), value);
+  return engine;
+}
+
+export function capacitySeconds(spec: ProcessorSpec, capacity?: number): number {
+  if (!spec.capacity) return 0;
+  const seconds = capacity ?? spec.capacity.default;
+  if (!(seconds >= 0 && seconds <= spec.capacity.max))
+    throw new RangeError(`${spec.name}.${spec.capacity.name}: ${seconds} outside [0, ${spec.capacity.max}]`);
+  return seconds;
+}
+
+/** Renders `input` through a fresh instance and returns one array per output channel, input length + tail long. */
+export async function render(spec: ProcessorSpec, options: RenderOptions): Promise<Float32Array[]> {
+  const { sampleRate, input } = options;
+  const length = input[0]?.length ?? 0;
+  if (input.length === 0 || input.some((c) => c.length !== length))
+    throw new RangeError(`${spec.name}: input needs at least one channel, all of equal length`);
+  if (spec.inputs !== undefined && input.length !== spec.inputs)
+    throw new RangeError(`${spec.name}: takes ${spec.inputs} input channel(s), got ${input.length}`);
+  const engine = createEngine(spec, await load(spec), sampleRate, input.length, options.params, options.capacity);
+  const events = [...(options.events ?? [])]
+    .map((e) => ({ frame: e.frame, code: paramId(spec, e.param, e.value), value: e.value }))
+    .sort((a, b) => a.frame - b.frame);
+  const total = length + Math.round(Math.max(0, options.tail ?? 0) * sampleRate);
+  const output = engine.outputs.map(() => new Float32Array(total));
+  let next = 0;
+  for (let at = 0; at < total; at += engine.block) {
+    const n = Math.min(engine.block, total - at);
+    // Queue only this block's events, so a long automation never overfills the engine's queue.
+    while (next < events.length && events[next]!.frame < at + n) {
+      const e = events[next++]!;
+      if (!engine.schedule(e.frame, e.code, e.value)) throw new RangeError(`${spec.name}: too many events in one block`);
+    }
+    engine.inputs.forEach((buffer, c) => {
+      const end = Math.min(at + n, length);
+      if (at < end) buffer.set(input[c]!.subarray(at, end));
+      buffer.fill(0, Math.max(0, end - at), n);
+    });
+    engine.process(n);
+    engine.outputs.forEach((buffer, c) => output[c]!.set(buffer.subarray(0, n), at));
+  }
+  return output;
+}

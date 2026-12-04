@@ -1,0 +1,85 @@
+// e2e: build and pack the library, install the tarball in a clean consumer, render input/e2e.wav offline in Node,
+// type-check a consumer against the declarations, then run every processor live in Chromium against its offline
+// render and play a graph → rings → processor → rings → graph chain. Results go to output/.
+// VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
+import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+
+const root = resolve(import.meta.dir, '..');
+const work = join(root, 'tmp/e2e');
+const consumer = join(work, 'consumer');
+const output = join(root, 'output');
+const log = (msg: string, kv: Record<string, unknown> = {}) =>
+  console.log(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
+
+function run(cmd: string[], cwd: string): string {
+  const p = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' });
+  if (p.exitCode !== 0) throw new Error(`${cmd.join(' ')} failed (${p.exitCode}):\n${p.stdout}\n${p.stderr}`);
+  return p.stdout.toString();
+}
+
+rmSync(work, { recursive: true, force: true });
+mkdirSync(consumer, { recursive: true });
+mkdirSync(output, { recursive: true });
+run(['bun', 'run', 'build'], root);
+run(['bun', 'pm', 'pack', '--destination', work, '--quiet'], root);
+const tarball = readdirSync(work).find((f) => f.endsWith('.tgz'))!;
+log('packed', { tarball });
+writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }));
+run(['bun', 'add', join(work, tarball)], consumer);
+cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
+
+const offline = JSON.parse(run(['node', 'offline.mjs', join(root, 'input/e2e.wav'), output], consumer).trim());
+log('offline renders', { processors: Object.keys(offline).length });
+run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUncheckedIndexedAccess', '--module', 'NodeNext',
+  '--target', 'ES2022', '--lib', 'ES2022,DOM', '--skipLibCheck', 'false', 'check.ts'], consumer);
+log('consumer typecheck passed');
+
+const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const server = Bun.serve({
+  port: 0,
+  async fetch(request) {
+    const path = join(consumer, decodeURIComponent(new URL(request.url).pathname));
+    const file = Bun.file(path);
+    if (!path.startsWith(consumer) || !(await file.exists())) return new Response('not found', { status: 404 });
+    return new Response(file, {
+      headers: {
+        'content-type': types[extname(path)] ?? 'application/octet-stream',
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-embedder-policy': 'require-corp',
+      },
+    });
+  },
+});
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+try {
+  const page = await browser.newPage();
+  const problems: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('requestfailed', (r) => problems.push(`requestfailed: ${r.url()}`));
+  page.on('response', (r) => r.status() >= 400 && problems.push(`HTTP ${r.status()}: ${r.url()}`));
+  await page.goto(`http://127.0.0.1:${server.port}/page.html`);
+  await page.waitForFunction(() => (window as unknown as { __result?: unknown }).__result, null, { timeout: 60_000 });
+  const result = await page.evaluate(() => (window as unknown as { __result: Record<string, unknown> }).__result);
+  const report = { chromium: browser.version(), ...result, problems };
+  writeFileSync(join(output, 'e2e-browser.json'), JSON.stringify(report, null, 2));
+  log('browser run', { report: 'output/e2e-browser.json' });
+  const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number }[];
+  const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number } | undefined;
+  const failures = [
+    ...problems,
+    ...((result.errors as string[]) ?? []),
+    ...(runs.length === 6 ? [] : [`expected 6 live runs, got ${runs.length}`]),
+    ...runs.filter((r) => r.differing !== 0 || r.position !== r.frames).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
+    ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
+  ];
+  if (failures.length) {
+    console.error(failures.join('\n'));
+    process.exitCode = 1;
+  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3) });
+} finally {
+  await browser.close();
+  server.stop(true);
+}

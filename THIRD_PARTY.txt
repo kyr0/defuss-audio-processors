@@ -1,0 +1,17 @@
+Third-party material in the published package
+
+ringbuf.js 0.4.0 (bundled into dist/)
+  Copyright Paul Adenot. Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
+  Source: https://github.com/padenot/ringbuf.js (unmodified; npm package ringbuf.js@0.4.0)
+
+wasi-libc / musl libm (math functions compiled into wasm/*.wasm)
+  musl: MIT License, Copyright 2005-2020 Rich Felker et al.
+  wasi-libc: Apache-2.0 WITH LLVM-exception, MIT, CC0; https://github.com/WebAssembly/wasi-libc
+  Built with wasi-sdk 34, https://github.com/WebAssembly/wasi-sdk
+
+Algorithms implemented from publications (no code copied):
+  J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997
+  A. Simper, "Linear Trap Optimised SVF", Cytomic, 2013
+  V. Zavalishin, "The Art of VA Filter Design", 2018
+  J. Parker, V. Zavalishin, E. Le Bivic, "Reducing the aliasing of nonlinear waveshaping using continuous-time convolution", DAFx 2016
+  R. Bristow-Johnson, "Audio EQ Cookbook", W3C Note, 2021 (test reference)

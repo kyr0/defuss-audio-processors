@@ -1,0 +1,14 @@
+# Agent memory
+
+<!-- One tagged line per durable fact NOT derivable from code, git or docs:
+- VERIFIED[scope] fact BC evidence
+- HYPOTHESIS[scope] claim BC observation; falsifier=`cmd`
+- UNKNOWN[scope] gap BC missing evidence
+[scope] = the narrowest path|module|command|condition the evidence covers, not a topic: the entry decides nothing
+outside it, and recurrence inside one subsystem never widens it.
+Every line carries its BC and stays within 240 chars. Replace stale lines instead of appending.
+Mechanizable lessons belong in tests or .vae/VERIFY.py.
+Budget 4 KiB (`vae.py doctor --repo .`); entries are injected at session start. -->
+- VERIFIED[speed claims] judge Wasm speed by interleaved A/B rounds in one Node process (variant .wasm builds in tmp/, render() with spec.wasm overridden); a single best-of run misled on the SLP flag BC 2026-12-04 A/B svf 4.9 vs 3.5 ms.
+- VERIFIED[tests/delay.test.ts] decimal delay times are not whole samples in float32 (100/48000 s → 100.0000076); exact-delay tests use 2^-k s BC 2026-12-04 failing test.
+- VERIFIED[c/plate.h] allpasses ring on their own (0.70 coefficient ≈ 0.44 s RT60), so short decays measured 0.58 s until coefficients were capped by the requested RT60 BC 2026-12-04 Schroeder probe.

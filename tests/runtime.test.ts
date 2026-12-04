@@ -1,0 +1,186 @@
+import { describe, expect, test } from 'bun:test';
+import { RingBuffer } from 'ringbuf.js';
+import { delay } from '../src/delay.ts';
+import { Engine } from '../src/engine.ts';
+import { createEngine } from '../src/offline.ts';
+import { onepole } from '../src/onepole.ts';
+import { plate } from '../src/plate.ts';
+import type { Processor } from '../src/processor.ts';
+import { audioRings, Control, controlRing, RECORD, statusBuffer } from '../src/rings.ts';
+import { saturate } from '../src/saturate.ts';
+import { ramp, RESET } from '../src/spec.ts';
+import { svf } from '../src/svf.ts';
+import { impulse, noise, same, SR } from './dsp.ts';
+
+const ALL: Processor[] = [onepole, svf, saturate, delay, plate];
+const inputFor = (p: Processor, length: number) =>
+  Array.from({ length: p.spec.inputs ?? 2 }, (_, c) => noise(length, c + 1, 0.5));
+
+describe('every processor', () => {
+  for (const p of ALL) {
+    const { spec } = p;
+
+    test(`${spec.name}: the Wasm module agrees with the spec on params and channels`, async () => {
+      const engine = new Engine(await p.load(), SR, 2, 0.1);
+      expect(engine.paramCount).toBe(spec.params.length);
+      expect(engine.inputs.length).toBe(spec.inputs ?? 2);
+      expect(engine.outputs.length).toBe(spec.outputs ?? 2);
+    });
+
+    test(`${spec.name}: spec defaults are the module's defaults`, async () => {
+      const input = inputFor(p, 2048);
+      const plain = await p.render({ sampleRate: SR, input });
+      const params = Object.fromEntries(spec.params.map((q) => [q.name, q.default]));
+      const explicit = await p.render({ sampleRate: SR, input, params });
+      plain.forEach((c, i) => expect(same(c, explicit[i]!)).toBe(true));
+    });
+
+    test(`${spec.name}: the module clamps every param to the spec's [min, max]`, async () => {
+      const input = inputFor(p, 1024);
+      for (const q of spec.params)
+        for (const [outside, bound] of [[q.max + 1000, q.max], [q.min - 1000, q.min]] as const) {
+          const a = await p.render({ sampleRate: SR, input, params: { [q.name]: outside }, capacity: spec.capacity?.max && 0.5 });
+          const b = await p.render({ sampleRate: SR, input, params: { [q.name]: bound }, capacity: spec.capacity?.max && 0.5 });
+          a.forEach((c, i) => expect(same(c, b[i]!)).toBe(true));
+        }
+    });
+
+    test(`${spec.name}: any split into process calls gives the same samples, events included`, async () => {
+      const length = 5000;
+      const input = inputFor(p, length);
+      const q = spec.params[spec.params.length - 1]!;
+      const events = [
+        { frame: 777, param: q.name, value: (q.min + q.max) / 2 },
+        { frame: 3001, param: q.name, value: q.default },
+      ];
+      const whole = await p.render({ sampleRate: SR, input, events });
+      const engine = createEngine(spec, await p.load(), SR, 2);
+      for (const e of events) engine.schedule(e.frame, spec.params.indexOf(q), e.value);
+      const out = engine.outputs.map(() => new Float32Array(length));
+      let seed = 7;
+      for (let at = 0; at < length; ) {
+        seed = (seed * 1103515245 + 12345) % 2 ** 31;
+        const n = Math.min(length - at, 1 + (seed % engine.block));
+        engine.inputs.forEach((b, c) => b.set(input[c]!.subarray(at, at + n)));
+        engine.process(n);
+        engine.outputs.forEach((b, c) => out[c]!.set(b.subarray(0, n), at));
+        at += n;
+      }
+      whole.forEach((c, i) => expect(same(c, out[i]!)).toBe(true));
+    });
+  }
+});
+
+describe('events and engine', () => {
+  test('a parameter event changes the output from exactly its frame', async () => {
+    const input = [noise(4096)];
+    const base = await svf.render({ sampleRate: SR, input });
+    const [moved] = await svf.render({ sampleRate: SR, input, events: [{ frame: 1000, param: 'cutoff', value: 5000 }] });
+    expect(same(moved!.subarray(0, 1000), base[0]!.subarray(0, 1000))).toBe(true);
+    expect(moved![1000]).not.toBe(base[0]![1000]);
+  });
+
+  test('a reset record clears state at its frame', async () => {
+    const engine = createEngine(delay.spec, await delay.load(), SR, 1, { time: 0.001 });
+    engine.inputs[0]!.set(impulse(256));
+    engine.schedule(40, RESET, 0);
+    engine.process(256);
+    expect(engine.outputs[0]!.every((v) => v === 0)).toBe(true); // the echo due at 48 was erased at 40
+  });
+
+  test('a late record applies at the next sample, like a direct set', async () => {
+    const x = noise(256);
+    const run = async (late: boolean) => {
+      const engine = createEngine(onepole.spec, await onepole.load(), SR, 1);
+      engine.inputs[0]!.set(x.subarray(0, 100));
+      engine.process(100);
+      if (late) engine.schedule(-1, 1, 50);
+      else engine.set(1, 50);
+      engine.inputs[0]!.set(x.subarray(100));
+      engine.process(156);
+      return engine.outputs[0]!.slice(0, 156);
+    };
+    expect(same(await run(true), await run(false))).toBe(true);
+  });
+
+  test('the record queue reports its room and refuses overflow', async () => {
+    const engine = createEngine(onepole.spec, await onepole.load(), SR, 1);
+    let accepted = 0;
+    while (engine.schedule(10_000, 1, 50)) accepted++;
+    expect(accepted).toBe(1024);
+    expect(engine.free).toBe(0);
+    expect(() => engine.process(engine.block + 1)).toThrow(RangeError);
+  });
+
+  test('invalid setups are rejected', async () => {
+    const module = await onepole.load();
+    expect(() => new Engine(module, 100, 1)).toThrow(/sample rate/);
+    expect(() => new Engine(module, SR, 0)).toThrow(/channel/);
+    await expect(onepole.render({ sampleRate: SR, input: [impulse(4)], params: { nope: 1 } })).rejects.toThrow(/unknown parameter/);
+    await expect(onepole.render({ sampleRate: SR, input: [impulse(4)], params: { cutoff: NaN } })).rejects.toThrow(/not finite/);
+    await expect(onepole.render({ sampleRate: SR, input: [impulse(4), impulse(5)] })).rejects.toThrow(/equal length/);
+    await expect(plate.render({ sampleRate: SR, input: [impulse(4)], capacity: 11 })).rejects.toThrow(/maxPredelay/);
+  });
+
+  test('tail extends the output after the input ends', async () => {
+    const [y] = await delay.render({ sampleRate: SR, input: [impulse(10)], params: { time: 2 ** -7 }, tail: 0.01 });
+    expect(y!.length).toBe(10 + 480);
+    expect(y![375]).toBe(1);
+  });
+
+  test('ramp steps every `step` frames and lands exactly on the target', () => {
+    const events = ramp('cutoff', 100, 900, 1000, 100, 32);
+    expect(events.map((e) => e.frame)).toEqual([1000, 1032, 1064, 1096, 1100]);
+    expect(events.at(-1)!.value).toBe(900);
+    expect(events[1]!.value).toBeCloseTo(100 + 800 * 0.32, 9);
+    expect(() => ramp('cutoff', 0, 1, 0, 0)).toThrow(RangeError);
+  });
+});
+
+describe('control ring', () => {
+  const read = (sab: SharedArrayBuffer) => {
+    const ring = new RingBuffer(sab, Float64Array);
+    const out = new Float64Array(ring.available_read());
+    ring.pop(out, out.length);
+    return [...out];
+  };
+
+  test('set, reset and ramp write whole [frame, code, value] records', () => {
+    const ring = controlRing(16);
+    const status = statusBuffer();
+    new Float64Array(status)[0] = 480;
+    const control = new Control(svf.spec, ring, status);
+    expect(control.position).toBe(480);
+    expect(control.set('cutoff', 200, 500)).toBe(true);
+    expect(control.reset()).toBe(true);
+    expect(control.ramp('cutoff', 400, 64, 32)).toBe(true);
+    expect(read(ring)).toEqual([500, 1, 200, -1, RESET, 0, 480, 1, 200, 512, 1, 300, 544, 1, 400]);
+    expect(() => control.set('q', Infinity)).toThrow(/not finite/);
+  });
+
+  test('a control ramp starts from the initial value, and a 1 s ramp at 48 kHz fits the default ring', () => {
+    const ring = controlRing();
+    const control = new Control(svf.spec, ring, statusBuffer(), { cutoff: 300 });
+    expect(control.ramp('cutoff', 800, SR)).toBe(true);
+    const records = read(ring);
+    expect(records.slice(0, 3)).toEqual([0, 1, 300]);
+    expect(records.length).toBe((SR / 32 + 1) * RECORD);
+  });
+
+  test('a full ring rejects a record, and a ramp is all or nothing', () => {
+    const ring = controlRing(2);
+    const control = new Control(onepole.spec, ring, statusBuffer());
+    expect(control.ramp('cutoff', 10, 96, 32)).toBe(false); // needs 4 records
+    expect(control.set('mode', 1)).toBe(true);
+    expect(control.set('mode', 0)).toBe(true);
+    expect(control.set('mode', 1)).toBe(false);
+    expect(read(ring).length).toBe(2 * RECORD);
+  });
+
+  test('audio rings hold the requested frames per channel', () => {
+    const rings = audioRings(3, 1000);
+    expect(rings.length).toBe(3);
+    expect(new RingBuffer(rings[0]!, Float32Array).capacity()).toBe(1000);
+    expect(() => audioRings(0)).toThrow(RangeError);
+  });
+});
