@@ -1,0 +1,91 @@
+// Oracle cases of Vital's time-based effects and the filter one of them builds on: filters/phaser_filter,
+// effects/phaser, effects/delay and effects/reverb. Parameter names and values are the ports' (src/<group>/<module>.ts);
+// each case maps them onto Vital's inputs, in Vital's units unless a comment says otherwise.
+#include "../oracle.h"
+
+#include <memory>
+
+#include "delay.h"
+#include "memory.h"
+#include "phaser_filter.h"
+#include "reverb.h"
+#include "synth_constants.h"
+
+// Vital's Phaser never passes its sample rate on to its PhaserFilter: the filter is an idle processor, which
+// ProcessorRouter::setSampleRate skips, so it computes its cutoff for 44,100 Hz at any host rate (VERIFIED with a probe
+// on 2026-12-04: Phaser at 48,000 Hz, its filter at 44,100). The port runs the filter at the true rate, and the recorder
+// sets the filter's rate through the private member; every other class above keeps its access control.
+#define private public
+#include "phaser.h"
+#undef private
+
+using namespace oracle;
+
+namespace {
+
+// A vital::Value per parameter (audio rate, so a buffer input such as a MIDI cutoff reads it on every sample),
+// plugged into `index` or left unplugged for -1; initial values from run.params, else the defaults.
+struct Values {
+  std::vector<std::unique_ptr<vital::Value>> owned;
+  void add(vital::Processor& p, Run& run, const std::string& name, int index, double initial) {
+    owned.push_back(std::make_unique<vital::Value>((float)initial));
+    if (index >= 0) p.plug(owned.back().get(), index);
+    run.values[name] = owned.back().get();
+    if (!run.params.count(name)) run.params[name] = initial;
+  }
+};
+
+const std::vector<std::string> kPhaserFilterSources = {
+  "src/synthesis/filters/phaser_filter.h", "src/synthesis/filters/phaser_filter.cpp",
+  "src/synthesis/filters/synth_filter.h", "src/synthesis/filters/synth_filter.cpp",
+  "src/synthesis/filters/one_pole_filter.h"};
+
+// PhaserFilter with the port's parameters: cutoff (MIDI note, the kMidiCutoff buffer), resonance, drive (dB), blend
+// (kPassBlend), style and clean (the constructor flag, applied with setClean before each block).
+Recording phaserFilter(Run run) {
+  vital::PhaserFilter filter(false);
+  filter.setSampleRate(kSampleRate);
+  vital::Value reset(0.0f);
+  filter.plug(&reset, vital::PhaserFilter::kReset);
+  Values v;
+  v.add(filter, run, "cutoff", vital::PhaserFilter::kMidiCutoff, 60);
+  v.add(filter, run, "resonance", vital::PhaserFilter::kResonance, 0);
+  v.add(filter, run, "drive", vital::PhaserFilter::kDriveGain, 0);
+  v.add(filter, run, "blend", vital::PhaserFilter::kPassBlend, 1);
+  v.add(filter, run, "style", vital::PhaserFilter::kStyle, 0);
+  v.add(filter, run, "clean", -1, 0);
+  vital::Value* clean = run.values.at("clean");
+  run.before = [&](int) { filter.setClean(clean->value() >= 0.5f); };
+  run.sources = kPhaserFilterSources;
+  return {run, drive(filter, vital::PhaserFilter::kAudio, run, {{0, 0}, {0, 1}})};
+}
+
+Run make(const std::string& input, std::map<std::string, double> params, std::vector<Event> events,
+         const std::string& note) {
+  Run run;
+  run.input = input;
+  run.params = std::move(params);
+  run.events = std::move(events);
+  run.note = note;
+  return run;
+}
+
+}  // namespace
+
+ORACLE_CASE("filters/phaser_filter", "noise") {
+  return phaserFilter(make("noise", {{"cutoff", 72}, {"resonance", 0.6}, {"drive", 12}, {"blend", 1}},
+                           {{2048, "cutoff", 48}, {2048, "blend", 0.3}},
+                           "clean off (Vital's phaser synth filter, hard-saturated input), 12 dB drive, resonance 0.6, "
+                           "three peaks at note 72; from frame 2048 note 48 and blend 0.3"));
+}
+ORACLE_CASE("filters/phaser_filter", "sweep") {
+  return phaserFilter(make("sweep", {{"cutoff", 66}, {"resonance", 0.9}, {"blend", 2}, {"style", 1}, {"clean", 1}},
+                           {{1024, "resonance", 0.2}, {2048, "blend", 0}, {3072, "style", 0}, {3072, "clean", 0}},
+                           "clean on (tanh on the resonance), negative style, five peaks at note 66; resonance 0.2 from "
+                           "frame 1024, blend 0 from 2048, positive style and clean off from 3072"));
+}
+ORACLE_CASE("filters/phaser_filter", "impulse") {
+  return phaserFilter(make("impulse", {{"cutoff", 60}, {"clean", 1}},
+                           {}, "clean on, no resonance: the linear 8-stage allpass mix at note 60; the first block "
+                               "ramps the tap gains in from 0"));
+}
