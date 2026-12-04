@@ -37,6 +37,11 @@
      crossover, band settings). Default 0. Changing it resets the filters and envelopes, as in Vital.
    - mix: 0 (dry) to 1 (compressed), shared by the bands; default 1. Each band mixes its own filtered input, so with
      more than one band, mix 0 gives the input through the crossovers' allpass, not the input itself.
+   VERIFIED: compared on 2026-12-04 with the compressor_* entries of vendor/vital/src/common/synth_parameters.cpp, all
+   linear or indexed, which CompressorModule passes on unscaled: every default above is the parameter's default, and
+   every range the parameter's range (ratios 0 to 1 and -1 to 1, gains -30 to 30 dB, attack, release and mix 0 to 1,
+   compressor_enabled_bands 0 to 3) except the thresholds, which stay at compressor.cpp's kMinThreshold and
+   kMaxThreshold, explicitly: the recordings drive them to 0 and 12 dB, and the processor takes them.
 
    Vital reads its inputs once per process() call and ramps the output gain and the mix linearly across the call;
    the port does that every 64 samples counted from the stream start, ramping over those 64 samples. A stream starts

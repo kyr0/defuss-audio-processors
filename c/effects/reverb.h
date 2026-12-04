@@ -21,8 +21,17 @@
    loss); preLowCutoff, preHighCutoff, lowCutoff and highCutoff in MIDI notes (Hz = 8.1758 * 2^(note / 12), 0 to 130,
    Vital's clamp); lowGain and highGain in dB (-24 to 0, Vital's clamp; the shelves' cut); chorusAmount 0 to 1;
    chorusFrequency in Hz (0 to 16, Vital's clamp); size 0 to 1; delay (the predelay) in seconds; wet 0 to 1. Vital's
-   kStereoWidth input is declared but never read, so the port has no such parameter. Defaults are this port's.
-   UNKNOWN: whether they match Vital's own defaults in vendor/vital/src/common/synth_parameters.cpp (not compared yet).
+   kStereoWidth input is declared but never read, so the port has no such parameter.
+   VERIFIED: the defaults are Vital's reverb parameters in vendor/vital/src/common/synth_parameters.cpp, converted the
+   way ReverbModule's controls convert them: reverb_decay_time -6 to 6, default 0, exponential (2^x s: 1/64 to 64 s,
+   default 1 s); reverb_pre_low_cutoff and reverb_low_shelf_cutoff 0 to 128 notes, default 0; reverb_pre_high_cutoff
+   default 110; reverb_high_shelf_cutoff default 90; reverb_low_shelf_gain -6 to 0 dB, default 0;
+   reverb_high_shelf_gain -6 to 0 dB, default -1; reverb_chorus_amount 0 to 1, default 0.223607, quadratic (the
+   processor gets its square: 0 to 1, default 0.05); reverb_chorus_frequency -8 to 3, default -2, exponential (1/256 to
+   8 Hz, default 0.25 Hz); reverb_size 0 to 1, default 0.5; reverb_delay 0 to 0.3 s, default 0; reverb_dry_wet 0 to 1,
+   default 0.25. The ranges stay Reverb's own clamps, wider than the parameters' and stated above, explicitly:
+   modulation adds to the stored values unclamped (cr::VariableAdd) before Reverb clamps them; the predelay is clamped
+   to 192,000 samples (kMaxSampleRate), 4 s at 48 kHz.
 
    Vital ramps wet, dry, decays, chorus depth, high-shelf coefficient and gain across each process() call, and the
    lookup wrap-around and the chorus phase advance once per call; the port does all of that per 64-sample block counted
@@ -179,9 +188,9 @@ DAP_INLINE void dap_reverb_init(dap_reverb *r, float sample_rate, float *mem, fl
   r->sample_rate = sample_rate;
   r->sample_rate_ratio = (float)(int32_t)sample_rate / (1.0f * (float)DAP_REVERB_BASE_SAMPLE_RATE);
   r->buffer_scale = dap_reverb_buffer_scale(sample_rate);
-  r->next = (dap_reverb_params){ .decay = 2.0f, .pre_low_cutoff = 0.0f, .pre_high_cutoff = 110.0f,
+  r->next = (dap_reverb_params){ .decay = 1.0f, .pre_low_cutoff = 0.0f, .pre_high_cutoff = 110.0f,
                                  .low_cutoff = 0.0f, .low_gain = 0.0f, .high_cutoff = 90.0f, .high_gain = -1.0f,
-                                 .chorus_amount = 0.25f, .chorus_frequency = 0.25f, .size = 0.5f, .delay = 0.0f,
+                                 .chorus_amount = 0.05f, .chorus_frequency = 0.25f, .size = 0.5f, .delay = 0.0f,
                                  .wet = 0.25f };
   r->max_feedback_size = (uint32_t)r->buffer_scale * (1u << 15); /* kBaseFeedbackBits + kMaxSizePower */
   r->feedback_mask = r->max_feedback_size - 1u;

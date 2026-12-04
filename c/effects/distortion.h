@@ -26,6 +26,8 @@
    and so does a reset (Vital's Distortion has none). Vital's distortion module adds a filter (its DigitalSvf, before
    or after) and a dry/wet mix around this processor; they are not part of distortion.cpp and not of this port.
    Channels are independent in Vital, so the module runs one core per channel.
+   VERIFIED: range and default match vendor/vital/src/common/synth_parameters.cpp, which DistortionModule passes on
+   unscaled: distortion_type 0 to 5, default 0, and distortion_drive Distortion::kMinDrive to kMaxDrive, default 0 dB.
    VERIFIED: per tests/effects/distortion.test.ts, the port equals Vital's output bit for bit for every type, with drive
    and type changes. Against the exact curves on a ramp from -1.5 to 1.5 at drives from -30 to +30 dB: soft clip within
    4.4e-4 of tanh(g x) while |g x| <= 6 (beyond, Vital's fit rises past 1 toward 1.0081: 1.0059 at g x = 60), hard clip
