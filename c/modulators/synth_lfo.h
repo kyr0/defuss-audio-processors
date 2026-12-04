@@ -298,6 +298,138 @@ DAP_INLINE void dap_synth_lfo_lane_block(dap_synth_lfo *l, uint32_t c, int reset
   }
 }
 
+#ifdef __wasm_simd128__
+#include "../lib/simd.h"
+
+/* The vector path of the two lanes: left and right in lanes 0 and 1 of one f32x4, lanes 2 and 3 repeating them, for
+   one 64-sample block in `mode`, which the caller passes as a constant so each mode gets its own loop. Lane c computes
+   what dap_synth_lfo_lane_block computes for lane c, operation for operation (c/lib/simd.h); the values shared by both
+   lanes (the delay and fade times, the smoothing factor, the hold mask) stay scalar.
+   VERIFIED: tests/modulators/synth_lfo_simd.test.ts renders every mode, the default shapes and a custom one, gates,
+   delay, fade, both smoothing settings and a reset in random block splits through this path and through the scalar
+   one (the module built without -msimd128): equal bit for bit.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 20 rounds of 1 s after 20 s of
+   warm-up, median ns per output sample, trigger mode): Node 26.13.1 9.75 -> 4.82 (x0.49), Bun 1.4.3 9.31 -> 4.45
+   (x0.48), with identical output; of that, copying a block's outputs a run at a time in dap_synth_lfo_process instead
+   of a tick per frame gave x0.90 / x0.81. Loop-point mode: 6.62 -> 4.42 (x0.67) / 6.87 -> 4.63 (x0.67) before the
+   copy. */
+
+/* dap_synth_lfo_value_at, one lane per phase; lanes 2 and 3 take lanes 0 and 1's table rows. */
+DAP_INLINE dap_f32x4 dap_synth_lfo4_value_at(const float *buffer, dap_f32x4 phase) {
+  const float resolution = (float)DAP_LINE_GENERATOR_RESOLUTION;
+  dap_f32x4 boost = dap_lib4_clamp(phase * resolution, dap_lib4_splat(0.0f), dap_lib4_splat(resolution));
+  v128_t index = wasm_i32x4_min(dap_lib4_to_int(boost), wasm_i32x4_splat((int32_t)DAP_LINE_GENERATOR_RESOLUTION - 1));
+  index = wasm_i32x4_max(index, wasm_i32x4_splat(0));
+  dap_f32x4 t = boost - dap_lib4_to_float(index), w[4], p[4];
+  dap_lib4_catmull_weights(t, w);
+  p[0] = p[2] = dap_lib4_load(buffer + wasm_i32x4_extract_lane(index, 0));
+  p[1] = p[3] = dap_lib4_load(buffer + wasm_i32x4_extract_lane(index, 1));
+  dap_lib4_transpose(&p[0], &p[1], &p[2], &p[3]);
+  return dap_lib4_weighted_sum(w, p);
+}
+
+DAP_INLINE void dap_synth_lfo4_lanes(dap_synth_lfo *l, int reset, float frequency, uint32_t mode) {
+  const dap_synth_lfo_params *p = &l->next;
+  const float *table = l->line.buffer;
+  dap_synth_lfo_lane *s = l->lane;
+  const uint32_t n = DAP_SYNTH_LFO_BLOCK;
+  const float tick_time = 1.0f / l->sample_rate;
+  const v128_t reset_mask = wasm_i32x4_splat(reset ? -1 : 0);
+#define DAP_SYNTH_LFO4_LANES(field) dap_lib4_make(s[0].field, s[1].field, s[0].field, s[1].field)
+
+  dap_f32x4 current_phase = DAP_SYNTH_LFO4_LANES(phase);
+  dap_f32x4 phase = p->phase + p->stereo * dap_lib4_make(0.5f, -0.5f, 0.5f, -0.5f);
+  current_phase = dap_lib4_mask_load(current_phase, mode == DAP_SYNTH_LFO_SUSTAIN_ENVELOPE ? dap_lib4_splat(0.0f) : phase,
+                                     reset_mask);
+  float delta_offset = frequency * tick_time;
+  dap_f32x4 stored_offset = DAP_SYNTH_LFO4_LANES(offset);
+  dap_f32x4 current_offset = dap_lib4_max(dap_lib4_splat(0.0f), stored_offset);
+
+  dap_f32x4 delta_phase = (phase - current_phase) * (1.0f / (float)n);
+  float delay_time = p->delay + 0.0f;
+  dap_f32x4 delay_time_passed = DAP_SYNTH_LFO4_LANES(delay_time_passed);
+  dap_f32x4 current_amplitude = DAP_SYNTH_LFO4_LANES(fade_amplitude);
+  float fade_increase = tick_time / dap_lib_max(tick_time, p->fade);
+  float smooth_mult = 0.0f;
+  if (p->smooth_mode) {
+    float half_life = p->smooth_time * DAP_SYNTH_LFO_HALF_LIFE_RATIO;
+    int smooth_mask = half_life > DAP_SYNTH_LFO_MIN_HALF_LIFE;
+    float exponent = -tick_time / dap_lib_max(half_life, DAP_SYNTH_LFO_MIN_HALF_LIFE);
+    smooth_mult = smooth_mask ? dap_lib_f_exp2(exponent) : 0.0f;
+    current_amplitude = dap_lib4_splat(1.0f);
+  }
+  dap_f32x4 current_value = DAP_SYNTH_LFO4_LANES(smooth_value);
+  v128_t delaying = wasm_f32x4_gt(wasm_f32x4_splat(delay_time), DAP_V(delay_time_passed));
+  const int hold = mode == DAP_SYNTH_LFO_SUSTAIN_ENVELOPE ? l->held : 0;
+  const v128_t hold_mask = wasm_i32x4_splat(hold ? -1 : 0);
+  const dap_f32x4 one = dap_lib4_splat(1.0f), smooth = dap_lib4_splat(smooth_mult);
+
+  for (uint32_t i = 0; i < n; i++) {
+    delay_time_passed += tick_time;
+    v128_t past_delay = wasm_f32x4_ge(DAP_V(delay_time_passed), wasm_f32x4_splat(delay_time));
+    current_amplitude = dap_lib4_clamp(current_amplitude + DAP_F(wasm_v128_and(past_delay, wasm_f32x4_splat(fade_increase))),
+                                       dap_lib4_splat(0.0f), one);
+    dap_f32x4 step = DAP_F(wasm_v128_and(past_delay, wasm_f32x4_splat(delta_offset))), value;
+    switch (mode) {
+      case DAP_SYNTH_LFO_ENVELOPE:
+        value = dap_synth_lfo4_value_at(table, dap_lib4_min(current_offset + current_phase, one));
+        current_offset = dap_lib4_min(current_offset + step, one);
+        break;
+      case DAP_SYNTH_LFO_SUSTAIN_ENVELOPE:
+        value = dap_synth_lfo4_value_at(table, current_offset);
+        current_offset = dap_lib4_min(current_offset + step, dap_lib4_mask_load(one, current_phase, hold_mask));
+        break;
+      case DAP_SYNTH_LFO_LOOP_POINT: {
+        current_offset += step;
+        v128_t over = wasm_f32x4_ge(DAP_V(current_offset), wasm_f32x4_splat(1.0f));
+        current_offset = dap_lib4_min(dap_lib4_mask_load(current_offset, current_offset - 1.0f + current_phase, over), one);
+        value = dap_synth_lfo4_value_at(table, current_offset);
+        break;
+      }
+      case DAP_SYNTH_LFO_LOOP_HOLD: {
+        current_offset += step;
+        v128_t over = wasm_v128_and(wasm_i32x4_splat(l->held ? -1 : 0),
+                                    wasm_f32x4_ge(DAP_V(current_offset), DAP_V(current_phase)));
+        current_offset = dap_lib4_min(dap_lib4_mask_load(current_offset, current_offset - current_phase, over), one);
+        value = dap_synth_lfo4_value_at(table, current_offset);
+        break;
+      }
+      default: /* trigger and sync */
+        value = dap_synth_lfo4_value_at(table, dap_lib4_mod(current_offset + current_phase));
+        current_offset = dap_lib4_mod(current_offset + step);
+        break;
+    }
+    current_value = dap_lib4_flush(dap_lib4_interpolate(value, current_value, smooth));
+    dap_f32x4 y = current_amplitude * current_value;
+    l->out[0][i] = dap_lib4_lane(y, 0);
+    l->out[1][i] = dap_lib4_lane(y, 1);
+    current_phase += delta_phase;
+  }
+
+  switch (mode) {
+    case DAP_SYNTH_LFO_ENVELOPE: current_offset = dap_lib4_min(current_offset, one); break;
+    case DAP_SYNTH_LFO_SUSTAIN_ENVELOPE:
+      current_offset = dap_lib4_min(current_offset, dap_lib4_mask_load(one, current_phase, hold_mask));
+      break;
+    case DAP_SYNTH_LFO_LOOP_POINT:
+    case DAP_SYNTH_LFO_LOOP_HOLD: break;
+    default: {
+      dap_f32x4 undelayed_offset = dap_lib4_mod(stored_offset + delta_offset * (float)n);
+      current_offset = dap_lib4_mask_load(undelayed_offset, current_offset, delaying);
+      break;
+    }
+  }
+  for (int c = 0; c < 2; c++) {
+    s[c].phase = c ? dap_lib4_lane(phase, 1) : dap_lib4_lane(phase, 0);
+    s[c].smooth_value = c ? dap_lib4_lane(current_value, 1) : dap_lib4_lane(current_value, 0);
+    s[c].fade_amplitude = c ? dap_lib4_lane(current_amplitude, 1) : dap_lib4_lane(current_amplitude, 0);
+    s[c].delay_time_passed = c ? dap_lib4_lane(delay_time_passed, 1) : dap_lib4_lane(delay_time_passed, 0);
+    s[c].offset = c ? dap_lib4_lane(current_offset, 1) : dap_lib4_lane(current_offset, 0);
+  }
+#undef DAP_SYNTH_LFO4_LANES
+}
+#endif
+
 /* SynthLfo::process for one 64-sample block, with the parameters set before its start. */
 DAP_INLINE void dap_synth_lfo_block(dap_synth_lfo *l) {
   const dap_synth_lfo_params *p = &l->next;
@@ -327,7 +459,17 @@ DAP_INLINE void dap_synth_lfo_block(dap_synth_lfo *l) {
       s->offset = dap_lib_mask_load(s->offset, offset, 1); /* Vital's maskLoad: -0 becomes +0 */
     }
   }
+#ifdef __wasm_simd128__
+  switch (p->mode) {
+    case DAP_SYNTH_LFO_ENVELOPE: dap_synth_lfo4_lanes(l, reset, frequency, DAP_SYNTH_LFO_ENVELOPE); break;
+    case DAP_SYNTH_LFO_SUSTAIN_ENVELOPE: dap_synth_lfo4_lanes(l, reset, frequency, DAP_SYNTH_LFO_SUSTAIN_ENVELOPE); break;
+    case DAP_SYNTH_LFO_LOOP_POINT: dap_synth_lfo4_lanes(l, reset, frequency, DAP_SYNTH_LFO_LOOP_POINT); break;
+    case DAP_SYNTH_LFO_LOOP_HOLD: dap_synth_lfo4_lanes(l, reset, frequency, DAP_SYNTH_LFO_LOOP_HOLD); break;
+    default: dap_synth_lfo4_lanes(l, reset, frequency, DAP_SYNTH_LFO_TRIGGER); break;
+  }
+#else
   for (uint32_t c = 0; c < 2; c++) dap_synth_lfo_lane_block(l, c, reset, frequency);
+#endif
   l->clock += DAP_SYNTH_LFO_BLOCK;
 }
 
@@ -338,8 +480,18 @@ DAP_INLINE void dap_synth_lfo_tick(dap_synth_lfo *l, float *left, float *right) 
   l->phase = (l->phase + 1u) % DAP_SYNTH_LFO_BLOCK;
 }
 
+/* dap_synth_lfo_tick for each frame, the block's outputs copied a run at a time. */
 DAP_INLINE void dap_synth_lfo_process(dap_synth_lfo *l, float *left, float *right, uint32_t frames) {
-  for (uint32_t i = 0; i < frames; i++) dap_synth_lfo_tick(l, &left[i], &right[i]);
+  for (uint32_t i = 0; i < frames;) {
+    if (l->phase == 0) dap_synth_lfo_block(l);
+    uint32_t n = frames - i < DAP_SYNTH_LFO_BLOCK - l->phase ? frames - i : DAP_SYNTH_LFO_BLOCK - l->phase;
+    for (uint32_t j = 0; j < n; j++) {
+      left[i + j] = l->out[0][l->phase + j];
+      right[i + j] = l->out[1][l->phase + j];
+    }
+    l->phase = (l->phase + n) % DAP_SYNTH_LFO_BLOCK;
+    i += n;
+  }
 }
 
 #endif
