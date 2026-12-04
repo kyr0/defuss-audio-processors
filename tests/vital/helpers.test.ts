@@ -46,8 +46,8 @@ function grid(name: string, tolerance: number, fn: Fn = ex[name]!) {
 test('the helpers compile without warnings', () => expect(stderr).toBe(''));
 
 describe('utils: exact arithmetic, bit for bit', () => {
-  for (const name of ['min', 'max', 'clamp', 'interpolate', 'mul_add', 'to_int', 'floor', 'ceil', 'round', 'round_to_int', 'mod'])
-    test(name, () => void grid(name, 0));
+  const exact = ['min', 'max', 'clamp', 'interpolate', 'mul_add', 'to_int', 'floor', 'ceil', 'round', 'round_to_int', 'mod'];
+  for (const name of exact) test(name, () => void grid(name, 0));
 
   test('mul_add rounds twice: a fused multiply-add would differ on this grid', () => {
     const { output: [a, b, c, y] } = fixture('vital/mul_add', 'grid');
@@ -82,10 +82,10 @@ describe('utils: libm per lane (musl in Wasm vs Apple libm in the oracle)', () =
 });
 
 describe('futils: Vital approximations, bit for bit', () => {
-  for (const name of ['exp2', 'log2', 'exp', 'fast_pow', 'midi_offset_to_ratio', 'fast_db_to_magnitude', 'quick_tanh', 'tanh',
+  const exact = ['exp2', 'log2', 'exp', 'fast_pow', 'midi_offset_to_ratio', 'fast_db_to_magnitude', 'quick_tanh', 'tanh',
     'hard_tanh', 'algebraic_sat', 'fast_sin', 'sin1', 'equal_power_fade', 'equal_power_fade_inverse', 'sin_interpolate',
-    'power_scale'])
-    test(name, () => void grid(name, 0));
+    'power_scale'];
+  for (const name of exact) test(name, () => void grid(name, 0));
 
   test('exp_half(-x) equals exp2(x)', () => void grid('exp2', 0, (x) => ex.exp_half!(-x)));
 
@@ -102,7 +102,8 @@ describe('filter helpers', () => {
   // musl's tanf and Apple's differ by 1 ULP on 258 of the table's 2052 entries; lookups at ratios in [0, 1] then
   // differ by up to 2 ULP. Ratios below 0 extrapolate with weights near 1e10, so there a 1-ULP table difference
   // changes the result by thousands and only the recorded-table check below applies.
-  test('the one-pole coefficient table (tanf) within 1 ULP of Vital entry for entry', () => void grid('one_pole_filter_coefficient', 1));
+  test('the one-pole coefficient table (tanf) within 1 ULP of Vital entry for entry', () =>
+    void grid('one_pole_filter_coefficient', 1));
 
   test('coefficient lookup within 2 ULP for ratios in [0, 1]', () => {
     const { output: [ratio, expected] } = fixture('vital/coefficient_lookup', 'grid');
@@ -118,11 +119,13 @@ describe('filter helpers', () => {
     expect(grid('coefficient_lookup', 0, (r) => ex.recorded_coefficient_lookup!(r))).toBe(0);
   });
 
-  test('one-pole computeCoefficient (tanf) within 1 ULP', () => void grid('one_pole_coefficient', 1, (hz) => ex.one_pole_coefficient!(hz, 48000)));
+  test('one-pole computeCoefficient (tanf) within 1 ULP', () =>
+    void grid('one_pole_coefficient', 1, (hz) => ex.one_pole_coefficient!(hz, 48000)));
 
   test('FilterState::loadSettings: drive, drive percent, pass blend, style', () => {
-    const { output: [drive, outDrive, outPercent, blend, outBlend, style, outStyle] } = fixture('vital/filter_state', 'grid');
-    const field = (k: number) => Float32Array.from(drive!, (_, i) => ex.filter_state!(drive![i]!, blend![i]!, style![i]!, k));
+    const [drive, outDrive, outPercent, blend, outBlend, style, outStyle] = fixture('vital/filter_state', 'grid').output;
+    const field = (k: number) =>
+      Float32Array.from(drive!, (_, i) => ex.filter_state!(drive![i]!, blend![i]!, style![i]!, k));
     [outDrive, outPercent, outBlend, outStyle].forEach((expected, k) =>
       expect({ k, ...worst(field(k), expected!, [drive!, blend!, style!]) }).toMatchObject({ max: 0 }));
   });
@@ -147,5 +150,18 @@ describe('filter helpers', () => {
     view('aux_ptr', n).set(past!);
     expect(ex.memory_get!(f.json.params.size!, n)).toBe(1024);
     expect(worst(view('out_ptr', n), expected!, [past!])).toMatchObject({ max: 0 });
+  });
+
+  test('memory readSamples and clearMemory, and get() next to the cleared range', () => {
+    const f = fixture('vital/memory', 'clear_read');
+    const [before, after, past, got] = f.output;
+    const { size, pushes, readOffset, clear } = f.json.params;
+    view('in_ptr', pushes!).set(f.input![0]!.subarray(0, pushes));
+    view('aux_ptr', 200).set(past!);
+    ex.memory_clear_read!(size!, pushes!, 200, readOffset!, clear!);
+    const out = view('out_ptr', 600);
+    expect(after!.some((v) => v === 0) && after!.some((v) => v !== 0)).toBe(true); // the read spans the cleared range
+    [before, after, got].forEach((expected, k) =>
+      expect({ k, ...worst(out.subarray(200 * k, 200 * k + 200), expected!, [past!]) }).toMatchObject({ max: 0 }));
   });
 });

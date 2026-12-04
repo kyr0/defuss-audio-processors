@@ -1,6 +1,6 @@
 /* Scalar versions of Vital's exact utilities, ported from Vital (vendor/vital/src/synthesis/framework/utils.h,
-   poly_utils.h, poly_values.h and matrix.h, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). Every Vital port includes
-   this file, so one definition fixes the arithmetic that the ports share. Vital computes on 4-lane poly_float; a lane
+   poly_utils.h, poly_values.h and matrix.h, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). Every Vital port
+   includes this file, so one definition fixes the arithmetic that the ports share. Vital computes on 4-lane poly_float; a lane
    here is one float, with the operations in Vital's order and rounded the same way.
 
    Naming: utils::fooBar becomes dap_vital_foo_bar; the fast approximations of futils:: live in futils.h.
@@ -48,7 +48,9 @@ DAP_INLINE float dap_vital_max(float a, float b) {
 }
 
 /* utils::clamp(poly_float, min, max) = max(min(value, hi), lo). */
-DAP_INLINE float dap_vital_clamp(float value, float lo, float hi) { return dap_vital_max(dap_vital_min(value, hi), lo); }
+DAP_INLINE float dap_vital_clamp(float value, float lo, float hi) {
+  return dap_vital_max(dap_vital_min(value, hi), lo);
+}
 
 DAP_INLINE float dap_vital_mul_add(float a, float b, float c) { return a + b * c; }
 DAP_INLINE float dap_vital_mul_sub(float a, float b, float c) { return a - b * c; }
@@ -104,7 +106,9 @@ DAP_INLINE uint32_t dap_vital_float_to_int_bits(float value) {
   return u.i;
 }
 
-DAP_INLINE float dap_vital_pow2_to_float(int32_t value) { return dap_vital_int_bits_to_float(((uint32_t)value + 127u) << 23); }
+DAP_INLINE float dap_vital_pow2_to_float(int32_t value) {
+  return dap_vital_int_bits_to_float(((uint32_t)value + 127u) << 23);
+}
 
 /* libm per lane (utils::map), as Vital calls it. The Wasm build links musl's libm, the oracle Apple's: see the ULP
    bounds in tests/vital/helpers.test.ts. */

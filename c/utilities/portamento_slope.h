@@ -12,7 +12,9 @@
    more) is a note-on (Vital's kVoiceOn on kReset). Parameters and note-ons take effect at the next 64-sample boundary,
    counted from the stream start, where the port computes Vital's process(64) and holds that value for the 64 samples.
    A reset returns the glide position to 0 (Vital's initial state) and drops a pending note-on; the value already
-   computed for the current block stays until its end.
+   computed for the current block stays until its end. The ranges (notes 0 to 127, time 0 to 16 s, slope -8 to 8) are
+   this port's; UNKNOWN: Vital's own ranges, which live in synth_parameters.cpp, not vendored. Within them exp() in
+   powerScale stays far from float overflow.
    VERIFIED: tests/utilities/portamento_slope.test.ts matches Vital's values block for block on a linear glide, curved
    glides, the octave scaling, legato jumps and the bypass, bit for bit. */
 #ifndef DAP_PORTAMENTO_SLOPE_H

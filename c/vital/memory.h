@@ -8,7 +8,7 @@
    values a read needs are always contiguous. get(past) is Catmull-Rom interpolation `past` samples before the newest
    sample, for past in [2, size - 3]; the interpolation offset follows the NEON build (utils.h): the integer part
    truncates. VERIFIED: tests/vital/helpers.test.ts matches get() against Vital's Memory on recorded noise across the
-   whole range of past, bit for bit. */
+   whole range of past, and read and clear (with get() next to the cleared range), bit for bit. */
 #ifndef DAP_VITAL_MEMORY_H
 #define DAP_VITAL_MEMORY_H
 
@@ -70,7 +70,8 @@ DAP_INLINE uint32_t dap_vital_memory_max_period(const dap_vital_memory *m) {
   return m->size - DAP_VITAL_MEMORY_EXTRA_VALUES;
 }
 
-/* The signal `past` samples before the newest one (an integer past reads that sample exactly), past in [2, size - 3]. */
+/* The signal `past` samples before the newest one (an integer past reads that sample exactly), for past in
+   [2, size - 3]. */
 DAP_INLINE float dap_vital_memory_get(const dap_vital_memory *m, float past) {
   int32_t past_index = dap_vital_to_int(past);
   float t = dap_vital_to_float(past_index) - past + 1.0f;

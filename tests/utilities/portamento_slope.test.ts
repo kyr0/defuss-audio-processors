@@ -11,7 +11,8 @@ describe('portamento_slope (Vital port)', () => {
   for (const name of ['linear', 'curves', 'scale', 'legato', 'bypass'])
     test(`${name}: equals Vital's value in every block`, async () => {
       const f = fixture('utilities/portamento_slope', name);
-      const [y] = await portamentoSlope.render({ sampleRate: SR, frames: f.json.frames, params: f.json.params, events: f.json.events });
+      const { frames, params, events } = f.json;
+      const [y] = await portamentoSlope.render({ sampleRate: SR, frames, params, events });
       // The value holds for the whole block.
       for (let k = 0; k < y!.length; k += 64) expect(y!.subarray(k, k + 64).every((v) => v === y![k])).toBe(true);
       await expectFixture([perBlock(y!)], f, 0);
@@ -30,8 +31,9 @@ describe('portamento_slope (Vital port)', () => {
   });
 
   test('a positive slope starts fast, a negative one slow', async () => {
+    const params = { source: 0, target: 1, time: 0.02, force: 1, noteOn: 1 };
     const render = async (slope: number) =>
-      (await portamentoSlope.render({ sampleRate: SR, frames: 64 * 10, params: { source: 0, target: 1, time: 0.02, slope, force: 1, noteOn: 1 } }))[0]!;
+      (await portamentoSlope.render({ sampleRate: SR, frames: 64 * 10, params: { ...params, slope } }))[0]!;
     const [fast, linear, slow] = [await render(4), await render(0), await render(-4)];
     const mid = 64 * 7; // position 0.53
     expect(fast[mid]!).toBeGreaterThan(linear[mid]!);

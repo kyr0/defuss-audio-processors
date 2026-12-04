@@ -1,15 +1,17 @@
 /* Level meter, ported from Vital (vendor/vital/src/synthesis/utilities/peak_meter.cpp, PeakMeter, Copyright 2013-2019
    Matt Tytel, GPL-3.0-or-later). Per channel it reports three readings: the peak, which decays by 8095/8096 per sample;
-   the RMS over an exponential window of 8096 samples; and the remembered peak, which holds for 50,000 samples after it
-   was last reached and then decays by 19999/20000 per sample. The constants are in samples, as in Vital (where the meter
-   runs at the host rate): at 48 kHz the peak and RMS time constant is 0.169 s and the hold 1.04 s.
+   the RMS over an exponential window of 8096 samples; and the remembered peak, which holds for 50,000 samples (rounded
+   up to whole 64-sample blocks) after it was last reached and then decays by 19999/20000 per sample. The constants
+   are in samples, as in Vital, where the meter runs at the host rate: at 48 kHz the peak and RMS time constant is
+   0.169 s and the hold 1.04 s.
 
    Vital computes the readings once per process() call (a control-rate output). The port does that every 64 samples
    counted from the stream start: the peak of a block is its largest |x|, compared after the decay, as in Vital. The
    readings change on the last sample of each block and hold until the next block ends, so they include every sample
    up to that one. A reset clears the readings and the meter's state at its sample; the 64-sample grid stays.
    VERIFIED: tests/utilities/peak_meter.test.ts matches Vital's readings block for block on a sine, noise, a burst
-   followed by 1.3 s of silence and an impulse, bit for bit. */
+   followed by 1.3 s of silence and an impulse, bit for bit; a steady 0.5 sine reads RMS 0.354 within 1e-3, and the
+   peak's decay and the remembered peak's hold follow the constants above. */
 #ifndef DAP_PEAK_METER_H
 #define DAP_PEAK_METER_H
 
@@ -45,7 +47,9 @@ DAP_INLINE void dap_peak_meter_init(dap_peak_meter *m, float sample_rate) {
   dap_peak_meter_reset(m);
 }
 
-DAP_INLINE void dap_peak_meter_set(dap_peak_meter *m, uint32_t param, float value) { (void)m, (void)param, (void)value; }
+DAP_INLINE void dap_peak_meter_set(dap_peak_meter *m, uint32_t param, float value) {
+  (void)m, (void)param, (void)value;
+}
 
 /* The end of PeakMeter::process for one lane. */
 DAP_INLINE void dap_peak_meter_end_block(dap_peak_meter *m) {

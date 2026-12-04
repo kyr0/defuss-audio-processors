@@ -9,6 +9,7 @@
 
 #include "memory.h"
 #include "one_pole_filter.h"
+#include "synth_constants.h"
 #include "synth_filter.h"
 
 using namespace oracle;
@@ -387,5 +388,27 @@ ORACLE_CASE("vital/memory", "noise") {
                      {"src/synthesis/lookups/memory.h"}, {past, out});
   r.run.input = "noise";
   r.run.params = {{"size", 1000}};
+  return r;
+}
+
+ORACLE_CASE("vital/memory", "clear_read") {
+  // Pushes 2,000 samples (the buffer wraps), reads 200 ending 5 before the newest, clears 50, reads 200 again, then
+  // get(past) for past from 2 to 51.75 in quarter steps, partly inside the cleared range.
+  const Channels& noise = signal("noise");
+  vital::Memory memory(1000);
+  for (int i = 0; i < 2000; i++) memory.push(noise.left[i]);
+  Column before(200), after(200), past(200), out(200);
+  memory.readSamples(before.data(), 200, 5, 0);
+  memory.clearMemory(50, vital::constants::kFullMask);
+  memory.readSamples(after.data(), 200, 0, 0);
+  for (int i = 0; i < 200; i++) {
+    past[i] = 2.0f + 0.25f * i;
+    out[i] = memory.get(past[i])[0];
+  }
+  Recording r = grid("Memory(1000): 2,000 pushes of noise left; readSamples(200, offset 5); clearMemory(50); "
+                     "readSamples(200, offset 0); then past and get(past)",
+                     {"src/synthesis/lookups/memory.h"}, {before, after, past, out});
+  r.run.input = "noise";
+  r.run.params = {{"size", 1000}, {"pushes", 2000}, {"readOffset", 5}, {"clear", 50}};
   return r;
 }

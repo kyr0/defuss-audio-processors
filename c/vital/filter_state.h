@@ -48,14 +48,16 @@ DAP_INLINE void dap_vital_filter_state_init(dap_vital_filter_state *s) {
 }
 
 /* FilterState::loadSettings from the raw input values (Vital's input order). */
-DAP_INLINE void dap_vital_filter_state_load(dap_vital_filter_state *s, float midi_cutoff, const float *midi_cutoff_buffer,
-                                            float resonance, float drive_db, float gain, float style, float pass_blend,
-                                            float interpolate_x, float interpolate_y, float transpose) {
+DAP_INLINE void dap_vital_filter_state_load(dap_vital_filter_state *s, float midi_cutoff,
+                                            const float *midi_cutoff_buffer, float resonance, float drive_db, float gain,
+                                            float style, float pass_blend, float interpolate_x, float interpolate_y,
+                                            float transpose) {
   s->midi_cutoff = midi_cutoff;
   s->midi_cutoff_buffer = midi_cutoff_buffer;
   s->resonance_percent = resonance;
   float input_drive = dap_vital_clamp(drive_db, DAP_VITAL_MIN_DRIVE_GAIN, DAP_VITAL_MAX_DRIVE_GAIN);
-  s->drive_percent = (input_drive - DAP_VITAL_MIN_DRIVE_GAIN) * (1.0f / (DAP_VITAL_MAX_DRIVE_GAIN - DAP_VITAL_MIN_DRIVE_GAIN));
+  s->drive_percent =
+      (input_drive - DAP_VITAL_MIN_DRIVE_GAIN) * (1.0f / (DAP_VITAL_MAX_DRIVE_GAIN - DAP_VITAL_MIN_DRIVE_GAIN));
   s->drive = dap_vital_f_db_to_magnitude(input_drive);
   s->gain = gain;
   s->style = dap_vital_to_int(style);

@@ -11,7 +11,8 @@ describe('legato_filter (Vital port)', () => {
   for (const name of ['retrigger', 'legato'])
     test(`${name}: equals Vital's retriggers`, async () => {
       const f = fixture('utilities/legato_filter', name);
-      const y = await legatoFilter.render({ sampleRate: SR, frames: f.json.frames, params: f.json.params, events: f.json.events });
+      const { frames, params, events } = f.json;
+      const y = await legatoFilter.render({ sampleRate: SR, frames, params, events });
       await expectFixture(y, f, 0);
     });
 

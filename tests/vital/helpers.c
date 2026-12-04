@@ -114,3 +114,15 @@ EXPORT(memory_get) int memory_get(int size, int n) {
   }
   return (int)m.size;
 }
+
+/* Pushes in[0 .. pushes), reads num samples (offset) into out[0 .. num), clears `clear`, reads num again into
+   out[num .. 2 num), then out[2 num + i] = get(aux[i]) for i < num. */
+EXPORT(memory_clear_read) void memory_clear_read(int size, int pushes, int num, int offset, int clear) {
+  dap_vital_memory m;
+  dap_vital_memory_init(&m, memory_buffer, size);
+  for (int i = 0; i < pushes; i++) dap_vital_memory_push(&m, in[i]);
+  dap_vital_memory_read(&m, out, num, offset);
+  dap_vital_memory_clear(&m, clear);
+  dap_vital_memory_read(&m, out + num, num, 0);
+  for (int i = 0; i < num; i++) out[2 * num + i] = dap_vital_memory_get(&m, aux[i]);
+}
