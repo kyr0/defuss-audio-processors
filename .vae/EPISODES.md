@@ -130,3 +130,13 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T22:02:01Z s=b1183a63 FINDING 8 core headers learn=none: prefix form
 2026-12-04T22:02:01Z s=b1183a63 FINDING README.md speed table, c/lib/ARCH.md learn=none: pages follow the measurements
 2026-12-04T22:02:01Z s=b1183a63 FINDING yin, adaa_saturate tanh, loudness_meter K-weighting, mono comb_filter under Bun learn=none: bit-exact rule limits these
+2026-12-04T23:10:05Z s=b1183a63 FINDING plans/2026-12-04_23-09_tapping.md:3,9 P (precision) learn=none: one time base per page
+2026-12-04T23:10:05Z s=b1183a63 FINDING plans/2026-12-04_23-09_tapping.md:14 B (evidence) learn=none: no unmeasured figures
+2026-12-04T23:10:05Z s=b1183a63 FINDING plans/2026-12-04_23-09_tapping.md:36 B (evidence) learn=none: claim prefix
+2026-12-04T23:57:13Z s=b1183a63 FINDING tests/fixtures/analysis/tapping/reference.json learn=none: provenance reproducible from the repo root
+2026-12-04T23:57:13Z s=b1183a63 FINDING scripts/tapping-eval.mjs learn=none: equivalence and speed claims reproduced
+2026-12-04T23:57:13Z s=b1183a63 FINDING .gitignore learn=none: human edit kept; gate check satisfied
+2026-12-04T23:57:13Z s=b1183a63 FINDING c/analysis/tap_{calibration,detector,spectrum}.h learn=none: prefix form
+2026-12-04T23:57:13Z s=b1183a63 FINDING scripts/tapping-eval.mjs, scripts/tapping-reference.mjs learn=none: claims added
+2026-12-04T23:57:13Z s=b1183a63 FINDING src/analysis/tapping.ts learn=none: drop-in for defuss-drum-machine
+2026-12-04T23:57:13Z s=b1183a63 FINDING src/analysis/tap_rhythm.ts:estimatePulse learn=none: open: pulse thresholds

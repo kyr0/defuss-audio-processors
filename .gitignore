@@ -39,4 +39,14 @@ input/*
 .vae/SWARM_STATUS.yaml
 wasm/**/*.wasm
 !input/e2e.wav
+!input/tap-example.wav
+!input/tap-example-profile.json
 __pycache__/
+.venv/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# The human's source checkout of defuss-drum-machine (read-only port source)
+defuss-drum-machine/

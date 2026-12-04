@@ -1,6 +1,7 @@
-// e2e: build and pack the library, install the tarball in a clean consumer, render input/e2e.wav offline in Node,
-// type-check a consumer against the declarations, then run every processor live in Chromium against its offline
-// render, play a graph → rings → processor → rings → graph chain and round-trip the FFT. Results go to output/.
+// e2e: build and pack the library, install the tarball in a clean consumer, render input/e2e.wav offline in Node and
+// transcribe the taps of input/tap-example.wav, type-check a consumer against the declarations, then run every
+// processor live in Chromium against its offline render, play a graph → rings → processor → rings → graph chain,
+// round-trip the FFT and detect the example's taps in the page. Results go to output/.
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -29,6 +30,7 @@ log('packed', { tarball });
 writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }));
 run(['bun', 'add', join(work, tarball)], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
+for (const file of ['tap-example.wav', 'tap-example-profile.json']) cpSync(join(root, 'input', file), join(consumer, file));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
 const pkg = JSON.parse(readFileSync(join(consumer, 'node_modules/defuss-audio-processors/package.json'), 'utf8'));
 const imports = Object.fromEntries(Object.entries(pkg.exports as Record<string, { import: string }>).map(([key, e]) => [
@@ -42,7 +44,7 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
   '--target', 'ES2022', '--lib', 'ES2022,DOM', '--skipLibCheck', 'false', 'check.ts'], consumer);
 log('consumer typecheck passed');
 
-const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wav': 'audio/wav' };
 const server = Bun.serve({
   port: 0,
   async fetch(request) {
@@ -75,11 +77,15 @@ try {
   const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number; generator: boolean }[];
   const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
+  // The page's taps, whole and streamed, must be the Node consumer's, frame for frame.
+  const tapping = result.tapping as { frames: number[]; streamed: number[] } | undefined;
+  const nodeFrames = JSON.stringify(offline.tapping.frames);
   const failures = [
     ...problems,
     ...((result.errors as string[]) ?? []),
     ...(runs.length === result.expectedRuns ? [] : [`expected ${result.expectedRuns} live runs, got ${runs.length}`]),
     ...(fft && fft.roundTrip < 1e-6 ? [] : [`fft round trip in Chromium: ${JSON.stringify(fft)}`]),
+    ...(tapping && JSON.stringify(tapping.frames) === nodeFrames && JSON.stringify(tapping.streamed) === nodeFrames ? [] : [`taps in Chromium ${JSON.stringify(tapping)}, in Node ${nodeFrames}`]),
     // A processor consumes exactly its input; a generator keeps running on the audio clock past the compared frames.
     ...runs.filter((r) => r.differing !== 0 || (r.generator ? r.position < r.frames : r.position !== r.frames)).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
@@ -87,7 +93,7 @@ try {
   if (failures.length) {
     console.error(failures.join('\n'));
     process.exitCode = 1;
-  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3) });
+  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3), taps: tapping!.frames.length });
 } finally {
   await browser.close();
   server.stop(true);

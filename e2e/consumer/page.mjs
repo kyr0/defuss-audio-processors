@@ -1,9 +1,12 @@
 // Runs in Chromium: every processor of the package's exports live (AudioWorklet between rings) against its offline
-// render, a live sample_source whose recording is swapped mid-run, then a graph chain and an FFT round trip.
+// render, a live sample_source whose recording is swapped mid-run, then a graph chain, an FFT round trip and the taps
+// of the example take, whole and streamed in render quanta.
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
 import { createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { detectTaps, TapDetector } from 'defuss-audio-processors/analysis/tapping';
 import { defaultEvent, processors } from './modules.mjs';
+import { decodeWav } from './wav.mjs';
 
 const SR = 48000;
 const FRAMES = 20000; // not a multiple of the 128-frame quantum or the 256-frame block
@@ -169,7 +172,14 @@ try {
   const roundTrip = Math.max(...fft.inverse().map((v, i) => Math.abs(v / 512 - original[i])));
   const chain = await graphChain(context, byName.adaa_saturate, byName.trapezoidal_svf);
   await context.close();
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, sampleRate: context.sampleRate };
+  // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
+  const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
+  const profile = await (await fetch('./tap-example-profile.json')).json();
+  const whole = await detectTaps(take, profile), detector = await TapDetector.open(profile), streamed = [];
+  for (let at = 0; at < take.length; at += 128) streamed.push(...detector.push(take.subarray(at, at + 128)));
+  streamed.push(...detector.finish());
+  const tapping = { frames: whole.map((t) => t.frame), streamed: streamed.map((t) => t.frame) };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, tapping, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

@@ -17,7 +17,9 @@
     "saturation",
     "pitch",
     "yin",
-    "fft"
+    "fft",
+    "tapping",
+    "onset"
   ],
   "exports": {
     ".": {
@@ -31,6 +33,10 @@
     "./analysis/loudness_meter": {
       "types": "./dist/analysis/loudness_meter.d.ts",
       "import": "./dist/analysis/loudness_meter.js"
+    },
+    "./analysis/tapping": {
+      "types": "./dist/analysis/tapping.d.ts",
+      "import": "./dist/analysis/tapping.js"
     },
     "./analysis/yin": {
       "types": "./dist/analysis/yin.d.ts",
