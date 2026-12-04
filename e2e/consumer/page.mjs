@@ -19,6 +19,9 @@ function noise(length, seed) {
 const errors = [];
 const watch = (node, name) => node.addEventListener('processorerror', (e) => errors.push(`${name}: ${e.message ?? 'processorerror'}`));
 
+// The limiter's capacity is its lookahead, which is its latency: 0.5 s would delay everything past the compared frames.
+const CAPACITY = { limiter: 0.005 };
+
 async function liveEqualsOffline(context, processor, params, event, sweep, sample) {
   const { spec } = processor;
   const input = Array.from({ length: spec.inputs ?? 2 }, (_, c) => noise(FRAMES, c + 3));
@@ -27,8 +30,8 @@ async function liveEqualsOffline(context, processor, params, event, sweep, sampl
   const swept = sweep ? ramp(sweep.param, params[sweep.param], sweep.to, 0, FRAMES, 8) : [];
   // A generator (no inputs) renders FRAMES frames offline and runs on the audio clock live.
   const source = input.length ? { input } : { frames: FRAMES };
-  const offline = await processor.render({ sampleRate: SR, ...source, params, events: [...events, ...swept], capacity: spec.capacity && 0.5, sample });
-  const live = await processor.live(context, { params, capacity: spec.capacity && 0.5, frames: 32768, sample });
+  const offline = await processor.render({ sampleRate: SR, ...source, params, events: [...events, ...swept], capacity: spec.capacity && (CAPACITY[spec.name] ?? 0.5), sample });
+  const live = await processor.live(context, { params, capacity: spec.capacity && (CAPACITY[spec.name] ?? 0.5), frames: 32768, sample });
   watch(live.node, spec.name);
   for (const e of events) if (!live.control.set(e.param, e.value, e.frame)) throw new Error('control ring full');
   if (sweep && !live.control.ramp(sweep.param, sweep.to, FRAMES, 8)) throw new Error('control ring full');
@@ -147,6 +150,8 @@ try {
     chorus: [{ voices: 2, frequency: 2 }, { param: 'voices', value: 4 }],
     flanger: [{ frequency: 2, feedback: 0.7 }, { param: 'center', value: 72 }],
     equalizer: [{ lowGain: 9 }, { param: 'bandMode', value: 1 }],
+    limiter: [{ ceiling: -12 }, { param: 'release', value: 0.5 }],
+    loudness_meter: [{}, { param: 'running', value: 0 }], // pauses the meter; the default event would set running to 1
     // A looped 0.25 s recording at 44.1 kHz (resampled to 48 kHz), retriggered by the note-on.
     sample_source: [{ loop: 1 }, { param: 'noteOn', value: 1 }, { sampleRate: 44100, channels: [noise(11025, 5), noise(11025, 6)] }],
   };

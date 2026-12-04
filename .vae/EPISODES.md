@@ -91,18 +91,21 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T19:20:33Z s=b1183a63 FINDING tests/lib/simd.c:ONE_POLE_TICK learn=none: renames must cover token pasting; grep for the bare token too
 2026-12-04T19:20:33Z s=b1183a63 FINDING tests/fixtures/**/*.json learn=none: provenance fields only
 2026-12-04T19:20:33Z s=b1183a63 FINDING c/lib/ARCH.md:1 learn=none: naming by purpose, origin in a column
-2026-12-04T20:34:10Z s=b1183a63 DONE fp=92b1911a5b5a cov=97.4% paths=ARCH.md,README.md,e2e/consumer/check.ts,e2e/consumer/page.mjs(+17)
-2026-12-04T20:34:10Z s=b1183a63 FINDING src/offline.ts:record learn=test: regression test
-2026-12-04T20:34:10Z s=b1183a63 FINDING src/engine.ts:loadSample learn=test: regression test
 2026-12-04T20:34:10Z s=b1183a63 FINDING tests/modulators/records.ts, tests/filters/comb_filter.test.ts:renderWithResets learn=none: duplicate machinery removed
 2026-12-04T20:34:10Z s=b1183a63 FINDING ARCH.md:164, ARCH.md:Live processing, e2e/consumer/check.ts learn=none: docs and consumer types follow the API
 2026-12-04T20:34:10Z s=b1183a63 FINDING src/worklet.ts:port.onmessage learn=none: live swap verified in Chromium
 2026-12-04T20:34:10Z s=b1183a63 FINDING reset semantics of comb_filter, delay, formant_filter, phaser, reverb learn=none: open, tracked in the plan
 2026-12-04T20:34:10Z s=b1183a63 FINDING src/live.ts:loadSample learn=none: open
-2026-12-04T20:53:06Z s=b1183a63 DONE fp=a2c61d2272f2 cov=97.6% paths=ARCH.md,README.md,c/effects/ARCH.md,c/effects/chorus.h(+201)
 2026-12-04T20:53:06Z s=b1183a63 FINDING c/effects/delay.h:dap_multi_delay learn=none: existing module unchanged, proven by cmp
 2026-12-04T20:53:06Z s=b1183a63 FINDING tools/vital-oracle/cases/effects_composites.cpp learn=none: verification route documented
 2026-12-04T20:53:06Z s=b1183a63 FINDING c/effects/{chorus,flanger,equalizer}.h:sample rate learn=none: deliberate deviation documented
 2026-12-04T20:53:06Z s=b1183a63 FINDING ARCH.md, c/effects/ARCH.md, c/lib/ARCH.md, README.md learn=none: page facts counted from the repo
 2026-12-04T20:53:06Z s=b1183a63 FINDING package.json, e2e/consumer/{page,offline}.mjs learn=none: e2e covers the new modules
 2026-12-04T20:53:06Z s=b1183a63 FINDING c/effects/chorus.h:speed learn=none: tracked in the plan
+2026-12-04T20:57:54Z s=b1183a63 FINDING wt/sources, wt/loudness staged changes learn=none: orchestrator merges staged worktree work through the main gate
+2026-12-04T20:57:54Z s=b1183a63 FINDING e2e/consumer/offline.mjs:resampler check learn=none: test signal must be inside the passband
+2026-12-04T20:57:54Z s=b1183a63 FINDING e2e/consumer/page.mjs:CAPACITY learn=none: e2e exercises the new modules for real
+2026-12-04T20:57:54Z s=b1183a63 FINDING e2e/consumer/offline.mjs:loudness_meter, loudness_match learn=none: module-specific inputs
+2026-12-04T20:57:54Z s=b1183a63 FINDING c/producers/noise.h:41, c/utilities/resampler.h:41, c/effects/gate.h:40,76 learn=none: prefix form; the docs gate rejects the old form
+2026-12-04T20:57:54Z s=b1183a63 FINDING c/effects/limiter.h learn=none: open: a stricter true-peak detector
+2026-12-04T20:57:54Z s=b1183a63 FINDING .vae/MEMORY.md learn=none: memory line

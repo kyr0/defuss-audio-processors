@@ -1,0 +1,19 @@
+// VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
+import { defineProcessor } from '../processor.ts';
+
+/** Noise generator with a stereo output whose channels are independent: white (PCG32), pink (Paul Kellet's refined
+ * filter, -3.01 dB/octave) or brown (leaky integrator, -6.02 dB/octave above about 20 Hz). `level` is the RMS of each
+ * channel in dBFS. `seed` picks the sequence: the same seed renders the same samples, and a change restarts the
+ * sequence on its sample. */
+export const noise = defineProcessor({
+  name: 'noise',
+  wasm: new URL('../../wasm/producers/noise.wasm', import.meta.url),
+  inputs: 0,
+  outputs: 2,
+  params: [
+    { name: 'color', default: 0, min: 0, max: 2, values: ['white', 'pink', 'brown'] },
+    { name: 'level', default: -20, min: -120, max: 0, unit: 'dB' },
+    { name: 'seed', default: 0, min: 0, max: 16777215 },
+  ],
+});
+export const { spec, load, render, live } = noise;

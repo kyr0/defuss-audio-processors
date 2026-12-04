@@ -80,7 +80,7 @@ describe('every processor', () => {
 });
 
 test('every Wasm module imports nothing, and every processor is found', async () => {
-  expect(wasmFiles.length).toBeGreaterThanOrEqual(processors.length + 1); // + the FFT
+  expect(wasmFiles.length).toBeGreaterThanOrEqual(processors.length + 2); // + the FFT and the resampler
   for (const file of wasmFiles)
     expect({ file, imports: WebAssembly.Module.imports(new WebAssembly.Module(await Bun.file(file).arrayBuffer())) }).toEqual({ file, imports: [] });
 });

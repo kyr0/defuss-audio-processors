@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { processors } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
@@ -24,6 +25,11 @@ const chosen = {
   delay: { params: { frequency: 4, feedback: 0.4, wet: 0.4, style: 2 }, tail: 1 }, // ping-pong echoes every 0.25 s
   reverb: { params: { wet: 0.4 }, tail: 3 },
   equalizer: { params: { lowGain: 6, bandGain: -9, highMode: 1, highCutoff: 120 } },
+  // The input six times at stepped gains: loudness range needs level changes over more than 3 s.
+  loudness_meter: { input: channels.map((c) => { const out = new Float32Array(6 * c.length); [1, 0.5, 0.25, 1, 0.5, 0.25].forEach((g, k) => out.set(c.map((v) => g * v), k * c.length)); return out; }) },
+  // Reference, then the same signal 6 dB down: the output is the signal brought back to the reference's loudness.
+  loudness_match: { input: [channels[0], channels[1], channels[0].map((v) => 0.5 * v), channels[1].map((v) => 0.5 * v)], params: { window: 0.4 } },
+  limiter: { params: { ceiling: -12 } }, // the input peaks near -4 dBTP, so -12 limits
   // Generators that stay silent without a trigger: a gate held for 0.5 s, two note-ons.
   envelope: { params: { gate: 1, sustain: 0.5 }, events: [{ frame: sampleRate / 2, param: 'gate', value: 0 }] },
   trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
@@ -70,6 +76,19 @@ const back = fft.inverse();
 const roundTrip = Math.max(...back.map((v, i) => Math.abs(v / 1024 - mono[0][i])));
 if (!(roundTrip < 1e-6) || !spectrum.every(Number.isFinite)) throw new Error(`fft: round trip off by ${roundTrip}`);
 report.fft = { size: fft.size, roundTrip };
+
+// The resampler is a tool, not a processor: a round trip through 44.1 kHz must give back a band-limited input (997 Hz
+// and 15 kHz, inside the 19.8 kHz passband there; the e2e input's sweep reaches 20 kHz and would be cut, rightly).
+const tones = [0, 1].map((k) => Float32Array.from({ length: sampleRate }, (_, i) => 0.4 * Math.sin(2 * Math.PI * 997 * i / sampleRate + k) + 0.2 * Math.sin(2 * Math.PI * 15000 * i / sampleRate)));
+const there = await resample({ sampleRate, channels: tones }, 44100);
+const back44 = await resample(there, sampleRate);
+if (back44.channels[0].length !== tones[0].length) throw new Error(`resampler: ${back44.channels[0].length} frames back, ${tones[0].length} in`);
+const middle = (x) => x.subarray(4800, x.length - 4800);
+let err = 0, ref = 0;
+tones.forEach((c, k) => middle(c).forEach((v, i) => { const d = middle(back44.channels[k])[i] - v; err += d * d; ref += v * v; }));
+const roundTripDb = 10 * Math.log10(err / ref);
+if (!(roundTripDb < -100)) throw new Error(`resampler: round trip error ${roundTripDb.toFixed(1)} dB`);
+report.resampler = { frames: there.channels[0].length, roundTripDb: +roundTripDb.toFixed(1) };
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

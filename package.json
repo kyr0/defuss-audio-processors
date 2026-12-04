@@ -64,6 +64,10 @@
       "types": "./dist/effects/flanger.d.ts",
       "import": "./dist/effects/flanger.js"
     },
+    "./effects/gate": {
+      "types": "./dist/effects/gate.d.ts",
+      "import": "./dist/effects/gate.js"
+    },
     "./effects/phaser": {
       "types": "./dist/effects/phaser.d.ts",
       "import": "./dist/effects/phaser.js"
@@ -156,6 +160,10 @@
       "types": "./dist/modulators/trigger_random.d.ts",
       "import": "./dist/modulators/trigger_random.js"
     },
+    "./producers/noise": {
+      "types": "./dist/producers/noise.d.ts",
+      "import": "./dist/producers/noise.js"
+    },
     "./producers/sample_source": {
       "types": "./dist/producers/sample_source.d.ts",
       "import": "./dist/producers/sample_source.js"
@@ -171,6 +179,10 @@
     "./utilities/portamento_slope": {
       "types": "./dist/utilities/portamento_slope.d.ts",
       "import": "./dist/utilities/portamento_slope.js"
+    },
+    "./utilities/resampler": {
+      "types": "./dist/utilities/resampler.d.ts",
+      "import": "./dist/utilities/resampler.js"
     },
     "./worklet": {
       "types": "./dist/worklet.d.ts",

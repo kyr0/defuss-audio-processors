@@ -38,6 +38,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/effects/delay_line` | `delayLine` | Fractional delay line with a gliding time | one per input | this library |
 | `defuss-audio-processors/effects/delay` | `delay` | Vital's stereo feedback delay, ping-pong styles included | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb, wet signal only | 1 in, 2 out | this library |
+| `defuss-audio-processors/effects/gate` | `gate` | Noise gate with hysteresis, hold and a closed-gain range, detection linked across channels | one per input | this library |
 | `defuss-audio-processors/effects/reverb` | `reverb` | Vital's 16-line feedback-delay-network reverb with chorus and predelay | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/chorus` | `chorus` | Vital's chorus: up to four voice pairs of modulated delays | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/flanger` | `flanger` | Vital's flanger: a short feedback delay swept by a triangle LFO | 2 in, 2 out | Vital |
@@ -64,6 +65,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | Import path | Export | Job | Channels | Origin |
 |---|---|---|---|---|
 | `defuss-audio-processors/producers/sample_source` | `sampleSource` | Plays a recording, transposed, once, looped or bouncing | generator, 2 out | Vital |
+| `defuss-audio-processors/producers/noise` | `noise` | White, pink or brown noise at a set RMS level, seeded | generator, 2 out | this library |
 
 ### Utilities ([c/utilities/ARCH.md](c/utilities/ARCH.md))
 
@@ -72,6 +74,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/utilities/peak_meter` | `peakMeter` | Peak, RMS and remembered peak per channel | 2 in; 6 out: peak, RMS, remembered peak, each left then right | Vital |
 | `defuss-audio-processors/utilities/legato_filter` | `legatoFilter` | Passes voice triggers, dropping a note-on after a note-on while legato is on | generator, 1 out | Vital |
 | `defuss-audio-processors/utilities/portamento_slope` | `portamentoSlope` | A pitch in MIDI notes that glides to its target after a note-on | generator, 1 out | Vital |
+| `defuss-audio-processors/utilities/resampler` | `resample` | Converts a recording to another sample rate (a tool, not a processor) | any channel count | this library |
 
 ### Parameters
 

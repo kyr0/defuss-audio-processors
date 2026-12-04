@@ -52,13 +52,13 @@ Tick a milestone `- [x]` when its proof passes, then `verify` its scope.
 
 ## Milestones
 
-- [ ] **W1 loudness** (agent `loudness`): `c/lib/k_weighting.h`, `c/lib/true_peak.h`, analysis/loudness_meter,
+- [x] **W1 loudness** (agent `loudness`): `c/lib/k_weighting.h`, `c/lib/true_peak.h`, analysis/loudness_meter,
   utilities/loudness_match, effects/limiter.
 - [x] **W1 composites** (agent `composites`): MultiDelay in `c/effects/delay.h`, effects/chorus, effects/flanger,
   effects/equalizer.
 - [x] **W1 api** (agent `api`): reset event in `render()`, live recording swap; `src/`, `tests/runtime.test.ts`,
   `tests/modulators/records.ts`, `e2e/consumer/page.mjs`.
-- [ ] **W1 sources** (agent `sources`): producers/noise, utilities/resampler, effects/gate.
+- [x] **W1 sources** (agent `sources`): producers/noise, utilities/resampler, effects/gate.
 - [ ] **W2 performance** (agent `simd-2`): SIMD for synth_lfo, comb_filter, delay, yin, plate, adaa_saturate; mono
   diode_filter under JSC; hot paths of the W1 modules. Interleaved A/B with `scripts/ab.mjs` only.
 - [ ] **Docs**: README module table, group ARCH pages, `c/lib/ARCH.md`, gate green.
