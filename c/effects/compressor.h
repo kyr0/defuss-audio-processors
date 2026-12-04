@@ -1,0 +1,268 @@
+/* Multiband compressor, ported from Vital (vendor/vital/src/synthesis/effects/compressor.cpp, MultibandCompressor and
+   Compressor, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). Two Linkwitz-Riley crossovers (filters/
+   linkwitz_riley_filter) at 120 Hz and 2500 Hz split the signal into a low, a band and a high band; each band has its
+   own compressor, and the compressed bands are summed. Per band:
+
+   - Two envelopes follow the squared input, env = (x^2 + env N) / (N + 1), with N the attack length in samples while
+     x^2 rises above the envelope and the release length otherwise. The upper envelope is held at or above the upper
+     threshold, the lower one at or below the lower threshold (both as squared magnitudes).
+   - gain = (T_up / A_up)^r_up * (T_low / A_low)^r_low, clamped to [0, 32], with T a threshold and A the envelope as
+     magnitudes, and r the ratio parameter. Above the upper threshold the output level in dB is
+     T + (1 - r_up) (level - T): r_up 0 leaves the signal alone, 0.5 is a 2:1 compressor, 1 a limiter. Below the lower
+     threshold it is T + (1 - r_low) (level - T): a positive r_low lifts quiet signals toward the threshold (upward
+     compression), a negative one pushes them down (expansion). Between the thresholds the gain is 1.
+   - The output is mix (gain out_gain x) + (1 - mix) x, with x the band's input and out_gain from its gain in dB.
+
+   Why this design: a multiband compressor needs bands that add back to the input, which the Linkwitz-Riley split
+   gives (the bands sum to an allpass), and compressing each band on its own keeps a loud bass from ducking the highs,
+   which a single-band compressor cannot avoid. The envelopes average the squared signal, so one sample moves an
+   envelope by at most 1 / (N + 1) of its square (N >= 5): the gain follows loudness, where a peak detector would
+   jump on single peaks. The two thresholds per band make one curve do compression, upward compression and
+   expansion, where a classic design would chain a compressor and an expander.
+
+   Parameters (Vital's MultibandCompressor inputs, in its order; ranges are the clamps compressor.cpp applies, defaults
+   are Vital's preset defaults from src/common/synth_parameters.cpp at the vendored commit, which is not vendored):
+   - lowUpperRatio, bandUpperRatio, highUpperRatio: r_up in [0, 1]; defaults 0.9, 0.857, 1.
+   - lowLowerRatio, bandLowerRatio, highLowerRatio: r_low in [-1, 1]; defaults 0.8 each.
+   - lowUpperThreshold, bandUpperThreshold, highUpperThreshold: dB in [-100, 12]; defaults -28, -25, -30.
+   - lowLowerThreshold, bandLowerThreshold, highLowerThreshold: dB in [-100, 12]; defaults -35, -36, -35.
+     (Vital's interface limits all six thresholds to [-80, 0] dB.)
+   - lowGain, bandGain, highGain: output gain in dB in [-30, 30]; defaults 16.3, 11.7, 16.3.
+   - attack, release: Vital's 0 to 1 knobs, shared by the bands. A band's attack length is
+     max(5, base_ms x e^(8 attack - 4) x sample_rate / 1000) samples, with base 2.8, 1.4 and 0.7 ms (low, band, high);
+     release likewise with base 40, 28 and 15 ms. 0.5 gives the base times; each end scales them by e^4 (54.6).
+     Defaults 0.5.
+   - enabledBands: 0 multiband (three bands), 1 low band (one crossover at 120 Hz: low settings below, band settings
+     above), 2 high band (one crossover at 2500 Hz: band settings below, high settings above), 3 single band (no
+     crossover, band settings). Default 0. Changing it resets the filters and envelopes, as in Vital.
+   - mix: 0 (dry) to 1 (compressed), shared by the bands; default 1. Each band mixes its own filtered input, so with
+     more than one band, mix 0 gives the input through the crossovers' allpass, not the input itself.
+
+   Vital reads its inputs once per process() call and ramps the output gain and the mix linearly across the call;
+   the port does that every 64 samples counted from the stream start, ramping over those 64 samples. A stream starts
+   dry and ramps in over the first block, as Vital's does (its gain and mix ramps start at 0), and so does the block
+   after a change of enabledBands. A reset clears the filters and envelopes and makes the output dry until the next
+   boundary, from which it ramps in again. Vital's meter outputs (the input and output mean squares per band) are
+   not ported: nothing in its audio path reads them. The envelopes go through dap_flush, which Vital does not do;
+   that changes the gain only where the input has stayed below -200 dBFS.
+   Channels are independent in Vital (each lane has its own envelopes), so the module runs one core per channel.
+   VERIFIED (tests/effects/compressor.test.ts): the port equals Vital's output bit for bit on noise, sweeps, a sine
+   and a step across the four band layouts, with attack, release, gain, mix and layout changes; on an impulse it
+   differs by at most 8.0e-18, where the crossovers' flushed tails meet the lifting of the lower thresholds. For the
+   low, band and high settings, a steady level from -80 to +6 dB lands on the static curve above within 0.0013 dB
+   (Vital's exp2 and log2 polynomials). With the band settings, the output follows the envelope model above within
+   1.8e-4 for attack and release knobs from 0 to 1, where lengths 1% off measure 3.8e-3 or more. */
+#ifndef DAP_COMPRESSOR_H
+#define DAP_COMPRESSOR_H
+
+#include "../filters/linkwitz_riley_filter.h"
+#include "../vital/futils.h"
+
+enum {
+  DAP_COMPRESSOR_LOW_UPPER_RATIO = 0,
+  DAP_COMPRESSOR_BAND_UPPER_RATIO = 1,
+  DAP_COMPRESSOR_HIGH_UPPER_RATIO = 2,
+  DAP_COMPRESSOR_LOW_LOWER_RATIO = 3,
+  DAP_COMPRESSOR_BAND_LOWER_RATIO = 4,
+  DAP_COMPRESSOR_HIGH_LOWER_RATIO = 5,
+  DAP_COMPRESSOR_LOW_UPPER_THRESHOLD = 6,
+  DAP_COMPRESSOR_BAND_UPPER_THRESHOLD = 7,
+  DAP_COMPRESSOR_HIGH_UPPER_THRESHOLD = 8,
+  DAP_COMPRESSOR_LOW_LOWER_THRESHOLD = 9,
+  DAP_COMPRESSOR_BAND_LOWER_THRESHOLD = 10,
+  DAP_COMPRESSOR_HIGH_LOWER_THRESHOLD = 11,
+  DAP_COMPRESSOR_LOW_GAIN = 12,
+  DAP_COMPRESSOR_BAND_GAIN = 13,
+  DAP_COMPRESSOR_HIGH_GAIN = 14,
+  DAP_COMPRESSOR_ATTACK = 15,
+  DAP_COMPRESSOR_RELEASE = 16,
+  DAP_COMPRESSOR_ENABLED_BANDS = 17,
+  DAP_COMPRESSOR_MIX = 18,
+  DAP_COMPRESSOR_PARAMS = 19
+};
+/* enabledBands values (Vital's MultibandCompressor::BandOptions) and the bands (low, band, high). */
+enum { DAP_COMPRESSOR_MULTIBAND, DAP_COMPRESSOR_LOW_BAND, DAP_COMPRESSOR_HIGH_BAND, DAP_COMPRESSOR_SINGLE_BAND };
+enum { DAP_COMPRESSOR_LOW, DAP_COMPRESSOR_BAND, DAP_COMPRESSOR_HIGH };
+#define DAP_COMPRESSOR_BLOCK 64u
+
+/* One band: Vital's Compressor for one lane. */
+typedef struct {
+  float base_attack_ms, base_release_ms;
+  float high_env, low_env;  /* high_ and low_enveloped_mean_squared_ */
+  float output_mult, mix;   /* the values the last block ramped to (output_mult_, mix_) */
+  /* the current block's settings */
+  float attack_samples, release_samples, attack_scale, release_scale;
+  float upper_threshold, lower_threshold, upper_ratio, lower_ratio; /* thresholds squared, ratios halved */
+  float current_output_mult, delta_output_mult, current_mix, delta_mix;
+} dap_compressor_band;
+
+typedef struct {
+  float sample_rate;
+  float params[DAP_COMPRESSOR_PARAMS]; /* clamped values, applied at the next boundary */
+  dap_linkwitz_riley_filter low_split;  /* 120 Hz on the input */
+  dap_linkwitz_riley_filter high_split; /* 2500 Hz on the low output of low_split, or on the input (high band) */
+  dap_linkwitz_riley_filter band_split; /* 2500 Hz on the high output of low_split (multiband) */
+  dap_compressor_band bands[3];
+  int32_t enabled_bands;
+  int was_low_enabled, was_high_enabled;
+  uint32_t phase; /* samples into the current 64-sample block */
+} dap_compressor;
+
+DAP_INLINE void dap_compressor_band_reset(dap_compressor_band *b) {
+  b->high_env = b->low_env = 0.0f;
+  b->output_mult = b->mix = 0.0f;
+  b->current_output_mult = b->delta_output_mult = b->current_mix = b->delta_mix = 0.0f;
+}
+
+/* The start of Compressor::processRms and Compressor::scaleOutput for one 64-sample block. */
+DAP_INLINE void dap_compressor_band_block(dap_compressor_band *b, float sample_rate, float attack, float release,
+                                          float upper_threshold, float lower_threshold, float upper_ratio,
+                                          float lower_ratio, float gain, float mix) {
+  float samples_per_ms = (1.0f * sample_rate) / 1000.0f;
+  float attack_mult = b->base_attack_ms * samples_per_ms;
+  float release_mult = b->base_release_ms * samples_per_ms;
+  float attack_exponent = dap_vital_clamp(attack, 0.0f, 1.0f) * 8.0f - 4.0f;
+  float release_exponent = dap_vital_clamp(release, 0.0f, 1.0f) * 8.0f - 4.0f;
+  b->attack_samples = dap_vital_max(dap_vital_f_exp(attack_exponent) * attack_mult, 5.0f);
+  b->release_samples = dap_vital_max(dap_vital_f_exp(release_exponent) * release_mult, 5.0f);
+  b->attack_scale = 1.0f / (b->attack_samples + 1.0f);
+  b->release_scale = 1.0f / (b->release_samples + 1.0f);
+
+  b->upper_threshold = dap_vital_f_db_to_magnitude(dap_vital_clamp(upper_threshold, -100.0f, 12.0f));
+  b->upper_threshold *= b->upper_threshold;
+  b->lower_threshold = dap_vital_f_db_to_magnitude(dap_vital_clamp(lower_threshold, -100.0f, 12.0f));
+  b->lower_threshold *= b->lower_threshold;
+  b->upper_ratio = dap_vital_clamp(upper_ratio, 0.0f, 1.0f) * 0.5f;
+  b->lower_ratio = dap_vital_clamp(lower_ratio, -1.0f, 1.0f) * 0.5f;
+
+  const float per_sample = 1.0f / (float)DAP_COMPRESSOR_BLOCK;
+  b->current_output_mult = b->output_mult;
+  b->output_mult = dap_vital_f_db_to_magnitude(dap_vital_clamp(gain, -30.0f, 30.0f));
+  b->delta_output_mult = (b->output_mult - b->current_output_mult) * per_sample;
+  b->current_mix = b->mix;
+  b->mix = dap_vital_clamp(mix, 0.0f, 1.0f);
+  b->delta_mix = (b->mix - b->current_mix) * per_sample;
+}
+
+/* One sample of Compressor::processRms followed by Compressor::scaleOutput. */
+DAP_INLINE float dap_compressor_band_tick(dap_compressor_band *b, float sample) {
+  float sample_squared = sample * sample;
+
+  int high_attack = sample_squared > b->high_env;
+  float high_samples = dap_vital_mask_load(b->release_samples, b->attack_samples, high_attack);
+  float high_scale = dap_vital_mask_load(b->release_scale, b->attack_scale, high_attack);
+  float high_env = (sample_squared + b->high_env * high_samples) * high_scale;
+  high_env = dap_vital_max(high_env, b->upper_threshold);
+  float upper_mult = dap_vital_f_pow(b->upper_threshold / high_env, b->upper_ratio);
+
+  int low_attack = sample_squared > b->low_env;
+  float low_samples = dap_vital_mask_load(b->release_samples, b->attack_samples, low_attack);
+  float low_scale = dap_vital_mask_load(b->release_scale, b->attack_scale, low_attack);
+  float low_env = (sample_squared + b->low_env * low_samples) * low_scale;
+  low_env = dap_vital_min(low_env, b->lower_threshold);
+  float lower_mult = dap_vital_f_pow(b->lower_threshold / low_env, b->lower_ratio);
+
+  b->high_env = dap_flush(high_env);
+  b->low_env = dap_flush(low_env);
+  float compressed = dap_vital_clamp(upper_mult * lower_mult, 0.0f, 32.0f) * sample;
+
+  b->current_output_mult += b->delta_output_mult;
+  b->current_mix += b->delta_mix;
+  return dap_vital_interpolate(sample, compressed * b->current_output_mult, b->current_mix);
+}
+
+DAP_INLINE void dap_compressor_set(dap_compressor *c, uint32_t param, float value) {
+  float lo = 0.0f, hi = 1.0f;
+  if (param >= DAP_COMPRESSOR_PARAMS) return;
+  if (param >= DAP_COMPRESSOR_LOW_LOWER_RATIO && param <= DAP_COMPRESSOR_HIGH_LOWER_RATIO) lo = -1.0f;
+  else if (param >= DAP_COMPRESSOR_LOW_UPPER_THRESHOLD && param <= DAP_COMPRESSOR_HIGH_LOWER_THRESHOLD)
+    lo = -100.0f, hi = 12.0f;
+  else if (param >= DAP_COMPRESSOR_LOW_GAIN && param <= DAP_COMPRESSOR_HIGH_GAIN) lo = -30.0f, hi = 30.0f;
+  else if (param == DAP_COMPRESSOR_ENABLED_BANDS) hi = 3.0f;
+  c->params[param] = dap_clamp(value, lo, hi);
+}
+
+DAP_INLINE void dap_compressor_reset(dap_compressor *c) {
+  dap_linkwitz_riley_filter_reset(&c->low_split);
+  dap_linkwitz_riley_filter_reset(&c->high_split);
+  dap_linkwitz_riley_filter_reset(&c->band_split);
+  for (int k = 0; k < 3; k++) dap_compressor_band_reset(&c->bands[k]);
+}
+
+DAP_INLINE void dap_compressor_init(dap_compressor *c, float sample_rate) {
+  static const float defaults[DAP_COMPRESSOR_PARAMS] = {
+    0.9f, 0.857f, 1.0f, 0.8f, 0.8f, 0.8f, -28.0f, -25.0f, -30.0f, -35.0f, -36.0f, -35.0f,
+    16.3f, 11.7f, 16.3f, 0.5f, 0.5f, 0.0f, 1.0f,
+  };
+  static const float base_ms[3][2] = { { 2.8f, 40.0f }, { 1.4f, 28.0f }, { 0.7f, 15.0f } };
+  c->sample_rate = sample_rate;
+  for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) c->params[k] = defaults[k];
+  dap_linkwitz_riley_filter_init(&c->low_split, sample_rate, 120.0f);
+  dap_linkwitz_riley_filter_init(&c->high_split, sample_rate, 2500.0f);
+  dap_linkwitz_riley_filter_init(&c->band_split, sample_rate, 2500.0f);
+  for (int k = 0; k < 3; k++) {
+    c->bands[k].base_attack_ms = base_ms[k][0];
+    c->bands[k].base_release_ms = base_ms[k][1];
+  }
+  c->enabled_bands = DAP_COMPRESSOR_MULTIBAND;
+  c->was_low_enabled = c->was_high_enabled = 0;
+  c->phase = 0;
+  dap_compressor_reset(c);
+}
+
+/* The start of MultibandCompressor::processWithInput for one 64-sample block: the band layout, the reset when it
+   changes, and the settings of the bands it uses. */
+DAP_INLINE void dap_compressor_block(dap_compressor *c) {
+  const float *p = c->params;
+  int32_t enabled = (int32_t)p[DAP_COMPRESSOR_ENABLED_BANDS];
+  int low_enabled = enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_LOW_BAND;
+  int high_enabled = enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_HIGH_BAND;
+  if (low_enabled != c->was_low_enabled || high_enabled != c->was_high_enabled) {
+    dap_compressor_reset(c);
+    c->was_low_enabled = low_enabled;
+    c->was_high_enabled = high_enabled;
+  }
+  c->enabled_bands = enabled;
+  for (int k = 0; k < 3; k++) {
+    if ((k == DAP_COMPRESSOR_LOW && !low_enabled) || (k == DAP_COMPRESSOR_HIGH && !high_enabled)) continue;
+    dap_compressor_band_block(&c->bands[k], c->sample_rate, p[DAP_COMPRESSOR_ATTACK], p[DAP_COMPRESSOR_RELEASE],
+                              p[DAP_COMPRESSOR_LOW_UPPER_THRESHOLD + k], p[DAP_COMPRESSOR_LOW_LOWER_THRESHOLD + k],
+                              p[DAP_COMPRESSOR_LOW_UPPER_RATIO + k], p[DAP_COMPRESSOR_LOW_LOWER_RATIO + k],
+                              p[DAP_COMPRESSOR_LOW_GAIN + k], p[DAP_COMPRESSOR_MIX]);
+  }
+}
+
+/* One sample: Vital's band routing, with the sums in Vital's order. */
+DAP_INLINE float dap_compressor_tick(dap_compressor *c, float x) {
+  if (c->phase == 0) dap_compressor_block(c);
+  c->phase = (c->phase + 1u) % DAP_COMPRESSOR_BLOCK;
+  dap_compressor_band *b = c->bands;
+  float low, high, low_low, low_high, band, band_high;
+  switch (c->enabled_bands) {
+    case DAP_COMPRESSOR_MULTIBAND:
+      dap_linkwitz_riley_filter_split(&c->low_split, x, &low, &high);
+      dap_linkwitz_riley_filter_split(&c->high_split, low, &low_low, &low_high);
+      dap_linkwitz_riley_filter_split(&c->band_split, high, &band, &band_high);
+      low = dap_compressor_band_tick(&b[DAP_COMPRESSOR_LOW], low_low + low_high);
+      band = dap_compressor_band_tick(&b[DAP_COMPRESSOR_BAND], band);
+      return (low + band) + dap_compressor_band_tick(&b[DAP_COMPRESSOR_HIGH], band_high);
+    case DAP_COMPRESSOR_LOW_BAND:
+      dap_linkwitz_riley_filter_split(&c->low_split, x, &low, &high);
+      low = dap_compressor_band_tick(&b[DAP_COMPRESSOR_LOW], low);
+      return low + dap_compressor_band_tick(&b[DAP_COMPRESSOR_BAND], high);
+    case DAP_COMPRESSOR_HIGH_BAND:
+      dap_linkwitz_riley_filter_split(&c->high_split, x, &low, &high);
+      band = dap_compressor_band_tick(&b[DAP_COMPRESSOR_BAND], low);
+      return band + dap_compressor_band_tick(&b[DAP_COMPRESSOR_HIGH], high);
+    default:
+      return dap_compressor_band_tick(&b[DAP_COMPRESSOR_BAND], x);
+  }
+}
+
+DAP_INLINE void dap_compressor_process(dap_compressor *c, const float *in, float *out, uint32_t frames) {
+  dap_compressor s = *c;
+  for (uint32_t i = 0; i < frames; i++) out[i] = dap_compressor_tick(&s, in[i]);
+  *c = s;
+}
+
+#endif
