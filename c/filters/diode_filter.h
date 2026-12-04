@@ -241,9 +241,15 @@ DAP_INLINE void dap_diode_filter_process(dap_diode_filter *s, const float *in, f
    warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, outputs identical, stereo 28.5 -> 14.5 / 28.9 -> 17.0
    (x0.51 / x0.59), four channels 28.7 -> 7.4 / 29.2 -> 8.6 (x0.26 / x0.29), mono on the scalar core 28.9 -> 28.9 /
    29.2 -> 32.6 (x1.00 / x1.12); mono on one vector lane measured x1.07 to x1.09 in both runtimes (20 to 60 rounds).
-   The mono loss under Bun comes with the vector paths, not with the scalar code: in a probe build with the mono path
-   in a function of its own, that function's Wasm was the same with and without the vector paths in the module, and
-   only the build without them ran at main's speed. UNKNOWN: why JavaScriptCore runs it slower beside them. */
+   The mono loss under Bun came with where the scalar loop sits, not with its code. VERIFIED (scripts/ab.mjs, Bun
+   1.4.3, mono, 20 rounds, 2026-12-04, against the build without -msimd128): mono inlined into module_process beside
+   the inlined vector loops x1.09 to x1.12; mono in a noinline function of its own x1.10, with or without the vector
+   loops inline in module_process; vector code only in an exported function that the run never calls x1.02; mono
+   inlined into module_process and the vector loops in a noinline function x1.00. wasm/filters/diode_filter.c ships
+   the last layout: against the previous one, Bun mono 33.6 -> 30.2 (x0.90), four channels 8.52 -> 7.93 (x0.93),
+   stereo x1.01; Node mono x0.99, stereo x1.00, four channels x1.02. UNKNOWN: the mechanism inside JavaScriptCore;
+   HYPOTHESIS: its code for the loop depends on the enclosing function (v128 values live in it, its frame), not on the
+   loop's Wasm; falsifier: a mono loop in a noinline function of a module without any v128 code running as slow. */
 typedef struct {
   dap_diode_filter s; /* parameters, glides and coefficients; its audio state serves a group of one lane */
   dap_lib4_one_pole high_pass_1, high_pass_2, high_pass_feedback, stage1, stage2, stage3, stage4;

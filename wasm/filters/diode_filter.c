@@ -37,6 +37,17 @@ static void module_set(uint32_t param, float value) {
 static void module_reset(void) {
   for (uint32_t g = 0; g < group_count; g++) dap_diode_filter4_reset(&groups[g]);
 }
+/* The vector groups in a function of their own, so module_process, which runs a mono group on the scalar core inline,
+   holds no vector code: under JavaScriptCore that mono loop ran x1.11 slower beside the inlined vector loops (see
+   c/filters/diode_filter.h). */
+__attribute__((noinline)) static void process_lanes(dap_diode_filter4 *v, const float *const *in, float *const *out,
+                                                    uint32_t lanes, uint32_t frames) {
+  switch (lanes) {
+    case 2: dap_diode_filter4_process(v, in, out, 2, frames); break;
+    case 3: dap_diode_filter4_process(v, in, out, 3, frames); break;
+    default: dap_diode_filter4_process(v, in, out, 4, frames); break;
+  }
+}
 static void module_process(uint32_t offset, uint32_t frames) {
   for (uint32_t g = 0; g < group_count; g++) {
     const float *in[4];
@@ -48,9 +59,7 @@ static void module_process(uint32_t offset, uint32_t frames) {
     }
     switch (lanes) {
       case 1: dap_diode_filter_process(&groups[g].s, in[0], out[0], frames); break; /* the scalar core */
-      case 2: dap_diode_filter4_process(&groups[g], in, out, 2, frames); break;
-      case 3: dap_diode_filter4_process(&groups[g], in, out, 3, frames); break;
-      default: dap_diode_filter4_process(&groups[g], in, out, 4, frames); break;
+      default: process_lanes(&groups[g], in, out, lanes, frames); break;
     }
   }
 }
