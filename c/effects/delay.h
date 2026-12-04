@@ -296,10 +296,145 @@ DAP_INLINE void dap_delay_tick(dap_delay *d, float in_l, float in_r, float *out_
   }
 }
 
+#ifdef __wasm_simd128__
+#include "../lib/simd.h"
+
+/* memory.h's dap_lib_memory_get on four memories of one size and write offset, lane l from buffer[l]. */
+DAP_INLINE dap_f32x4 dap_delay4_memory_get(const float *const buffer[4], uint32_t offset, uint32_t bitmask,
+                                           dap_f32x4 past) {
+  v128_t past_index = dap_lib4_to_int(past);
+  dap_f32x4 t = dap_lib4_to_float(past_index) - past + 1.0f;
+  dap_f32x4 w[4], p[4];
+  dap_lib4_catmull_weights(t, w);
+  v128_t index = wasm_v128_and(wasm_i32x4_sub(wasm_i32x4_splat((int32_t)(offset - 2u)), past_index),
+                               wasm_i32x4_splat((int32_t)bitmask));
+  p[0] = dap_lib4_load(buffer[0] + (uint32_t)wasm_i32x4_extract_lane(index, 0));
+  p[1] = dap_lib4_load(buffer[1] + (uint32_t)wasm_i32x4_extract_lane(index, 1));
+  p[2] = dap_lib4_load(buffer[2] + (uint32_t)wasm_i32x4_extract_lane(index, 2));
+  p[3] = dap_lib4_load(buffer[3] + (uint32_t)wasm_i32x4_extract_lane(index, 3));
+  dap_lib4_transpose(&p[0], &p[1], &p[2], &p[3]);
+  return dap_lib4_weighted_sum(w, p);
+}
+
+DAP_INLINE dap_f32x4 dap_delay4_saturate_large(dap_f32x4 value) {
+  return dap_lib4_f_hard_tanh(value * 0.125f) * 8.0f;
+}
+
+/* The vector path of dap_delay: left and right in lanes 0 and 1 of one f32x4, lanes 2 and 3 repeating them (their reads
+   and filters run, their writes are dropped), for `frames` samples of one 64-sample block in `style`, which the caller
+   passes as a constant so each style gets its own loop. Lane c computes what dap_delay_tick computes for channel c,
+   operation for operation (c/lib/simd.h); the ping-pong styles swap lanes where the scalar tick swaps channels.
+   VERIFIED: tests/effects/delay_simd.test.ts renders all seven styles, parameter steps and two resets in random block
+   splits through this path and through the scalar one (the module built without -msimd128): equal bit for bit.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 20 rounds of 1 s after 20 s of
+   warm-up, median ns per sample, stereo, Node 26.13.1 / Bun 1.4.3): mono 7.78 -> 4.53 (x0.58) / 5.98 -> 4.58 (x0.77),
+   pingPong 7.93 -> 4.56 (x0.58) / 6.16 -> 4.75 (x0.77), clampedUnfiltered 6.41 -> 3.42 (x0.53) / 4.61 -> 3.42
+   (x0.74). The module grows from 13.9 to 20.0 KB (one loop per style). */
+DAP_INLINE void dap_delay4_run(dap_delay *d, const float *in_l, const float *in_r, float *out_l, float *out_r,
+                               uint32_t frames, uint32_t style) {
+  const int filtered = style <= DAP_DELAY_MID_PING_PONG, dampened = style == DAP_DELAY_CLAMPED_DAMPENED;
+  float *buffer_l = d->memory[0].buffer, *buffer_r = d->memory[1].buffer;
+  const float *read_buffer[4] = { buffer_l, buffer_r, buffer_l, buffer_r };
+  uint32_t offset = d->memory[0].offset, bitmask = d->memory[0].bitmask, size = d->memory[0].size;
+  dap_f32x4 cur_period = dap_lib4_make(d->cur_period[0], d->cur_period[1], d->cur_period[0], d->cur_period[1]);
+  dap_f32x4 d_period = dap_lib4_make(d->d_period[0], d->d_period[1], d->d_period[0], d->d_period[1]);
+  dap_f32x4 cur_feedback = dap_lib4_make(d->cur_feedback[0], d->cur_feedback[1], d->cur_feedback[0],
+                                         d->cur_feedback[1]);
+  dap_f32x4 d_feedback = dap_lib4_make(d->d_feedback[0], d->d_feedback[1], d->d_feedback[0], d->d_feedback[1]);
+  dap_lib4_one_pole low_pass, high_pass;
+  dap_lib4_one_pole_gather(&low_pass, &d->low_pass[0], &d->low_pass[1], &d->low_pass[0], &d->low_pass[1]);
+  dap_lib4_one_pole_gather(&high_pass, &d->high_pass[0], &d->high_pass[1], &d->high_pass[0], &d->high_pass[1]);
+  float cur_wet = d->cur_wet, cur_dry = d->cur_dry, cur_filter_gain = d->cur_filter_gain;
+  float cur_low = d->cur_low, cur_high = d->cur_high;
+
+  for (uint32_t i = 0; i < frames; ++i) {
+    cur_feedback += d_feedback;
+    cur_wet += d->d_wet;
+    cur_dry += d->d_dry;
+    if (filtered) cur_filter_gain += d->d_filter_gain, cur_high += d->d_high;
+    if (filtered || dampened) cur_low += d->d_low;
+    dap_f32x4 read = dap_delay4_memory_get(read_buffer, offset, bitmask, cur_period);
+    dap_f32x4 in = dap_lib4_make(in_l[i], in_r[i], in_l[i], in_r[i]);
+    dap_f32x4 write;
+    if (style == DAP_DELAY_UNCLAMPED_UNFILTERED) {
+      write = in + read * cur_feedback;
+    } else if (style == DAP_DELAY_CLAMPED_UNFILTERED) {
+      write = dap_lib4_f_hard_tanh(in + read * cur_feedback);
+    } else if (dampened) {
+      write = dap_lib4_one_pole_tick_basic(&low_pass, dap_delay4_saturate_large(in + read * cur_feedback),
+                                           dap_lib4_splat(cur_low));
+    } else {
+      dap_f32x4 raw;
+      if (style == DAP_DELAY_PING_PONG) { /* Vital's tickMonoPingPong: (mono, 0) in, written crosswise */
+        float mono_in = (in_l[i] + in_r[i]) * (1.0f / 1.41421356237309504880f); /* 1 / kSqrt2 */
+        raw = dap_delay4_saturate_large(dap_lib4_make(mono_in, 0.0f, mono_in, 0.0f) + read * cur_feedback);
+      } else {
+        raw = dap_delay4_saturate_large(in + read * cur_feedback);
+      }
+      if (style == DAP_DELAY_PING_PONG || style == DAP_DELAY_MID_PING_PONG)
+        raw = __builtin_shufflevector(raw, raw, 1, 0, 3, 2);
+      dap_f32x4 low_pass_result = dap_lib4_one_pole_tick_basic(&low_pass, raw * cur_filter_gain,
+                                                               dap_lib4_splat(cur_low));
+      write = low_pass_result - dap_lib4_one_pole_tick_basic(&high_pass, low_pass_result, dap_lib4_splat(cur_high));
+    }
+    write = dap_lib4_flush(write);
+    offset = (offset + 1u) & bitmask;
+    float write_l = dap_lib4_lane(write, 0), write_r = dap_lib4_lane(write, 1);
+    buffer_l[offset] = write_l;
+    buffer_l[offset + size] = write_l;
+    buffer_r[offset] = write_r;
+    buffer_r[offset + size] = write_r;
+    cur_period += d_period;
+    out_l[i] = cur_dry * in_l[i] + cur_wet * dap_lib4_lane(read, 0);
+    out_r[i] = cur_dry * in_r[i] + cur_wet * dap_lib4_lane(read, 1);
+  }
+
+  d->memory[0].offset = d->memory[1].offset = offset;
+  for (int c = 0; c < 2; ++c) {
+    d->cur_period[c] = c == 0 ? dap_lib4_lane(cur_period, 0) : dap_lib4_lane(cur_period, 1);
+    d->cur_feedback[c] = c == 0 ? dap_lib4_lane(cur_feedback, 0) : dap_lib4_lane(cur_feedback, 1);
+    dap_lib4_one_pole_scatter(&low_pass, &d->low_pass[c], c);
+    dap_lib4_one_pole_scatter(&high_pass, &d->high_pass[c], c);
+  }
+  d->cur_wet = cur_wet;
+  d->cur_dry = cur_dry;
+  d->cur_filter_gain = cur_filter_gain;
+  d->cur_low = cur_low;
+  d->cur_high = cur_high;
+}
+#endif
+
 DAP_INLINE void dap_delay_process(dap_delay *d, const float *in_l, const float *in_r, float *out_l, float *out_r,
                                   uint32_t frames) {
   dap_delay s = *d;
+#ifdef __wasm_simd128__
+  for (uint32_t i = 0; i < frames;) {
+    if (s.phase == 0) dap_delay_begin(&s);
+    uint32_t n = frames - i < DAP_DELAY_BLOCK - s.phase ? frames - i : DAP_DELAY_BLOCK - s.phase;
+    const float *a = in_l + i, *b = in_r + i;
+    float *y = out_l + i, *z = out_r + i;
+    switch (s.style) {
+      case DAP_DELAY_MONO: dap_delay4_run(&s, a, b, y, z, n, DAP_DELAY_MONO); break;
+      case DAP_DELAY_STEREO: dap_delay4_run(&s, a, b, y, z, n, DAP_DELAY_STEREO); break;
+      case DAP_DELAY_PING_PONG: dap_delay4_run(&s, a, b, y, z, n, DAP_DELAY_PING_PONG); break;
+      case DAP_DELAY_MID_PING_PONG: dap_delay4_run(&s, a, b, y, z, n, DAP_DELAY_MID_PING_PONG); break;
+      case DAP_DELAY_CLAMPED_DAMPENED: dap_delay4_run(&s, a, b, y, z, n, DAP_DELAY_CLAMPED_DAMPENED); break;
+      case DAP_DELAY_CLAMPED_UNFILTERED: dap_delay4_run(&s, a, b, y, z, n, DAP_DELAY_CLAMPED_UNFILTERED); break;
+      default: dap_delay4_run(&s, a, b, y, z, n, DAP_DELAY_UNCLAMPED_UNFILTERED); break;
+    }
+    i += n;
+    s.phase += n;
+    if (s.phase == DAP_DELAY_BLOCK) {
+      for (int c = 0; c < 2; ++c) {
+        dap_lib_one_pole_flush(&s.low_pass[c]);
+        dap_lib_one_pole_flush(&s.high_pass[c]);
+      }
+      s.phase = 0;
+    }
+  }
+#else
   for (uint32_t i = 0; i < frames; i++) dap_delay_tick(&s, in_l[i], in_r[i], &out_l[i], &out_r[i]);
+#endif
   *d = s;
 }
 
@@ -343,8 +478,19 @@ typedef struct {
   float d_feedback, d_wet, d_dry, d_filter_gain, d_low, d_high;
 } dap_multi_delay;
 
-/* Floats of caller memory for `lanes` lanes of `size` samples. */
-DAP_INLINE uint32_t dap_multi_delay_floats(int32_t size, uint32_t lanes) { return lanes * dap_lib_memory_floats(size); }
+/* Floats between one lane's memory and the next: one 64-byte cache line. The memories are powers of two and every lane
+   writes at the same offset, so without it all lanes' writes and mirror writes fall into one cache set, which holds
+   8 to 12 lines; the chorus's 16 lanes write 32 lines there per sample. VERIFIED (scripts/ab.mjs, 2026-12-04, 10 to
+   20 rounds, Node 26.13.1 / Bun 1.4.3): the scalar chorus ran 81.1 -> 55.3 ns per sample (x0.68) / 79.7 -> 52.3
+   (x0.66) with it, its vector path 51.8 -> 20.9 (x0.40) at four pairs and 30.2 -> 10.7 (x0.35) at two; unpadded, one
+   pair (8 lines) ran 6.2. Pads of 16 to 4,112 floats measured alike. */
+#define DAP_MULTI_DELAY_PAD 16u
+
+/* Floats of caller memory for one lane of `size` samples, and for `lanes` lanes. */
+DAP_INLINE uint32_t dap_multi_delay_lane_floats(int32_t size) { return dap_lib_memory_floats(size) + DAP_MULTI_DELAY_PAD; }
+DAP_INLINE uint32_t dap_multi_delay_floats(int32_t size, uint32_t lanes) {
+  return lanes * dap_multi_delay_lane_floats(size);
+}
 
 /* Delay::hardReset. */
 DAP_INLINE void dap_multi_delay_reset(dap_multi_delay *d) {
@@ -362,7 +508,7 @@ DAP_INLINE void dap_multi_delay_init(dap_multi_delay *d, float sample_rate, floa
                                      uint32_t style) {
   *d = (dap_multi_delay){ .sample_rate = sample_rate, .lanes = lanes, .style = style };
   for (uint32_t l = 0; l < lanes; ++l) {
-    dap_lib_memory_init(&d->memory[l], mem + l * dap_lib_memory_floats(size), size);
+    dap_lib_memory_init(&d->memory[l], mem + l * dap_multi_delay_lane_floats(size), size);
     d->last_frequency[l] = 2.0f;
     d->period[l] = dap_lib_min(100.0f, (float)(size - 1)); /* kDefaultPeriod */
   }
@@ -448,5 +594,88 @@ DAP_INLINE void dap_multi_delay_end(dap_multi_delay *d) {
     dap_lib_one_pole_flush(&d->high_pass[l]);
   }
 }
+
+#ifdef __wasm_simd128__
+/* ---- dap_multi_delay4: the lanes of a dap_multi_delay in the lanes of one f32x4 ----
+   A caller loads a delay's per-lane state into this struct after dap_multi_delay_begin, runs dap_multi_delay4_tick for
+   the block's samples and stores the state back before dap_multi_delay_end, so dap_multi_delay keeps its layout and
+   dap_multi_delay_tick its scalar path for builds without SIMD. Lane l computes what dap_multi_delay_tick computes for
+   lane l, operation for operation (c/lib/simd.h); the shared ramps (feedback, wet, dry, filter) stay scalar in the
+   dap_multi_delay and are splatted. The memories stay one per lane: a read loads four values from each lane's memory
+   and transposes them (dap_delay4_memory_get), a write stores each active lane's value twice, as memory.h does. Lanes
+   at or past d->lanes read lane 0's memory at lane 0's period and are never written back: at period 0 their vector
+   load overlapped the float the previous tick had just stored, and the stalled load made the flanger 1.85 times slower
+   than its scalar build (scripts/ab.mjs, Node 26.13.1, 2026-12-04).
+   VERIFIED: tests/effects/delay_simd.test.ts renders the chorus (voice pairs switched down and up, every parameter,
+   two resets) and the flanger in random block splits through this path and through the scalar one: equal bit for
+   bit. Speed: chorus.h and flanger.h. */
+typedef struct {
+  const float *read[4]; /* each lane's memory buffer; lane 0's for unused lanes */
+  uint32_t offset, bitmask;
+  dap_lib4_one_pole low_pass, high_pass;
+  dap_f32x4 cur_period, d_period;
+} dap_multi_delay4;
+
+DAP_INLINE void dap_multi_delay4_load(dap_multi_delay4 *v, const dap_multi_delay *d) {
+  const dap_lib_one_pole *lp = d->low_pass, *hp = d->high_pass;
+  for (uint32_t l = 0; l < 4; ++l) v->read[l] = d->memory[l < d->lanes ? l : 0].buffer;
+  v->offset = d->memory[0].offset;
+  v->bitmask = d->memory[0].bitmask;
+  dap_lib4_one_pole_gather(&v->low_pass, &lp[0], &lp[1], &lp[2], &lp[3]);
+  dap_lib4_one_pole_gather(&v->high_pass, &hp[0], &hp[1], &hp[2], &hp[3]);
+  /* Unused lanes follow lane 0's period: a read next to the newest sample, which the previous tick stored as a float,
+     would stall the vector load that overlaps it. */
+  uint32_t n = d->lanes;
+  v->cur_period = dap_lib4_make(d->cur_period[0], d->cur_period[n > 1 ? 1 : 0], d->cur_period[n > 2 ? 2 : 0],
+                                d->cur_period[n > 3 ? 3 : 0]);
+  v->d_period = dap_lib4_make(d->d_period[0], d->d_period[n > 1 ? 1 : 0], d->d_period[n > 2 ? 2 : 0],
+                              d->d_period[n > 3 ? 3 : 0]);
+}
+
+DAP_INLINE void dap_multi_delay4_store(const dap_multi_delay4 *v, dap_multi_delay *d) {
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    d->memory[l].offset = v->offset;
+    dap_lib4_one_pole_scatter(&v->low_pass, &d->low_pass[l], (int)l);
+    dap_lib4_one_pole_scatter(&v->high_pass, &d->high_pass[l], (int)l);
+  }
+  float period[4];
+  dap_lib4_store(period, v->cur_period);
+  for (uint32_t l = 0; l < d->lanes; ++l) d->cur_period[l] = period[l];
+}
+
+/* dap_multi_delay_tick on the lanes of `in`; `lanes` (1 to 4) and `filtered` (d->style == DAP_MULTI_DELAY_FILTERED)
+   are the delay's, passed as constants so the branches fold. */
+DAP_INLINE dap_f32x4 dap_multi_delay4_tick(dap_multi_delay *d, dap_multi_delay4 *v, dap_f32x4 in, uint32_t lanes,
+                                           int filtered) {
+  d->cur_feedback += d->d_feedback;
+  d->cur_wet += d->d_wet;
+  d->cur_dry += d->d_dry;
+  if (filtered) d->cur_filter_gain += d->d_filter_gain, d->cur_low += d->d_low, d->cur_high += d->d_high;
+  dap_f32x4 read = dap_delay4_memory_get(v->read, v->offset, v->bitmask, v->cur_period);
+  dap_f32x4 write;
+  if (filtered) {
+    dap_f32x4 write_raw = dap_delay4_saturate_large(in + read * d->cur_feedback);
+    dap_f32x4 low_pass_result = dap_lib4_one_pole_tick_basic(&v->low_pass, write_raw * d->cur_filter_gain,
+                                                             dap_lib4_splat(d->cur_low));
+    dap_f32x4 second_pass_result = dap_lib4_one_pole_tick_basic(&v->high_pass, low_pass_result,
+                                                                dap_lib4_splat(d->cur_high));
+    write = low_pass_result - second_pass_result;
+  } else {
+    write = dap_lib4_f_hard_tanh(in + read * d->cur_feedback);
+  }
+  write = dap_lib4_flush(write);
+  uint32_t offset = v->offset = (v->offset + 1u) & v->bitmask, size = v->bitmask + 1u;
+  for (uint32_t l = 0; l < lanes; ++l) {
+    float *buffer = d->memory[l].buffer;
+    float value = l == 0 ? dap_lib4_lane(write, 0) : l == 1 ? dap_lib4_lane(write, 1)
+                : l == 2 ? dap_lib4_lane(write, 2) : dap_lib4_lane(write, 3);
+    buffer[offset] = value;
+    buffer[offset + size] = value;
+  }
+  dap_f32x4 out = d->cur_dry * in + d->cur_wet * read;
+  v->cur_period += v->d_period;
+  return out;
+}
+#endif
 
 #endif
