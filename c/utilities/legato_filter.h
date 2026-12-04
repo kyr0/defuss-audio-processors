@@ -22,7 +22,7 @@
 #ifndef DAP_LEGATO_FILTER_H
 #define DAP_LEGATO_FILTER_H
 
-#include "../vital/utils.h"
+#include "../lib/utils.h"
 
 enum { DAP_LEGATO_FILTER_LEGATO = 0, DAP_LEGATO_FILTER_TRIGGER = 1, DAP_LEGATO_FILTER_PARAMS = 2 };
 #define DAP_LEGATO_FILTER_BLOCK 64u
@@ -41,7 +41,7 @@ DAP_INLINE void dap_legato_filter_set(dap_legato_filter *f, uint32_t param, floa
 
 DAP_INLINE void dap_legato_filter_reset(dap_legato_filter *f) {
   f->pending = 0.0f;
-  f->last_value = (float)DAP_VITAL_VOICE_OFF;
+  f->last_value = (float)DAP_LIB_VOICE_OFF;
 }
 
 DAP_INLINE void dap_legato_filter_init(dap_legato_filter *f, float sample_rate) {
@@ -56,7 +56,7 @@ DAP_INLINE float dap_legato_filter_tick(dap_legato_filter *f) {
   f->phase = (f->phase + 1u) % DAP_LEGATO_FILTER_BLOCK;
   float trigger = f->pending, out = 0.0f;
   if (trigger != 0.0f) {
-    const float on = (float)DAP_VITAL_VOICE_ON;
+    const float on = (float)DAP_LIB_VOICE_ON;
     if (!f->legato || trigger != on || f->last_value != on) out = f->last_value = trigger;
     f->pending = 0.0f;
   }

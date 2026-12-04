@@ -17,15 +17,15 @@ Five modules are ports of Vital's effects; adaa_saturate, delay_line and plate a
 | [plate](plate.h) | Dattorro plate reverb, wet signal only | this library, after Dattorro (JAES 1997) | 1 in, 2 out | `maxPredelay` |
 | [reverb](reverb.h) | Vital's 16-line feedback-delay-network reverb with chorus and predelay | Vital `reverb.cpp` | 2 in, 2 out | `maxDelay` |
 
-The compressor and the phaser build on two filters, and the delay and the reverb on the delay memory and one-pole stage of [c/vital/](../vital/ARCH.md). Every Vital effect core but the phaser's also calls the fast approximations of `c/vital/futils.h`, which the diagram leaves out:
+The compressor and the phaser build on two filters, and the delay and the reverb on the delay memory and one-pole stage of [c/lib/](../lib/ARCH.md). Every Vital effect core but the phaser's also calls the fast approximations of `c/lib/futils.h`, which the diagram leaves out:
 
 ```mermaid
 flowchart LR
   LR["filters/linkwitz_riley_filter"] --> CMP["compressor"]
   PF["filters/phaser_filter"] --> PH["phaser"]
-  MEM["c/vital/memory.h<br/>interpolating delay memory"] --> DLY["delay"]
+  MEM["c/lib/memory.h<br/>interpolating delay memory"] --> DLY["delay"]
   MEM --> REV["reverb"]
-  OP["c/vital/one_pole.h<br/>one-pole stage"] --> DLY
+  OP["c/lib/one_pole.h<br/>one-pole stage"] --> DLY
   OP --> REV
 ```
 

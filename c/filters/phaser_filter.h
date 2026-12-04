@@ -12,9 +12,9 @@
    Why this design: one cheap stage type, with the notch count set by how many stages feed the output, and one
    coefficient for all of them. A cascade of second-order allpasses, the usual alternative, needs a pole radius per
    notch pair and per-stage coefficients to place the same notches. The stage coefficient c is Vital's warped
-   tan(w / (w + 1)), w = pi f / rate, read from Vital's coefficient table (c/vital/filter_state.h), which stays finite
+   tan(w / (w + 1)), w = pi f / rate, read from Vital's coefficient table (c/lib/filter_state.h), which stays finite
    at any cutoff; it is the TPT gain g / (1 + g) of a bilinear one-pole with g = tan(pi f_c / rate). The table reads
-   at 2048 / 2047 times the requested frequency ratio (c/vital/lookup_table.h), so the notches sit 0.85 cents above the
+   at 2048 / 2047 times the requested frequency ratio (c/lib/lookup_table.h), so the notches sit 0.85 cents above the
    cutoff's. With `clean` off (Vital's phaser synth filter) the input is hard-saturated (futils::hardTanh) after the
    drive; with it on (Vital's phaser effect) the input stays linear and the resonance path goes through futils::tanh.
 
@@ -55,8 +55,8 @@
 #ifndef DAP_PHASER_FILTER_H
 #define DAP_PHASER_FILTER_H
 
-#include "../vital/filter_state.h"
-#include "../vital/one_pole.h"
+#include "../lib/filter_state.h"
+#include "../lib/one_pole.h"
 
 enum {
   DAP_PHASER_FILTER_CUTOFF = 0,    /* MIDI note */
@@ -72,7 +72,7 @@ enum {
 #define DAP_PHASER_FILTER_STAGES 12     /* kMaxStages */
 #define DAP_PHASER_FILTER_CLEAR_RATIO 20.0f
 /* Floats of the coefficient table that dap_phaser_filter_table fills; one table serves any number of filters. */
-#define DAP_PHASER_FILTER_TABLE_FLOATS (DAP_VITAL_COEFFICIENT_RESOLUTION + 4u)
+#define DAP_PHASER_FILTER_TABLE_FLOATS (DAP_LIB_COEFFICIENT_RESOLUTION + 4u)
 
 typedef struct {
   float cutoff, resonance, drive, blend;
@@ -81,7 +81,7 @@ typedef struct {
 
 typedef struct {
   float sample_rate;
-  dap_vital_lookup lookup;
+  dap_lib_lookup lookup;
   dap_phaser_filter_params next; /* set since the last block boundary */
   /* PhaserFilter's members: the ramp targets of the latest block, and the sign of the allpass path. */
   float resonance, drive, peak1, peak3, peak5, invert_mult;
@@ -90,15 +90,15 @@ typedef struct {
   float d_resonance, d_drive, d_peak1, d_peak3, d_peak5;
   float base_midi, base_frequency, coefficient;
   uint32_t clean;
-  dap_vital_one_pole stages[DAP_PHASER_FILTER_STAGES], remove_lows, remove_highs;
+  dap_lib_one_pole stages[DAP_PHASER_FILTER_STAGES], remove_lows, remove_highs;
   float allpass_output;
   uint32_t phase; /* samples into the current 64-sample block */
 } dap_phaser_filter;
 
 /* Fills `table` (DAP_PHASER_FILTER_TABLE_FLOATS floats) with Vital's one-pole coefficients and returns its reader. */
-DAP_INLINE dap_vital_lookup dap_phaser_filter_table(float *table) {
-  dap_vital_lookup l;
-  dap_vital_coefficient_lookup_init(&l, table);
+DAP_INLINE dap_lib_lookup dap_phaser_filter_table(float *table) {
+  dap_lib_lookup l;
+  dap_lib_coefficient_lookup_init(&l, table);
   return l;
 }
 
@@ -118,9 +118,9 @@ DAP_INLINE void dap_phaser_filter_set(dap_phaser_filter *f, uint32_t param, floa
 /* PhaserFilter::reset: the stages, the band filters of the feedback path and the allpass output. */
 DAP_INLINE void dap_phaser_filter_clear(dap_phaser_filter *f) {
   f->allpass_output = 0.0f;
-  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_vital_one_pole_reset(&f->stages[i]);
-  dap_vital_one_pole_reset(&f->remove_lows);
-  dap_vital_one_pole_reset(&f->remove_highs);
+  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_lib_one_pole_reset(&f->stages[i]);
+  dap_lib_one_pole_reset(&f->remove_lows);
+  dap_lib_one_pole_reset(&f->remove_highs);
 }
 
 /* PhaserFilter::hardReset: the state above and the ramp targets. */
@@ -130,7 +130,7 @@ DAP_INLINE void dap_phaser_filter_reset(dap_phaser_filter *f) {
 }
 
 /* lookup: a reader of a table filled by dap_phaser_filter_table, which must outlive the filter. */
-DAP_INLINE void dap_phaser_filter_init(dap_phaser_filter *f, float sample_rate, dap_vital_lookup lookup) {
+DAP_INLINE void dap_phaser_filter_init(dap_phaser_filter *f, float sample_rate, dap_lib_lookup lookup) {
   f->sample_rate = sample_rate;
   f->lookup = lookup;
   f->next = (dap_phaser_filter_params){ .cutoff = 60.0f, .resonance = 0.5f, .drive = 0.0f, .blend = 0.0f };
@@ -154,15 +154,15 @@ DAP_INLINE void dap_phaser_filter_begin(dap_phaser_filter *f, float resonance_in
   f->cur_peak3 = f->peak3;
   f->cur_peak5 = f->peak5;
 
-  dap_vital_filter_state s;
-  dap_vital_filter_state_init(&s);
-  dap_vital_filter_state_load(&s, base_midi, 0, resonance_in, drive_db, 0.0f, (float)style, blend_in, 0.5f, 0.5f, 0.0f);
-  float resonance_percent = dap_vital_clamp(s.resonance_percent, 0.0f, 1.0f);
-  f->resonance = dap_vital_interpolate(0.0f, 1.0f, resonance_percent);
+  dap_lib_filter_state s;
+  dap_lib_filter_state_init(&s);
+  dap_lib_filter_state_load(&s, base_midi, 0, resonance_in, drive_db, 0.0f, (float)style, blend_in, 0.5f, 0.5f, 0.0f);
+  float resonance_percent = dap_lib_clamp(s.resonance_percent, 0.0f, 1.0f);
+  f->resonance = dap_lib_interpolate(0.0f, 1.0f, resonance_percent);
   f->drive = (f->resonance * 0.5f + 1.0f) * s.drive;
   float blend = s.pass_blend;
-  f->peak1 = dap_vital_clamp(-blend + 1.0f, 0.0f, 1.0f);
-  f->peak5 = dap_vital_clamp(blend - 1.0f, 0.0f, 1.0f);
+  f->peak1 = dap_lib_clamp(-blend + 1.0f, 0.0f, 1.0f);
+  f->peak5 = dap_lib_clamp(blend - 1.0f, 0.0f, 1.0f);
   f->peak3 = -f->peak1 - f->peak5 + 1.0f;
   f->invert_mult = s.style ? -1.0f : 1.0f;
   f->clean = clean;
@@ -174,18 +174,18 @@ DAP_INLINE void dap_phaser_filter_begin(dap_phaser_filter *f, float resonance_in
   f->d_peak5 = (f->peak5 - f->cur_peak5) * tick_increment;
 
   f->base_midi = base_midi;
-  f->base_frequency = dap_vital_midi_note_to_frequency(base_midi) * (1.0f / f->sample_rate);
+  f->base_frequency = dap_lib_midi_note_to_frequency(base_midi) * (1.0f / f->sample_rate);
 }
 
 /* The stages' coefficient for a cutoff (MIDI note) relative to the block's base cutoff. */
 DAP_INLINE float dap_phaser_filter_coefficient(const dap_phaser_filter *f, float midi_cutoff) {
   float midi_delta = midi_cutoff - f->base_midi;
-  float frequency = dap_vital_min(f->base_frequency * dap_vital_f_midi_offset_to_ratio(midi_delta), 1.0f);
-  return dap_vital_coefficient_lookup(&f->lookup, frequency);
+  float frequency = dap_lib_min(f->base_frequency * dap_lib_f_midi_offset_to_ratio(midi_delta), 1.0f);
+  return dap_lib_coefficient_lookup(&f->lookup, frequency);
 }
 
-DAP_INLINE float dap_phaser_filter_saturate_tanh(float x) { return dap_vital_f_tanh(x); }
-DAP_INLINE float dap_phaser_filter_saturate_hard(float x) { return dap_vital_f_hard_tanh(x); }
+DAP_INLINE float dap_phaser_filter_saturate_tanh(float x) { return dap_lib_f_tanh(x); }
+DAP_INLINE float dap_phaser_filter_saturate_hard(float x) { return dap_lib_f_hard_tanh(x); }
 
 /* PhaserFilter::tick and the output line of its loop, for one sample with the ramps stepped first. */
 DAP_INLINE float dap_phaser_filter_sample(dap_phaser_filter *f, float audio_in, float coefficient) {
@@ -195,33 +195,33 @@ DAP_INLINE float dap_phaser_filter_sample(dap_phaser_filter *f, float audio_in, 
   f->cur_peak3 += f->d_peak3;
   f->cur_peak5 += f->d_peak5;
 
-  float lows = dap_vital_one_pole_tick_basic(&f->remove_lows, f->allpass_output,
-                                             dap_vital_min(coefficient * DAP_PHASER_FILTER_CLEAR_RATIO, 0.9f));
-  float highs = dap_vital_one_pole_tick_basic(&f->remove_highs, lows,
+  float lows = dap_lib_one_pole_tick_basic(&f->remove_lows, f->allpass_output,
+                                             dap_lib_min(coefficient * DAP_PHASER_FILTER_CLEAR_RATIO, 0.9f));
+  float highs = dap_lib_one_pole_tick_basic(&f->remove_highs, lows,
                                               coefficient * (1.0f / DAP_PHASER_FILTER_CLEAR_RATIO));
   float filter_state = f->cur_resonance * (lows - highs);
   if (f->clean) filter_state = dap_phaser_filter_saturate_tanh(filter_state);
-  float filter_input = dap_vital_mul_add(f->cur_drive * audio_in, f->invert_mult, filter_state);
+  float filter_input = dap_lib_mul_add(f->cur_drive * audio_in, f->invert_mult, filter_state);
   float all_pass_input = f->clean ? filter_input : dap_phaser_filter_saturate_hard(filter_input);
 
   float peak_out[3];
   for (int group = 0; group < 3; ++group) {
     for (int i = group * DAP_PHASER_FILTER_PEAK_STAGE; i < (group + 1) * DAP_PHASER_FILTER_PEAK_STAGE; ++i) {
-      float stage_out = dap_vital_one_pole_tick_basic(&f->stages[i], all_pass_input, coefficient);
-      all_pass_input = dap_vital_mul_add(all_pass_input, stage_out, -2.0f);
+      float stage_out = dap_lib_one_pole_tick_basic(&f->stages[i], all_pass_input, coefficient);
+      all_pass_input = dap_lib_mul_add(all_pass_input, stage_out, -2.0f);
     }
     peak_out[group] = all_pass_input;
   }
-  float all_pass_output_1_3 = dap_vital_mul_add(f->cur_peak1 * peak_out[0], f->cur_peak3, peak_out[1]);
-  f->allpass_output = dap_vital_mul_add(all_pass_output_1_3, f->cur_peak5, peak_out[2]);
+  float all_pass_output_1_3 = dap_lib_mul_add(f->cur_peak1 * peak_out[0], f->cur_peak3, peak_out[1]);
+  f->allpass_output = dap_lib_mul_add(all_pass_output_1_3, f->cur_peak5, peak_out[2]);
   return (audio_in + f->invert_mult * f->allpass_output) * 0.5f;
 }
 
-/* The end of a block: recursive state below 1e-20 becomes 0 (Vital's ticks do not flush; c/vital/one_pole.h). */
+/* The end of a block: recursive state below 1e-20 becomes 0 (Vital's ticks do not flush; c/lib/one_pole.h). */
 DAP_INLINE void dap_phaser_filter_end(dap_phaser_filter *f) {
-  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_vital_one_pole_flush(&f->stages[i]);
-  dap_vital_one_pole_flush(&f->remove_lows);
-  dap_vital_one_pole_flush(&f->remove_highs);
+  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_lib_one_pole_flush(&f->stages[i]);
+  dap_lib_one_pole_flush(&f->remove_lows);
+  dap_lib_one_pole_flush(&f->remove_highs);
   f->allpass_output = dap_flush(f->allpass_output);
 }
 
@@ -250,13 +250,13 @@ DAP_INLINE void dap_phaser_filter_process(dap_phaser_filter *f, const float *in,
 }
 
 #ifdef __wasm_simd128__
-#include "../vital/simd.h"
+#include "../lib/simd.h"
 
 /* Up to four filters in the four lanes of one f32x4: the channels of the stand-alone module, the left and right
    filters of the phaser effect. The lanes share one scalar dap_phaser_filter for the settings, the ramps and the base
    cutoff, stepped once per sample and splatted; only the audio state is per lane, and the coefficient may differ per
    lane (the effect's channels sweep their own cutoffs). Lane l computes what dap_phaser_filter_sample computes for
-   filter l, operation for operation (c/vital/simd.h). The twelve stages cannot share one vector instead: each needs
+   filter l, operation for operation (c/lib/simd.h). The twelve stages cannot share one vector instead: each needs
    the previous stage's output of the same sample, and the feedback needs the last stage's output of the previous
    sample, so a filter is one serial chain per sample and only separate filters run side by side.
    VERIFIED (scripts/ab.mjs, 2026-12-04, Apple M5 Max, Node 26.13.1 and Bun 1.4.3): that chain's latency, not the
@@ -274,24 +274,24 @@ DAP_INLINE void dap_phaser_filter_process(dap_phaser_filter *f, const float *in,
    spread of a build against itself, x0.99 to x1.01). Mono stays on the lanes: a scalar fallback inside the SIMD
    module ran at x1.00 to x1.05 in Node and x1.09 to x1.13 in Bun. */
 typedef struct {
-  dap_vital4_one_pole stages[DAP_PHASER_FILTER_STAGES], remove_lows, remove_highs;
+  dap_lib4_one_pole stages[DAP_PHASER_FILTER_STAGES], remove_lows, remove_highs;
   dap_f32x4 allpass_output;
 } dap_phaser_filter4_lanes;
 
 /* dap_phaser_filter_clear on every lane. */
 DAP_INLINE void dap_phaser_filter4_clear(dap_phaser_filter4_lanes *v) {
-  v->allpass_output = dap_vital4_splat(0.0f);
-  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_vital4_one_pole_reset(&v->stages[i]);
-  dap_vital4_one_pole_reset(&v->remove_lows);
-  dap_vital4_one_pole_reset(&v->remove_highs);
+  v->allpass_output = dap_lib4_splat(0.0f);
+  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_lib4_one_pole_reset(&v->stages[i]);
+  dap_lib4_one_pole_reset(&v->remove_lows);
+  dap_lib4_one_pole_reset(&v->remove_highs);
 }
 
 /* dap_phaser_filter_end on every lane. */
 DAP_INLINE void dap_phaser_filter4_end(dap_phaser_filter4_lanes *v) {
-  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_vital4_one_pole_flush(&v->stages[i]);
-  dap_vital4_one_pole_flush(&v->remove_lows);
-  dap_vital4_one_pole_flush(&v->remove_highs);
-  v->allpass_output = dap_vital4_flush(v->allpass_output);
+  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_lib4_one_pole_flush(&v->stages[i]);
+  dap_lib4_one_pole_flush(&v->remove_lows);
+  dap_lib4_one_pole_flush(&v->remove_highs);
+  v->allpass_output = dap_lib4_flush(v->allpass_output);
 }
 
 /* dap_phaser_filter_sample on every lane: f holds the shared settings and steps the shared ramps. */
@@ -303,38 +303,38 @@ DAP_INLINE dap_f32x4 dap_phaser_filter4_sample(dap_phaser_filter *f, dap_phaser_
   f->cur_peak3 += f->d_peak3;
   f->cur_peak5 += f->d_peak5;
 
-  dap_f32x4 lows_coefficient = dap_vital4_min(coefficient * DAP_PHASER_FILTER_CLEAR_RATIO, dap_vital4_splat(0.9f));
-  dap_f32x4 lows = dap_vital4_one_pole_tick_basic(&v->remove_lows, v->allpass_output, lows_coefficient);
+  dap_f32x4 lows_coefficient = dap_lib4_min(coefficient * DAP_PHASER_FILTER_CLEAR_RATIO, dap_lib4_splat(0.9f));
+  dap_f32x4 lows = dap_lib4_one_pole_tick_basic(&v->remove_lows, v->allpass_output, lows_coefficient);
   dap_f32x4 highs =
-      dap_vital4_one_pole_tick_basic(&v->remove_highs, lows, coefficient * (1.0f / DAP_PHASER_FILTER_CLEAR_RATIO));
+      dap_lib4_one_pole_tick_basic(&v->remove_highs, lows, coefficient * (1.0f / DAP_PHASER_FILTER_CLEAR_RATIO));
   dap_f32x4 filter_state = f->cur_resonance * (lows - highs);
-  if (f->clean) filter_state = dap_vital4_f_tanh(filter_state);
-  dap_f32x4 filter_input = dap_vital4_mul_add(f->cur_drive * audio_in, dap_vital4_splat(f->invert_mult), filter_state);
-  dap_f32x4 all_pass_input = f->clean ? filter_input : dap_vital4_f_hard_tanh(filter_input);
+  if (f->clean) filter_state = dap_lib4_f_tanh(filter_state);
+  dap_f32x4 filter_input = dap_lib4_mul_add(f->cur_drive * audio_in, dap_lib4_splat(f->invert_mult), filter_state);
+  dap_f32x4 all_pass_input = f->clean ? filter_input : dap_lib4_f_hard_tanh(filter_input);
 
   dap_f32x4 peak_out[3];
   for (int group = 0; group < 3; ++group) {
     for (int i = group * DAP_PHASER_FILTER_PEAK_STAGE; i < (group + 1) * DAP_PHASER_FILTER_PEAK_STAGE; ++i) {
-      dap_f32x4 stage_out = dap_vital4_one_pole_tick_basic(&v->stages[i], all_pass_input, coefficient);
-      all_pass_input = dap_vital4_mul_add(all_pass_input, stage_out, dap_vital4_splat(-2.0f));
+      dap_f32x4 stage_out = dap_lib4_one_pole_tick_basic(&v->stages[i], all_pass_input, coefficient);
+      all_pass_input = dap_lib4_mul_add(all_pass_input, stage_out, dap_lib4_splat(-2.0f));
     }
     peak_out[group] = all_pass_input;
   }
   dap_f32x4 all_pass_output_1_3 =
-      dap_vital4_mul_add(f->cur_peak1 * peak_out[0], dap_vital4_splat(f->cur_peak3), peak_out[1]);
-  v->allpass_output = dap_vital4_mul_add(all_pass_output_1_3, dap_vital4_splat(f->cur_peak5), peak_out[2]);
+      dap_lib4_mul_add(f->cur_peak1 * peak_out[0], dap_lib4_splat(f->cur_peak3), peak_out[1]);
+  v->allpass_output = dap_lib4_mul_add(all_pass_output_1_3, dap_lib4_splat(f->cur_peak5), peak_out[2]);
   return (audio_in + f->invert_mult * v->allpass_output) * 0.5f;
 }
 
 
 /* dap_phaser_filter_coefficient on every lane: lane l's cutoff (MIDI note) relative to lane l's base cutoff, as a
    note and as a frequency ratio (dap_phaser_filter's base_midi and base_frequency). */
-DAP_INLINE dap_f32x4 dap_phaser_filter4_coefficient(const dap_vital_lookup *lookup, dap_f32x4 base_midi,
+DAP_INLINE dap_f32x4 dap_phaser_filter4_coefficient(const dap_lib_lookup *lookup, dap_f32x4 base_midi,
                                                     dap_f32x4 base_frequency, dap_f32x4 midi_cutoff) {
   dap_f32x4 midi_delta = midi_cutoff - base_midi;
   dap_f32x4 frequency =
-      dap_vital4_min(base_frequency * dap_vital4_f_midi_offset_to_ratio(midi_delta), dap_vital4_splat(1.0f));
-  return dap_vital4_lookup_cubic(lookup, frequency);
+      dap_lib4_min(base_frequency * dap_lib4_f_midi_offset_to_ratio(midi_delta), dap_lib4_splat(1.0f));
+  return dap_lib4_lookup_cubic(lookup, frequency);
 }
 
 /* The stand-alone module's channels in lanes: a module sets all its channels alike, so one scalar core serves the
@@ -344,7 +344,7 @@ typedef struct {
   dap_phaser_filter4_lanes lanes;
 } dap_phaser_filter4;
 
-DAP_INLINE void dap_phaser_filter4_init(dap_phaser_filter4 *v, float sample_rate, dap_vital_lookup lookup) {
+DAP_INLINE void dap_phaser_filter4_init(dap_phaser_filter4 *v, float sample_rate, dap_lib_lookup lookup) {
   dap_phaser_filter_init(&v->s, sample_rate, lookup);
   dap_phaser_filter4_clear(&v->lanes);
 }
@@ -364,12 +364,12 @@ DAP_INLINE void dap_phaser_filter4_process(dap_phaser_filter4 *v, const float *c
   dap_phaser_filter s = v->s;
   for (uint32_t i = 0; i < frames; i++) {
     if (s.phase == 0) dap_phaser_filter_block(&s);
-    dap_f32x4 x = dap_vital4_make(in[0][i], in[1][i], in[2][i], in[3][i]);
-    dap_f32x4 y = dap_phaser_filter4_sample(&s, &v->lanes, x, dap_vital4_splat(s.coefficient));
-    out[0][i] = dap_vital4_lane(y, 0);
-    out[1][i] = dap_vital4_lane(y, 1);
-    out[2][i] = dap_vital4_lane(y, 2);
-    out[3][i] = dap_vital4_lane(y, 3);
+    dap_f32x4 x = dap_lib4_make(in[0][i], in[1][i], in[2][i], in[3][i]);
+    dap_f32x4 y = dap_phaser_filter4_sample(&s, &v->lanes, x, dap_lib4_splat(s.coefficient));
+    out[0][i] = dap_lib4_lane(y, 0);
+    out[1][i] = dap_lib4_lane(y, 1);
+    out[2][i] = dap_lib4_lane(y, 2);
+    out[3][i] = dap_lib4_lane(y, 3);
     if (++s.phase == DAP_PHASER_FILTER_BLOCK) {
       dap_phaser_filter4_end(&v->lanes);
       s.phase = 0;

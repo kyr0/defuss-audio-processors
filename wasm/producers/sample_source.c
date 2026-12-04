@@ -15,7 +15,7 @@
 
 static dap_sample_source st;
 static dap_sample_source_sample sample;
-static dap_vital_random_generator random_generator;
+static dap_lib_random_generator random_generator;
 
 static int module_init(float sample_rate, uint32_t channels, float capacity) {
   (void)channels;

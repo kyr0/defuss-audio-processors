@@ -100,7 +100,7 @@ DAP_INLINE void dap_phaser_reset(dap_phaser *p) {
 
 /* lookup: a reader of a table filled by dap_phaser_filter_table, which must outlive the phaser. The state is Vital's
    after construction: mix, depth, offset and LFO phase 0, the filters' ramp targets 0. */
-DAP_INLINE void dap_phaser_init(dap_phaser *p, float sample_rate, dap_vital_lookup lookup) {
+DAP_INLINE void dap_phaser_init(dap_phaser *p, float sample_rate, dap_lib_lookup lookup) {
   p->sample_rate = sample_rate;
   p->next = (dap_phaser_params){ .mix = 1.0f, .rate = 0.125f, .feedback = 0.5f, .center = 80.0f, .mod_depth = 24.0f,
                                  .phase_offset = 0.33333333f, .blend = 1.0f };
@@ -128,23 +128,23 @@ DAP_INLINE void dap_phaser_begin(dap_phaser *p) {
   for (int c = 0; c < 2; ++c) {
     float split = c ? -1.0f : 1.0f; /* constants::kStereoSplit */
     float phase_spread = start_offset * split;
-    uint32_t offset = (uint32_t)dap_vital_to_int(phase_spread * int_max);
+    uint32_t offset = (uint32_t)dap_lib_to_int(phase_spread * int_max);
     float delta_spread = (p->phase_offset * split - phase_spread) * tick_inc;
-    uint32_t delta_offset = (uint32_t)dap_vital_to_int(delta_spread * int_max);
+    uint32_t delta_offset = (uint32_t)dap_lib_to_int(delta_spread * int_max);
     float depth = start_depth;
     for (uint32_t i = 0; i < DAP_PHASER_BLOCK; ++i) {
       offset += delta_offset;
       depth += delta_depth;
       uint32_t shifted = p->lfo + offset;
       uint32_t folded = shifted > 0x7fffffffu ? 0u - shifted : shifted;
-      float modulation = dap_vital_to_float((int32_t)folded) * (2.0f / int_max) - 1.0f;
+      float modulation = dap_lib_to_float((int32_t)folded) * (2.0f / int_max) - 1.0f;
       p->cutoff[c][i] = n->center + modulation * depth;
     }
     dap_phaser_filter_begin(&p->filter[c], n->feedback, 0.0f, n->blend, 0, 1, p->cutoff[c][DAP_PHASER_BLOCK - 1]);
   }
-  p->lfo += (uint32_t)dap_vital_to_int((tick_delta * (float)DAP_PHASER_BLOCK) * uint_max);
+  p->lfo += (uint32_t)dap_lib_to_int((tick_delta * (float)DAP_PHASER_BLOCK) * uint_max);
   p->cur_mix = p->mix;
-  p->mix = dap_vital_clamp(n->mix, 0.0f, 1.0f);
+  p->mix = dap_lib_clamp(n->mix, 0.0f, 1.0f);
   p->d_mix = (p->mix - p->cur_mix) * (1.0f / (float)DAP_PHASER_BLOCK);
 }
 
@@ -154,8 +154,8 @@ DAP_INLINE void dap_phaser_tick(dap_phaser *p, float in_l, float in_r, float *ou
   float wet_l = dap_phaser_filter_sample(&f[0], in_l, dap_phaser_filter_coefficient(&f[0], p->cutoff[0][p->phase]));
   float wet_r = dap_phaser_filter_sample(&f[1], in_r, dap_phaser_filter_coefficient(&f[1], p->cutoff[1][p->phase]));
   p->cur_mix += p->d_mix;
-  *out_l = dap_vital_interpolate(in_l, wet_l, p->cur_mix);
-  *out_r = dap_vital_interpolate(in_r, wet_r, p->cur_mix);
+  *out_l = dap_lib_interpolate(in_l, wet_l, p->cur_mix);
+  *out_r = dap_lib_interpolate(in_r, wet_r, p->cur_mix);
   if (++p->phase == DAP_PHASER_BLOCK) {
     dap_phaser_filter_end(&f[0]);
     dap_phaser_filter_end(&f[1]);
@@ -194,10 +194,10 @@ typedef struct {
   dap_f32x4 base_midi, base_frequency; /* filter[0] and filter[1]'s, in lanes 0 and 1 */
 } dap_phaser4;
 
-DAP_INLINE void dap_phaser4_init(dap_phaser4 *v, float sample_rate, dap_vital_lookup lookup) {
+DAP_INLINE void dap_phaser4_init(dap_phaser4 *v, float sample_rate, dap_lib_lookup lookup) {
   dap_phaser_init(&v->p, sample_rate, lookup);
   dap_phaser_filter4_clear(&v->lanes);
-  v->base_midi = v->base_frequency = dap_vital4_splat(0.0f);
+  v->base_midi = v->base_frequency = dap_lib4_splat(0.0f);
 }
 
 DAP_INLINE void dap_phaser4_reset(dap_phaser4 *v) {
@@ -212,17 +212,17 @@ DAP_INLINE void dap_phaser4_process(dap_phaser4 *v, const float *in_l, const flo
   for (uint32_t i = 0; i < frames; i++) {
     if (s.p.phase == 0) {
       dap_phaser_begin(&s.p);
-      s.base_midi = dap_vital4_make(f[0].base_midi, f[1].base_midi, 0.0f, 0.0f);
-      s.base_frequency = dap_vital4_make(f[0].base_frequency, f[1].base_frequency, 0.0f, 0.0f);
+      s.base_midi = dap_lib4_make(f[0].base_midi, f[1].base_midi, 0.0f, 0.0f);
+      s.base_frequency = dap_lib4_make(f[0].base_frequency, f[1].base_frequency, 0.0f, 0.0f);
     }
-    dap_f32x4 cutoff = dap_vital4_make(s.p.cutoff[0][s.p.phase], s.p.cutoff[1][s.p.phase], 0.0f, 0.0f);
+    dap_f32x4 cutoff = dap_lib4_make(s.p.cutoff[0][s.p.phase], s.p.cutoff[1][s.p.phase], 0.0f, 0.0f);
     dap_f32x4 coefficient = dap_phaser_filter4_coefficient(&f[0].lookup, s.base_midi, s.base_frequency, cutoff);
-    dap_f32x4 x = dap_vital4_make(in_l[i], in_r[i], 0.0f, 0.0f);
+    dap_f32x4 x = dap_lib4_make(in_l[i], in_r[i], 0.0f, 0.0f);
     dap_f32x4 wet = dap_phaser_filter4_sample(&f[0], &s.lanes, x, coefficient);
     s.p.cur_mix += s.p.d_mix;
-    dap_f32x4 y = dap_vital4_interpolate(x, wet, dap_vital4_splat(s.p.cur_mix));
-    out_l[i] = dap_vital4_lane(y, 0);
-    out_r[i] = dap_vital4_lane(y, 1);
+    dap_f32x4 y = dap_lib4_interpolate(x, wet, dap_lib4_splat(s.p.cur_mix));
+    out_l[i] = dap_lib4_lane(y, 0);
+    out_r[i] = dap_lib4_lane(y, 1);
     if (++s.p.phase == DAP_PHASER_BLOCK) {
       dap_phaser_filter4_end(&s.lanes);
       s.p.phase = 0;

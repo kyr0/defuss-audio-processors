@@ -1,6 +1,6 @@
 /* Stereo feedback delay, ported from Vital (vendor/vital/src/synthesis/effects/delay.cpp and delay.h, Delay with
    StereoMemory, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). This is Vital's delay effect; effects/delay_line
-   is this library's plain fractional delay line and stays separate. Each channel reads its memory (c/vital/memory.h,
+   is this library's plain fractional delay line and stays separate. Each channel reads its memory (c/lib/memory.h,
    Catmull-Rom interpolation) `period` samples back, writes the input plus the read times `feedback` through a
    saturator and a filter, and outputs an equal-power crossfade of the input and the read.
 
@@ -58,9 +58,9 @@
 #ifndef DAP_DELAY_H
 #define DAP_DELAY_H
 
-#include "../vital/futils.h"
-#include "../vital/memory.h"
-#include "../vital/one_pole.h"
+#include "../lib/futils.h"
+#include "../lib/memory.h"
+#include "../lib/one_pole.h"
 
 enum {
   DAP_DELAY_WET = 0,           /* 0 to 1 */
@@ -86,10 +86,10 @@ typedef struct {
 typedef struct {
   float sample_rate;
   dap_delay_params next; /* set since the last block boundary */
-  dap_vital_memory memory[2];
+  dap_lib_memory memory[2];
   /* Delay's members: the latest block's targets. */
   float last_frequency[2], feedback[2], period[2], wet, dry, filter_gain, low_coefficient, high_coefficient;
-  dap_vital_one_pole low_pass[2], high_pass[2];
+  dap_lib_one_pole low_pass[2], high_pass[2];
   /* The running block: its style, current values and their steps. */
   uint32_t style;
   float cur_feedback[2], cur_period[2], cur_wet, cur_dry, cur_filter_gain, cur_low, cur_high;
@@ -106,7 +106,7 @@ DAP_INLINE int32_t dap_delay_request(float sample_rate, float capacity) {
 
 /* Floats of caller memory dap_delay_init needs: both channels' memories. */
 DAP_INLINE uint32_t dap_delay_floats(float sample_rate, float capacity) {
-  return 2u * dap_vital_memory_floats(dap_delay_request(sample_rate, capacity));
+  return 2u * dap_lib_memory_floats(dap_delay_request(sample_rate, capacity));
 }
 
 DAP_INLINE void dap_delay_set(dap_delay *d, uint32_t param, float value) {
@@ -127,9 +127,9 @@ DAP_INLINE void dap_delay_set(dap_delay *d, uint32_t param, float value) {
 /* Delay::hardReset. */
 DAP_INLINE void dap_delay_reset(dap_delay *d) {
   for (int c = 0; c < 2; ++c) {
-    dap_vital_memory_clear_all(&d->memory[c]);
-    dap_vital_one_pole_reset(&d->low_pass[c]);
-    dap_vital_one_pole_reset(&d->high_pass[c]);
+    dap_lib_memory_clear_all(&d->memory[c]);
+    dap_lib_one_pole_reset(&d->low_pass[c]);
+    dap_lib_one_pole_reset(&d->high_pass[c]);
   }
   d->filter_gain = 0.0f;
 }
@@ -141,12 +141,12 @@ DAP_INLINE void dap_delay_init(dap_delay *d, float sample_rate, float *mem, floa
   d->next = (dap_delay_params){ .wet = 0.3334f, .frequency = 4.0f, .frequency_aux = 4.0f, .feedback = 0.5f,
                                 .damping = 0.0f, .filter_cutoff = 60.0f, .filter_spread = 1.0f,
                                 .style = DAP_DELAY_MONO };
-  dap_vital_memory_init(&d->memory[0], mem, size);
-  dap_vital_memory_init(&d->memory[1], mem + dap_vital_memory_floats(size), size);
+  dap_lib_memory_init(&d->memory[0], mem, size);
+  dap_lib_memory_init(&d->memory[1], mem + dap_lib_memory_floats(size), size);
   for (int c = 0; c < 2; ++c) {
     d->last_frequency[c] = 2.0f;
     d->feedback[c] = 0.0f;
-    d->period[c] = dap_vital_min(100.0f, (float)(size - 1)); /* kDefaultPeriod */
+    d->period[c] = dap_lib_min(100.0f, (float)(size - 1)); /* kDefaultPeriod */
     d->cur_feedback[c] = d->cur_period[c] = d->d_feedback[c] = d->d_period[c] = 0.0f;
   }
   d->wet = d->dry = d->low_coefficient = d->high_coefficient = 0.0f;
@@ -179,38 +179,38 @@ DAP_INLINE void dap_delay_begin(dap_delay *d) {
   uint32_t s = d->style;
   int aux = s == DAP_DELAY_STEREO || s == DAP_DELAY_PING_PONG || s == DAP_DELAY_MID_PING_PONG;
   float target[2] = { n->frequency, aux ? n->frequency_aux : n->frequency };
-  float decay = dap_vital_f_exp_half((float)DAP_DELAY_BLOCK / (0.02f * sample_rate)); /* kDelayHalfLife */
+  float decay = dap_lib_f_exp_half((float)DAP_DELAY_BLOCK / (0.02f * sample_rate)); /* kDelayHalfLife */
   float samples[2];
   for (int c = 0; c < 2; ++c) {
-    d->last_frequency[c] = dap_vital_interpolate(target[c], d->last_frequency[c], decay);
+    d->last_frequency[c] = dap_lib_interpolate(target[c], d->last_frequency[c], decay);
     samples[c] = sample_rate / d->last_frequency[c];
   }
-  float wet = dap_vital_clamp(n->wet, 0.0f, 1.0f);
-  d->wet = dap_vital_f_equal_power_fade(wet);
-  d->dry = dap_vital_f_equal_power_fade_inverse(wet);
-  d->feedback[0] = d->feedback[1] = dap_vital_clamp(n->feedback, -1.0f, 1.0f);
+  float wet = dap_lib_clamp(n->wet, 0.0f, 1.0f);
+  d->wet = dap_lib_f_equal_power_fade(wet);
+  d->dry = dap_lib_f_equal_power_fade_inverse(wet);
+  d->feedback[0] = d->feedback[1] = dap_lib_clamp(n->feedback, -1.0f, 1.0f);
   if (s == DAP_DELAY_MID_PING_PONG) samples[0] += samples[1];
   if (s == DAP_DELAY_PING_PONG) d->cur_feedback[1] = d->feedback[1] = 1.0f;
-  float max_period = (float)dap_vital_memory_max_period(&d->memory[0]);
+  float max_period = (float)dap_lib_memory_max_period(&d->memory[0]);
   for (int c = 0; c < 2; ++c) {
-    d->period[c] = dap_vital_clamp(samples[c], 3.0f, max_period);
-    d->period[c] = dap_vital_interpolate(d->cur_period[c], d->period[c], 0.5f);
+    d->period[c] = dap_lib_clamp(samples[c], 3.0f, max_period);
+    d->period[c] = dap_lib_interpolate(d->cur_period[c], d->period[c], 0.5f);
   }
 
-  float radius = dap_vital_max(n->filter_spread * 8.0f * DAP_VITAL_NOTES_PER_OCTAVE, 0.0f); /* getFilterRadius */
+  float radius = dap_lib_max(n->filter_spread * 8.0f * DAP_LIB_NOTES_PER_OCTAVE, 0.0f); /* getFilterRadius */
   float min_nyquist = sample_rate * 0.45351473923f;                                         /* kMinNyquistMult */
-  float low_frequency = dap_vital_midi_note_to_frequency(n->filter_cutoff + radius);
-  low_frequency = dap_vital_clamp(low_frequency, 1.0f, min_nyquist);
-  d->low_coefficient = dap_vital_one_pole_coefficient(low_frequency, sample_rate);
-  float high_frequency = dap_vital_midi_note_to_frequency(n->filter_cutoff - radius);
-  high_frequency = dap_vital_clamp(high_frequency, 1.0f, min_nyquist);
-  d->high_coefficient = dap_vital_one_pole_coefficient(high_frequency, sample_rate);
+  float low_frequency = dap_lib_midi_note_to_frequency(n->filter_cutoff + radius);
+  low_frequency = dap_lib_clamp(low_frequency, 1.0f, min_nyquist);
+  d->low_coefficient = dap_lib_one_pole_coefficient(low_frequency, sample_rate);
+  float high_frequency = dap_lib_midi_note_to_frequency(n->filter_cutoff - radius);
+  high_frequency = dap_lib_clamp(high_frequency, 1.0f, min_nyquist);
+  d->high_coefficient = dap_lib_one_pole_coefficient(high_frequency, sample_rate);
   d->filter_gain = high_frequency / low_frequency + 1.0f;
   if (s == DAP_DELAY_CLAMPED_DAMPENED) {
-    float damping = dap_vital_clamp(n->damping, 0.0f, 1.0f);
-    float damping_note = dap_vital_interpolate(60.0f, 136.0f, damping); /* kMinDampNote, kMaxDampNote */
-    float damping_frequency = dap_vital_clamp(dap_vital_midi_note_to_frequency(damping_note), 1.0f, min_nyquist);
-    d->low_coefficient = dap_vital_one_pole_coefficient(damping_frequency, sample_rate);
+    float damping = dap_lib_clamp(n->damping, 0.0f, 1.0f);
+    float damping_note = dap_lib_interpolate(60.0f, 136.0f, damping); /* kMinDampNote, kMaxDampNote */
+    float damping_frequency = dap_lib_clamp(dap_lib_midi_note_to_frequency(damping_note), 1.0f, min_nyquist);
+    d->low_coefficient = dap_lib_one_pole_coefficient(damping_frequency, sample_rate);
   }
 
   d->d_wet = (d->wet - d->cur_wet) * tick_increment;
@@ -225,12 +225,12 @@ DAP_INLINE void dap_delay_begin(dap_delay *d) {
 }
 
 /* saturateLarge: futils::hardTanh at 8 times the level. */
-DAP_INLINE float dap_delay_saturate_large(float value) { return dap_vital_f_hard_tanh(value * 0.125f) * 8.0f; }
+DAP_INLINE float dap_delay_saturate_large(float value) { return dap_lib_f_hard_tanh(value * 0.125f) * 8.0f; }
 
 /* The band filter of the filtered styles for one channel: the value to write. */
 DAP_INLINE float dap_delay_band(dap_delay *d, int c, float write_raw) {
-  float low_pass_result = dap_vital_one_pole_tick_basic(&d->low_pass[c], write_raw * d->cur_filter_gain, d->cur_low);
-  float second_pass_result = dap_vital_one_pole_tick_basic(&d->high_pass[c], low_pass_result, d->cur_high);
+  float low_pass_result = dap_lib_one_pole_tick_basic(&d->low_pass[c], write_raw * d->cur_filter_gain, d->cur_low);
+  float second_pass_result = dap_lib_one_pole_tick_basic(&d->high_pass[c], low_pass_result, d->cur_high);
   return low_pass_result - second_pass_result;
 }
 
@@ -247,18 +247,18 @@ DAP_INLINE void dap_delay_tick(dap_delay *d, float in_l, float in_r, float *out_
   if (filtered || s == DAP_DELAY_CLAMPED_DAMPENED) d->cur_low += d->d_low;
 
   float read[2], write[2];
-  for (int c = 0; c < 2; ++c) read[c] = dap_vital_memory_get(&d->memory[c], d->cur_period[c]);
+  for (int c = 0; c < 2; ++c) read[c] = dap_lib_memory_get(&d->memory[c], d->cur_period[c]);
   switch (s) {
     case DAP_DELAY_UNCLAMPED_UNFILTERED:
       for (int c = 0; c < 2; ++c) write[c] = in[c] + read[c] * d->cur_feedback[c];
       break;
     case DAP_DELAY_CLAMPED_UNFILTERED:
-      for (int c = 0; c < 2; ++c) write[c] = dap_vital_f_hard_tanh(in[c] + read[c] * d->cur_feedback[c]);
+      for (int c = 0; c < 2; ++c) write[c] = dap_lib_f_hard_tanh(in[c] + read[c] * d->cur_feedback[c]);
       break;
     case DAP_DELAY_CLAMPED_DAMPENED:
       for (int c = 0; c < 2; ++c) {
         float write_raw = dap_delay_saturate_large(in[c] + read[c] * d->cur_feedback[c]);
-        write[c] = dap_vital_one_pole_tick_basic(&d->low_pass[c], write_raw, d->cur_low);
+        write[c] = dap_lib_one_pole_tick_basic(&d->low_pass[c], write_raw, d->cur_low);
       }
       break;
     case DAP_DELAY_PING_PONG: { /* Vital's tickMonoPingPong */
@@ -282,15 +282,15 @@ DAP_INLINE void dap_delay_tick(dap_delay *d, float in_l, float in_r, float *out_
       break;
   }
   for (int c = 0; c < 2; ++c) {
-    dap_vital_memory_push(&d->memory[c], dap_flush(write[c]));
+    dap_lib_memory_push(&d->memory[c], dap_flush(write[c]));
     d->cur_period[c] += d->d_period[c];
   }
   *out_l = d->cur_dry * in[0] + d->cur_wet * read[0];
   *out_r = d->cur_dry * in[1] + d->cur_wet * read[1];
   if (++d->phase == DAP_DELAY_BLOCK) {
     for (int c = 0; c < 2; ++c) {
-      dap_vital_one_pole_flush(&d->low_pass[c]);
-      dap_vital_one_pole_flush(&d->high_pass[c]);
+      dap_lib_one_pole_flush(&d->low_pass[c]);
+      dap_lib_one_pole_flush(&d->high_pass[c]);
     }
     d->phase = 0;
   }

@@ -226,7 +226,7 @@ make oracle  # rebuild Vital's original modules natively and re-record tests/fix
 
 ## Measurements
 
-VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04) rendered 20 s of stereo noise at 48 kHz through every processor (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. The Vital ports with SIMD paths (`c/vital/simd.h`) run their channels or internal lines in four lanes; each header records its interleaved A/B against the scalar build.
+VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04) rendered 20 s of stereo noise at 48 kHz through every processor (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. The Vital ports with SIMD paths (`c/lib/simd.h`) run their channels or internal lines in four lanes; each header records its interleaved A/B against the scalar build.
 
 | Processor | ns per sample, Node | ns per sample, Bun | Times realtime, Node |
 |---|---|---|---|

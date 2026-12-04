@@ -43,7 +43,7 @@
 #ifndef DAP_ENVELOPE_H
 #define DAP_ENVELOPE_H
 
-#include "../vital/futils.h"
+#include "../lib/futils.h"
 
 enum {
   DAP_ENVELOPE_DELAY = 0,
@@ -99,10 +99,10 @@ DAP_INLINE void dap_envelope_set(dap_envelope *e, uint32_t param, float value) {
     case DAP_ENVELOPE_DECAY_POWER: n->decay_power = dap_clamp(value, -DAP_ENVELOPE_MAX_POWER, DAP_ENVELOPE_MAX_POWER); break;
     case DAP_ENVELOPE_RELEASE_POWER: n->release_power = dap_clamp(value, -DAP_ENVELOPE_MAX_POWER, DAP_ENVELOPE_MAX_POWER); break;
     case DAP_ENVELOPE_KILL:
-      if (dap_clamp(value, 0.0f, 1.0f) >= 0.5f) e->pending = (float)DAP_VITAL_VOICE_KILL;
+      if (dap_clamp(value, 0.0f, 1.0f) >= 0.5f) e->pending = (float)DAP_LIB_VOICE_KILL;
       break;
     case DAP_ENVELOPE_GATE:
-      e->pending = (float)(dap_clamp(value, 0.0f, 1.0f) >= 0.5f ? DAP_VITAL_VOICE_ON : DAP_VITAL_VOICE_OFF);
+      e->pending = (float)(dap_clamp(value, 0.0f, 1.0f) >= 0.5f ? DAP_LIB_VOICE_ON : DAP_LIB_VOICE_OFF);
       break;
     default: break;
   }
@@ -127,17 +127,17 @@ DAP_INLINE void dap_envelope_init(dap_envelope *e, float sample_rate) {
 DAP_INLINE void dap_envelope_latch(dap_envelope *e) {
   const dap_envelope_params *c = &e->next;
   float delta_time = 1.0f / e->sample_rate;
-  e->sustain_end = dap_vital_clamp(c->sustain, 0.0f, 1.0f);
-  float delay_time = dap_vital_max(c->delay, 0.0f);
-  e->delta_delay = delta_time / dap_vital_max(delay_time, 0.0000001f);
-  e->delta_attack = delta_time / dap_vital_max(c->attack, 0.000000001f);
+  e->sustain_end = dap_lib_clamp(c->sustain, 0.0f, 1.0f);
+  float delay_time = dap_lib_max(c->delay, 0.0f);
+  e->delta_delay = delta_time / dap_lib_max(delay_time, 0.0000001f);
+  e->delta_attack = delta_time / dap_lib_max(c->attack, 0.000000001f);
   e->attack_power_end = -c->attack_power;
-  float hold_time = dap_vital_max(c->hold, 0.0f);
+  float hold_time = dap_lib_max(c->hold, 0.0f);
   e->has_hold = hold_time != 0.0f;
-  e->delta_hold = delta_time / dap_vital_max(hold_time, 0.0000001f);
-  e->delta_decay = delta_time / dap_vital_max(c->decay, 0.000000001f);
+  e->delta_hold = delta_time / dap_lib_max(hold_time, 0.0000001f);
+  e->delta_decay = delta_time / dap_lib_max(c->decay, 0.000000001f);
   e->decay_power_end = c->decay_power;
-  e->delta_release = delta_time / dap_vital_max(c->release, 0.000000001f);
+  e->delta_release = delta_time / dap_lib_max(c->release, 0.000000001f);
   e->release_power_end = c->release_power;
   e->delta_kill = delta_time * (1.0f / DAP_ENVELOPE_KILL_TIME);
   e->has_delay = delay_time != 0.0f;
@@ -146,8 +146,8 @@ DAP_INLINE void dap_envelope_latch(dap_envelope *e) {
 /* The loop head of processAudioRate at sample i: the masks of the current stage and processSection's arguments. */
 DAP_INLINE void dap_envelope_open(dap_envelope *e, uint32_t i) {
   const float n = (float)DAP_ENVELOPE_BLOCK, delta_sample = 1.0f / n, s = e->state;
-  int delay = s == DAP_VITAL_VOICE_IDLE, attack = s == DAP_VITAL_VOICE_ON, hold = s == DAP_VITAL_VOICE_HOLD;
-  int decay = s == DAP_VITAL_VOICE_DECAY, release = s == DAP_VITAL_VOICE_OFF, kill = s == DAP_VITAL_VOICE_KILL;
+  int delay = s == DAP_LIB_VOICE_IDLE, attack = s == DAP_LIB_VOICE_ON, hold = s == DAP_LIB_VOICE_HOLD;
+  int decay = s == DAP_LIB_VOICE_DECAY, release = s == DAP_LIB_VOICE_OFF, kill = s == DAP_LIB_VOICE_KILL;
   float delta_position = (delay ? e->delta_delay : 0.0f) + (attack ? e->delta_attack : 0.0f) +
                          (hold ? e->delta_hold : 0.0f) + (decay ? e->delta_decay : 0.0f) +
                          (release ? e->delta_release : 0.0f) + (kill ? e->delta_kill : 0.0f);
@@ -156,21 +156,21 @@ DAP_INLINE void dap_envelope_open(dap_envelope *e, uint32_t i) {
   float to_power = (attack ? e->attack_power_end : 0.0f) + (decay ? e->decay_power_end : 0.0f) +
                    (release ? e->release_power_end : 0.0f);
   float at = (float)i / (1.0f * n);
-  float cycles_remaining = (dap_vital_ceil(e->position) - e->position) / delta_position;
+  float cycles_remaining = (dap_lib_ceil(e->position) - e->position) / delta_position;
   float end_cycle = attack ? cycles_remaining + (float)i : n;
   /* Vital also caps at the trigger's sample; the port closes the section there when the trigger arrives instead. */
-  end_cycle = dap_vital_min(end_cycle, n);
-  int last = dap_vital_to_int(end_cycle);
-  float current_sustain = dap_vital_interpolate(e->sustain, e->sustain_end, at);
+  end_cycle = dap_lib_min(end_cycle, n);
+  int last = dap_lib_to_int(end_cycle);
+  float current_sustain = dap_lib_interpolate(e->sustain, e->sustain_end, at);
   e->open = 1;
   e->from = i;
   e->to = (uint32_t)(last > (int)i + 1 ? last : (int)i + 1);
   e->section_state = s;
   e->section_position = e->run_position = e->position;
   e->delta_position = delta_position;
-  e->power = dap_vital_interpolate(from_power, to_power, at);
+  e->power = dap_lib_interpolate(from_power, to_power, at);
   e->delta_power = (to_power - from_power) * delta_sample;
-  e->start = dap_vital_mask_load(e->start_value, 1.0f, decay || hold);
+  e->start = dap_lib_mask_load(e->start_value, 1.0f, decay || hold);
   e->end = (attack || hold ? 1.0f : 0.0f) + (decay ? current_sustain : 0.0f);
   e->delta_end = decay ? (e->sustain_end - e->sustain) * delta_sample : 0.0f;
 }
@@ -178,18 +178,18 @@ DAP_INLINE void dap_envelope_open(dap_envelope *e, uint32_t i) {
 /* The end of a section at sample k: processSection's returned position and the stage transitions. */
 DAP_INLINE void dap_envelope_close(dap_envelope *e, uint32_t k) {
   const float s = e->section_state;
-  int delay = s == DAP_VITAL_VOICE_IDLE, attack = s == DAP_VITAL_VOICE_ON, hold = s == DAP_VITAL_VOICE_HOLD;
-  int release = s == DAP_VITAL_VOICE_OFF;
-  float position = dap_vital_clamp(e->section_position + e->delta_position * (float)(k - e->from), 0.0f, 1.0f);
+  int delay = s == DAP_LIB_VOICE_IDLE, attack = s == DAP_LIB_VOICE_ON, hold = s == DAP_LIB_VOICE_HOLD;
+  int release = s == DAP_LIB_VOICE_OFF;
+  float position = dap_lib_clamp(e->section_position + e->delta_position * (float)(k - e->from), 0.0f, 1.0f);
   int at_end = position == 1.0f;
   int attack_transition = delay && at_end;
   int hold_transition = attack && at_end && e->has_hold;
   int decay_transition = ((attack && !e->has_hold) || hold) && at_end;
-  if (attack_transition) e->state = (float)DAP_VITAL_VOICE_ON;
-  if (hold_transition) e->state = (float)DAP_VITAL_VOICE_HOLD;
-  if (decay_transition) e->state = (float)DAP_VITAL_VOICE_DECAY;
+  if (attack_transition) e->state = (float)DAP_LIB_VOICE_ON;
+  if (hold_transition) e->state = (float)DAP_LIB_VOICE_HOLD;
+  if (decay_transition) e->state = (float)DAP_LIB_VOICE_DECAY;
   if (attack_transition || hold_transition || decay_transition) position = 0.0f;
-  if (release && position == 1.0f) e->state = (float)DAP_VITAL_VOICE_KILL;
+  if (release && position == 1.0f) e->state = (float)DAP_LIB_VOICE_KILL;
   e->position = position;
   e->open = 0;
 }
@@ -201,11 +201,11 @@ DAP_INLINE float dap_envelope_tick(dap_envelope *e) {
     float trigger = e->pending;
     e->pending = 0.0f;
     if (e->open) dap_envelope_close(e, i);
-    if (e->has_delay && trigger == (float)DAP_VITAL_VOICE_ON) trigger = (float)DAP_VITAL_VOICE_IDLE;
+    if (e->has_delay && trigger == (float)DAP_LIB_VOICE_ON) trigger = (float)DAP_LIB_VOICE_IDLE;
     e->state = trigger;
     e->position = 0.0f;
     /* Vital's maskLoad, not a plain copy: its sum turns -0 into +0, which a later product can carry. */
-    e->start_value = dap_vital_mask_load(e->start_value, e->value, 1);
+    e->start_value = dap_lib_mask_load(e->start_value, e->value, 1);
     e->attack_power = e->attack_power_end;
     e->decay_power = e->decay_power_end;
     e->release_power = e->release_power_end;
@@ -213,10 +213,10 @@ DAP_INLINE float dap_envelope_tick(dap_envelope *e) {
   }
   if (!e->open) dap_envelope_open(e, i);
   /* processSection, one sample */
-  float t = dap_vital_f_power_scale(e->run_position, e->power);
-  float out = dap_vital_interpolate(e->start, e->end, t);
+  float t = dap_lib_f_power_scale(e->run_position, e->power);
+  float out = dap_lib_interpolate(e->start, e->end, t);
   e->power += e->delta_power;
-  e->run_position = dap_vital_clamp(e->run_position + e->delta_position, 0.0f, 1.0f);
+  e->run_position = dap_lib_clamp(e->run_position + e->delta_position, 0.0f, 1.0f);
   e->end += e->delta_end;
   e->value = out;
   e->phase = ++i;

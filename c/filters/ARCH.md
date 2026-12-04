@@ -25,13 +25,13 @@ Fifteen modules are ports of Vital's filters; trapezoidal_svf is this library's 
 | [decimator](decimator.h) | Decimation by 1, 2, 4 or 8 through chained IIR half-band stages | Vital `decimator.cpp` | one out per input channel |
 | [upsampler](upsampler.h) | Upsampling by 1, 2, 4 or 8 through sample repetition | Vital `upsampler.cpp` | one out per input channel |
 
-The ports share the helpers of [c/vital/](../vital/ARCH.md). The diagram shows the stages, tables and modules each filter builds on; it leaves out `utils.h` and `futils.h`, which most ports call.
+The ports share the helpers of [c/lib/](../lib/ARCH.md). The diagram shows the stages, tables and modules each filter builds on; it leaves out `utils.h` and `futils.h`, which most ports call.
 
 ```mermaid
 flowchart LR
-  OP["c/vital/one_pole.h<br/>one-pole stage"]
-  FS["c/vital/filter_state.h<br/>settings, coefficient table"]
-  MEM["c/vital/memory.h<br/>delay memory"]
+  OP["c/lib/one_pole.h<br/>one-pole stage"]
+  FS["c/lib/filter_state.h<br/>settings, coefficient table"]
+  MEM["c/lib/memory.h<br/>delay memory"]
   SVF["svf_filter<br/>dap_digital_svf voice"]
   FOR["formant_filter<br/>four SVF voices"]
   FAM["sallen_key, ladder,<br/>diode and dirty filters"]
@@ -86,7 +86,7 @@ Vital's filters take their cutoff as a MIDI note and compute Hz = 8.1757989156 Ã
 
 ### The coefficient table
 
-Vital reads a one-pole gain from a table of 2,052 values with Catmull-Rom interpolation instead of calling `tan` per block, and fills that table once at startup with libm's `tanf`. The ports read the same table the same way ([filter_state.h](../vital/filter_state.h), [lookup_table.h](../vital/lookup_table.h)), so they compute Vital's coefficients. The Wasm build fills the table with musl's `tanf`. VERIFIED (`tests/vital/helpers.test.ts`, `tests/filters/svf_filter.test.ts`): 258 of the 2,052 entries of the shared table and 188 of svf_filter's own table differ from the oracle's by 1 ULP. A test build with `-DDAP_TEST_TABLE` loads the table Vital recorded, and with it every recorded case of svf_filter, sallen_key_filter, ladder_filter, diode_filter, dirty_filter and formant_filter matches bit for bit; that isolates libm as the only cause of their tolerances.
+Vital reads a one-pole gain from a table of 2,052 values with Catmull-Rom interpolation instead of calling `tan` per block, and fills that table once at startup with libm's `tanf`. The ports read the same table the same way ([filter_state.h](../lib/filter_state.h), [lookup_table.h](../lib/lookup_table.h)), so they compute Vital's coefficients. The Wasm build fills the table with musl's `tanf`. VERIFIED (`tests/lib/helpers.test.ts`, `tests/filters/svf_filter.test.ts`): 258 of the 2,052 entries of the shared table and 188 of svf_filter's own table differ from the oracle's by 1 ULP. A test build with `-DDAP_TEST_TABLE` loads the table Vital recorded, and with it every recorded case of svf_filter, sallen_key_filter, ladder_filter, diode_filter, dirty_filter and formant_filter matches bit for bit; that isolates libm as the only cause of their tolerances.
 
 The lookup evaluates its function at 2048 / 2047 times the requested ratio. VERIFIED (svf_filter.h, phaser_filter.h): svf_filter matches its prototype once its cutoff is taken 0.85 cent sharp, and phaser_filter's notches sit 0.85 cent above the cutoff's. onepole_filter reads no table: it computes the exact bilinear coefficient instead of Vital's warped one. VERIFIED (`tests/filters/onepole_filter.test.ts`): Vital's coefficient puts the -3 dB point 88 cents low at 10 kHz and 378 cents low at 20 kHz, where this module's lies within 0.001 cents of the cutoff.
 

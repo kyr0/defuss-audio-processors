@@ -100,7 +100,7 @@ typedef struct {
 } dap_formant_filter_ops;
 
 typedef struct {
-  dap_vital_lookup lookup; /* the SVF table, shared */
+  dap_lib_lookup lookup; /* the SVF table, shared */
   float inv_sample_rate;
   dap_formant_filter_params next;
   dap_formant_filter_ops ops, cur; /* ops: computed at the last boundary for the next block; cur: this block's */
@@ -132,7 +132,7 @@ DAP_INLINE void dap_formant_filter_reset(dap_formant_filter *s) {
 
 /* lookup: filled by dap_svf_filter_lookup_init; its table must outlive the core. A new core's first block runs with
    the operators' initial outputs, all 0 (note 0, resonance 0, 0 dB), as Vital's does. */
-DAP_INLINE void dap_formant_filter_init(dap_formant_filter *s, float sample_rate, const dap_vital_lookup *lookup) {
+DAP_INLINE void dap_formant_filter_init(dap_formant_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
   *s = (dap_formant_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
   s->next = (dap_formant_filter_params){ .x = 0.5f, .y = 0.5f, .resonance = 0.85f };
   for (int i = 0; i < DAP_FORMANT_FILTER_FORMANTS; i++)
@@ -142,14 +142,14 @@ DAP_INLINE void dap_formant_filter_init(dap_formant_filter *s, float sample_rate
 
 /* cr::BilinearInterpolate and BilinearInterpolate (the latter clamps x and y to [-1, 2], a no-op in [0, 1]). */
 DAP_INLINE float dap_formant_bilinear(float in0, float in1, float in2, float in3, float x, float y) {
-  float top = dap_vital_interpolate(in0, in1, x);
-  float bottom = dap_vital_interpolate(in2, in3, x);
-  return dap_vital_interpolate(top, bottom, y);
+  float top = dap_lib_interpolate(in0, in1, x);
+  float bottom = dap_lib_interpolate(in2, in3, x);
+  return dap_lib_interpolate(top, bottom, y);
 }
 
 /* The note of a formant at a fraction of the spread glide: Vital's Add of transpose and Interpolate toward 80. */
 DAP_INLINE float dap_formant_filter_note(const dap_formant_filter_ops *o, int f, float fraction) {
-  return o->transpose + dap_vital_interpolate(o->midi[f], DAP_FORMANT_FILTER_CENTER_MIDI, fraction);
+  return o->transpose + dap_lib_interpolate(o->midi[f], DAP_FORMANT_FILTER_CENTER_MIDI, fraction);
 }
 
 /* A block boundary. Vital's router runs the four SVFs before the operators that compute their settings
@@ -163,21 +163,21 @@ DAP_INLINE void dap_formant_filter_block(dap_formant_filter *s) {
   for (uint32_t i = 0; i < DAP_FORMANT_FILTER_BLOCK; i++) last_fraction += o->d_fraction;
   for (int f = 0; f < DAP_FORMANT_FILTER_FORMANTS; f++) {
     /* The SVF's other inputs: 0 dB drive, the 12 dB style, pass blend 1 (bandpass). */
-    dap_vital_filter_state fs;
-    dap_vital_filter_state_init(&fs);
-    dap_vital_filter_state_load(&fs, 0.0f, 0, o->resonance[f], 0.0f, o->gain[f], 0.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+    dap_lib_filter_state fs;
+    dap_lib_filter_state_init(&fs);
+    dap_lib_filter_state_load(&fs, 0.0f, 0, o->resonance[f], 0.0f, o->gain[f], 0.0f, 1.0f, 0.0f, 0.0f, 0.0f);
     dap_digital_svf_begin(&s->svf[f], &fs, (int)s->reset);
     s->base_midi[f] = dap_formant_filter_note(o, f, last_fraction);
-    s->base_frequency[f] = dap_vital_midi_note_to_frequency(s->base_midi[f]) * s->inv_sample_rate;
-    float delta = dap_vital_max(s->base_midi[f], 0.0f) - s->base_midi[f];
-    float frequency = dap_vital_min(s->base_frequency[f] * dap_vital_f_midi_offset_to_ratio(delta), 1.0f);
-    s->coefficient[f] = dap_vital_lookup_cubic(&s->lookup, frequency);
+    s->base_frequency[f] = dap_lib_midi_note_to_frequency(s->base_midi[f]) * s->inv_sample_rate;
+    float delta = dap_lib_max(s->base_midi[f], 0.0f) - s->base_midi[f];
+    float frequency = dap_lib_min(s->base_frequency[f] * dap_lib_f_midi_offset_to_ratio(delta), 1.0f);
+    s->coefficient[f] = dap_lib_lookup_cubic(&s->lookup, frequency);
   }
   /* The operators, with this block's parameters, for the next block. */
   const dap_formant_filter_params *p = &s->next;
   dap_formant_filter_ops *n = &s->ops;
-  const uint8_t *corners = dap_formant_styles[dap_vital_to_int(p->style)];
-  float x = dap_vital_clamp(p->x, -1.0f, 2.0f), y = dap_vital_clamp(p->y, -1.0f, 2.0f);
+  const uint8_t *corners = dap_formant_styles[dap_lib_to_int(p->style)];
+  float x = dap_lib_clamp(p->x, -1.0f, 2.0f), y = dap_lib_clamp(p->y, -1.0f, 2.0f);
   for (int f = 0; f < DAP_FORMANT_FILTER_FORMANTS; f++) {
     const dap_formant_value *v0 = &dap_formant_vowels[corners[0]][f], *v1 = &dap_formant_vowels[corners[1]][f];
     const dap_formant_value *v2 = &dap_formant_vowels[corners[2]][f], *v3 = &dap_formant_vowels[corners[3]][f];
@@ -207,9 +207,9 @@ DAP_INLINE float dap_formant_filter_sample(dap_formant_filter *s, float audio_in
   }
   o->fraction += o->d_fraction;
   for (int f = 0; f < DAP_FORMANT_FILTER_FORMANTS; f++) {
-    float delta = dap_vital_max(dap_formant_filter_note(o, f, o->fraction), 0.0f) - s->base_midi[f];
-    float frequency = dap_vital_min(s->base_frequency[f] * dap_vital_f_midi_offset_to_ratio(delta), 1.0f);
-    out += dap_digital_svf_tick(&s->svf[f], audio_in, dap_vital_lookup_cubic(&s->lookup, frequency));
+    float delta = dap_lib_max(dap_formant_filter_note(o, f, o->fraction), 0.0f) - s->base_midi[f];
+    float frequency = dap_lib_min(s->base_frequency[f] * dap_lib_f_midi_offset_to_ratio(delta), 1.0f);
+    out += dap_digital_svf_tick(&s->svf[f], audio_in, dap_lib_lookup_cubic(&s->lookup, frequency));
   }
   return out;
 }
@@ -227,8 +227,8 @@ DAP_INLINE void dap_formant_filter_process(dap_formant_filter *s, const float *i
 }
 
 #ifdef __wasm_simd128__
-/* c/vital/simd.h comes with svf_filter.h; its dap_vital4_lookup_cubic reads the coefficient table on every lane.
-   VERIFIED: tests/filters/formant_simd.test.ts runs it and dap_vital4_catmull_weights on the same values as their
+/* c/lib/simd.h comes with svf_filter.h; its dap_lib4_lookup_cubic reads the coefficient table on every lane.
+   VERIFIED: tests/filters/formant_simd.test.ts runs it and dap_lib4_catmull_weights on the same values as their
    scalar twins (t and frequency ratios across and beyond the table, 0, -0, subnormals, NaN, +-inf, float32's
    extremes), every value through every lane: equal bits, NaN where the scalar result is NaN. */
 
@@ -259,7 +259,7 @@ DAP_INLINE void dap_formant_filter4_reset(dap_formant_filter4 *v) {
 }
 
 /* As dap_formant_filter_init. */
-DAP_INLINE void dap_formant_filter4_init(dap_formant_filter4 *v, float sample_rate, const dap_vital_lookup *lookup) {
+DAP_INLINE void dap_formant_filter4_init(dap_formant_filter4 *v, float sample_rate, const dap_lib_lookup *lookup) {
   *v = (dap_formant_filter4){ 0 };
   dap_formant_filter_init(&v->s, sample_rate, lookup);
   dap_formant_filter4_reset(v);
@@ -271,10 +271,10 @@ DAP_INLINE void dap_formant_filter4_block(dap_formant_filter4 *v) {
   dap_formant_filter *s = &v->s;
   dap_formant_filter_block(s);
   dap_digital_svf4_begin(&v->svf, &s->svf[0], &s->svf[1], &s->svf[2], &s->svf[3]);
-  v->coefficient = dap_vital4_load(s->coefficient);
-  v->midi = dap_vital4_load(s->cur.midi);
-  v->base_midi = dap_vital4_load(s->base_midi);
-  v->base_frequency = dap_vital4_load(s->base_frequency);
+  v->coefficient = dap_lib4_load(s->coefficient);
+  v->midi = dap_lib4_load(s->cur.midi);
+  v->base_midi = dap_lib4_load(s->base_midi);
+  v->base_frequency = dap_lib4_load(s->base_frequency);
 }
 
 /* dap_formant_filter_sample with the formants in lanes. */
@@ -283,18 +283,18 @@ DAP_INLINE float dap_formant_filter4_sample(dap_formant_filter4 *v, float audio_
   dap_f32x4 g = v->coefficient;
   if (o->d_fraction != 0.0f) { /* the spread glides: each formant's note, frequency ratio and coefficient per sample */
     o->fraction += o->d_fraction;
-    dap_f32x4 note = o->transpose + dap_vital4_interpolate(v->midi, dap_vital4_splat(DAP_FORMANT_FILTER_CENTER_MIDI),
-                                                           dap_vital4_splat(o->fraction));
-    dap_f32x4 delta = dap_vital4_max(note, dap_vital4_splat(0.0f)) - v->base_midi;
-    dap_f32x4 ratio = v->base_frequency * dap_vital4_f_midi_offset_to_ratio(delta);
-    g = dap_vital4_lookup_cubic(&v->s.lookup, dap_vital4_min(ratio, dap_vital4_splat(1.0f)));
+    dap_f32x4 note = o->transpose + dap_lib4_interpolate(v->midi, dap_lib4_splat(DAP_FORMANT_FILTER_CENTER_MIDI),
+                                                           dap_lib4_splat(o->fraction));
+    dap_f32x4 delta = dap_lib4_max(note, dap_lib4_splat(0.0f)) - v->base_midi;
+    dap_f32x4 ratio = v->base_frequency * dap_lib4_f_midi_offset_to_ratio(delta);
+    g = dap_lib4_lookup_cubic(&v->s.lookup, dap_lib4_min(ratio, dap_lib4_splat(1.0f)));
   }
-  dap_f32x4 y = dap_digital_svf4_tick_12db(&v->svf, dap_vital4_splat(audio_in), g);
+  dap_f32x4 y = dap_digital_svf4_tick_12db(&v->svf, dap_lib4_splat(audio_in), g);
   float out = 0.0f;
-  out += dap_vital4_lane(y, 0);
-  out += dap_vital4_lane(y, 1);
-  out += dap_vital4_lane(y, 2);
-  out += dap_vital4_lane(y, 3);
+  out += dap_lib4_lane(y, 0);
+  out += dap_lib4_lane(y, 1);
+  out += dap_lib4_lane(y, 2);
+  out += dap_lib4_lane(y, 3);
   return out;
 }
 

@@ -67,8 +67,8 @@
 #include <wasm_simd128.h>
 #endif
 
-#include "../vital/futils.h"
-#include "../vital/random_generator.h"
+#include "../lib/futils.h"
+#include "../lib/random_generator.h"
 
 enum {
   DAP_SAMPLE_SOURCE_TRANSPOSE = 0,
@@ -154,7 +154,7 @@ typedef struct {
 /* Vital's SampleSource for one voice: lane 0 (left) and lane 1 (right) share the playback position. */
 typedef struct {
   dap_sample_source_sample *sample;
-  dap_vital_random_generator *random;
+  dap_lib_random_generator *random;
   float sample_rate;
   dap_sample_source_params next, cur; /* next: set since the last boundary; cur: applied at it */
   uint32_t note_on;                   /* a note-on waits for the next boundary */
@@ -400,11 +400,11 @@ DAP_INLINE void dap_sample_source_reset(dap_sample_source *s) {
   s->bouncing = 0;
   s->pan_amplitude[0] = s->pan_amplitude[1] = s->phase_inc = 0.0f;
   s->note_on = 1;
-  dap_vital_random_init(s->random, 0.0f, 1.0f, 0u);
+  dap_lib_random_init(s->random, 0.0f, 1.0f, 0u);
 }
 
 DAP_INLINE void dap_sample_source_init(dap_sample_source *s, float sample_rate, dap_sample_source_sample *sample,
-                                       dap_vital_random_generator *random) {
+                                       dap_lib_random_generator *random) {
   s->sample = sample;
   s->random = random;
   s->sample_rate = sample_rate;
@@ -424,36 +424,36 @@ DAP_INLINE void dap_sample_source_block(dap_sample_source *s) {
   if (!b->length) return;
 
   float current_pan[2] = {s->pan_amplitude[0], s->pan_amplitude[1]};
-  float pan = dap_vital_clamp(c->pan, -1.0f, 1.0f);
-  s->pan_amplitude[0] = dap_vital_f_pan_amplitude(pan, 0);
-  s->pan_amplitude[1] = dap_vital_f_pan_amplitude(pan, 1);
+  float pan = dap_lib_clamp(c->pan, -1.0f, 1.0f);
+  s->pan_amplitude[0] = dap_lib_f_pan_amplitude(pan, 0);
+  s->pan_amplitude[1] = dap_lib_f_pan_amplitude(pan, 1);
 
   float transpose = 0.0f + c->transpose; /* input_midi (0 without keytracking) + transpose */
-  transpose = dap_vital_clamp(transpose + c->tune, -DAP_SAMPLE_SOURCE_MAX_TRANSPOSE, DAP_SAMPLE_SOURCE_MAX_TRANSPOSE);
+  transpose = dap_lib_clamp(transpose + c->tune, -DAP_SAMPLE_SOURCE_MAX_TRANSPOSE, DAP_SAMPLE_SOURCE_MAX_TRANSPOSE);
   float sample_rate_ratio = (1.0f * b->sample_rate) / s->sample_rate;
   float current_phase_inc = s->phase_inc;
-  s->phase_inc = dap_vital_cents_to_ratio(transpose * DAP_VITAL_CENTS_PER_NOTE) * sample_rate_ratio * 2.0f;
+  s->phase_inc = dap_lib_cents_to_ratio(transpose * DAP_LIB_CENTS_PER_NOTE) * sample_rate_ratio * 2.0f;
 
   float audio_length = (float)(int32_t)(b->length * 2u);
-  for (int k = 0; k < 2; k++) current_pan[k] = dap_vital_mask_load(current_pan[k], s->pan_amplitude[k], reset);
-  current_phase_inc = dap_vital_mask_load(current_phase_inc, s->phase_inc, reset);
+  for (int k = 0; k < 2; k++) current_pan[k] = dap_lib_mask_load(current_pan[k], s->pan_amplitude[k], reset);
+  current_phase_inc = dap_lib_mask_load(current_phase_inc, s->phase_inc, reset);
   s->bouncing = s->bouncing && !reset;
   float reset_offset = 0.0f * current_phase_inc; /* the trigger offset: note-ons land on block starts */
   float reset_value = -reset_offset;
   if (c->random_start) {
-    float other_voice = dap_vital_random_next(s->random) * audio_length; /* lanes 2 and 3, not played here */
-    reset_value = dap_vital_mask_load(other_voice, dap_vital_random_next(s->random) * audio_length, 1);
+    float other_voice = dap_lib_random_next(s->random) * audio_length; /* lanes 2 and 3, not played here */
+    reset_value = dap_lib_mask_load(other_voice, dap_lib_random_next(s->random) * audio_length, 1);
     reset_value -= reset_offset;
   }
-  s->index = dap_vital_mask_load(s->index, dap_vital_floor(reset_value), reset);
-  s->fraction = dap_vital_mask_load(s->fraction, reset_value - s->index, reset);
+  s->index = dap_lib_mask_load(s->index, dap_lib_floor(reset_value), reset);
+  s->fraction = dap_lib_mask_load(s->fraction, reset_value - s->index, reset);
 
   s->loop_on = c->loop;
   s->bounce_on = c->bounce;
   if (!c->bounce) s->bouncing = 0;
 
   /* getActiveIndex: octaves = ilog2(max((int)step, 1)), capped at the smallest copy. */
-  int32_t step = dap_vital_to_int(s->phase_inc);
+  int32_t step = dap_lib_to_int(s->phase_inc);
   uint32_t octave = 31u - (uint32_t)__builtin_clz((uint32_t)(step > 1 ? step : 1));
   if (octave > b->levels - 1u) octave = b->levels - 1u;
   int use_loop = c->loop && !c->bounce;
@@ -467,9 +467,9 @@ DAP_INLINE void dap_sample_source_block(dap_sample_source *s) {
   }
   s->delta_phase_inc = (s->phase_inc - current_phase_inc) * sample_inc;
   s->cur_phase_inc = current_phase_inc;
-  s->index = dap_vital_min(s->index, audio_length);
+  s->index = dap_lib_min(s->index, audio_length);
   s->audio_length = audio_length;
-  s->gain_level = dap_vital_clamp(c->level, 0.0f, DAP_SAMPLE_SOURCE_MAX_AMPLITUDE);
+  s->gain_level = dap_lib_clamp(c->level, 0.0f, DAP_SAMPLE_SOURCE_MAX_AMPLITUDE);
 }
 
 /* One sample of SampleSource::process: the raw value from the chosen copy, the step, the loop or bounce at the end,
@@ -488,27 +488,27 @@ DAP_INLINE void dap_sample_source_tick(dap_sample_source *s, float *left, float 
   int bouncing = (int)s->bouncing;
   s->cur_phase_inc += s->delta_phase_inc;
 
-  float adjusted = dap_vital_mask_load(s->index, audio_length - s->index, bouncing);
-  float index_phase = dap_vital_max(adjusted, 0.0f) * s->phase_mult;
+  float adjusted = dap_lib_mask_load(s->index, audio_length - s->index, bouncing);
+  float index_phase = dap_lib_max(adjusted, 0.0f) * s->phase_mult;
   float fraction_phase = s->fraction * s->phase_mult;
-  int32_t start = dap_vital_floor_to_int(index_phase);
-  float t = index_phase - dap_vital_to_float(start) + fraction_phase;
-  t = dap_vital_mask_load(t, 1.0f - t, bouncing);
+  int32_t start = dap_lib_floor_to_int(index_phase);
+  float t = index_phase - dap_lib_to_float(start) + fraction_phase;
+  t = dap_lib_mask_load(t, 1.0f - t, bouncing);
   float w[4];
-  dap_vital_catmull_weights(t, w);
-  float raw_left = dap_vital_weighted_sum(w, s->buffer[0] + start);
-  float raw_right = dap_vital_weighted_sum(w, s->buffer[1] + start);
+  dap_lib_catmull_weights(t, w);
+  float raw_left = dap_lib_weighted_sum(w, s->buffer[0] + start);
+  float raw_right = dap_lib_weighted_sum(w, s->buffer[1] + start);
 
   s->fraction += s->cur_phase_inc;
-  float increment = dap_vital_floor(s->fraction);
+  float increment = dap_lib_floor(s->fraction);
   s->fraction -= increment;
   s->index += increment;
   int done = s->index >= audio_length;
   int bounced = done && !bouncing && s->bounce_on;
   int loop_over = done && (bouncing || !s->bounce_on) && s->loop_on;
   s->bouncing = (bounced || bouncing) && !loop_over;
-  s->index = dap_vital_mask_load(s->index, s->index - audio_length, bounced || loop_over);
-  s->index = dap_vital_min(audio_length, s->index);
+  s->index = dap_lib_mask_load(s->index, s->index - audio_length, bounced || loop_over);
+  s->index = dap_lib_min(audio_length, s->index);
   if (done) s->fraction = 0.0f;
 
   s->cur_pan[0] += s->delta_pan[0];

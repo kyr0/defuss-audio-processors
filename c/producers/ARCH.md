@@ -43,7 +43,7 @@ The rejected alternative resamples the recording to the processing rate once and
 
 ## Triggers and control rate
 
-`noteOn` is the trigger: an event of 0.5 or more restarts playback at 0, or at a random position with `randomStart`. Like the other Vital ports, the module applies parameters and note-ons at the next 64-sample boundary counted from the stream start; within a block the read step and the pan gains glide from the previous block's values, as in Vital. A fresh or reset instance has a note-on pending, because a Vital voice starts with one. The random start draws from the mt19937 of [c/vital/](../vital/ARCH.md), returned to seed 0 by a reset. VERIFIED (`tests/producers/sample_source.test.ts`): a note-on restarts playback at the next 64-sample boundary, and the random start positions equal the ones Vital draws.
+`noteOn` is the trigger: an event of 0.5 or more restarts playback at 0, or at a random position with `randomStart`. Like the other Vital ports, the module applies parameters and note-ons at the next 64-sample boundary counted from the stream start; within a block the read step and the pan gains glide from the previous block's values, as in Vital. A fresh or reset instance has a note-on pending, because a Vital voice starts with one. The random start draws from the mt19937 of [c/lib/](../lib/ARCH.md), returned to seed 0 by a reset. VERIFIED (`tests/producers/sample_source.test.ts`): a note-on restarts playback at the next 64-sample boundary, and the random start positions equal the ones Vital draws.
 
 ## Vital's behavior kept, and deviations
 

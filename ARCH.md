@@ -11,7 +11,7 @@ flowchart LR
   E --> L["AudioWorklet processor<br/>rings in, rings out"]
 ```
 
-Modules sit in groups by what they do, the same groups in every layer: `c/<group>/`, `wasm/<group>/`, `src/<group>/`, `tests/<group>/` and the export `defuss-audio-processors/<group>/<name>`. The groups are `filters`, `effects`, `analysis`, `modulators`, `producers` and `utilities`; `c/vital/` holds the helpers that the ports from Vital share. Each group's `c/<group>/ARCH.md` says what the group means and documents its modules. Nothing lists the modules by hand except the package exports: the Makefile builds every `wasm/*/*.c`, and the runtime contract tests, `make bench`, `make metrics` and the e2e find the modules themselves. A grouped layer per layer beats one folder per module because the Makefile pattern rule, the npm `files` list and the TypeScript bundler each see one tree they already understand.
+Modules sit in groups by what they do, the same groups in every layer: `c/<group>/`, `wasm/<group>/`, `src/<group>/`, `tests/<group>/` and the export `defuss-audio-processors/<group>/<name>`. The groups are `filters`, `effects`, `analysis`, `modulators`, `producers` and `utilities`; `c/lib/` holds the helpers that the ports from Vital share. Each group's `c/<group>/ARCH.md` says what the group means and documents its modules. Nothing lists the modules by hand except the package exports: the Makefile builds every `wasm/*/*.c`, and the runtime contract tests, `make bench`, `make metrics` and the e2e find the modules themselves. A grouped layer per layer beats one folder per module because the Makefile pattern rule, the npm `files` list and the TypeScript bundler each see one tree they already understand.
 
 ## Cores
 
@@ -46,7 +46,7 @@ Delay lines use power-of-two lengths, so indexing is a mask instead of a compare
 
 | Decision | Evidence |
 |---|---|
-| `-O3 -msimd128 -fno-slp-vectorize` | VERIFIED: interleaved A/B in Node 26: the SLP vectorizer packed the SVF's scalar recurrence into 19 `f32x4` operations and rendered 4.9 ms against 3.4 to 3.7 ms without it (10 s of stereo). For the other modules the three builds differed by at most 8%, inside this host's run-to-run spread; SIMD stays enabled for loops that vectorize. VERIFIED: on the hand-vectorized ladder_filter and reverb (`c/vital/simd.h`), turning the SLP vectorizer back on changed nothing measurable (x1.007 to x1.063 over 30 interleaved rounds, `scripts/ab.mjs`, 2026-12-04). |
+| `-O3 -msimd128 -fno-slp-vectorize` | VERIFIED: interleaved A/B in Node 26: the SLP vectorizer packed the SVF's scalar recurrence into 19 `f32x4` operations and rendered 4.9 ms against 3.4 to 3.7 ms without it (10 s of stereo). For the other modules the three builds differed by at most 8%, inside this host's run-to-run spread; SIMD stays enabled for loops that vectorize. VERIFIED: on the hand-vectorized ladder_filter and reverb (`c/lib/simd.h`), turning the SLP vectorizer back on changed nothing measurable (x1.007 to x1.063 over 30 interleaved rounds, `scripts/ab.mjs`, 2026-12-04). |
 | 256-frame blocks | VERIFIED: 1,024-frame blocks rendered within 6% of 256 in the same A/B, inside the run-to-run spread; smaller blocks keep each instance's buffers small. |
 | `-DNDEBUG` | The vendored PFFFT asserts, and an assert pulls in WASI's `fd_write` for its message. VERIFIED: the five modules that predate PFFFT compile to the same bytes with and without it. |
 | No `-ffast-math` | Strict IEEE order keeps offline, live and glue builds bit-identical, which the tests and the e2e compare. |
@@ -131,7 +131,7 @@ Relaxed SIMD stays off. PFFFT's README reports 6 to 11% more FFT throughput with
 
 Modules ported from Vital (`vendor/vital/`, commit `636ca0e`, GPL-3.0-or-later) are rewritten as cores in this repository's style, not wrapped: Vital's processor graph, its 4-lane `poly_float` and JUCE stay out of the package. Compiling Vital's C++ framework to Wasm instead would need a Wasm backend for `poly_float`, libc++ in every module and the processor graph at run time (`plans/2026-12-04_14-54_vital-port.md`, decision 1). Each port names the Vital file it comes from and is tested against what the original computes.
 
-VERIFIED (the headers that name a Vital source file, 2026-12-04): 28 modules are ports, in the five groups that match the folders of Vital's `src/synthesis`: 15 filters (onepole_filter included), 5 effects, 4 modulators, 3 utilities and 1 producer. Two more modulator headers, line_generator.h and tempo_chooser.h, are private helpers of the LFOs, and the seven headers of `c/vital/` hold what several ports share. The analysis group holds no port; trapezoidal_svf, adaa_saturate, delay_line, plate, fft and yin are this library's own. Each group's `c/<group>/ARCH.md` lists its modules with their Vital source and their verification, and `c/vital/ARCH.md` the shared helpers.
+VERIFIED (the headers that name a Vital source file, 2026-12-04): 28 modules are ports, in the five groups that match the folders of Vital's `src/synthesis`: 15 filters (onepole_filter included), 5 effects, 4 modulators, 3 utilities and 1 producer. Two more modulator headers, line_generator.h and tempo_chooser.h, are private helpers of the LFOs, and the seven headers of `c/lib/` hold what several ports share. The analysis group holds no port; trapezoidal_svf, adaa_saturate, delay_line, plate, fft and yin are this library's own. Each group's `c/<group>/ARCH.md` lists its modules with their Vital source and their verification, and `c/lib/ARCH.md` the shared helpers.
 
 ### The oracle
 
@@ -151,7 +151,7 @@ flowchart LR
 
 VERIFIED: rerunning `make oracle` on 2026-12-04 (arm64, Apple clang 21.0.0, macOS 26.5 SDK) reproduced every file under `tests/fixtures/` byte for byte: the 7 inputs, 174 recordings (126 of the 28 ports, 48 of the shared helpers) and all JSON files. The oracle compiles with `-ffp-contract=off`, because a fused multiply-add rounds once where the Wasm port rounds twice. VERIFIED: with it, the `dc_filter` port equals Vital's output bit for bit on all three cases.
 
-VERIFIED (the `oracle.arch` field of every fixture, 2026-12-04): all recordings come from arm64, so they record Vital's NEON build, and `c/vital/utils.h` follows its lane semantics: truncating float-to-int conversion, NaN-propagating `min` and `max`, two roundings per multiply-add. Vital's SSE2 build rounds in that conversion instead; utils.h names what that changes, and no x86 recording has been compared.
+VERIFIED (the `oracle.arch` field of every fixture, 2026-12-04): all recordings come from arm64, so they record Vital's NEON build, and `c/lib/utils.h` follows its lane semantics: truncating float-to-int conversion, NaN-propagating `min` and `max`, two roundings per multiply-add. Vital's SSE2 build rounds in that conversion instead; utils.h names what that changes, and no x86 recording has been compared.
 
 ### The 64-sample control rate
 
@@ -176,7 +176,7 @@ A module without audio input (`inputs: 0`), such as an envelope or a sample play
 
 ### Not ported
 
-The human deferred `smooth_value`, `value_switch`, `line_map`, `synth_oscillator`, `spectral_morph` and `synth_filter` on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status). Parts of two of them exist as private helpers: line_map's line generator as `c/modulators/line_generator.h`, synth_filter's filter state as `c/vital/filter_state.h`. `vocal_tract` is skipped: VERIFIED (the plan's grounding), Vital's `VocalTract::processWithInput` is empty.
+The human deferred `smooth_value`, `value_switch`, `line_map`, `synth_oscillator`, `spectral_morph` and `synth_filter` on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status). Parts of two of them exist as private helpers: line_map's line generator as `c/modulators/line_generator.h`, synth_filter's filter state as `c/lib/filter_state.h`. `vocal_tract` is skipped: VERIFIED (the plan's grounding), Vital's `VocalTract::processWithInput` is empty.
 
 ## Operations
 

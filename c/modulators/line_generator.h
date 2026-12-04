@@ -20,7 +20,7 @@
 #ifndef DAP_LINE_GENERATOR_H
 #define DAP_LINE_GENERATOR_H
 
-#include "../vital/futils.h"
+#include "../lib/futils.h"
 
 #define DAP_LINE_GENERATOR_MAX_POINTS 100u
 #define DAP_LINE_GENERATOR_RESOLUTION 2048u
@@ -48,13 +48,13 @@ typedef struct {
 /* futils::powerScale(mono_float, mono_float). */
 DAP_INLINE float dap_line_power_scale(float value, float power) {
   if (fabsf(power) < 0.01f) return value;
-  float numerator = dap_vital_f_exp(power * value) - 1.0f;
-  float denominator = dap_vital_f_exp(power) - 1.0f;
+  float numerator = dap_lib_f_exp(power * value) - 1.0f;
+  float denominator = dap_lib_f_exp(power) - 1.0f;
   return numerator / denominator;
 }
 
 /* LineGenerator::smoothTransition: a half sine from 0 to 1. */
-DAP_INLINE float dap_line_smooth_transition(float t) { return 0.5f * sinf((t - 0.5f) * DAP_VITAL_PI) + 0.5f; }
+DAP_INLINE float dap_line_smooth_transition(float t) { return 0.5f * sinf((t - 0.5f) * DAP_LIB_PI) + 0.5f; }
 
 /* LineGenerator::render() with loop_ false. */
 DAP_INLINE void dap_line_generator_render(dap_line_generator *g) {
@@ -68,7 +68,7 @@ DAP_INLINE void dap_line_generator_render(dap_line_generator *g) {
     if (current_x > last_x) t = (x - last_x) / (current_x - last_x);
     if (g->smooth) t = dap_line_smooth_transition(t);
     /* utils::clamp(mono_float) is fmin(max, fmax(value, min)); the values are never NaN here */
-    t = dap_vital_clamp(dap_line_power_scale(t, current_power), 0.0f, 1.0f);
+    t = dap_lib_clamp(dap_line_power_scale(t, current_power), 0.0f, 1.0f);
     float y = last_y + t * (current_y - last_y);
     g->buffer[i + 1] = 1.0f - y;
 

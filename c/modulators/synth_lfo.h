@@ -159,7 +159,7 @@ DAP_INLINE void dap_synth_lfo_set(dap_synth_lfo *l, uint32_t param, float value)
     case DAP_SYNTH_LFO_CUSTOM_POWER: l->custom.power[i] = dap_clamp(value, -20.0f, 20.0f), l->custom.changed = 1; break;
     case DAP_SYNTH_LFO_CUSTOM_SMOOTH: l->custom.smooth = dap_clamp(value, 0.0f, 1.0f) >= 0.5f, l->custom.changed = 1; break;
     case DAP_SYNTH_LFO_GATE:
-      l->pending = (float)(dap_clamp(value, 0.0f, 1.0f) >= 0.5f ? DAP_VITAL_VOICE_ON : DAP_VITAL_VOICE_OFF);
+      l->pending = (float)(dap_clamp(value, 0.0f, 1.0f) >= 0.5f ? DAP_LIB_VOICE_ON : DAP_LIB_VOICE_OFF);
       break;
     default: break;
   }
@@ -192,13 +192,13 @@ DAP_INLINE void dap_synth_lfo_init(dap_synth_lfo *l, float sample_rate) {
 DAP_INLINE float dap_synth_lfo_value_at(const float *buffer, float phase) {
   const float resolution = (float)DAP_LINE_GENERATOR_RESOLUTION;
   const int32_t max_index = (int32_t)DAP_LINE_GENERATOR_RESOLUTION - 1;
-  float boost = dap_vital_clamp(phase * resolution, 0.0f, resolution);
-  int32_t index = dap_vital_to_int(boost);
+  float boost = dap_lib_clamp(phase * resolution, 0.0f, resolution);
+  int32_t index = dap_lib_to_int(boost);
   index = index < max_index ? index : max_index;
   index = index > 0 ? index : 0;
   float t = boost - (float)index, w[4];
-  dap_vital_catmull_weights(t, w);
-  return dap_vital_weighted_sum(w, buffer + index);
+  dap_lib_catmull_weights(t, w);
+  return dap_lib_weighted_sum(w, buffer + index);
 }
 
 /* One lane of SynthLfo::processAudioRate for a 64-sample block, after processTrigger. */
@@ -213,23 +213,23 @@ DAP_INLINE void dap_synth_lfo_lane_block(dap_synth_lfo *l, uint32_t c, int reset
   /* processAudioRate */
   float current_phase = s->phase;
   s->phase = p->phase + p->stereo * (c ? -0.5f : 0.5f);
-  if (p->mode == DAP_SYNTH_LFO_SUSTAIN_ENVELOPE) current_phase = dap_vital_mask_load(current_phase, 0.0f, reset);
-  else current_phase = dap_vital_mask_load(current_phase, s->phase, reset);
+  if (p->mode == DAP_SYNTH_LFO_SUSTAIN_ENVELOPE) current_phase = dap_lib_mask_load(current_phase, 0.0f, reset);
+  else current_phase = dap_lib_mask_load(current_phase, s->phase, reset);
   float delta_offset = frequency * tick_time;
-  float current_offset = dap_vital_max(0.0f, s->offset);
+  float current_offset = dap_lib_max(0.0f, s->offset);
 
   /* the shared start of the processAudioRate* functions */
   float delta_phase = (s->phase - current_phase) * (1.0f / (float)n);
   float delay_time = p->delay + 0.0f; /* + trigger_delay_, which is 0 for a trigger at a block's start */
   float delay_time_passed = s->delay_time_passed;
   float current_amplitude = s->fade_amplitude;
-  float fade_increase = tick_time / dap_vital_max(tick_time, p->fade);
+  float fade_increase = tick_time / dap_lib_max(tick_time, p->fade);
   float smooth_mult = 0.0f;
   if (p->smooth_mode) {
     float half_life = p->smooth_time * DAP_SYNTH_LFO_HALF_LIFE_RATIO;
     int smooth_mask = half_life > DAP_SYNTH_LFO_MIN_HALF_LIFE;
-    float exponent = -tick_time / dap_vital_max(half_life, DAP_SYNTH_LFO_MIN_HALF_LIFE);
-    smooth_mult = smooth_mask ? dap_vital_f_exp2(exponent) : 0.0f;
+    float exponent = -tick_time / dap_lib_max(half_life, DAP_SYNTH_LFO_MIN_HALF_LIFE);
+    smooth_mult = smooth_mask ? dap_lib_f_exp2(exponent) : 0.0f;
     current_amplitude = 1.0f;
   }
   /* The smoother is recursive state: dap_flush zeroes it below 1e-20, where Vital's would turn subnormal. */
@@ -240,39 +240,39 @@ DAP_INLINE void dap_synth_lfo_lane_block(dap_synth_lfo *l, uint32_t c, int reset
   for (uint32_t i = 0; i < n; i++) {
     delay_time_passed += tick_time;
     int past_delay = delay_time_passed >= delay_time;
-    current_amplitude = dap_vital_clamp(current_amplitude + (past_delay ? fade_increase : 0.0f), 0.0f, 1.0f);
+    current_amplitude = dap_lib_clamp(current_amplitude + (past_delay ? fade_increase : 0.0f), 0.0f, 1.0f);
     float step = past_delay ? delta_offset : 0.0f, read;
     switch (p->mode) {
       case DAP_SYNTH_LFO_ENVELOPE:
-        read = dap_vital_min(current_offset + current_phase, 1.0f);
-        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, read), current_value, smooth_mult));
-        current_offset = dap_vital_min(current_offset + step, 1.0f);
+        read = dap_lib_min(current_offset + current_phase, 1.0f);
+        current_value = dap_flush(dap_lib_interpolate(dap_synth_lfo_value_at(table, read), current_value, smooth_mult));
+        current_offset = dap_lib_min(current_offset + step, 1.0f);
         break;
       case DAP_SYNTH_LFO_SUSTAIN_ENVELOPE: {
         if (i == 0) hold = l->held;
-        float max = dap_vital_mask_load(1.0f, current_phase, hold);
-        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
-        current_offset = dap_vital_min(current_offset + step, max);
+        float max = dap_lib_mask_load(1.0f, current_phase, hold);
+        current_value = dap_flush(dap_lib_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
+        current_offset = dap_lib_min(current_offset + step, max);
         break;
       }
       case DAP_SYNTH_LFO_LOOP_POINT: {
         current_offset += step;
         int over = current_offset >= 1.0f;
-        current_offset = dap_vital_min(dap_vital_mask_load(current_offset, current_offset - 1.0f + current_phase, over), 1.0f);
-        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
+        current_offset = dap_lib_min(dap_lib_mask_load(current_offset, current_offset - 1.0f + current_phase, over), 1.0f);
+        current_value = dap_flush(dap_lib_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
         break;
       }
       case DAP_SYNTH_LFO_LOOP_HOLD: {
         current_offset += step;
         int over = l->held && current_offset >= current_phase;
-        current_offset = dap_vital_min(dap_vital_mask_load(current_offset, current_offset - current_phase, over), 1.0f);
-        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
+        current_offset = dap_lib_min(dap_lib_mask_load(current_offset, current_offset - current_phase, over), 1.0f);
+        current_value = dap_flush(dap_lib_interpolate(dap_synth_lfo_value_at(table, current_offset), current_value, smooth_mult));
         break;
       }
       default: /* trigger and sync */
-        read = dap_vital_mod(current_offset + current_phase);
-        current_value = dap_flush(dap_vital_interpolate(dap_synth_lfo_value_at(table, read), current_value, smooth_mult));
-        current_offset = dap_vital_mod(current_offset + step);
+        read = dap_lib_mod(current_offset + current_phase);
+        current_value = dap_flush(dap_lib_interpolate(dap_synth_lfo_value_at(table, read), current_value, smooth_mult));
+        current_offset = dap_lib_mod(current_offset + step);
         break;
     }
     dest[i] = current_amplitude * current_value;
@@ -283,16 +283,16 @@ DAP_INLINE void dap_synth_lfo_lane_block(dap_synth_lfo *l, uint32_t c, int reset
   s->fade_amplitude = current_amplitude;
   s->delay_time_passed = delay_time_passed;
   switch (p->mode) {
-    case DAP_SYNTH_LFO_ENVELOPE: s->offset = dap_vital_min(current_offset, 1.0f); break;
+    case DAP_SYNTH_LFO_ENVELOPE: s->offset = dap_lib_min(current_offset, 1.0f); break;
     case DAP_SYNTH_LFO_SUSTAIN_ENVELOPE:
-      s->offset = dap_vital_min(current_offset, dap_vital_mask_load(1.0f, current_phase, hold));
+      s->offset = dap_lib_min(current_offset, dap_lib_mask_load(1.0f, current_phase, hold));
       break;
     case DAP_SYNTH_LFO_LOOP_POINT:
     case DAP_SYNTH_LFO_LOOP_HOLD: s->offset = current_offset; break;
     default: {
       /* Vital advances the stored offset by a whole block in one step unless the block started in the delay. */
-      float undelayed_offset = dap_vital_mod(s->offset + delta_offset * (float)n);
-      s->offset = dap_vital_mask_load(undelayed_offset, current_offset, delaying);
+      float undelayed_offset = dap_lib_mod(s->offset + delta_offset * (float)n);
+      s->offset = dap_lib_mask_load(undelayed_offset, current_offset, delaying);
       break;
     }
   }
@@ -314,7 +314,7 @@ DAP_INLINE void dap_synth_lfo_block(dap_synth_lfo *l) {
   float frequency = dap_tempo_chooser(p->frequency, p->tempo, p->bpm / 60.0f, p->sync, p->note);
 
   /* processTrigger, with the trigger at the block's first sample */
-  int reset = l->pending == (float)DAP_VITAL_VOICE_ON, release = l->pending == (float)DAP_VITAL_VOICE_OFF;
+  int reset = l->pending == (float)DAP_LIB_VOICE_ON, release = l->pending == (float)DAP_LIB_VOICE_OFF;
   l->pending = 0.0f;
   l->held = (l->held || reset) && !release;
   if (reset) {
@@ -324,7 +324,7 @@ DAP_INLINE void dap_synth_lfo_block(dap_synth_lfo *l) {
     for (uint32_t c = 0; c < 2; c++) {
       dap_synth_lfo_lane *s = &l->lane[c];
       s->delay_time_passed = s->fade_amplitude = s->smooth_value = 0.0f;
-      s->offset = dap_vital_mask_load(s->offset, offset, 1); /* Vital's maskLoad: -0 becomes +0 */
+      s->offset = dap_lib_mask_load(s->offset, offset, 1); /* Vital's maskLoad: -0 becomes +0 */
     }
   }
   for (uint32_t c = 0; c < 2; c++) dap_synth_lfo_lane_block(l, c, reset, frequency);

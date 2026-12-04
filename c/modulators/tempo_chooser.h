@@ -16,7 +16,7 @@
 #ifndef DAP_TEMPO_CHOOSER_H
 #define DAP_TEMPO_CHOOSER_H
 
-#include "../vital/utils.h"
+#include "../lib/utils.h"
 
 enum { DAP_TEMPO_TIME = 0, DAP_TEMPO_STRAIGHT = 1, DAP_TEMPO_DOTTED = 2, DAP_TEMPO_TRIPLET = 3, DAP_TEMPO_KEYTRACK = 4 };
 #define DAP_TEMPO_RATIOS 13u
@@ -26,15 +26,15 @@ DAP_INLINE float dap_tempo_chooser(float frequency, float tempo_index, float bea
                                    float note) {
   static const float ratios[DAP_TEMPO_RATIOS] = { 0.0f, 1.0f / 128.0f, 1.0f / 64.0f, 1.0f / 32.0f, 1.0f / 16.0f,
                                                   1.0f / 8.0f, 1.0f / 4.0f, 1.0f / 2.0f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f };
-  float tempo = dap_vital_clamp(tempo_index, 0.0f, (float)(DAP_TEMPO_RATIOS - 1));
-  float tempo_value = ratios[dap_vital_to_int(tempo + 0.3f)] * beats_per_second;
+  float tempo = dap_lib_clamp(tempo_index, 0.0f, (float)(DAP_TEMPO_RATIOS - 1));
+  float tempo_value = ratios[dap_lib_to_int(tempo + 0.3f)] * beats_per_second;
   int triplet = mode == DAP_TEMPO_TRIPLET, dotted = mode == DAP_TEMPO_DOTTED && !triplet;
-  float triplet_mult = dap_vital_mask_load(1.0f, 3.0f / 2.0f, triplet);
-  float dotted_mult = dap_vital_mask_load(1.0f, 2.0f / 3.0f, dotted);
+  float triplet_mult = dap_lib_mask_load(1.0f, 3.0f / 2.0f, triplet);
+  float dotted_mult = dap_lib_mask_load(1.0f, 2.0f / 3.0f, dotted);
   float tempo_adjusted = triplet_mult * dotted_mult * tempo_value;
-  float keytrack_frequency = dap_vital_midi_note_to_frequency(note);
-  float result = dap_vital_mask_load(tempo_adjusted, frequency, mode == DAP_TEMPO_TIME);
-  return dap_vital_mask_load(result, keytrack_frequency, mode == DAP_TEMPO_KEYTRACK);
+  float keytrack_frequency = dap_lib_midi_note_to_frequency(note);
+  float result = dap_lib_mask_load(tempo_adjusted, frequency, mode == DAP_TEMPO_TIME);
+  return dap_lib_mask_load(result, keytrack_frequency, mode == DAP_TEMPO_KEYTRACK);
 }
 
 /* utils::getCycleOffsetFromSeconds: the phase in [0, 1) that `frequency` reaches after `seconds`, in double. */

@@ -39,8 +39,8 @@ describe('onepole_filter: Vital one-pole stage with the exact coefficient', () =
   });
 
   test("Vital's own coefficient, tan(w / (w + 1)), detunes the cutoff: 1, 15, 88 and 378 cents low near 2, 5, 10 and 20 kHz", () => {
-    // Vital's computeCoefficient recorded on a grid of cutoffs at 48 kHz (tests/fixtures/vital/one_pole_coefficient).
-    const [hz, coefficient] = fixture('vital/one_pole_coefficient', 'grid').output;
+    // Vital's computeCoefficient recorded on a grid of cutoffs at 48 kHz (tests/fixtures/lib/one_pole_coefficient).
+    const [hz, coefficient] = fixture('lib/one_pole_coefficient', 'grid').output;
     const at = (target: number) => {
       let best = 0;
       for (let i = 0; i < hz!.length; i++) if (Math.abs(hz![i]! - target) < Math.abs(hz![best]! - target)) best = i;

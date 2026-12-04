@@ -5,7 +5,7 @@ import { expectFixture, fixture } from '../vital.ts';
 
 /** g of the bilinear one-pole behind Vital's coefficient c = tan(w / (w + 1)), w = pi f / rate: its trapezoidal step
  * delta = c (x - s) is the TPT form with c = g / (1 + g). Vital's coefficient table spaces its points 1 / 2047 apart
- * but reads it at 2048 points per unit ratio (c/vital/lookup_table.h), so a lookup returns c at 2048 / 2047 times
+ * but reads it at 2048 points per unit ratio (c/lib/lookup_table.h), so a lookup returns c at 2048 / 2047 times
  * the ratio: every notch sits 0.85 cents above the requested cutoff's. */
 function stageG(note: number, sampleRate = SR): number {
   const ratio = (Math.min((440 * 2 ** ((note - 69) / 12)) / sampleRate, 1) * 2048) / 2047;

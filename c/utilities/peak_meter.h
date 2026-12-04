@@ -15,7 +15,7 @@
 #ifndef DAP_PEAK_METER_H
 #define DAP_PEAK_METER_H
 
-#include "../vital/utils.h"
+#include "../lib/utils.h"
 
 enum { DAP_PEAK_METER_PARAMS = 0 };
 #define DAP_PEAK_METER_BLOCK 64u
@@ -54,18 +54,18 @@ DAP_INLINE void dap_peak_meter_set(dap_peak_meter *m, uint32_t param, float valu
 /* The end of PeakMeter::process for one lane. */
 DAP_INLINE void dap_peak_meter_end_block(dap_peak_meter *m) {
   const uint32_t hold_samples = 50000u;
-  m->level = m->peak = dap_flush(dap_vital_max(m->peak, m->block_peak));
+  m->level = m->peak = dap_flush(dap_lib_max(m->peak, m->block_peak));
   m->since += DAP_PEAK_METER_BLOCK;
   if (!(m->peak < m->remembered)) m->since = 0;
-  m->remembered = dap_vital_mask_load(m->remembered, m->remembered_peak, m->since < hold_samples);
-  m->remembered = m->remembered_peak = dap_flush(dap_vital_max(m->peak, m->remembered));
+  m->remembered = dap_lib_mask_load(m->remembered, m->remembered_peak, m->since < hold_samples);
+  m->remembered = m->remembered_peak = dap_flush(dap_lib_max(m->peak, m->remembered));
   m->square_sum = dap_flush(m->square_sum);
-  m->rms = dap_vital_sqrt(m->square_sum * m->rms_scale);
+  m->rms = dap_lib_sqrt(m->square_sum * m->rms_scale);
   m->block_peak = 0.0f;
 }
 
 DAP_INLINE void dap_peak_meter_tick(dap_peak_meter *m, float x) {
-  m->block_peak = dap_vital_max(dap_vital_max(m->block_peak, x), -x);
+  m->block_peak = dap_lib_max(dap_lib_max(m->block_peak, x), -x);
   m->peak *= m->mult;
   m->remembered *= m->remembered_mult;
   m->square_sum *= m->mult;

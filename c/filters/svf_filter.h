@@ -50,7 +50,7 @@
 #ifndef DAP_SVF_FILTER_H
 #define DAP_SVF_FILTER_H
 
-#include "../vital/filter_state.h"
+#include "../lib/filter_state.h"
 
 enum {
   DAP_SVF_FILTER_CUTOFF = 0,
@@ -71,13 +71,13 @@ enum {
 
 /* DigitalSvf::computeSvfOnePoleFilterCoefficient: the SVF's own table function, tan(pi min(ratio, 0.499)). */
 DAP_INLINE float dap_svf_filter_coefficient(float frequency_ratio) {
-  return dap_vital_tan(dap_vital_min(0.499f, frequency_ratio) * DAP_VITAL_PI);
+  return dap_lib_tan(dap_lib_min(0.499f, frequency_ratio) * DAP_LIB_PI);
 }
 
-/* table: dap_vital_lookup_floats(DAP_VITAL_COEFFICIENT_RESOLUTION) floats, shared by every SVF of a module. */
-DAP_INLINE void dap_svf_filter_lookup_init(dap_vital_lookup *l, float *table) {
-  dap_vital_lookup_fill(table, DAP_VITAL_COEFFICIENT_RESOLUTION, 1.0f, dap_svf_filter_coefficient);
-  dap_vital_lookup_init(l, table, DAP_VITAL_COEFFICIENT_RESOLUTION, 1.0f);
+/* table: dap_lib_lookup_floats(DAP_LIB_COEFFICIENT_RESOLUTION) floats, shared by every SVF of a module. */
+DAP_INLINE void dap_svf_filter_lookup_init(dap_lib_lookup *l, float *table) {
+  dap_lib_lookup_fill(table, DAP_LIB_COEFFICIENT_RESOLUTION, 1.0f, dap_svf_filter_coefficient);
+  dap_lib_lookup_init(l, table, DAP_LIB_COEFFICIENT_RESOLUTION, 1.0f);
 }
 
 /* ---- dap_digital_svf: one DigitalSvf voice, driven block by block ---- */
@@ -107,50 +107,50 @@ DAP_INLINE void dap_digital_svf_init(dap_digital_svf *s, float min_resonance, fl
 }
 
 /* DigitalSvf::setupFilter: the block's targets from the filter state. */
-DAP_INLINE void dap_digital_svf_setup(dap_digital_svf *s, const dap_vital_filter_state *fs) {
-  float gain_decibels = dap_vital_clamp(fs->gain, -15.0f, 15.0f);
-  float gain_amplitude = dap_vital_db_to_magnitude(gain_decibels);
-  float resonance_percent = dap_vital_clamp(fs->resonance_percent, 0.0f, 1.0f);
+DAP_INLINE void dap_digital_svf_setup(dap_digital_svf *s, const dap_lib_filter_state *fs) {
+  float gain_decibels = dap_lib_clamp(fs->gain, -15.0f, 15.0f);
+  float gain_amplitude = dap_lib_db_to_magnitude(gain_decibels);
+  float resonance_percent = dap_lib_clamp(fs->resonance_percent, 0.0f, 1.0f);
   float resonance_adjust = resonance_percent * resonance_percent * resonance_percent;
-  float resonance = dap_vital_interpolate(s->min_resonance, s->max_resonance, resonance_adjust);
+  float resonance = dap_lib_interpolate(s->min_resonance, s->max_resonance, resonance_adjust);
   s->drive = fs->drive / (resonance_adjust * 2.0f + 1.0f); /* drive compensation, on by default */
-  s->post_multiply = gain_amplitude / dap_vital_sqrt(fs->drive);
+  s->post_multiply = gain_amplitude / dap_lib_sqrt(fs->drive);
   s->resonance = 1.0f / resonance;
   s->style = fs->style;
 
-  float blend = dap_vital_clamp(fs->pass_blend - 1.0f, -1.0f, 1.0f);
+  float blend = dap_lib_clamp(fs->pass_blend - 1.0f, -1.0f, 1.0f);
   float low, band, high;
-  if (fs->style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND) {
+  if (fs->style == DAP_LIB_FILTER_DUAL_NOTCH_BAND) {
     float t = blend * 0.5f + 0.5f;
-    float drive_t = dap_vital_min(-blend + 1.0f, 1.0f);
+    float drive_t = dap_lib_min(-blend + 1.0f, 1.0f);
     float drive_mult = -t + 2.0f;
-    s->drive = dap_vital_interpolate(fs->drive, s->drive * drive_mult, drive_t);
+    s->drive = dap_lib_interpolate(fs->drive, s->drive * drive_mult, drive_t);
     low = t, band = 0.0f, high = 1.0f;
-  } else if (fs->style == DAP_VITAL_FILTER_NOTCH_PASS_SWAP) {
+  } else if (fs->style == DAP_LIB_FILTER_NOTCH_PASS_SWAP) {
     float drive_t = fabsf(blend);
-    s->drive = dap_vital_interpolate(fs->drive, s->drive, drive_t);
-    low = dap_vital_min(-blend + 1.0f, 1.0f), band = 0.0f, high = dap_vital_min(blend + 1.0f, 1.0f);
-  } else if (fs->style == DAP_VITAL_FILTER_BAND_PEAK_NOTCH) {
-    float drive_t = dap_vital_min(-blend + 1.0f, 1.0f);
-    s->drive = dap_vital_interpolate(fs->drive, s->drive, drive_t);
+    s->drive = dap_lib_interpolate(fs->drive, s->drive, drive_t);
+    low = dap_lib_min(-blend + 1.0f, 1.0f), band = 0.0f, high = dap_lib_min(blend + 1.0f, 1.0f);
+  } else if (fs->style == DAP_LIB_FILTER_BAND_PEAK_NOTCH) {
+    float drive_t = dap_lib_min(-blend + 1.0f, 1.0f);
+    s->drive = dap_lib_interpolate(fs->drive, s->drive, drive_t);
     float drive_inv_t = -drive_t + 1.0f;
-    float mult = dap_vital_sqrt((drive_inv_t * drive_inv_t) * 0.5f + 0.5f);
-    float peak_band_value = -dap_vital_max(-blend, 0.0f);
+    float mult = dap_lib_sqrt((drive_inv_t * drive_inv_t) * 0.5f + 0.5f);
+    float peak_band_value = -dap_lib_max(-blend, 0.0f);
     low = mult * (peak_band_value + 1.0f);
     band = mult * (peak_band_value - blend + 1.0f) * 2.0f;
     high = low;
-  } else if (fs->style == DAP_VITAL_FILTER_SHELVING) {
+  } else if (fs->style == DAP_LIB_FILTER_SHELVING) {
     s->drive = 1.0f;
     s->post_multiply = 1.0f;
-    float low_bell_t = dap_vital_clamp(blend + 1.0f, 0.0f, 1.0f);
-    float bell_high_t = dap_vital_clamp(blend, 0.0f, 1.0f);
+    float low_bell_t = dap_lib_clamp(blend + 1.0f, 0.0f, 1.0f);
+    float bell_high_t = dap_lib_clamp(blend, 0.0f, 1.0f);
     float band_t = 1.0f - blend * blend;
-    float amplitude_sqrt = dap_vital_sqrt(gain_amplitude);
-    low = dap_vital_interpolate(gain_amplitude, 1.0f, low_bell_t);
-    high = dap_vital_interpolate(1.0f, gain_amplitude, bell_high_t);
-    band = s->resonance * amplitude_sqrt * dap_vital_interpolate(1.0f, amplitude_sqrt, band_t);
+    float amplitude_sqrt = dap_lib_sqrt(gain_amplitude);
+    low = dap_lib_interpolate(gain_amplitude, 1.0f, low_bell_t);
+    high = dap_lib_interpolate(1.0f, gain_amplitude, bell_high_t);
+    band = s->resonance * amplitude_sqrt * dap_lib_interpolate(1.0f, amplitude_sqrt, band_t);
   } else {
-    band = dap_vital_sqrt(-blend * blend + 1.0f);
+    band = dap_lib_sqrt(-blend * blend + 1.0f);
     low = blend < 0.0f ? -blend : 0.0f; /* Vital's (-blend) & mask, blend & ~mask */
     high = blend < 0.0f ? 0.0f : blend;
   }
@@ -165,7 +165,7 @@ DAP_INLINE dap_digital_svf_blends dap_digital_svf_delta(dap_digital_svf_blends f
 
 /* A block boundary: the glides restart from the last targets toward new ones (or jump there after a reset), and the
    state is flushed of values below 1e-20. */
-DAP_INLINE void dap_digital_svf_begin(dap_digital_svf *s, const dap_vital_filter_state *fs, int reset) {
+DAP_INLINE void dap_digital_svf_begin(dap_digital_svf *s, const dap_lib_filter_state *fs, int reset) {
   s->cur_resonance = s->resonance, s->cur_drive = s->drive, s->cur_post_multiply = s->post_multiply;
   s->cur1 = s->blends1, s->cur2 = s->blends2;
   dap_digital_svf_setup(s, fs);
@@ -196,8 +196,8 @@ DAP_INLINE void dap_digital_svf_step(dap_digital_svf *s, int dual) {
   {                                                                                         \
     float c0 = 1.0f / (g_squared + g * (k) + 1.0f), c1 = c0 * g, c2 = c0 * g_squared;       \
     float v3 = (in) - ic2;                                                                  \
-    v1 = dap_vital_mul_add(c0 * ic1, c1, v3);                                               \
-    v2 = dap_vital_mul_add(dap_vital_mul_add(ic2, c1, ic1), c2, v3);                        \
+    v1 = dap_lib_mul_add(c0 * ic1, c1, v3);                                               \
+    v2 = dap_lib_mul_add(dap_lib_mul_add(ic2, c1, ic1), c2, v3);                        \
     ic1 = v1 * 2.0f - ic1;                                                                  \
     ic2 = v2 * 2.0f - ic2;                                                                  \
   }
@@ -207,34 +207,34 @@ DAP_INLINE float dap_digital_svf_tick_basic(dap_digital_svf *s, float audio_in, 
                                             const dap_digital_svf_blends *b) {
   float g_squared = g * g, in = drive * audio_in;
   DAP_DIGITAL_SVF_STAGE(s->ic1eq, s->ic2eq, g, g_squared, k, in, v1, v2)
-  return dap_vital_mul_add(dap_vital_mul_add(b->v0 * in, b->v1, v1), b->v2, v2);
+  return dap_lib_mul_add(dap_lib_mul_add(b->v0 * in, b->v1, v1), b->v2, v2);
 }
 
 /* The unresonant first stage of the 24 dB and dual styles, mixed with blends1. */
 DAP_INLINE float dap_digital_svf_pre(dap_digital_svf *s, float in, float g, float g_squared) {
   DAP_DIGITAL_SVF_STAGE(s->ic1eq_pre, s->ic2eq_pre, g, g_squared, 1.0f, in, v1, v2)
-  return dap_vital_mul_add(dap_vital_mul_add(s->cur1.v0 * in, s->cur1.v1, v1), s->cur1.v2, v2);
+  return dap_lib_mul_add(dap_lib_mul_add(s->cur1.v0 * in, s->cur1.v1, v1), s->cur1.v2, v2);
 }
 
 /* One output sample of the style given at the last boundary, after the glides step (Vital's process12, 24, Dual and
    Basic12 loop bodies), times the output gain. */
 DAP_INLINE float dap_digital_svf_tick_style(dap_digital_svf *s, float audio_in, float g, int32_t style) {
-  if (style == DAP_VITAL_FILTER_SHELVING) {
+  if (style == DAP_LIB_FILTER_SHELVING) {
     dap_digital_svf_step(s, 0);
     return dap_digital_svf_tick_basic(s, audio_in, g, s->cur_resonance, s->cur_drive, &s->cur1) * s->cur_post_multiply;
   }
-  if (style == DAP_VITAL_FILTER_12DB) {
+  if (style == DAP_LIB_FILTER_12DB) {
     dap_digital_svf_step(s, 0);
     float y = dap_digital_svf_tick_basic(s, audio_in, g, s->cur_resonance, s->cur_drive, &s->cur1);
-    return dap_vital_f_hard_tanh(y) * s->cur_post_multiply;
+    return dap_lib_f_hard_tanh(y) * s->cur_post_multiply;
   }
-  int dual = style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND;
+  int dual = style == DAP_LIB_FILTER_DUAL_NOTCH_BAND;
   dap_digital_svf_step(s, dual);
   float g_squared = g * g, in = s->cur_drive * audio_in;
-  float distort = dap_vital_f_hard_tanh(dap_digital_svf_pre(s, in, g, g_squared));
+  float distort = dap_lib_f_hard_tanh(dap_digital_svf_pre(s, in, g, g_squared));
   /* 24 dB: tick(distort, drive 1) with blends1; dual: the same stage mixed with blends2. */
   float y = dap_digital_svf_tick_basic(s, distort, g, s->cur_resonance, 1.0f, dual ? &s->cur2 : &s->cur1);
-  return dap_vital_f_hard_tanh(y) * s->cur_post_multiply;
+  return dap_lib_f_hard_tanh(y) * s->cur_post_multiply;
 }
 
 DAP_INLINE float dap_digital_svf_tick(dap_digital_svf *s, float audio_in, float g) {
@@ -248,7 +248,7 @@ typedef struct {
 } dap_svf_filter_params;
 
 typedef struct {
-  dap_vital_lookup lookup; /* the SVF table, shared */
+  dap_lib_lookup lookup; /* the SVF table, shared */
   float inv_sample_rate;
   dap_svf_filter_params next; /* set since the last boundary */
   dap_digital_svf svf;
@@ -275,7 +275,7 @@ DAP_INLINE void dap_svf_filter_reset(dap_svf_filter *s) {
 }
 
 /* lookup: filled by dap_svf_filter_lookup_init; its table must outlive the core. */
-DAP_INLINE void dap_svf_filter_init(dap_svf_filter *s, float sample_rate, const dap_vital_lookup *lookup) {
+DAP_INLINE void dap_svf_filter_init(dap_svf_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
   s->lookup = *lookup;
   s->inv_sample_rate = 1.0f / sample_rate;
   s->next = (dap_svf_filter_params){ .cutoff = DAP_SVF_FILTER_DEFAULT_CUTOFF, .resonance = 0.5f };
@@ -287,12 +287,12 @@ DAP_INLINE void dap_svf_filter_init(dap_svf_filter *s, float sample_rate, const 
 
 DAP_INLINE void dap_svf_filter_block(dap_svf_filter *s) {
   const dap_svf_filter_params *p = &s->next;
-  dap_vital_filter_state fs;
-  dap_vital_filter_state_init(&fs);
-  dap_vital_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, p->gain, p->style, p->blend, 0.5f, 0.5f, 0.0f);
+  dap_lib_filter_state fs;
+  dap_lib_filter_state_init(&fs);
+  dap_lib_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, p->gain, p->style, p->blend, 0.5f, 0.5f, 0.0f);
   dap_digital_svf_begin(&s->svf, &fs, (int)s->reset);
   s->reset = 0;
-  s->coefficient = dap_vital_lookup_cubic(&s->lookup, dap_vital_min(p->cutoff * s->inv_sample_rate, 1.0f));
+  s->coefficient = dap_lib_lookup_cubic(&s->lookup, dap_lib_min(p->cutoff * s->inv_sample_rate, 1.0f));
 }
 
 DAP_INLINE float dap_svf_filter_tick(dap_svf_filter *s, float x) {
@@ -317,11 +317,11 @@ DAP_INLINE void dap_svf_filter_process(dap_svf_filter *s, const float *in, float
     if (n > frames - i) n = frames - i;
     st.phase = (st.phase + n) & (DAP_SVF_FILTER_BLOCK - 1u);
     switch (st.svf.style) {
-      case DAP_VITAL_FILTER_12DB: DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_VITAL_FILTER_12DB) break;
-      case DAP_VITAL_FILTER_SHELVING: DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_VITAL_FILTER_SHELVING) break;
-      case DAP_VITAL_FILTER_DUAL_NOTCH_BAND:
-        DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_VITAL_FILTER_DUAL_NOTCH_BAND) break;
-      default: DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_VITAL_FILTER_24DB) break;
+      case DAP_LIB_FILTER_12DB: DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_LIB_FILTER_12DB) break;
+      case DAP_LIB_FILTER_SHELVING: DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_LIB_FILTER_SHELVING) break;
+      case DAP_LIB_FILTER_DUAL_NOTCH_BAND:
+        DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_LIB_FILTER_DUAL_NOTCH_BAND) break;
+      default: DAP_SVF_FILTER_RUN(st, in, out, i, i + n, DAP_LIB_FILTER_24DB) break;
     }
     i += n;
   }
@@ -330,14 +330,14 @@ DAP_INLINE void dap_svf_filter_process(dap_svf_filter *s, const float *in, float
 #undef DAP_SVF_FILTER_RUN
 
 #ifdef __wasm_simd128__
-#include "../vital/simd.h"
+#include "../lib/simd.h"
 
 /* ---- dap_digital_svf4: four 12 dB dap_digital_svf voices in the four lanes of f32x4s ----
    Each lane is one voice with its own glides and integrator gain, all in the 12 dB style (formant_filter's four
    formants; the other styles have no vector user). The control path stays scalar: dap_digital_svf_begin runs per voice
    at each block boundary and dap_digital_svf4_begin takes its glides over as lanes; the audio state lives only here.
    Lane l computes what dap_digital_svf_tick computes for voice l in that style, operation for operation
-   (c/vital/simd.h), so a core that switches to it keeps its output bit for bit. VERIFIED through formant_filter's
+   (c/lib/simd.h), so a core that switches to it keeps its output bit for bit. VERIFIED through formant_filter's
    SIMD-vs-scalar renders (tests/filters/formant_simd.test.ts). */
 typedef struct {
   dap_f32x4 v0, v1, v2;
@@ -351,9 +351,9 @@ typedef struct {
   dap_f32x4 ic1eq, ic2eq;
 } dap_digital_svf4;
 
-DAP_INLINE void dap_digital_svf4_reset(dap_digital_svf4 *s) { s->ic1eq = s->ic2eq = dap_vital4_splat(0.0f); }
+DAP_INLINE void dap_digital_svf4_reset(dap_digital_svf4 *s) { s->ic1eq = s->ic2eq = dap_lib4_splat(0.0f); }
 
-#define DAP_DIGITAL_SVF4_LANES(field) dap_vital4_make(a->field, b->field, c->field, d->field)
+#define DAP_DIGITAL_SVF4_LANES(field) dap_lib4_make(a->field, b->field, c->field, d->field)
 #define DAP_DIGITAL_SVF4_BLENDS(field)                                                                   \
   (dap_digital_svf4_blends) {                                                                            \
     DAP_DIGITAL_SVF4_LANES(field.v0), DAP_DIGITAL_SVF4_LANES(field.v1), DAP_DIGITAL_SVF4_LANES(field.v2) \
@@ -370,7 +370,7 @@ DAP_INLINE void dap_digital_svf4_begin(dap_digital_svf4 *v, const dap_digital_sv
   v->d_drive = DAP_DIGITAL_SVF4_LANES(d_drive);
   v->d_post_multiply = DAP_DIGITAL_SVF4_LANES(d_post_multiply);
   v->d1 = DAP_DIGITAL_SVF4_BLENDS(d1);
-  v->ic1eq = dap_vital4_flush(v->ic1eq), v->ic2eq = dap_vital4_flush(v->ic2eq);
+  v->ic1eq = dap_lib4_flush(v->ic1eq), v->ic2eq = dap_lib4_flush(v->ic2eq);
 }
 #undef DAP_DIGITAL_SVF4_BLENDS
 #undef DAP_DIGITAL_SVF4_LANES
@@ -384,20 +384,20 @@ DAP_INLINE dap_f32x4 dap_digital_svf4_tick_12db(dap_digital_svf4 *s, dap_f32x4 a
   dap_f32x4 g_squared = g * g, in = s->cur_drive * audio_in;
   dap_f32x4 c0 = 1.0f / (g_squared + g * s->cur_resonance + 1.0f), c1 = c0 * g, c2 = c0 * g_squared;
   dap_f32x4 v3 = in - s->ic2eq;
-  dap_f32x4 v1 = dap_vital4_mul_add(c0 * s->ic1eq, c1, v3);
-  dap_f32x4 v2 = dap_vital4_mul_add(dap_vital4_mul_add(s->ic2eq, c1, s->ic1eq), c2, v3);
+  dap_f32x4 v1 = dap_lib4_mul_add(c0 * s->ic1eq, c1, v3);
+  dap_f32x4 v2 = dap_lib4_mul_add(dap_lib4_mul_add(s->ic2eq, c1, s->ic1eq), c2, v3);
   s->ic1eq = v1 * 2.0f - s->ic1eq;
   s->ic2eq = v2 * 2.0f - s->ic2eq;
   const dap_digital_svf4_blends *b = &s->cur1;
-  dap_f32x4 y = dap_vital4_mul_add(dap_vital4_mul_add(b->v0 * in, b->v1, v1), b->v2, v2);
-  return dap_vital4_f_hard_tanh(y) * s->cur_post_multiply;
+  dap_f32x4 y = dap_lib4_mul_add(dap_lib4_mul_add(b->v0 * in, b->v1, v1), b->v2, v2);
+  return dap_lib4_f_hard_tanh(y) * s->cur_post_multiply;
 }
 
 /* ---- dap_svf_filter4: two to four channels in four lanes ----
    A module sets all its channels alike, so the lanes share one scalar core for the parameters, the glides and the
    coefficient, stepped once per sample, and the stage coefficients c0, c1, c2 (one division per sample for all
    lanes); only the audio state is per lane. Lane c computes what dap_digital_svf_tick computes for channel c, operation
-   for operation (c/vital/simd.h). A single channel runs the scalar core (wasm/filters/svf_filter.c): with one busy lane
+   for operation (c/lib/simd.h). A single channel runs the scalar core (wasm/filters/svf_filter.c): with one busy lane
    this path cost more than the scalar loop in JavaScriptCore (x1.14, 20 rounds).
    Why this layout: the A/B rejected two others (Node, 20 rounds, 2026-12-04). Four dap_digital_svf4-style voices with
    splatted glides ran stereo at x0.89 and mono at x1.76; shared scalar glides with the style branch inside the sample
@@ -417,10 +417,10 @@ typedef struct {
 
 DAP_INLINE void dap_svf_filter4_reset(dap_svf_filter4 *v) {
   dap_svf_filter_reset(&v->s);
-  v->ic1eq_pre = v->ic2eq_pre = v->ic1eq = v->ic2eq = dap_vital4_splat(0.0f);
+  v->ic1eq_pre = v->ic2eq_pre = v->ic1eq = v->ic2eq = dap_lib4_splat(0.0f);
 }
 
-DAP_INLINE void dap_svf_filter4_init(dap_svf_filter4 *v, float sample_rate, const dap_vital_lookup *lookup) {
+DAP_INLINE void dap_svf_filter4_init(dap_svf_filter4 *v, float sample_rate, const dap_lib_lookup *lookup) {
   dap_svf_filter_init(&v->s, sample_rate, lookup);
   dap_svf_filter4_reset(v);
 }
@@ -443,34 +443,34 @@ DAP_INLINE dap_f32x4 dap_svf_filter4_basic(dap_f32x4 *ic1, dap_f32x4 *ic2, dap_f
 DAP_INLINE dap_f32x4 dap_svf_filter4_sample(dap_svf_filter4 *v, dap_f32x4 audio_in, int32_t style) {
   dap_digital_svf *s = &v->s.svf;
   float g = v->s.coefficient;
-  if (style == DAP_VITAL_FILTER_SHELVING || style == DAP_VITAL_FILTER_12DB) {
+  if (style == DAP_LIB_FILTER_SHELVING || style == DAP_LIB_FILTER_12DB) {
     dap_digital_svf_step(s, 0);
     dap_f32x4 y = dap_svf_filter4_basic(&v->ic1eq, &v->ic2eq, audio_in, g, s->cur_resonance, s->cur_drive, &s->cur1);
-    if (style == DAP_VITAL_FILTER_12DB) y = dap_vital4_f_hard_tanh(y);
+    if (style == DAP_LIB_FILTER_12DB) y = dap_lib4_f_hard_tanh(y);
     return y * s->cur_post_multiply;
   }
-  int dual = style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND;
+  int dual = style == DAP_LIB_FILTER_DUAL_NOTCH_BAND;
   dap_digital_svf_step(s, dual);
   dap_f32x4 in = s->cur_drive * audio_in;
   dap_f32x4 pre = dap_svf_filter4_basic(&v->ic1eq_pre, &v->ic2eq_pre, in, g, 1.0f, 1.0f, &s->cur1);
-  dap_f32x4 distort = dap_vital4_f_hard_tanh(pre);
+  dap_f32x4 distort = dap_lib4_f_hard_tanh(pre);
   /* 24 dB: the second stage at drive 1 with blends1; dual: mixed with blends2. */
   const dap_digital_svf_blends *b = dual ? &s->cur2 : &s->cur1;
   dap_f32x4 y = dap_svf_filter4_basic(&v->ic1eq, &v->ic2eq, distort, g, s->cur_resonance, 1.0f, b);
-  return dap_vital4_f_hard_tanh(y) * s->cur_post_multiply;
+  return dap_lib4_f_hard_tanh(y) * s->cur_post_multiply;
 }
 
 /* Frames [from, to) of one block in one style; channel c < lanes reads in[c] and writes out[c], the lanes above run on
    silence. */
 #define DAP_SVF_FILTER4_RUN(st, in, out, lanes, from, to, style)                                              \
   for (uint32_t j = (from); j < (to); j++) {                                                                 \
-    dap_f32x4 x = dap_vital4_make(in[0][j], lanes > 1 ? in[1][j] : 0.0f, lanes > 2 ? in[2][j] : 0.0f,        \
+    dap_f32x4 x = dap_lib4_make(in[0][j], lanes > 1 ? in[1][j] : 0.0f, lanes > 2 ? in[2][j] : 0.0f,        \
                                   lanes > 3 ? in[3][j] : 0.0f);                                              \
     dap_f32x4 y = dap_svf_filter4_sample(&st, x, style);                                                     \
-    out[0][j] = dap_vital4_lane(y, 0);                                                                       \
-    if (lanes > 1) out[1][j] = dap_vital4_lane(y, 1);                                                        \
-    if (lanes > 2) out[2][j] = dap_vital4_lane(y, 2);                                                        \
-    if (lanes > 3) out[3][j] = dap_vital4_lane(y, 3);                                                        \
+    out[0][j] = dap_lib4_lane(y, 0);                                                                       \
+    if (lanes > 1) out[1][j] = dap_lib4_lane(y, 1);                                                        \
+    if (lanes > 2) out[2][j] = dap_lib4_lane(y, 2);                                                        \
+    if (lanes > 3) out[3][j] = dap_lib4_lane(y, 3);                                                        \
   }
 
 /* The style can change only at a block boundary, so each run of frames up to the next one gets a loop of its style.
@@ -481,19 +481,19 @@ DAP_INLINE void dap_svf_filter4_process(dap_svf_filter4 *v, const float *const *
   for (uint32_t i = 0; i < frames;) {
     if (st.s.phase == 0) {
       dap_svf_filter_block(&st.s);
-      st.ic1eq_pre = dap_vital4_flush(st.ic1eq_pre), st.ic2eq_pre = dap_vital4_flush(st.ic2eq_pre);
-      st.ic1eq = dap_vital4_flush(st.ic1eq), st.ic2eq = dap_vital4_flush(st.ic2eq);
+      st.ic1eq_pre = dap_lib4_flush(st.ic1eq_pre), st.ic2eq_pre = dap_lib4_flush(st.ic2eq_pre);
+      st.ic1eq = dap_lib4_flush(st.ic1eq), st.ic2eq = dap_lib4_flush(st.ic2eq);
     }
     uint32_t n = DAP_SVF_FILTER_BLOCK - st.s.phase;
     if (n > frames - i) n = frames - i;
     st.s.phase = (st.s.phase + n) & (DAP_SVF_FILTER_BLOCK - 1u);
     switch (st.s.svf.style) {
-      case DAP_VITAL_FILTER_12DB: DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_VITAL_FILTER_12DB) break;
-      case DAP_VITAL_FILTER_SHELVING:
-        DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_VITAL_FILTER_SHELVING) break;
-      case DAP_VITAL_FILTER_DUAL_NOTCH_BAND:
-        DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_VITAL_FILTER_DUAL_NOTCH_BAND) break;
-      default: DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_VITAL_FILTER_24DB) break;
+      case DAP_LIB_FILTER_12DB: DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_LIB_FILTER_12DB) break;
+      case DAP_LIB_FILTER_SHELVING:
+        DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_LIB_FILTER_SHELVING) break;
+      case DAP_LIB_FILTER_DUAL_NOTCH_BAND:
+        DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_LIB_FILTER_DUAL_NOTCH_BAND) break;
+      default: DAP_SVF_FILTER4_RUN(st, in, out, lanes, i, i + n, DAP_LIB_FILTER_24DB) break;
     }
     i += n;
   }

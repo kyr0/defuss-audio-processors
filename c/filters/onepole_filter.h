@@ -1,7 +1,7 @@
 /* First-order lowpass or highpass (6 dB per octave): Vital's one-pole stage with the exact bilinear coefficient.
 
    The stage is Vital's OnePoleFilter::tickBasic (vendor/vital/src/synthesis/filters/one_pole_filter.h, Copyright
-   2013-2019 Matt Tytel, GPL-3.0-or-later), shared with the other Vital ports through c/vital/one_pole.h: a trapezoidal
+   2013-2019 Matt Tytel, GPL-3.0-or-later), shared with the other Vital ports through c/lib/one_pole.h: a trapezoidal
    integrator, delta = G (x - s), output s + delta, new state s + 2 delta. That is Zavalishin's topology-preserving
    transform ("The Art of VA Filter Design", ch. 3), which this module computed before the port, operation for
    operation. The highpass is x minus the lowpass, as in Vital's comb filter.
@@ -24,9 +24,9 @@
      bit for bit on noise at a fixed cutoff in both modes, and within 7.5e-8 with the cutoff changed on every sample,
      where Apple's and musl's tanf round some of the 4,096 coefficients 1 ULP apart.
    - Saturation. Vital's tick() can bend the state through a curve (futils::quickTanh in its dirty filter). That is a
-     distortion, not a better one-pole. VERIFIED: measured natively with c/vital/one_pole.h (2026-12-04), a 100 Hz
+     distortion, not a better one-pole. VERIFIED: measured natively with c/lib/one_pole.h (2026-12-04), a 100 Hz
      sine through a 1 kHz lowpass gets 0.76% THD at amplitude 0.5, 6.8% at 1 and 18% at 2 (harmonics 2 to 5), where
-     tickBasic adds none. This module stays linear; a port that wants the curve calls dap_vital_one_pole_tick.
+     tickBasic adds none. This module stays linear; a port that wants the curve calls dap_lib_one_pole_tick.
    - Cost. A sample costs one multiply and three adds in both. A cutoff change costs one tanf. VERIFIED: measured in
      Wasm (2026-12-04, interleaved A/B rounds of 2^20 samples, cutoff set before every sample, medians): 4.3 ns per
      sample in Node 26 and 2.9 ns in Bun 1.4.3, against 7.2 and 5.4 ns when this module computed t with the
@@ -35,7 +35,7 @@
 #ifndef DAP_ONEPOLE_FILTER_H
 #define DAP_ONEPOLE_FILTER_H
 
-#include "../vital/one_pole.h"
+#include "../lib/one_pole.h"
 
 enum { DAP_ONEPOLE_FILTER_LOWPASS = 0, DAP_ONEPOLE_FILTER_HIGHPASS = 1 };
 enum { DAP_ONEPOLE_FILTER_MODE = 0, DAP_ONEPOLE_FILTER_CUTOFF = 1, DAP_ONEPOLE_FILTER_PARAMS = 2 };
@@ -43,7 +43,7 @@ enum { DAP_ONEPOLE_FILTER_MODE = 0, DAP_ONEPOLE_FILTER_CUTOFF = 1, DAP_ONEPOLE_F
 typedef struct {
   float sample_rate;
   float g; /* G = t / (1 + t), t = tan(pi fc / fs) */
-  dap_vital_one_pole stage;
+  dap_lib_one_pole stage;
   uint32_t mode;
 } dap_onepole_filter;
 
@@ -62,7 +62,7 @@ DAP_INLINE void dap_onepole_filter_set(dap_onepole_filter *f, uint32_t param, fl
   else if (param == DAP_ONEPOLE_FILTER_CUTOFF) dap_onepole_filter_cutoff(f, value);
 }
 
-DAP_INLINE void dap_onepole_filter_reset(dap_onepole_filter *f) { dap_vital_one_pole_reset(&f->stage); }
+DAP_INLINE void dap_onepole_filter_reset(dap_onepole_filter *f) { dap_lib_one_pole_reset(&f->stage); }
 
 DAP_INLINE void dap_onepole_filter_init(dap_onepole_filter *f, float sample_rate) {
   f->sample_rate = sample_rate;
@@ -72,7 +72,7 @@ DAP_INLINE void dap_onepole_filter_init(dap_onepole_filter *f, float sample_rate
 }
 
 DAP_INLINE float dap_onepole_filter_lowpass(dap_onepole_filter *f, float x) {
-  return dap_vital_one_pole_tick_basic(&f->stage, x, f->g);
+  return dap_lib_one_pole_tick_basic(&f->stage, x, f->g);
 }
 
 DAP_INLINE float dap_onepole_filter_highpass(dap_onepole_filter *f, float x) { return x - dap_onepole_filter_lowpass(f, x); }
@@ -85,7 +85,7 @@ DAP_INLINE void dap_onepole_filter_process(dap_onepole_filter *f, const float *i
     for (uint32_t i = 0; i < n; i++) out[i] = dap_onepole_filter_highpass(&s, in[i]);
   else
     for (uint32_t i = 0; i < n; i++) out[i] = dap_onepole_filter_lowpass(&s, in[i]);
-  dap_vital_one_pole_flush(&s.stage);
+  dap_lib_one_pole_flush(&s.stage);
   f->stage = s.stage;
 }
 

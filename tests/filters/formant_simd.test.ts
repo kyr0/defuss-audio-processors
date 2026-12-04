@@ -2,7 +2,7 @@
  * channels in lanes) against their scalar paths, bit for bit. tests/filters/formant_simd.c builds formant_filter.h's
  * vector helpers next to their scalar twins, and each module without -msimd128, where it takes its scalar path. Outputs
  * must hold the scalar result's exact bits where that result is a number and a NaN where it is NaN: Wasm leaves a NaN
- * result's sign and payload to the engine (.vae/MEMORY.md, c/vital/simd.h). */
+ * result's sign and payload to the engine (.vae/MEMORY.md, c/lib/simd.h). */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { formantFilter } from '../../src/filters/formant_filter.ts';

@@ -21,15 +21,15 @@ EXPORT(so_ptr) uint32_t *so_ptr(void) { return so; }
 #define UNARY(name, vexpr, sexpr)                                                                         \
   EXPORT(name) void t_##name(int n) {                                                                   \
     for (int i = 0; i < n; i += 4) {                                                                    \
-      dap_f32x4 x = dap_vital4_load(a + i);                                                             \
+      dap_f32x4 x = dap_lib4_load(a + i);                                                             \
       wasm_v128_store(vo + i, DAP_V(vexpr));                                                            \
     }                                                                                                   \
     _Pragma("clang loop vectorize(disable) interleave(disable)") for (int i = 0; i < n; i++) {          \
       float x = a[i];                                                                                   \
-      so[i] = dap_vital_float_to_int_bits(sexpr);                                                       \
+      so[i] = dap_lib_float_to_int_bits(sexpr);                                                       \
     }                                                                                                   \
   }
 
-UNARY(pass, dap_diode_filter4_pass(x), dap_vital_pass(x))
+UNARY(pass, dap_diode_filter4_pass(x), dap_lib_pass(x))
 UNARY(clip, dap_diode_filter4_clip(x), dap_diode_filter_clip(x))
 #endif

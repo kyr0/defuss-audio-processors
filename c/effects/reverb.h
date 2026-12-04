@@ -58,9 +58,9 @@
 #ifndef DAP_REVERB_H
 #define DAP_REVERB_H
 
-#include "../vital/futils.h"
-#include "../vital/memory.h"
-#include "../vital/one_pole.h"
+#include "../lib/futils.h"
+#include "../lib/memory.h"
+#include "../lib/one_pole.h"
 
 enum {
   DAP_REVERB_DECAY = 0,            /* seconds */
@@ -100,12 +100,12 @@ typedef struct {
   dap_reverb_params next; /* set since the last block boundary */
   float *feedback_memories[16]; /* line 4 k + lane: max_feedback_size + 4 floats; the lookups start one in */
   float *allpass[4];            /* container k: 4 max_allpass_size floats, lanes interleaved like Vital's poly_float */
-  dap_vital_memory memory[2];   /* the predelay, left and right */
+  dap_lib_memory memory[2];   /* the predelay, left and right */
   uint32_t max_feedback_size, max_allpass_size, feedback_mask, allpass_mask, poly_allpass_mask;
   float max_delay;
   /* Reverb's members. */
   float decays[4][4];
-  dap_vital_one_pole low_shelf[4][4], high_shelf[4][4], low_pre[2], high_pre[2];
+  dap_lib_one_pole low_shelf[4][4], high_shelf[4][4], low_pre[2], high_pre[2];
   float low_pre_coefficient, high_pre_coefficient, low_coefficient, low_amplitude, high_coefficient, high_amplitude;
   float chorus_phase, chorus_amount[4];
   float sample_delay, sample_delay_increment, dry, wet;
@@ -139,7 +139,7 @@ DAP_INLINE int32_t dap_reverb_request(float sample_rate, float capacity) {
 DAP_INLINE uint32_t dap_reverb_floats(float sample_rate, float capacity) {
   uint32_t scale = (uint32_t)dap_reverb_buffer_scale(sample_rate);
   uint32_t feedback = scale * (1u << 15) + 4u, allpass = 4u * scale * (1u << 10);
-  return 16u * feedback + 4u * allpass + 2u * dap_vital_memory_floats(dap_reverb_request(sample_rate, capacity));
+  return 16u * feedback + 4u * allpass + 2u * dap_lib_memory_floats(dap_reverb_request(sample_rate, capacity));
 }
 
 DAP_INLINE void dap_reverb_set(dap_reverb *r, uint32_t param, float value) {
@@ -165,16 +165,16 @@ DAP_INLINE void dap_reverb_set(dap_reverb *r, uint32_t param, float value) {
 DAP_INLINE void dap_reverb_reset(dap_reverb *r) {
   r->wet = r->dry = 0.0f;
   for (int c = 0; c < 2; ++c) {
-    dap_vital_one_pole_reset(&r->low_pre[c]);
-    dap_vital_one_pole_reset(&r->high_pre[c]);
-    dap_vital_memory_clear_all(&r->memory[c]);
+    dap_lib_one_pole_reset(&r->low_pre[c]);
+    dap_lib_one_pole_reset(&r->high_pre[c]);
+    dap_lib_memory_clear_all(&r->memory[c]);
   }
-  float chorus_amount = dap_vital_clamp(r->next.chorus_amount, 0.0f, 1.0f) * 2500.0f; /* kMaxChorusDrift */
+  float chorus_amount = dap_lib_clamp(r->next.chorus_amount, 0.0f, 1.0f) * 2500.0f; /* kMaxChorusDrift */
   for (int k = 0; k < 4; ++k) {
     r->chorus_amount[k] = chorus_amount;
     for (int l = 0; l < 4; ++l) {
-      dap_vital_one_pole_reset(&r->low_shelf[k][l]);
-      dap_vital_one_pole_reset(&r->high_shelf[k][l]);
+      dap_lib_one_pole_reset(&r->low_shelf[k][l]);
+      dap_lib_one_pole_reset(&r->high_shelf[k][l]);
       r->decays[k][l] = 0.0f;
     }
     for (uint32_t i = 0; i < 4u * r->max_allpass_size; ++i) r->allpass[k][i] = 0.0f;
@@ -200,9 +200,9 @@ DAP_INLINE void dap_reverb_init(dap_reverb *r, float sample_rate, float *mem, fl
   for (int i = 0; i < 16; ++i, mem += r->max_feedback_size + 4u) r->feedback_memories[i] = mem;
   for (int k = 0; k < 4; ++k, mem += 4u * r->max_allpass_size) r->allpass[k] = mem;
   int32_t size = dap_reverb_request(sample_rate, capacity);
-  dap_vital_memory_init(&r->memory[0], mem, size);
-  dap_vital_memory_init(&r->memory[1], mem + dap_vital_memory_floats(size), size);
-  r->max_delay = dap_vital_min(DAP_REVERB_MAX_SAMPLE_RATE, (float)dap_vital_memory_max_period(&r->memory[0]));
+  dap_lib_memory_init(&r->memory[0], mem, size);
+  dap_lib_memory_init(&r->memory[1], mem + dap_lib_memory_floats(size), size);
+  r->max_delay = dap_lib_min(DAP_REVERB_MAX_SAMPLE_RATE, (float)dap_lib_memory_max_period(&r->memory[0]));
   r->low_pre_coefficient = r->high_pre_coefficient = r->low_coefficient = r->high_coefficient = 0.1f;
   r->low_amplitude = r->high_amplitude = 0.0f;
   r->chorus_phase = 0.0f;
@@ -218,7 +218,7 @@ DAP_INLINE void dap_reverb_init(dap_reverb *r, float sample_rate, float *mem, fl
 DAP_INLINE void dap_reverb_begin(dap_reverb *r) {
   const dap_reverb_params *n = &r->next;
   const float tick_increment = 1.0f / (float)DAP_REVERB_BLOCK;
-  const float pi = DAP_VITAL_PI;
+  const float pi = DAP_LIB_PI;
   const float sample_rate = (float)(int32_t)r->sample_rate;
   const float ratio = r->sample_rate_ratio;
   for (int i = 0; i < 16; ++i) { /* wrapFeedbackBuffer */
@@ -238,34 +238,34 @@ DAP_INLINE void dap_reverb_begin(dap_reverb *r) {
   r->cur_high = r->high_coefficient;
   r->cur_high_amplitude = r->high_amplitude;
 
-  float wet_in = dap_vital_clamp(n->wet, 0.0f, 1.0f);
-  r->wet = dap_vital_f_equal_power_fade(wet_in);
-  r->dry = dap_vital_f_equal_power_fade_inverse(wet_in);
+  float wet_in = dap_lib_clamp(n->wet, 0.0f, 1.0f);
+  r->wet = dap_lib_f_equal_power_fade(wet_in);
+  r->dry = dap_lib_f_equal_power_fade_inverse(wet_in);
   r->d_wet = (r->wet - r->cur_wet) * tick_increment;
   r->d_dry = (r->dry - r->cur_dry) * tick_increment;
 
-  float note = dap_vital_clamp(n->pre_low_cutoff, 0.0f, 130.0f);
-  r->low_pre_coefficient = dap_vital_one_pole_coefficient(dap_vital_midi_note_to_frequency(note), sample_rate);
-  note = dap_vital_clamp(n->pre_high_cutoff, 0.0f, 130.0f);
-  r->high_pre_coefficient = dap_vital_one_pole_coefficient(dap_vital_midi_note_to_frequency(note), sample_rate);
-  note = dap_vital_clamp(n->low_cutoff, 0.0f, 130.0f);
-  r->low_coefficient = dap_vital_one_pole_coefficient(dap_vital_midi_note_to_frequency(note), sample_rate);
-  note = dap_vital_clamp(n->high_cutoff, 0.0f, 130.0f);
-  r->high_coefficient = dap_vital_one_pole_coefficient(dap_vital_midi_note_to_frequency(note), sample_rate);
+  float note = dap_lib_clamp(n->pre_low_cutoff, 0.0f, 130.0f);
+  r->low_pre_coefficient = dap_lib_one_pole_coefficient(dap_lib_midi_note_to_frequency(note), sample_rate);
+  note = dap_lib_clamp(n->pre_high_cutoff, 0.0f, 130.0f);
+  r->high_pre_coefficient = dap_lib_one_pole_coefficient(dap_lib_midi_note_to_frequency(note), sample_rate);
+  note = dap_lib_clamp(n->low_cutoff, 0.0f, 130.0f);
+  r->low_coefficient = dap_lib_one_pole_coefficient(dap_lib_midi_note_to_frequency(note), sample_rate);
+  note = dap_lib_clamp(n->high_cutoff, 0.0f, 130.0f);
+  r->high_coefficient = dap_lib_one_pole_coefficient(dap_lib_midi_note_to_frequency(note), sample_rate);
   r->d_high = (r->high_coefficient - r->cur_high) * tick_increment;
 
-  r->low_amplitude = 1.0f - dap_vital_db_to_magnitude(dap_vital_clamp(n->low_gain, -24.0f, 0.0f));
-  r->high_amplitude = dap_vital_db_to_magnitude(dap_vital_clamp(n->high_gain, -24.0f, 0.0f));
+  r->low_amplitude = 1.0f - dap_lib_db_to_magnitude(dap_lib_clamp(n->low_gain, -24.0f, 0.0f));
+  r->high_amplitude = dap_lib_db_to_magnitude(dap_lib_clamp(n->high_gain, -24.0f, 0.0f));
   r->d_high_amplitude = (r->high_amplitude - r->cur_high_amplitude) * tick_increment;
 
-  float size = dap_vital_clamp(n->size, 0.0f, 1.0f);
-  float size_mult = dap_vital_f_pow(2.0f, size * 4.0f + -3.0f); /* kSizePowerRange, kMinSizePower */
-  float decay_samples = dap_vital_clamp(n->decay, 0.1f, 100.0f) * (float)DAP_REVERB_BASE_SAMPLE_RATE;
+  float size = dap_lib_clamp(n->size, 0.0f, 1.0f);
+  float size_mult = dap_lib_f_pow(2.0f, size * 4.0f + -3.0f); /* kSizePowerRange, kMinSizePower */
+  float decay_samples = dap_lib_clamp(n->decay, 0.1f, 100.0f) * (float)DAP_REVERB_BASE_SAMPLE_RATE;
   float decay_period = size_mult / decay_samples;
   for (int k = 0; k < 4; ++k)
     for (int l = 0; l < 4; ++l) {
       r->cur_decay[k][l] = r->decays[k][l];
-      r->decays[k][l] = dap_vital_pow(0.001f, dap_reverb_feedback_delays[k][l] * decay_period); /* kT60Amplitude */
+      r->decays[k][l] = dap_lib_pow(0.001f, dap_reverb_feedback_delays[k][l] * decay_period); /* kT60Amplitude */
       r->d_decay[k][l] = (r->decays[k][l] - r->cur_decay[k][l]) * tick_increment;
     }
 
@@ -277,27 +277,27 @@ DAP_INLINE void dap_reverb_begin(dap_reverb *r) {
       r->allpass_offset[k][l] = (uint32_t)(dap_reverb_allpass_delays[k][s] * r->buffer_scale * 4) + delay_offset[s];
     }
 
-  float chorus_frequency = dap_vital_clamp(n->chorus_frequency, 0.0f, 16.0f); /* kMaxChorusFrequency */
+  float chorus_frequency = dap_lib_clamp(n->chorus_frequency, 0.0f, 16.0f); /* kMaxChorusFrequency */
   float chorus_phase_increment = chorus_frequency / sample_rate;
   float network_offset = 2.0f * pi / 16.0f;
   float container_phase[4];
   for (int l = 0; l < 4; ++l) container_phase[l] = (float)l * network_offset + r->chorus_phase * 2.0f * pi;
   r->chorus_phase += (float)DAP_REVERB_BLOCK * chorus_phase_increment;
   r->chorus_phase -= floorf(r->chorus_phase);
-  r->chorus_increment_real = dap_vital_cos(chorus_phase_increment * (2.0f * pi));
-  r->chorus_increment_imaginary = dap_vital_sin(chorus_phase_increment * (2.0f * pi));
+  r->chorus_increment_real = dap_lib_cos(chorus_phase_increment * (2.0f * pi));
+  r->chorus_increment_imaginary = dap_lib_sin(chorus_phase_increment * (2.0f * pi));
   for (int l = 0; l < 4; ++l) {
-    r->chorus_real[l] = dap_vital_cos(container_phase[l]);
-    r->chorus_imaginary[l] = dap_vital_sin(container_phase[l]);
+    r->chorus_real[l] = dap_lib_cos(container_phase[l]);
+    r->chorus_imaginary[l] = dap_lib_sin(container_phase[l]);
   }
 
   for (int k = 0; k < 4; ++k)
     for (int l = 0; l < 4; ++l) r->delay[k][l] = size_mult * dap_reverb_feedback_delays[k][l] * ratio;
 
-  float chorus_target = dap_vital_clamp(n->chorus_amount, 0.0f, 1.0f) * 2500.0f * ratio; /* kMaxChorusDrift */
+  float chorus_target = dap_lib_clamp(n->chorus_amount, 0.0f, 1.0f) * 2500.0f * ratio; /* kMaxChorusDrift */
   for (int l = 0; l < 4; ++l) {
     float amount = chorus_target;
-    for (int k = 0; k < 4; ++k) amount = dap_vital_min(amount, r->delay[k][l] - 32.0f);
+    for (int k = 0; k < 4; ++k) amount = dap_lib_min(amount, r->delay[k][l] - 32.0f);
     r->cur_chorus_amount[l] = r->chorus_amount[l];
     r->chorus_amount[l] = amount;
     r->d_chorus_amount[l] = (amount - r->cur_chorus_amount[l]) * tick_increment;
@@ -307,8 +307,8 @@ DAP_INLINE void dap_reverb_begin(dap_reverb *r) {
   r->cur_sample_delay = r->sample_delay;
   r->cur_delay_increment = r->sample_delay_increment;
   float end_target = r->cur_sample_delay + r->cur_delay_increment * (float)DAP_REVERB_BLOCK;
-  float target_delay = dap_vital_clamp(n->delay * sample_rate, DAP_REVERB_MIN_DELAY, r->max_delay);
-  target_delay = dap_vital_interpolate(r->sample_delay, target_delay, 0.05f); /* kSampleDelayMultiplier */
+  float target_delay = dap_lib_clamp(n->delay * sample_rate, DAP_REVERB_MIN_DELAY, r->max_delay);
+  target_delay = dap_lib_interpolate(r->sample_delay, target_delay, 0.05f); /* kSampleDelayMultiplier */
   float makeup_delay = target_delay - end_target;
   r->d_delay_increment = makeup_delay / (0.5f * (float)DAP_REVERB_BLOCK * (float)DAP_REVERB_BLOCK) * 0.05f;
 }
@@ -316,12 +316,12 @@ DAP_INLINE void dap_reverb_begin(dap_reverb *r) {
 /* readFeedback for one lane: 4-point Lagrange interpolation `offset` samples behind the write index. */
 DAP_INLINE float dap_reverb_read_feedback(const dap_reverb *r, const float *lookup, float offset) {
   float write_offset = (float)(int32_t)r->write_index - offset;
-  float floored_offset = dap_vital_floor(write_offset);
+  float floored_offset = dap_lib_floor(write_offset);
   float t = write_offset - floored_offset;
   float w[4];
-  dap_vital_polynomial_weights(t, w);
-  uint32_t index = (uint32_t)dap_vital_to_int(floored_offset) & r->feedback_mask;
-  return dap_vital_weighted_sum(w, lookup + index);
+  dap_lib_polynomial_weights(t, w);
+  uint32_t index = (uint32_t)dap_lib_to_int(floored_offset) & r->feedback_mask;
+  return dap_lib_weighted_sum(w, lookup + index);
 }
 
 /* (a + b + c + d) in poly_float::sum's order. */
@@ -331,14 +331,14 @@ DAP_INLINE float dap_reverb_sum(const float v[4]) { return (v[0] + v[1]) + (v[2]
    per-sample ramps. */
 DAP_INLINE void dap_reverb_finish(dap_reverb *r, float total_l, float total_r, float dry_l, float dry_r, float *out_l,
                                   float *out_r) {
-  dap_vital_memory_push(&r->memory[0], total_l);
-  dap_vital_memory_push(&r->memory[1], total_r);
-  *out_l = r->cur_wet * dap_vital_memory_get(&r->memory[0], r->cur_sample_delay) + r->cur_dry * dry_l;
-  *out_r = r->cur_wet * dap_vital_memory_get(&r->memory[1], r->cur_sample_delay) + r->cur_dry * dry_r;
+  dap_lib_memory_push(&r->memory[0], total_l);
+  dap_lib_memory_push(&r->memory[1], total_r);
+  *out_l = r->cur_wet * dap_lib_memory_get(&r->memory[0], r->cur_sample_delay) + r->cur_dry * dry_l;
+  *out_r = r->cur_wet * dap_lib_memory_get(&r->memory[1], r->cur_sample_delay) + r->cur_dry * dry_r;
 
   r->cur_delay_increment += r->d_delay_increment;
   r->cur_sample_delay += r->cur_delay_increment;
-  r->cur_sample_delay = dap_vital_clamp(r->cur_sample_delay, DAP_REVERB_MIN_DELAY, r->max_delay);
+  r->cur_sample_delay = dap_lib_clamp(r->cur_sample_delay, DAP_REVERB_MIN_DELAY, r->max_delay);
   r->cur_dry += r->d_dry;
   r->cur_wet += r->d_wet;
   r->cur_high += r->d_high;
@@ -367,8 +367,8 @@ DAP_INLINE void dap_reverb_tick(dap_reverb *r, float in_l, float in_r, float *ou
   float input[4] = { in_l + 0.0f, in_r + 0.0f, 0.0f + in_l, 0.0f + in_r };
   float scaled_input[4];
   for (int c = 0; c < 2; ++c) {
-    float high = dap_vital_one_pole_tick_basic(&r->high_pre[c], input[c], r->cur_high_pre);
-    float filtered = dap_vital_one_pole_tick_basic(&r->low_pre[c], input[c], r->cur_low_pre) - high;
+    float high = dap_lib_one_pole_tick_basic(&r->high_pre[c], input[c], r->cur_high_pre);
+    float filtered = dap_lib_one_pole_tick_basic(&r->low_pre[c], input[c], r->cur_low_pre) - high;
     scaled_input[c] = scaled_input[c + 2] = filtered * 0.25f;
   }
 
@@ -390,12 +390,12 @@ DAP_INLINE void dap_reverb_tick(dap_reverb *r, float in_l, float in_r, float *ou
   for (int k = 0; k < 4; ++k) {
     float adjacent = (((allpass_out[k][0] + allpass_out[k][1]) + allpass_out[k][2]) + allpass_out[k][3]) * -0.5f;
     for (int l = 0; l < 4; ++l) {
-      float other_feedback = dap_vital_mul_add(rows_quarter, total_rows[l], -0.5f);
+      float other_feedback = dap_lib_mul_add(rows_quarter, total_rows[l], -0.5f);
       float w = other_feedback + allpass_out[k][l];
       w += adjacent;
-      float high_filtered = dap_vital_one_pole_tick_basic(&r->high_shelf[k][l], w, r->cur_high);
+      float high_filtered = dap_lib_one_pole_tick_basic(&r->high_shelf[k][l], w, r->cur_high);
       w = high_filtered + r->cur_high_amplitude * (w - high_filtered);
-      float low_filtered = dap_vital_one_pole_tick_basic(&r->low_shelf[k][l], w, r->cur_low);
+      float low_filtered = dap_lib_one_pole_tick_basic(&r->low_shelf[k][l], w, r->cur_low);
       w -= low_filtered * r->cur_low_amplitude;
       write[k][l] = w;
       r->cur_decay[k][l] += r->d_decay[k][l];
@@ -416,7 +416,7 @@ DAP_INLINE void dap_reverb_tick(dap_reverb *r, float in_l, float in_r, float *ou
   for (int k = 0; k < 4; ++k) {
     float adjacent = (((store[k][0] + store[k][1]) + store[k][2]) + store[k][3]) * -0.5f;
     for (int l = 0; l < 4; ++l) {
-      float feed_forward = dap_vital_mul_add(allpass_quarter, total_allpass[l], -0.5f) + store[k][l];
+      float feed_forward = dap_lib_mul_add(allpass_quarter, total_allpass[l], -0.5f) + store[k][l];
       feed_forward += adjacent;
       float term = feed_forward * r->cur_decay[k][l];
       forward[l] = k == 0 ? term : forward[l] + term;
@@ -430,33 +430,33 @@ DAP_INLINE void dap_reverb_tick(dap_reverb *r, float in_l, float in_r, float *ou
     r->sample_delay_increment = r->cur_delay_increment;
     r->sample_delay = r->cur_sample_delay;
     for (int c = 0; c < 2; ++c) {
-      dap_vital_one_pole_flush(&r->low_pre[c]);
-      dap_vital_one_pole_flush(&r->high_pre[c]);
+      dap_lib_one_pole_flush(&r->low_pre[c]);
+      dap_lib_one_pole_flush(&r->high_pre[c]);
     }
     for (int k = 0; k < 4; ++k)
       for (int l = 0; l < 4; ++l) {
-        dap_vital_one_pole_flush(&r->low_shelf[k][l]);
-        dap_vital_one_pole_flush(&r->high_shelf[k][l]);
+        dap_lib_one_pole_flush(&r->low_shelf[k][l]);
+        dap_lib_one_pole_flush(&r->high_shelf[k][l]);
       }
     r->phase = 0;
   }
 }
 
 #ifdef __wasm_simd128__
-#include "../vital/simd.h"
+#include "../lib/simd.h"
 
 /* The 16 lines as Vital computes them: four f32x4, one per container k, lane l of vector k being line 4 k + l (the
    [k][l] of the scalar tick). dap_reverb_process loads the network's state into this struct at its start and stores it
    back at its end, so dap_reverb keeps its layout and dap_reverb_tick its scalar path for glue code. The pre-filters
    run on (L, R, L, R): lanes 2 and 3 repeat lanes 0 and 1, as in the scalar tick. Lane l of every value computes what
-   the scalar tick computes for [k][l], operation for operation (c/vital/simd.h); feedback and allpass reads and the
+   the scalar tick computes for [k][l], operation for operation (c/lib/simd.h); feedback and allpass reads and the
    feedback writes go to 16 separate memories and stay per lane, and the predelay and the mix stay scalar.
-   VERIFIED: tests/vital/simd.test.ts renders every parameter, a reset and a 7 s tail down to exact zeros through this
+   VERIFIED: tests/lib/simd.test.ts renders every parameter, a reset and a 7 s tail down to exact zeros through this
    path and through the scalar one (the module built without -msimd128), in random block splits: equal bit for bit.
    VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 1 s after 20 s of
    warm-up, median ns per sample, stereo): Node 26.13.1 45.4 -> 24.6 (x0.54), Bun 1.4.3 52.2 -> 26.4 (x0.51). */
 typedef struct {
-  dap_vital4_one_pole low_shelf[4], high_shelf[4], low_pre, high_pre;
+  dap_lib4_one_pole low_shelf[4], high_shelf[4], low_pre, high_pre;
   dap_f32x4 cur_decay[4], d_decay[4], delay[4];
   v128_t allpass_offset[4];
   dap_f32x4 cur_chorus_amount, d_chorus_amount, chorus_real, chorus_imaginary;
@@ -465,68 +465,68 @@ typedef struct {
 /* The running block's values, which dap_reverb_begin sets in r. */
 DAP_INLINE void dap_reverb4_load_block(dap_reverb4 *v, const dap_reverb *r) {
   for (int k = 0; k < 4; ++k) {
-    v->cur_decay[k] = dap_vital4_load(r->cur_decay[k]);
-    v->d_decay[k] = dap_vital4_load(r->d_decay[k]);
-    v->delay[k] = dap_vital4_load(r->delay[k]);
+    v->cur_decay[k] = dap_lib4_load(r->cur_decay[k]);
+    v->d_decay[k] = dap_lib4_load(r->d_decay[k]);
+    v->delay[k] = dap_lib4_load(r->delay[k]);
     v->allpass_offset[k] = wasm_v128_load(r->allpass_offset[k]);
   }
-  v->cur_chorus_amount = dap_vital4_load(r->cur_chorus_amount);
-  v->d_chorus_amount = dap_vital4_load(r->d_chorus_amount);
-  v->chorus_real = dap_vital4_load(r->chorus_real);
-  v->chorus_imaginary = dap_vital4_load(r->chorus_imaginary);
+  v->cur_chorus_amount = dap_lib4_load(r->cur_chorus_amount);
+  v->d_chorus_amount = dap_lib4_load(r->d_chorus_amount);
+  v->chorus_real = dap_lib4_load(r->chorus_real);
+  v->chorus_imaginary = dap_lib4_load(r->chorus_imaginary);
 }
 
 DAP_INLINE void dap_reverb4_load(dap_reverb4 *v, const dap_reverb *r) {
   for (int k = 0; k < 4; ++k) {
-    const dap_vital_one_pole *lo = r->low_shelf[k], *hi = r->high_shelf[k];
-    dap_vital4_one_pole_gather(&v->low_shelf[k], &lo[0], &lo[1], &lo[2], &lo[3]);
-    dap_vital4_one_pole_gather(&v->high_shelf[k], &hi[0], &hi[1], &hi[2], &hi[3]);
+    const dap_lib_one_pole *lo = r->low_shelf[k], *hi = r->high_shelf[k];
+    dap_lib4_one_pole_gather(&v->low_shelf[k], &lo[0], &lo[1], &lo[2], &lo[3]);
+    dap_lib4_one_pole_gather(&v->high_shelf[k], &hi[0], &hi[1], &hi[2], &hi[3]);
   }
-  dap_vital4_one_pole_gather(&v->low_pre, &r->low_pre[0], &r->low_pre[1], &r->low_pre[0], &r->low_pre[1]);
-  dap_vital4_one_pole_gather(&v->high_pre, &r->high_pre[0], &r->high_pre[1], &r->high_pre[0], &r->high_pre[1]);
+  dap_lib4_one_pole_gather(&v->low_pre, &r->low_pre[0], &r->low_pre[1], &r->low_pre[0], &r->low_pre[1]);
+  dap_lib4_one_pole_gather(&v->high_pre, &r->high_pre[0], &r->high_pre[1], &r->high_pre[0], &r->high_pre[1]);
   if (r->phase) dap_reverb4_load_block(v, r); /* at phase 0 the next tick begins a block and loads it */
 }
 
 DAP_INLINE void dap_reverb4_store(const dap_reverb4 *v, dap_reverb *r) {
   for (int k = 0; k < 4; ++k)
     for (int l = 0; l < 4; ++l) {
-      dap_vital4_one_pole_scatter(&v->low_shelf[k], &r->low_shelf[k][l], l);
-      dap_vital4_one_pole_scatter(&v->high_shelf[k], &r->high_shelf[k][l], l);
+      dap_lib4_one_pole_scatter(&v->low_shelf[k], &r->low_shelf[k][l], l);
+      dap_lib4_one_pole_scatter(&v->high_shelf[k], &r->high_shelf[k][l], l);
     }
   for (int c = 0; c < 2; ++c) {
-    dap_vital4_one_pole_scatter(&v->low_pre, &r->low_pre[c], c);
-    dap_vital4_one_pole_scatter(&v->high_pre, &r->high_pre[c], c);
+    dap_lib4_one_pole_scatter(&v->low_pre, &r->low_pre[c], c);
+    dap_lib4_one_pole_scatter(&v->high_pre, &r->high_pre[c], c);
   }
-  for (int k = 0; k < 4; ++k) dap_vital4_store(r->cur_decay[k], v->cur_decay[k]);
-  dap_vital4_store(r->cur_chorus_amount, v->cur_chorus_amount);
-  dap_vital4_store(r->chorus_real, v->chorus_real);
-  dap_vital4_store(r->chorus_imaginary, v->chorus_imaginary);
+  for (int k = 0; k < 4; ++k) dap_lib4_store(r->cur_decay[k], v->cur_decay[k]);
+  dap_lib4_store(r->cur_chorus_amount, v->cur_chorus_amount);
+  dap_lib4_store(r->chorus_real, v->chorus_real);
+  dap_lib4_store(r->chorus_imaginary, v->chorus_imaginary);
 }
 
 /* dap_reverb_read_feedback for the four lines of container k: one 4-float load per line, transposed so that vector p
    holds point p of every line (Vital's getValueMatrix and transpose). */
 DAP_INLINE dap_f32x4 dap_reverb4_read_feedback(const dap_reverb *r, int k, float write_index, dap_f32x4 offset) {
   dap_f32x4 write_offset = write_index - offset;
-  dap_f32x4 floored_offset = dap_vital4_floor(write_offset);
+  dap_f32x4 floored_offset = dap_lib4_floor(write_offset);
   dap_f32x4 t = write_offset - floored_offset;
   dap_f32x4 w[4], p[4];
-  dap_vital4_polynomial_weights(t, w);
-  v128_t index = wasm_v128_and(dap_vital4_to_int(floored_offset), wasm_i32x4_splat((int32_t)r->feedback_mask));
+  dap_lib4_polynomial_weights(t, w);
+  v128_t index = wasm_v128_and(dap_lib4_to_int(floored_offset), wasm_i32x4_splat((int32_t)r->feedback_mask));
   float *const *lines = r->feedback_memories + 4 * k;
-  p[0] = dap_vital4_load(lines[0] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 0));
-  p[1] = dap_vital4_load(lines[1] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 1));
-  p[2] = dap_vital4_load(lines[2] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 2));
-  p[3] = dap_vital4_load(lines[3] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 3));
-  dap_vital4_transpose(&p[0], &p[1], &p[2], &p[3]);
-  return dap_vital4_weighted_sum(w, p);
+  p[0] = dap_lib4_load(lines[0] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 0));
+  p[1] = dap_lib4_load(lines[1] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 1));
+  p[2] = dap_lib4_load(lines[2] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 2));
+  p[3] = dap_lib4_load(lines[3] + 1 + (uint32_t)wasm_i32x4_extract_lane(index, 3));
+  dap_lib4_transpose(&p[0], &p[1], &p[2], &p[3]);
+  return dap_lib4_weighted_sum(w, p);
 }
 
 /* Lane k of v in all lanes, for k = 0 to 3. */
 DAP_INLINE void dap_reverb4_broadcasts(dap_f32x4 v, dap_f32x4 out[4]) {
-  out[0] = dap_vital4_broadcast(v, 0);
-  out[1] = dap_vital4_broadcast(v, 1);
-  out[2] = dap_vital4_broadcast(v, 2);
-  out[3] = dap_vital4_broadcast(v, 3);
+  out[0] = dap_lib4_broadcast(v, 0);
+  out[1] = dap_lib4_broadcast(v, 1);
+  out[2] = dap_lib4_broadcast(v, 2);
+  out[3] = dap_lib4_broadcast(v, 3);
 }
 
 /* dap_reverb_tick on four vectors. */
@@ -548,9 +548,9 @@ DAP_INLINE void dap_reverb4_tick(dap_reverb *r, dap_reverb4 *v, float in_l, floa
   feedback_read[2] = dap_reverb4_read_feedback(r, 2, write_index, v->delay[2] + imaginary_amount);
   feedback_read[3] = dap_reverb4_read_feedback(r, 3, write_index, v->delay[3] - imaginary_amount);
 
-  dap_f32x4 input = dap_vital4_make(in_l, in_r, in_l, in_r) + 0.0f;
-  dap_f32x4 high = dap_vital4_one_pole_tick_basic(&v->high_pre, input, dap_vital4_splat(r->cur_high_pre));
-  dap_f32x4 filtered = dap_vital4_one_pole_tick_basic(&v->low_pre, input, dap_vital4_splat(r->cur_low_pre)) - high;
+  dap_f32x4 input = dap_lib4_make(in_l, in_r, in_l, in_r) + 0.0f;
+  dap_f32x4 high = dap_lib4_one_pole_tick_basic(&v->high_pre, input, dap_lib4_splat(r->cur_high_pre));
+  dap_f32x4 filtered = dap_lib4_one_pole_tick_basic(&v->low_pre, input, dap_lib4_splat(r->cur_low_pre)) - high;
   dap_f32x4 scaled_input = filtered * 0.25f;
 
   uint32_t allpass_write_index = r->write_index & r->poly_allpass_mask;
@@ -559,49 +559,49 @@ DAP_INLINE void dap_reverb4_tick(dap_reverb *r, dap_reverb4 *v, float in_l, floa
   for (int k = 0; k < 4; ++k) {
     float *lookup = r->allpass[k];
     v128_t index = wasm_v128_and(wasm_i32x4_sub(allpass_base, v->allpass_offset[k]), allpass_mask);
-    dap_f32x4 allpass_read = dap_vital4_make(lookup[(uint32_t)wasm_i32x4_extract_lane(index, 0)],
+    dap_f32x4 allpass_read = dap_lib4_make(lookup[(uint32_t)wasm_i32x4_extract_lane(index, 0)],
                                              lookup[(uint32_t)wasm_i32x4_extract_lane(index, 1)],
                                              lookup[(uint32_t)wasm_i32x4_extract_lane(index, 2)],
                                              lookup[(uint32_t)wasm_i32x4_extract_lane(index, 3)]);
     dap_f32x4 allpass_delay_input = feedback_read[k] - allpass_read * 0.6f; /* kAllpassFeedback */
-    dap_vital4_store(lookup + 4u * allpass_write_index, dap_vital4_flush(scaled_input + allpass_delay_input));
+    dap_lib4_store(lookup + 4u * allpass_write_index, dap_lib4_flush(scaled_input + allpass_delay_input));
     allpass_out[k] = allpass_read + allpass_delay_input * 0.6f;
   }
 
   dap_f32x4 total_rows = ((allpass_out[0] + allpass_out[1]) + allpass_out[2]) + allpass_out[3];
-  dap_f32x4 other_feedback = dap_vital4_mul_add(dap_vital4_splat(dap_vital4_sum(total_rows) * 0.25f), total_rows,
-                                                dap_vital4_splat(-0.5f));
+  dap_f32x4 other_feedback = dap_lib4_mul_add(dap_lib4_splat(dap_lib4_sum(total_rows) * 0.25f), total_rows,
+                                                dap_lib4_splat(-0.5f));
   dap_f32x4 t0 = allpass_out[0], t1 = allpass_out[1], t2 = allpass_out[2], t3 = allpass_out[3];
-  dap_vital4_transpose(&t0, &t1, &t2, &t3);
+  dap_lib4_transpose(&t0, &t1, &t2, &t3);
   dap_reverb4_broadcasts((((t0 + t1) + t2) + t3) * -0.5f, adjacent);
-  dap_f32x4 cur_high = dap_vital4_splat(r->cur_high), cur_low = dap_vital4_splat(r->cur_low);
+  dap_f32x4 cur_high = dap_lib4_splat(r->cur_high), cur_low = dap_lib4_splat(r->cur_low);
   uint32_t feedback_write = 1u + r->write_index;
   for (int k = 0; k < 4; ++k) {
     dap_f32x4 w = other_feedback + allpass_out[k];
     w += adjacent[k];
-    dap_f32x4 high_filtered = dap_vital4_one_pole_tick_basic(&v->high_shelf[k], w, cur_high);
+    dap_f32x4 high_filtered = dap_lib4_one_pole_tick_basic(&v->high_shelf[k], w, cur_high);
     w = high_filtered + r->cur_high_amplitude * (w - high_filtered);
-    dap_f32x4 low_filtered = dap_vital4_one_pole_tick_basic(&v->low_shelf[k], w, cur_low);
+    dap_f32x4 low_filtered = dap_lib4_one_pole_tick_basic(&v->low_shelf[k], w, cur_low);
     w -= low_filtered * r->cur_low_amplitude;
     write[k] = w;
     v->cur_decay[k] += v->d_decay[k];
-    store[k] = dap_vital4_flush(v->cur_decay[k] * w);
+    store[k] = dap_lib4_flush(v->cur_decay[k] * w);
     float *const *lines = r->feedback_memories + 4 * k;
-    lines[0][feedback_write] = dap_vital4_lane(store[k], 0);
-    lines[1][feedback_write] = dap_vital4_lane(store[k], 1);
-    lines[2][feedback_write] = dap_vital4_lane(store[k], 2);
-    lines[3][feedback_write] = dap_vital4_lane(store[k], 3);
+    lines[0][feedback_write] = dap_lib4_lane(store[k], 0);
+    lines[1][feedback_write] = dap_lib4_lane(store[k], 1);
+    lines[2][feedback_write] = dap_lib4_lane(store[k], 2);
+    lines[3][feedback_write] = dap_lib4_lane(store[k], 3);
   }
   r->write_index = (r->write_index + 1u) & r->feedback_mask;
 
   dap_f32x4 total_allpass = ((store[0] + store[1]) + store[2]) + store[3];
-  dap_f32x4 other_feedback_allpass = dap_vital4_mul_add(dap_vital4_splat(dap_vital4_sum(total_allpass) * 0.25f),
-                                                        total_allpass, dap_vital4_splat(-0.5f));
+  dap_f32x4 other_feedback_allpass = dap_lib4_mul_add(dap_lib4_splat(dap_lib4_sum(total_allpass) * 0.25f),
+                                                        total_allpass, dap_lib4_splat(-0.5f));
   dap_f32x4 total = ((write[0] + write[1]) + write[2]) + write[3];
   t0 = store[0], t1 = store[1], t2 = store[2], t3 = store[3];
-  dap_vital4_transpose(&t0, &t1, &t2, &t3);
+  dap_lib4_transpose(&t0, &t1, &t2, &t3);
   dap_reverb4_broadcasts((((t0 + t1) + t2) + t3) * -0.5f, adjacent);
-  dap_f32x4 forward = dap_vital4_splat(0.0f);
+  dap_f32x4 forward = dap_lib4_splat(0.0f);
   for (int k = 0; k < 4; ++k) {
     dap_f32x4 feed_forward = other_feedback_allpass + store[k];
     feed_forward += adjacent[k];
@@ -610,18 +610,18 @@ DAP_INLINE void dap_reverb4_tick(dap_reverb *r, dap_reverb4 *v, float in_l, floa
   }
   total += forward * 0.125f;
 
-  dap_reverb_finish(r, dap_vital4_lane(total, 0) + dap_vital4_lane(total, 2),
-                    dap_vital4_lane(total, 1) + dap_vital4_lane(total, 3), dap_vital4_lane(input, 0),
-                    dap_vital4_lane(input, 1), out_l, out_r);
+  dap_reverb_finish(r, dap_lib4_lane(total, 0) + dap_lib4_lane(total, 2),
+                    dap_lib4_lane(total, 1) + dap_lib4_lane(total, 3), dap_lib4_lane(input, 0),
+                    dap_lib4_lane(input, 1), out_l, out_r);
 
   if (++r->phase == DAP_REVERB_BLOCK) {
     r->sample_delay_increment = r->cur_delay_increment;
     r->sample_delay = r->cur_sample_delay;
-    dap_vital4_one_pole_flush(&v->low_pre);
-    dap_vital4_one_pole_flush(&v->high_pre);
+    dap_lib4_one_pole_flush(&v->low_pre);
+    dap_lib4_one_pole_flush(&v->high_pre);
     for (int k = 0; k < 4; ++k) {
-      dap_vital4_one_pole_flush(&v->low_shelf[k]);
-      dap_vital4_one_pole_flush(&v->high_shelf[k]);
+      dap_lib4_one_pole_flush(&v->low_shelf[k]);
+      dap_lib4_one_pole_flush(&v->high_shelf[k]);
     }
     r->phase = 0;
   }

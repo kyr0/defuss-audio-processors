@@ -37,7 +37,7 @@
 #ifndef DAP_DISTORTION_H
 #define DAP_DISTORTION_H
 
-#include "../vital/futils.h"
+#include "../lib/futils.h"
 
 enum { DAP_DISTORTION_TYPE = 0, DAP_DISTORTION_DRIVE = 1, DAP_DISTORTION_PARAMS = 2 };
 enum {
@@ -66,44 +66,44 @@ typedef struct {
 
 /* Distortion::driveDbScale, bitCrushScale and downSampleScale. */
 DAP_INLINE float dap_distortion_drive_db_scale(float db) {
-  return dap_vital_f_db_to_magnitude(dap_vital_clamp(db, DAP_DISTORTION_MIN_DRIVE, DAP_DISTORTION_MAX_DRIVE));
+  return dap_lib_f_db_to_magnitude(dap_lib_clamp(db, DAP_DISTORTION_MIN_DRIVE, DAP_DISTORTION_MAX_DRIVE));
 }
 
 DAP_INLINE float dap_distortion_bit_crush_scale(float db) {
   const float drive_scale = 1.0f / (DAP_DISTORTION_MAX_DRIVE - DAP_DISTORTION_MIN_DRIVE);
-  float drive = dap_vital_max(db - DAP_DISTORTION_MIN_DRIVE, 0.0f) * drive_scale;
-  return dap_vital_clamp(drive * drive, DAP_DISTORTION_MIN_MULT, 1.0f);
+  float drive = dap_lib_max(db - DAP_DISTORTION_MIN_DRIVE, 0.0f) * drive_scale;
+  return dap_lib_clamp(drive * drive, DAP_DISTORTION_MIN_MULT, 1.0f);
 }
 
 DAP_INLINE float dap_distortion_down_sample_scale(float db) {
   const float drive_scale = 1.0f / (DAP_DISTORTION_MAX_DRIVE - DAP_DISTORTION_MIN_DRIVE);
-  float drive = dap_vital_max(db - DAP_DISTORTION_MIN_DRIVE, 0.0f) * drive_scale;
+  float drive = dap_lib_max(db - DAP_DISTORTION_MIN_DRIVE, 0.0f) * drive_scale;
   drive = -drive + 1.0f;
-  drive = 1.0f / dap_vital_clamp(drive * drive, DAP_DISTORTION_MIN_MULT, 1.0f);
-  return dap_vital_max(drive * 0.99f, 1.0f) * DAP_DISTORTION_PERIOD_SCALE;
+  drive = 1.0f / dap_lib_clamp(drive * drive, DAP_DISTORTION_MIN_MULT, 1.0f);
+  return dap_lib_max(drive * 0.99f, 1.0f) * DAP_DISTORTION_PERIOD_SCALE;
 }
 
 /* The curves of distortion.cpp, value and drive already scaled. */
-DAP_INLINE float dap_distortion_soft_clip(float value, float drive) { return dap_vital_f_tanh(value * drive); }
+DAP_INLINE float dap_distortion_soft_clip(float value, float drive) { return dap_lib_f_tanh(value * drive); }
 
 DAP_INLINE float dap_distortion_hard_clip(float value, float drive) {
-  return dap_vital_clamp(value * drive, -1.0f, 1.0f);
+  return dap_lib_clamp(value * drive, -1.0f, 1.0f);
 }
 
 DAP_INLINE float dap_distortion_linear_fold(float value, float drive) {
   float adjust = value * drive * 0.25f + 0.75f;
-  float range = dap_vital_mod(adjust);
+  float range = dap_lib_mod(adjust);
   return fabsf(range * -4.0f + 2.0f) - 1.0f;
 }
 
 DAP_INLINE float dap_distortion_sin_fold(float value, float drive) {
   float adjust = value * drive * -0.25f + 0.5f;
-  float range = dap_vital_mod(adjust);
-  return dap_vital_f_sin1(range);
+  float range = dap_lib_mod(adjust);
+  return dap_lib_f_sin1(range);
 }
 
 DAP_INLINE float dap_distortion_bit_crush(float value, float drive) {
-  return dap_vital_round(value / drive) * drive;
+  return dap_lib_round(value / drive) * drive;
 }
 
 DAP_INLINE void dap_distortion_set(dap_distortion *d, uint32_t param, float value) {
@@ -143,8 +143,8 @@ DAP_INLINE float dap_distortion_down_sample(dap_distortion *d, float x, uint32_t
     float current_period = d->drive;
     d->current_samples += 1.0f;
     int update = d->current_samples >= current_period;
-    d->last_distorted_value = dap_vital_mask_load(d->last_distorted_value, x, update);
-    d->current_samples = dap_vital_mask_load(d->current_samples, d->current_samples - current_period, update);
+    d->last_distorted_value = dap_lib_mask_load(d->last_distorted_value, x, update);
+    d->current_samples = dap_lib_mask_load(d->current_samples, d->current_samples - current_period, update);
   }
   return d->last_distorted_value;
 }

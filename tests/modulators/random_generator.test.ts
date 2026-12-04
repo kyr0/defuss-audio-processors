@@ -6,7 +6,7 @@ const ex = new WebAssembly.Instance(new WebAssembly.Module(await Bun.file(wasm).
   seed(s: number, min: number, max: number): void; draw(): number; next(): number;
 };
 
-describe("Vital's random generator (c/vital/random_generator.h)", () => {
+describe("Vital's random generator (c/lib/random_generator.h)", () => {
   test('compiles without warnings', () => expect(stderr).toBe(''));
 
   test("mt19937 meets the C++ standard's check: the 10,000th draw after the default seed 5489 is 4123659995", () => {

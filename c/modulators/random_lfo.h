@@ -14,7 +14,7 @@
    Hz 0 to 1000, `tempo`, `bpm`, `note`); kStyle -> `style`; kStereo -> `stereo` (switch); kSync -> `clockSync`
    (switch): on, the cycle follows the stream's sample clock (Vital's host song position) and note-ons do nothing;
    kReset -> `noteOn`: each event of 0.5 or more restarts the cycle and draws two new values (Lorenz: a new random
-   start near (0, 0, 37.6)). `seed` (0 to 16,777,215, an integer) seeds the generator (c/vital/random_generator.h),
+   start near (0, 0, 37.6)). `seed` (0 to 16,777,215, an integer) seeds the generator (c/lib/random_generator.h),
    which Vital seeds by construction order instead; a seed event restarts the sequence at the next boundary. kAmplitude
    and kRandomType have no effect in Vital's code.
 
@@ -52,8 +52,8 @@
 #ifndef DAP_RANDOM_LFO_H
 #define DAP_RANDOM_LFO_H
 
-#include "../vital/futils.h"
-#include "../vital/random_generator.h"
+#include "../lib/futils.h"
+#include "../lib/random_generator.h"
 #include "tempo_chooser.h"
 
 enum {
@@ -91,7 +91,7 @@ typedef struct {
   float sample_rate;
   dap_random_lfo_params next;
   uint32_t reseed, note_on; /* events waiting for the next boundary */
-  dap_vital_random_generator random;
+  dap_lib_random_generator random;
   dap_random_lfo_state state, shared_state; /* Vital's state_ (free) and shared_state_ (clockSync) */
   float last_value[2];
   double last_sync;
@@ -128,7 +128,7 @@ DAP_INLINE void dap_random_lfo_reset(dap_random_lfo *r) {
   r->last_sync = 0.0;
   r->note_on = 0;
   r->reseed = 0;
-  dap_vital_random_init(&r->random, -1.0f, 1.0f, r->next.seed);
+  dap_lib_random_init(&r->random, -1.0f, 1.0f, r->next.seed);
 }
 
 DAP_INLINE void dap_random_lfo_init(dap_random_lfo *r, float sample_rate) {
@@ -144,10 +144,10 @@ DAP_INLINE void dap_random_lfo_init(dap_random_lfo *r, float sample_rate) {
 
 /* RandomGenerator::polyVoiceNext (stereo off: one value per voice) or polyNext (one per lane), first voice kept. */
 DAP_INLINE void dap_random_lfo_draw(dap_random_lfo *r, int mono, float value[2]) {
-  value[0] = dap_vital_random_next(&r->random);
-  value[1] = mono ? value[0] : dap_vital_random_next(&r->random);
-  dap_vital_random_next(&r->random); /* the second voice */
-  if (!mono) dap_vital_random_next(&r->random);
+  value[0] = dap_lib_random_next(&r->random);
+  value[1] = mono ? value[0] : dap_lib_random_next(&r->random);
+  dap_lib_random_next(&r->random); /* the second voice */
+  if (!mono) dap_lib_random_next(&r->random);
 }
 
 /* utils::perlinInterpolate. */
@@ -155,7 +155,7 @@ DAP_INLINE float dap_random_lfo_perlin(float from, float to, float t) {
   float interpolate_from = from * t;
   float interpolate_to = to * (t - 1.0f);
   float interpolate_t = t * t * (t * -2.0f + 3.0f);
-  return dap_vital_interpolate(interpolate_from, interpolate_to, interpolate_t) * 2.0f;
+  return dap_lib_interpolate(interpolate_from, interpolate_to, interpolate_t) * 2.0f;
 }
 
 /* RandomLfo::doReset. */
@@ -163,13 +163,13 @@ DAP_INLINE void dap_random_lfo_do_reset(dap_random_lfo *r, dap_random_lfo_state 
   if (!reset || r->next.clock_sync) return;
   /* Assignments keep Vital's maskLoad (a sum that turns -0 into +0) so every bit matches; here the loaded value is
      -(frequency / sample_rate * trigger offset 0). */
-  s->offset = dap_vital_mask_load(s->offset, -0.0f, 1);
+  s->offset = dap_lib_mask_load(s->offset, -0.0f, 1);
   float from[2], to[2];
   dap_random_lfo_draw(r, mono, from);
   dap_random_lfo_draw(r, mono, to);
   for (uint32_t c = 0; c < 2; c++) {
-    s->last_random_value[c] = dap_vital_mask_load(s->last_random_value[c], from[c], 1);
-    s->next_random_value[c] = dap_vital_mask_load(s->next_random_value[c], to[c], 1);
+    s->last_random_value[c] = dap_lib_mask_load(s->last_random_value[c], from[c], 1);
+    s->next_random_value[c] = dap_lib_mask_load(s->next_random_value[c], to[c], 1);
     r->last_value[c] = s->last_random_value[c] * 0.5f + 0.5f;
   }
 }
@@ -190,17 +190,17 @@ DAP_INLINE int32_t dap_random_lfo_update_phase(dap_random_lfo *r, dap_random_lfo
     dap_random_lfo_do_reset(r, s, mono, reset);
     s->offset += phase_delta;
     new_random = s->offset >= 1.0f;
-    s->offset = dap_vital_mod(s->offset);
+    s->offset = dap_lib_mod(s->offset);
   }
   if (!new_random) return 0;
   float next[2];
   for (uint32_t c = 0; c < 2; c++)
-    s->last_random_value[c] = dap_vital_mask_load(s->last_random_value[c], s->next_random_value[c], 1);
+    s->last_random_value[c] = dap_lib_mask_load(s->last_random_value[c], s->next_random_value[c], 1);
   dap_random_lfo_draw(r, mono, next);
   for (uint32_t c = 0; c < 2; c++)
-    s->next_random_value[c] = dap_vital_mask_load(s->next_random_value[c], next[c], 1);
-  float delta = dap_vital_mask_load(phase_delta, 1.0f, phase_delta <= 0.0f);
-  return dap_vital_round_to_int(s->offset / delta);
+    s->next_random_value[c] = dap_lib_mask_load(s->next_random_value[c], next[c], 1);
+  float delta = dap_lib_mask_load(phase_delta, 1.0f, phase_delta <= 0.0f);
+  return dap_lib_round_to_int(s->offset / delta);
 }
 
 /* RandomLfo::processLorenzAttractor. */
@@ -216,9 +216,9 @@ DAP_INLINE void dap_random_lfo_lorenz(dap_random_lfo *r, dap_random_lfo_state *s
     dap_random_lfo_draw(r, mono, v2);
     dap_random_lfo_draw(r, mono, v3);
     for (uint32_t c = 0; c < 2; c++) {
-      s1[c] = dap_vital_mask_load(s1[c], v1[c] + 0.0f, 1);
-      s2[c] = dap_vital_mask_load(s2[c], v2[c] + 0.0f, 1);
-      s3[c] = dap_vital_mask_load(s3[c], v3[c] + 37.6f, 1);
+      s1[c] = dap_lib_mask_load(s1[c], v1[c] + 0.0f, 1);
+      s2[c] = dap_lib_mask_load(s2[c], v2[c] + 0.0f, 1);
+      s3[c] = dap_lib_mask_load(s3[c], v3[c] + 37.6f, 1);
     }
   }
   if (mono) {
@@ -229,7 +229,7 @@ DAP_INLINE void dap_random_lfo_lorenz(dap_random_lfo *r, dap_random_lfo_state *s
   } else {
     s1[0] -= stereo_equal ? s1[0] * 0.5f : 0.0f; /* equal channels drift apart: the left one is halved */
   }
-  float t = dap_vital_min(max_frequency, frequency * (0.5f / r->sample_rate));
+  float t = dap_lib_min(max_frequency, frequency * (0.5f / r->sample_rate));
   for (uint32_t i = 0; i < DAP_RANDOM_LFO_BLOCK; i++)
     for (uint32_t c = 0; c < 2; c++) {
       float delta1 = (s2[c] - s1[c]) * a;
@@ -262,14 +262,14 @@ DAP_INLINE void dap_random_lfo_run(dap_random_lfo *r, dap_random_lfo_state *s, f
     for (uint32_t c = 0; c < 2; c++) {
       current[c] = s->last_random_value[c] * 0.5f + 0.5f;
       for (uint32_t i = 0; i < DAP_RANDOM_LFO_BLOCK; i++)
-        r->out[c][i] = dap_vital_mask_load(last[c], current[c], (int32_t)i > sample_change);
+        r->out[c][i] = dap_lib_mask_load(last[c], current[c], (int32_t)i > sample_change);
     }
     return;
   }
   dap_random_lfo_update_phase(r, s, frequency, seconds, reset);
   for (uint32_t c = 0; c < 2; c++) {
     float from = s->last_random_value[c], to = s->next_random_value[c];
-    float result = style == DAP_RANDOM_LFO_SIN_INTERPOLATE ? dap_vital_f_sin_interpolate(from, to, s->offset)
+    float result = style == DAP_RANDOM_LFO_SIN_INTERPOLATE ? dap_lib_f_sin_interpolate(from, to, s->offset)
                                                            : dap_random_lfo_perlin(from, to, s->offset);
     result = result * 0.5f + 0.5f;
     float current_value = r->last_value[c];
@@ -285,7 +285,7 @@ DAP_INLINE void dap_random_lfo_run(dap_random_lfo *r, dap_random_lfo_state *s, f
 /* RandomLfo::process(64) with the parameters set before the block's start. */
 DAP_INLINE void dap_random_lfo_block(dap_random_lfo *r) {
   const dap_random_lfo_params *p = &r->next;
-  if (r->reseed) dap_vital_random_seed(&r->random, p->seed);
+  if (r->reseed) dap_lib_random_seed(&r->random, p->seed);
   r->reseed = 0;
   int reset = (int)r->note_on;
   r->note_on = 0;

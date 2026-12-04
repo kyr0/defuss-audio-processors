@@ -9,7 +9,7 @@
 #define DAP_OUTPUTS(channels) (channels)
 #include "../abi.h"
 
-static float table[DAP_VITAL_COEFFICIENT_RESOLUTION + 4u];
+static float table[DAP_LIB_COEFFICIENT_RESOLUTION + 4u];
 static uint32_t ch;
 
 #ifdef DAP_TEST_TABLE
@@ -25,7 +25,7 @@ static int module_init(float sample_rate, uint32_t channels, float capacity) {
   group_count = (channels + 3u) / 4u;
   if (!(groups = dap_alloc(group_count * sizeof(dap_svf_filter4)))) return DAP_E_MEMORY;
   ch = channels;
-  dap_vital_lookup lookup;
+  dap_lib_lookup lookup;
   dap_svf_filter_lookup_init(&lookup, table);
   for (uint32_t g = 0; g < group_count; g++) dap_svf_filter4_init(&groups[g], sample_rate, &lookup);
   return DAP_OK;
@@ -60,7 +60,7 @@ static int module_init(float sample_rate, uint32_t channels, float capacity) {
   (void)capacity;
   if (!(st = dap_alloc(channels * sizeof(dap_svf_filter)))) return DAP_E_MEMORY;
   ch = channels;
-  dap_vital_lookup lookup;
+  dap_lib_lookup lookup;
   dap_svf_filter_lookup_init(&lookup, table);
   for (uint32_t c = 0; c < channels; c++) dap_svf_filter_init(&st[c], sample_rate, &lookup);
   return DAP_OK;

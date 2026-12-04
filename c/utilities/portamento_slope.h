@@ -27,7 +27,7 @@
 #ifndef DAP_PORTAMENTO_SLOPE_H
 #define DAP_PORTAMENTO_SLOPE_H
 
-#include "../vital/futils.h"
+#include "../lib/futils.h"
 
 enum {
   DAP_PORTAMENTO_SLOPE_TARGET = 0,
@@ -96,13 +96,13 @@ DAP_INLINE void dap_portamento_slope_block(dap_portamento_slope *p) {
     p->value = c->target;
     return;
   }
-  p->position = dap_vital_mask_load(p->position, 0.0f, reset);
-  if (!c->force) p->position = dap_vital_mask_load(p->position, 1.0f, reset && c->notes_held == 1.0f);
-  if (c->scale) run_seconds *= fabsf(c->target - c->source) * (1.0f / DAP_VITAL_NOTES_PER_OCTAVE);
+  p->position = dap_lib_mask_load(p->position, 0.0f, reset);
+  if (!c->force) p->position = dap_lib_mask_load(p->position, 1.0f, reset && c->notes_held == 1.0f);
+  if (c->scale) run_seconds *= fabsf(c->target - c->source) * (1.0f / DAP_LIB_NOTES_PER_OCTAVE);
   float position_delta = (float)DAP_PORTAMENTO_SLOPE_BLOCK / (run_seconds * p->sample_rate);
-  p->position = dap_vital_clamp(p->position + position_delta, 0.0f, 1.0f);
-  float adjusted_position = dap_vital_f_power_scale(p->position, -c->slope);
-  p->value = dap_vital_interpolate(c->source, c->target, adjusted_position);
+  p->position = dap_lib_clamp(p->position + position_delta, 0.0f, 1.0f);
+  float adjusted_position = dap_lib_f_power_scale(p->position, -c->slope);
+  p->value = dap_lib_interpolate(c->source, c->target, adjusted_position);
 }
 
 DAP_INLINE float dap_portamento_slope_tick(dap_portamento_slope *p) {

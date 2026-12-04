@@ -22,9 +22,9 @@ flowchart LR
   TC["tempo_chooser.h<br/>rate"] --> SL["synth_lfo"]
   LG["line_generator.h<br/>shape table"] --> SL
   TC --> RL["random_lfo"]
-  RG["c/vital/random_generator.h<br/>mt19937"] --> RL
+  RG["c/lib/random_generator.h<br/>mt19937"] --> RL
   RG --> TR["trigger_random"]
-  FU["c/vital/futils.h<br/>exp2, powerScale"] --> EN["envelope"]
+  FU["c/lib/futils.h<br/>exp2, powerScale"] --> EN["envelope"]
   FU --> LG
   FU --> RL
 ```
@@ -65,7 +65,7 @@ Several triggers before one boundary act once: the last gate event wins in synth
 
 ### Seeds
 
-Vital seeds each random generator from a process-wide counter in construction order, so a module's sequence depends on how many generators Vital built before it. random_lfo and trigger_random take an integer `seed` instead, up to 2^24 - 1 so that every seed is exact as a float; seed 0 is the first generator Vital builds. A seed event restarts the sequence at the next boundary, and a reset restarts it from the current seed. The generator is a hand-written mt19937 with libc++'s float distribution, described in [c/vital/](../vital/ARCH.md). VERIFIED (`tests/modulators/random_lfo.test.ts`): after a seed event and a note-on, random_lfo plays what a fresh instance with that seed plays.
+Vital seeds each random generator from a process-wide counter in construction order, so a module's sequence depends on how many generators Vital built before it. random_lfo and trigger_random take an integer `seed` instead, up to 2^24 - 1 so that every seed is exact as a float; seed 0 is the first generator Vital builds. A seed event restarts the sequence at the next boundary, and a reset restarts it from the current seed. The generator is a hand-written mt19937 with libc++'s float distribution, described in [c/lib/](../lib/ARCH.md). VERIFIED (`tests/modulators/random_lfo.test.ts`): after a seed event and a note-on, random_lfo plays what a fresh instance with that seed plays.
 
 random_lfo keeps Vital's lane layout in its draws: Vital fills two voices of two channels per draw, and the port draws the second voice's values too and discards them, so its sequence stays Vital's. Drawing only the first voice would be cheaper but would change every value.
 

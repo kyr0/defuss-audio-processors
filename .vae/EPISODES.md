@@ -13,15 +13,10 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T12:27:35Z s=afb39ba7 FINDING src/*.ts, wasm/*.c file headers learn=none: documentation only
 2026-12-04T12:27:35Z s=afb39ba7 FINDING c/*.h, src/*.ts, wasm/*, e2e/*, scripts/* comments learn=none: documentation only
 2026-12-04T13:29:34Z s=afb39ba7 FINDING tsconfig.json:exclude learn=none: structural: the consumer has its own tsc run in e2e; a fresh-clone CI run would catch a recurrence
-2026-12-04T14:05:13Z s=b1183a63 DONE fp=e42234d85ae0 cov=93.1% paths=ARCH.md,Makefile,README.md,c/fft.h(+33)
-2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:2202 validate_pffft_simd learn=test: tests/runtime.test.ts asserts every module, FFT included, imports nothing
-2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:1307 pffft_new_setup learn=test: tests/fft.test.ts and tests/yin.test.ts run transforms on placed setups for sizes 32 to 4096
 2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:348 passf8_ps learn=none: make wasm fails on any recurrence
-2026-12-04T14:05:13Z s=b1183a63 FINDING scripts/yin-ab.mjs:51 warm-up learn=memory: applies to every per-call Wasm timing in this repo; .vae/MEMORY.md line added
 2026-12-04T14:05:13Z s=b1183a63 FINDING ARCH.md:105 P09 learn=none: documentation only
 2026-12-04T14:05:13Z s=b1183a63 FINDING README.md:70 P08 learn=none: documentation only
 2026-12-04T14:05:13Z s=b1183a63 FINDING ARCH.md:124 B01 learn=none: gate prose check catches UNKNOWN on verified pages
-2026-12-04T14:56:00Z s=b1183a63 DONE fp=0236abfd5b21 cov=93.1% paths=plans/2026-12-04_14-54_vital-port.md
 2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:13 P03 learn=none: documentation only
 2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:26 B04 learn=none: documentation only
 2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:38 L03 learn=none: documentation only
@@ -106,3 +101,8 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T18:08:30Z s=b1183a63 FINDING c/vital/ARCH.md, .vae/MEMORY.md, .vae/CLI_GIST.md learn=none: docs and memory follow code
 2026-12-04T18:08:54Z s=b1183a63 DONE fp=bb2be167b7c6 cov=97.8% paths=plans/2026-12-04_14-54_vital-port.md
 2026-12-04T18:08:54Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:Status B (evidence), P (precision) learn=none: plan numbers come from the bench JSON and git log
+2026-12-04T19:20:33Z s=b1183a63 DONE fp=457c13eac3f1 cov=97.8% paths=ARCH.md,Makefile,README.md,c/effects/ARCH.md(+241)
+2026-12-04T19:20:33Z s=b1183a63 FINDING c/vital/ -> c/lib/, dap_vital_* -> dap_lib_*, DAP_VITAL_* -> DAP_LIB_* learn=none: behavior-neutral rename proven by cmp
+2026-12-04T19:20:33Z s=b1183a63 FINDING tests/lib/simd.c:ONE_POLE_TICK learn=none: renames must cover token pasting; grep for the bare token too
+2026-12-04T19:20:33Z s=b1183a63 FINDING tests/fixtures/**/*.json learn=none: provenance fields only
+2026-12-04T19:20:33Z s=b1183a63 FINDING c/lib/ARCH.md:1 learn=none: naming by purpose, origin in a column

@@ -23,7 +23,7 @@
 #ifndef DAP_FIR_HALFBAND_DECIMATOR_H
 #define DAP_FIR_HALFBAND_DECIMATOR_H
 
-#include "../vital/utils.h"
+#include "../lib/utils.h"
 
 enum { DAP_FIR_HALFBAND_DECIMATOR_PARAMS = 0 };
 #define DAP_FIR_HALFBAND_TAPS 32u
@@ -58,8 +58,8 @@ DAP_INLINE float dap_fir_halfband_decimate(dap_fir_halfband *h, float even, floa
   const float *window = h->history + w; /* oldest first: window[31] is `odd` */
   float sum_even = 0.0f, sum_odd = 0.0f;
   for (uint32_t k = 0; k < DAP_FIR_HALFBAND_TAPS; k += 2) {
-    sum_even = dap_vital_mul_add(sum_even, window[k], dap_fir_halfband_coefficients[k]);
-    sum_odd = dap_vital_mul_add(sum_odd, window[k + 1], dap_fir_halfband_coefficients[k + 1]);
+    sum_even = dap_lib_mul_add(sum_even, window[k], dap_fir_halfband_coefficients[k]);
+    sum_odd = dap_lib_mul_add(sum_odd, window[k + 1], dap_fir_halfband_coefficients[k + 1]);
   }
   return sum_even + sum_odd;
 }

@@ -1,13 +1,13 @@
 /* Vital's ladder filter, ported from Vital (vendor/vital/src/synthesis/filters/ladder_filter.cpp and ladder_filter.h,
    LadderFilter, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). A Moog-style ladder: four trapezoidal one-pole
-   stages (c/vital/one_pole.h) whose states saturate with Vital's algebraic curve, global feedback of the predicted
+   stages (c/lib/one_pole.h) whose states saturate with Vital's algebraic curve, global feedback of the predicted
    stage states through Vital's rational tanh, and an output that mixes the input and the four stage outputs with
    per-style weights (Vital's stage scales), so one ladder gives low, band and high passes of 12 and 24 dB and notches.
 
    Parameters (units of the spec, src/filters/ladder_filter.ts):
    - cutoff, Hz [12.978, 21096.16], default 261.63 (above 20 kHz LadderFilter's kMaxCutoff applies). Vital takes a MIDI
      note and computes Hz = 8.1757989156 * 2^(note / 12); the one-pole gain tan(w / (w + 1)), w = pi min(Hz, 20000) /
-     sample rate, comes from SynthFilter's 2,048-point table (c/vital/filter_state.h). The port takes the Hz itself, so
+     sample rate, comes from SynthFilter's 2,048-point table (c/lib/filter_state.h). The port takes the Hz itself, so
      Hz values Vital computes from a note give Vital's frequency ratio bit for bit.
    - resonance, [0, 1]: feedback 0.001 to 4.1 (linear in style 0, along sin(resonance pi / 2) otherwise), plus
      5 resonance (drive dB / 36).
@@ -38,8 +38,8 @@
 #ifndef DAP_LADDER_FILTER_H
 #define DAP_LADDER_FILTER_H
 
-#include "../vital/filter_state.h"
-#include "../vital/one_pole.h"
+#include "../lib/filter_state.h"
+#include "../lib/one_pole.h"
 
 enum {
   DAP_LADDER_FILTER_CUTOFF = 0,
@@ -61,13 +61,13 @@ typedef struct {
 enum { DAP_LADDER_RESONANCE, DAP_LADDER_DRIVE, DAP_LADDER_POST, DAP_LADDER_SCALES, DAP_LADDER_VALUES = DAP_LADDER_SCALES + 5 };
 
 typedef struct {
-  dap_vital_lookup lookup; /* SynthFilter's coefficient table, shared */
+  dap_lib_lookup lookup; /* SynthFilter's coefficient table, shared */
   float inv_sample_rate, max_frequency;
   dap_ladder_filter_params next;
   float target[DAP_LADDER_VALUES], cur[DAP_LADDER_VALUES], delta[DAP_LADDER_VALUES];
   float coefficient;
   float filter_input;
-  dap_vital_one_pole stages[DAP_LADDER_FILTER_STAGES];
+  dap_lib_one_pole stages[DAP_LADDER_FILTER_STAGES];
   uint32_t phase, reset;
 } dap_ladder_filter;
 
@@ -87,12 +87,12 @@ DAP_INLINE void dap_ladder_filter_set(dap_ladder_filter *s, uint32_t param, floa
 
 DAP_INLINE void dap_ladder_filter_reset(dap_ladder_filter *s) {
   s->filter_input = 0.0f;
-  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_vital_one_pole_reset(&s->stages[i]);
+  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_lib_one_pole_reset(&s->stages[i]);
   s->reset = 1;
 }
 
-/* lookup: filled by dap_vital_coefficient_lookup_init; its table must outlive the core. */
-DAP_INLINE void dap_ladder_filter_init(dap_ladder_filter *s, float sample_rate, const dap_vital_lookup *lookup) {
+/* lookup: filled by dap_lib_coefficient_lookup_init; its table must outlive the core. */
+DAP_INLINE void dap_ladder_filter_init(dap_ladder_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
   *s = (dap_ladder_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
   s->max_frequency = 20000.0f / sample_rate; /* kMaxCutoff / getSampleRate() */
   s->next = (dap_ladder_filter_params){ .cutoff = 261.62557983398438f, .resonance = 0.5f }; /* note 60 */
@@ -100,7 +100,7 @@ DAP_INLINE void dap_ladder_filter_init(dap_ladder_filter *s, float sample_rate, 
 }
 
 /* LadderFilter::setupFilter and setStageScales: the targets of the block. */
-DAP_INLINE void dap_ladder_filter_setup(dap_ladder_filter *s, const dap_vital_filter_state *fs) {
+DAP_INLINE void dap_ladder_filter_setup(dap_ladder_filter *s, const dap_lib_filter_state *fs) {
   static const float low_pass24[5] = { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
   static const float band_pass24[5] = { 0.0f, 0.0f, -1.0f, 2.0f, -1.0f };
   static const float high_pass24[5] = { 1.0f, -4.0f, 6.0f, -4.0f, 1.0f };
@@ -110,45 +110,45 @@ DAP_INLINE void dap_ladder_filter_setup(dap_ladder_filter *s, const dap_vital_fi
   float *t = s->target, *scales = t + DAP_LADDER_SCALES;
   int32_t style = fs->style;
 
-  float resonance_percent = dap_vital_clamp(fs->resonance_percent, 0.0f, 1.0f);
+  float resonance_percent = dap_lib_clamp(fs->resonance_percent, 0.0f, 1.0f);
   float resonance_adjust = resonance_percent;
-  if (style) resonance_adjust = dap_vital_sin(resonance_percent * (0.5f * DAP_VITAL_PI));
-  float resonance = dap_vital_interpolate(0.001f, 4.1f, resonance_adjust);
+  if (style) resonance_adjust = dap_lib_sin(resonance_percent * (0.5f * DAP_LIB_PI));
+  float resonance = dap_lib_interpolate(0.001f, 4.1f, resonance_adjust);
   resonance += fs->drive_percent * fs->resonance_percent * 5.0f; /* kDriveResonanceBoost */
   t[DAP_LADDER_RESONANCE] = resonance;
 
-  float blend = dap_vital_clamp(fs->pass_blend - 1.0f, -1.0f, 1.0f);
-  float band_pass = dap_vital_sqrt(-blend * blend + 1.0f);
+  float blend = dap_lib_clamp(fs->pass_blend - 1.0f, -1.0f, 1.0f);
+  float band_pass = dap_lib_sqrt(-blend * blend + 1.0f);
   float low_pass = blend < 0.0f ? -blend : 0.0f;
   float high_pass = blend < 0.0f ? 0.0f : blend;
   float drive_mult = resonance_percent + 1.0f;
-  if (style) drive_mult = dap_vital_sin(resonance_percent) + 1.0f;
-  float resonance_scale = dap_vital_interpolate(drive_mult, 1.0f, high_pass);
+  if (style) drive_mult = dap_lib_sin(resonance_percent) + 1.0f;
+  float resonance_scale = dap_lib_interpolate(drive_mult, 1.0f, high_pass);
   float drive = fs->drive * resonance_scale;
-  float post = 1.0f / dap_vital_sqrt((fs->drive - 1.0f) * 0.5f + 1.0f);
+  float post = 1.0f / dap_lib_sqrt((fs->drive - 1.0f) * 0.5f + 1.0f);
 
-  if (style == DAP_VITAL_FILTER_12DB) {
+  if (style == DAP_LIB_FILTER_12DB) {
     for (int i = 0; i < 5; i++)
       scales[i] = low_pass * low_pass12[i] + band_pass * band_pass12[i] + high_pass * high_pass12[i];
-  } else if (style == DAP_VITAL_FILTER_24DB) {
+  } else if (style == DAP_LIB_FILTER_24DB) {
     band_pass = -fabsf(blend) + 1.0f;
-    post = 1.0f / dap_vital_sqrt((fs->drive - 1.0f) * 0.25f + 1.0f);
+    post = 1.0f / dap_lib_sqrt((fs->drive - 1.0f) * 0.25f + 1.0f);
     for (int i = 0; i < 5; i++)
       scales[i] = low_pass * low_pass24[i] + band_pass * band_pass24[i] + high_pass * high_pass24[i];
-  } else if (style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND) {
+  } else if (style == DAP_LIB_FILTER_DUAL_NOTCH_BAND) {
     drive = fs->drive;
-    float low_pass_fade = dap_vital_min(blend + 1.0f, 1.0f);
-    float high_pass_fade = dap_vital_min(-blend + 1.0f, 1.0f);
+    float low_pass_fade = dap_lib_min(blend + 1.0f, 1.0f);
+    float high_pass_fade = dap_lib_min(-blend + 1.0f, 1.0f);
     scales[0] = low_pass_fade;
     scales[1] = low_pass_fade * -4.0f;
     scales[2] = high_pass_fade * 4.0f + low_pass_fade * 8.0f;
     scales[3] = high_pass_fade * -8.0f - low_pass_fade * 8.0f;
     scales[4] = high_pass_fade * 4.0f + low_pass_fade * 4.0f;
-  } else if (style == DAP_VITAL_FILTER_NOTCH_PASS_SWAP) {
-    post = 1.0f / dap_vital_sqrt((fs->drive - 1.0f) * 0.5f + 1.0f);
-    float low_pass_fade = dap_vital_min(blend + 1.0f, 1.0f);
+  } else if (style == DAP_LIB_FILTER_NOTCH_PASS_SWAP) {
+    post = 1.0f / dap_lib_sqrt((fs->drive - 1.0f) * 0.5f + 1.0f);
+    float low_pass_fade = dap_lib_min(blend + 1.0f, 1.0f);
     float low_pass_fade2 = low_pass_fade * low_pass_fade;
-    float high_pass_fade = dap_vital_min(-blend + 1.0f, 1.0f);
+    float high_pass_fade = dap_lib_min(-blend + 1.0f, 1.0f);
     float high_pass_fade2 = high_pass_fade * high_pass_fade;
     float low_high_pass_fade = low_pass_fade * high_pass_fade;
     scales[0] = low_pass_fade2;
@@ -156,12 +156,12 @@ DAP_INLINE void dap_ladder_filter_setup(dap_ladder_filter *s, const dap_vital_fi
     scales[2] = low_pass_fade2 * 6.0f + low_high_pass_fade * 2.0f;
     scales[3] = low_pass_fade2 * -4.0f - low_high_pass_fade * 4.0f;
     scales[4] = low_pass_fade2 + high_pass_fade2 + low_high_pass_fade * 2.0f;
-  } else if (style == DAP_VITAL_FILTER_BAND_PEAK_NOTCH) {
-    float drive_t = dap_vital_min(-blend + 1.0f, 1.0f);
-    drive = dap_vital_interpolate(fs->drive, drive, drive_t);
+  } else if (style == DAP_LIB_FILTER_BAND_PEAK_NOTCH) {
+    float drive_t = dap_lib_min(-blend + 1.0f, 1.0f);
+    drive = dap_lib_interpolate(fs->drive, drive, drive_t);
     float drive_inv_t = -drive_t + 1.0f;
-    float mult = dap_vital_sqrt((drive_inv_t * drive_inv_t) * 0.5f + 0.5f);
-    float peak_band_value = -dap_vital_max(-blend, 0.0f);
+    float mult = dap_lib_sqrt((drive_inv_t * drive_inv_t) * 0.5f + 0.5f);
+    float peak_band_value = -dap_lib_max(-blend, 0.0f);
     float low_high = mult * (peak_band_value + 1.0f);
     float band = mult * (peak_band_value - blend + 1.0f) * 2.0f;
     for (int i = 0; i < 5; i++)
@@ -174,9 +174,9 @@ DAP_INLINE void dap_ladder_filter_setup(dap_ladder_filter *s, const dap_vital_fi
 /* The next 64-sample block's targets, glides and coefficient. */
 DAP_INLINE void dap_ladder_filter_control(dap_ladder_filter *s) {
   const dap_ladder_filter_params *p = &s->next;
-  dap_vital_filter_state fs;
-  dap_vital_filter_state_init(&fs);
-  dap_vital_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, 0.0f, p->style, p->blend, 0.5f, 0.5f, 0.0f);
+  dap_lib_filter_state fs;
+  dap_lib_filter_state_init(&fs);
+  dap_lib_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, 0.0f, p->style, p->blend, 0.5f, 0.5f, 0.0f);
   for (int i = 0; i < DAP_LADDER_VALUES; i++) s->cur[i] = s->target[i];
   dap_ladder_filter_setup(s, &fs);
   for (int i = 0; i < DAP_LADDER_VALUES; i++) {
@@ -184,14 +184,14 @@ DAP_INLINE void dap_ladder_filter_control(dap_ladder_filter *s) {
     s->delta[i] = (s->target[i] - s->cur[i]) * DAP_LADDER_FILTER_INCREMENT;
   }
   s->reset = 0;
-  float frequency = dap_vital_min(p->cutoff * s->inv_sample_rate, s->max_frequency);
-  s->coefficient = dap_vital_coefficient_lookup(&s->lookup, frequency);
+  float frequency = dap_lib_min(p->cutoff * s->inv_sample_rate, s->max_frequency);
+  s->coefficient = dap_lib_coefficient_lookup(&s->lookup, frequency);
 }
 
 DAP_INLINE void dap_ladder_filter_block(dap_ladder_filter *s) {
   dap_ladder_filter_control(s);
   s->filter_input = dap_flush(s->filter_input);
-  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_vital_one_pole_flush(&s->stages[i]);
+  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_lib_one_pole_flush(&s->stages[i]);
 }
 
 /* One sample of LadderFilter::process: the glides step, LadderFilter::tick, then the weighted sum. */
@@ -199,19 +199,19 @@ DAP_INLINE float dap_ladder_filter_sample(dap_ladder_filter *s, float audio_in) 
   float *c = s->cur;
   for (int i = 0; i < DAP_LADDER_VALUES; i++) c[i] += s->delta[i];
   float coefficient = s->coefficient;
-  dap_vital_one_pole *st = s->stages;
+  dap_lib_one_pole *st = s->stages;
   float g1 = coefficient * 1.66f; /* kResonanceTuning */
   float g2 = g1 * g1;
   float g3 = g1 * g2;
-  float filter_state1 = dap_vital_mul_add(st[3].sat_filter_state, g1, st[2].sat_filter_state);
-  float filter_state2 = dap_vital_mul_add(filter_state1, g2, st[1].sat_filter_state);
-  float filter_state = dap_vital_mul_add(filter_state2, g3, st[0].sat_filter_state);
+  float filter_state1 = dap_lib_mul_add(st[3].sat_filter_state, g1, st[2].sat_filter_state);
+  float filter_state2 = dap_lib_mul_add(filter_state1, g2, st[1].sat_filter_state);
+  float filter_state = dap_lib_mul_add(filter_state2, g3, st[0].sat_filter_state);
   float filter_input = audio_in * c[DAP_LADDER_DRIVE] - c[DAP_LADDER_RESONANCE] * filter_state;
-  s->filter_input = dap_vital_f_tanh(filter_input);
-  float stage_out = dap_vital_one_pole_tick(&st[0], s->filter_input, coefficient, dap_vital_f_algebraic_sat);
-  stage_out = dap_vital_one_pole_tick(&st[1], stage_out, coefficient, dap_vital_f_algebraic_sat);
-  stage_out = dap_vital_one_pole_tick(&st[2], stage_out, coefficient, dap_vital_f_algebraic_sat);
-  dap_vital_one_pole_tick(&st[3], stage_out, coefficient, dap_vital_f_algebraic_sat);
+  s->filter_input = dap_lib_f_tanh(filter_input);
+  float stage_out = dap_lib_one_pole_tick(&st[0], s->filter_input, coefficient, dap_lib_f_algebraic_sat);
+  stage_out = dap_lib_one_pole_tick(&st[1], stage_out, coefficient, dap_lib_f_algebraic_sat);
+  stage_out = dap_lib_one_pole_tick(&st[2], stage_out, coefficient, dap_lib_f_algebraic_sat);
+  dap_lib_one_pole_tick(&st[3], stage_out, coefficient, dap_lib_f_algebraic_sat);
   const float *scales = c + DAP_LADDER_SCALES;
   float total = scales[0] * s->filter_input;
   for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) total += scales[i + 1] * st[i].current_state;
@@ -231,14 +231,14 @@ DAP_INLINE void dap_ladder_filter_process(dap_ladder_filter *s, const float *in,
 }
 
 #ifdef __wasm_simd128__
-#include "../vital/simd.h"
+#include "../lib/simd.h"
 
 /* Up to four channels in the four lanes of one f32x4, Vital's own layout (voices x stereo in a poly_float). A module
    sets all its channels alike, so the lanes share one scalar core for the glides and the coefficient, stepped once per
    sample and splatted; only the audio state is per lane. Lane c computes what dap_ladder_filter_sample computes for
-   channel c, operation for operation (c/vital/simd.h). The four stages cannot share one vector instead: each stage
+   channel c, operation for operation (c/lib/simd.h). The four stages cannot share one vector instead: each stage
    needs the previous stage's output of the same sample, and the feedback needs all four of the previous sample.
-   VERIFIED: tests/vital/simd.test.ts renders 1 to 5 channels with every parameter and a reset through this path and
+   VERIFIED: tests/lib/simd.test.ts renders 1 to 5 channels with every parameter and a reset through this path and
    through the scalar one (the module built without -msimd128): equal bit for bit. The recorded-table check of
    tests/filters/ladder_filter.test.ts runs this path, two lanes.
    VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 1 s after 20 s of
@@ -249,16 +249,16 @@ DAP_INLINE void dap_ladder_filter_process(dap_ladder_filter *s, const float *in,
 typedef struct {
   dap_ladder_filter s; /* parameters, glides and coefficient; its audio state stays unused */
   dap_f32x4 filter_input;
-  dap_vital4_one_pole stages[DAP_LADDER_FILTER_STAGES];
+  dap_lib4_one_pole stages[DAP_LADDER_FILTER_STAGES];
 } dap_ladder_filter4;
 
 DAP_INLINE void dap_ladder_filter4_reset(dap_ladder_filter4 *v) {
   dap_ladder_filter_reset(&v->s);
-  v->filter_input = dap_vital4_splat(0.0f);
-  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_vital4_one_pole_reset(&v->stages[i]);
+  v->filter_input = dap_lib4_splat(0.0f);
+  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_lib4_one_pole_reset(&v->stages[i]);
 }
 
-DAP_INLINE void dap_ladder_filter4_init(dap_ladder_filter4 *v, float sample_rate, const dap_vital_lookup *lookup) {
+DAP_INLINE void dap_ladder_filter4_init(dap_ladder_filter4 *v, float sample_rate, const dap_lib_lookup *lookup) {
   dap_ladder_filter_init(&v->s, sample_rate, lookup);
   dap_ladder_filter4_reset(v);
 }
@@ -268,20 +268,20 @@ DAP_INLINE dap_f32x4 dap_ladder_filter4_sample(dap_ladder_filter4 *v, dap_f32x4 
   float *c = s->cur;
   for (int i = 0; i < DAP_LADDER_VALUES; i++) c[i] += s->delta[i];
   float coefficient = s->coefficient;
-  dap_vital4_one_pole *st = v->stages;
+  dap_lib4_one_pole *st = v->stages;
   float g1 = coefficient * 1.66f; /* kResonanceTuning */
   float g2 = g1 * g1;
   float g3 = g1 * g2;
-  dap_f32x4 filter_state1 = dap_vital4_mul_add(st[3].sat_filter_state, dap_vital4_splat(g1), st[2].sat_filter_state);
-  dap_f32x4 filter_state2 = dap_vital4_mul_add(filter_state1, dap_vital4_splat(g2), st[1].sat_filter_state);
-  dap_f32x4 filter_state = dap_vital4_mul_add(filter_state2, dap_vital4_splat(g3), st[0].sat_filter_state);
+  dap_f32x4 filter_state1 = dap_lib4_mul_add(st[3].sat_filter_state, dap_lib4_splat(g1), st[2].sat_filter_state);
+  dap_f32x4 filter_state2 = dap_lib4_mul_add(filter_state1, dap_lib4_splat(g2), st[1].sat_filter_state);
+  dap_f32x4 filter_state = dap_lib4_mul_add(filter_state2, dap_lib4_splat(g3), st[0].sat_filter_state);
   dap_f32x4 filter_input = audio_in * c[DAP_LADDER_DRIVE] - c[DAP_LADDER_RESONANCE] * filter_state;
-  v->filter_input = dap_vital4_f_tanh(filter_input);
-  dap_f32x4 coefficients = dap_vital4_splat(coefficient);
-  dap_f32x4 stage_out = dap_vital4_one_pole_tick(&st[0], v->filter_input, coefficients, dap_vital4_f_algebraic_sat);
-  stage_out = dap_vital4_one_pole_tick(&st[1], stage_out, coefficients, dap_vital4_f_algebraic_sat);
-  stage_out = dap_vital4_one_pole_tick(&st[2], stage_out, coefficients, dap_vital4_f_algebraic_sat);
-  dap_vital4_one_pole_tick(&st[3], stage_out, coefficients, dap_vital4_f_algebraic_sat);
+  v->filter_input = dap_lib4_f_tanh(filter_input);
+  dap_f32x4 coefficients = dap_lib4_splat(coefficient);
+  dap_f32x4 stage_out = dap_lib4_one_pole_tick(&st[0], v->filter_input, coefficients, dap_lib4_f_algebraic_sat);
+  stage_out = dap_lib4_one_pole_tick(&st[1], stage_out, coefficients, dap_lib4_f_algebraic_sat);
+  stage_out = dap_lib4_one_pole_tick(&st[2], stage_out, coefficients, dap_lib4_f_algebraic_sat);
+  dap_lib4_one_pole_tick(&st[3], stage_out, coefficients, dap_lib4_f_algebraic_sat);
   const float *scales = c + DAP_LADDER_SCALES;
   dap_f32x4 total = scales[0] * v->filter_input;
   for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) total += scales[i + 1] * st[i].current_state;
@@ -296,17 +296,17 @@ DAP_INLINE void dap_ladder_filter4_process(dap_ladder_filter4 *v, const float *c
   for (uint32_t i = 0; i < frames; i++) {
     if (st.s.phase == 0) {
       dap_ladder_filter_control(&st.s);
-      st.filter_input = dap_vital4_flush(st.filter_input);
-      for (int k = 0; k < DAP_LADDER_FILTER_STAGES; k++) dap_vital4_one_pole_flush(&st.stages[k]);
+      st.filter_input = dap_lib4_flush(st.filter_input);
+      for (int k = 0; k < DAP_LADDER_FILTER_STAGES; k++) dap_lib4_one_pole_flush(&st.stages[k]);
     }
     st.s.phase = (st.s.phase + 1u) & (DAP_LADDER_FILTER_BLOCK - 1u);
-    dap_f32x4 x = dap_vital4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
+    dap_f32x4 x = dap_lib4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
                                   lanes > 3 ? in[3][i] : 0.0f);
     dap_f32x4 y = dap_ladder_filter4_sample(&st, x);
-    out[0][i] = dap_vital4_lane(y, 0);
-    if (lanes > 1) out[1][i] = dap_vital4_lane(y, 1);
-    if (lanes > 2) out[2][i] = dap_vital4_lane(y, 2);
-    if (lanes > 3) out[3][i] = dap_vital4_lane(y, 3);
+    out[0][i] = dap_lib4_lane(y, 0);
+    if (lanes > 1) out[1][i] = dap_lib4_lane(y, 1);
+    if (lanes > 2) out[2][i] = dap_lib4_lane(y, 2);
+    if (lanes > 3) out[3][i] = dap_lib4_lane(y, 3);
   }
   *v = st;
 }

@@ -26,7 +26,7 @@ const div = (a: Complex, b: Complex): Complex => {
 };
 const lin = (a: Complex, s: number, b: Complex = [0, 0]): Complex => [a[0] * s + b[0], a[1] * s + b[1]];
 
-/** Transfer function of the linearized ladder, from its difference equations. Each stage (c/vital/one_pole.h; the
+/** Transfer function of the linearized ladder, from its difference equations. Each stage (c/lib/one_pole.h; the
  * algebraic saturation has slope 1 at 0) has state S = P u and output H1 u, P = 2c / (z - 1 + 2c),
  * H1 = c (1 + z^-1) / (1 - (1 - 2c) z^-1). The input is u = t (d x - r (S3 + g S2 + g^2 S1 + g^3 S0)), g = 1.66 c,
  * so u / x = t d / (1 + t r P (H1^3 + g H1^2 + g^2 H1 + g^3)); stage k's output is H1^(k + 1) u. */
@@ -64,7 +64,7 @@ describe('ladder_filter (Vital port)', () => {
   test('the test build compiles', () => expect(testBuild.stderr).toBe(''));
 
   // Vital's arithmetic in Vital's order. Its coefficient table is filled with tanf, musl's here and Apple's in the
-  // recording; they differ by 1 ULP on 258 of its 2,052 entries (tests/vital/helpers.test.ts). The modulation case's
+  // recording; they differ by 1 ULP on 258 of its 2,052 entries (tests/lib/helpers.test.ts). The modulation case's
   // cutoff of MIDI 82.55 leans on one of them (entry 42): measured 1.7e-7 at worst (frame 3253); 0 elsewhere.
   for (const [name, tolerance] of Object.entries(TOLERANCE))
     test(`${name}: matches Vital's output within ${tolerance}`, async () => {
@@ -73,7 +73,7 @@ describe('ladder_filter (Vital port)', () => {
     });
 
   test("with Vital's recorded coefficient table, every case equals Vital's output bit for bit", async () => {
-    const table = fixture('vital/one_pole_filter_coefficient', 'grid').output[1]!;
+    const table = fixture('lib/one_pole_filter_coefficient', 'grid').output[1]!;
     const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
     for (const name of Object.keys(TOLERANCE)) {
       const f = fixture('filters/ladder_filter', name);

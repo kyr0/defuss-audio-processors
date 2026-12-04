@@ -23,7 +23,7 @@ typedef dap_formant_filter core;
 #define core_process dap_formant_filter_process
 #endif
 
-static float table[DAP_VITAL_COEFFICIENT_RESOLUTION + 4u];
+static float table[DAP_LIB_COEFFICIENT_RESOLUTION + 4u];
 static core *st;
 static uint32_t ch;
 
@@ -35,7 +35,7 @@ static int module_init(float sample_rate, uint32_t channels, float capacity) {
   (void)capacity;
   if (!(st = dap_alloc(channels * sizeof(core)))) return DAP_E_MEMORY;
   ch = channels;
-  dap_vital_lookup lookup;
+  dap_lib_lookup lookup;
   dap_svf_filter_lookup_init(&lookup, table);
   for (uint32_t c = 0; c < channels; c++) core_init(&st[c], sample_rate, &lookup);
   return DAP_OK;

@@ -53,7 +53,7 @@ $(filter wasm/analysis/%,$(MODULES:%=wasm/%.wasm)): EXTRA_SRC := $(PFFFT)
 $(filter wasm/analysis/%,$(MODULES:%=wasm/%.wasm)): $(PFFFT_DEPS)
 
 wasm: $(MODULES:%=wasm/%.wasm) ## compile every C module to wasm/<group>/<name>.wasm
-# Every core header is a prerequisite of every module: a port includes other cores (c/vital/*, a crossover in the
+# Every core header is a prerequisite of every module: a port includes other cores (c/lib/*, a crossover in the
 # compressor), and rebuilding all modules takes seconds.
 wasm/%.wasm: wasm/%.c wasm/abi.h wasm/module.h $(wildcard c/*.h c/*/*.h) Makefile
 	@[ -x "$(CC_WASM)" ] || { echo "UNKNOWN[wasm] BC no wasi-sdk clang at '$(CC_WASM)'; run: make setup"; exit 2; }

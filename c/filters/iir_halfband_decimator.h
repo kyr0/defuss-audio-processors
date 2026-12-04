@@ -39,7 +39,7 @@
 #ifndef DAP_IIR_HALFBAND_DECIMATOR_H
 #define DAP_IIR_HALFBAND_DECIMATOR_H
 
-#include "../vital/utils.h"
+#include "../lib/utils.h"
 
 enum { DAP_IIR_HALFBAND_DECIMATOR_SHARP = 0, DAP_IIR_HALFBAND_DECIMATOR_PARAMS = 1 };
 #define DAP_IIR_HALFBAND_TAPS_9 2u
@@ -78,8 +78,8 @@ DAP_INLINE float dap_iir_halfband_decimate(dap_iir_halfband *h, float even, floa
   uint32_t n = h->sharp ? DAP_IIR_HALFBAND_TAPS_25 : DAP_IIR_HALFBAND_TAPS_9;
   float r0 = even, r1 = odd;
   for (uint32_t k = 0; k < n; k++) {
-    float n0 = dap_flush(dap_vital_mul_add(h->in_memory[k][0], taps[k][0], r0 - h->out_memory[k][0]));
-    float n1 = dap_flush(dap_vital_mul_add(h->in_memory[k][1], taps[k][1], r1 - h->out_memory[k][1]));
+    float n0 = dap_flush(dap_lib_mul_add(h->in_memory[k][0], taps[k][0], r0 - h->out_memory[k][0]));
+    float n1 = dap_flush(dap_lib_mul_add(h->in_memory[k][1], taps[k][1], r1 - h->out_memory[k][1]));
     h->in_memory[k][0] = r0;
     h->in_memory[k][1] = r1;
     h->out_memory[k][0] = r0 = n0;

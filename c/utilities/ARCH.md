@@ -33,7 +33,7 @@ A parameter change, including the legato switch, takes effect at the next 64-sam
 
 ### Triggers as parameter events
 
-legato_filter and portamento_slope are generators: their inputs, the voice trigger included, are parameters. legato_filter's `trigger` takes a code of Vital's `VoiceEvent` (2 is a note-on, 5 a note-off, 1 to 6 in all; c/vital/utils.h) and acts on the event's own sample, like Vital's trigger offset; two triggers on one sample keep the last. portamento_slope's `noteOn` acts at the next 64-sample boundary, where its value is computed. VERIFIED (`tests/utilities/legato_filter.test.ts`): triggers land on their own sample while a legato change waits for the next boundary.
+legato_filter and portamento_slope are generators: their inputs, the voice trigger included, are parameters. legato_filter's `trigger` takes a code of Vital's `VoiceEvent` (2 is a note-on, 5 a note-off, 1 to 6 in all; c/lib/utils.h) and acts on the event's own sample, like Vital's trigger offset; two triggers on one sample keep the last. portamento_slope's `noteOn` acts at the next 64-sample boundary, where its value is computed. VERIFIED (`tests/utilities/legato_filter.test.ts`): triggers land on their own sample while a legato change waits for the next boundary.
 
 ### Constants in samples
 

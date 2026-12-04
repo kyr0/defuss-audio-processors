@@ -19,7 +19,7 @@ static int module_init(float sample_rate, uint32_t channels, float capacity) {
   group_count = (channels + 3u) / 4u;
   float *table = dap_alloc(DAP_PHASER_FILTER_TABLE_FLOATS * sizeof(float));
   if (!table || !(groups = dap_alloc(group_count * sizeof *groups))) return DAP_E_MEMORY;
-  dap_vital_lookup lookup = dap_phaser_filter_table(table);
+  dap_lib_lookup lookup = dap_phaser_filter_table(table);
   for (uint32_t g = 0; g < group_count; g++) dap_phaser_filter4_init(&groups[g], sample_rate, lookup);
   chs = channels;
   return DAP_OK;
@@ -50,7 +50,7 @@ static int module_init(float sample_rate, uint32_t channels, float capacity) {
   (void)capacity;
   float *table = dap_alloc(DAP_PHASER_FILTER_TABLE_FLOATS * sizeof(float));
   if (!table || !(st = dap_alloc(channels * sizeof *st))) return DAP_E_MEMORY;
-  dap_vital_lookup lookup = dap_phaser_filter_table(table);
+  dap_lib_lookup lookup = dap_phaser_filter_table(table);
   for (uint32_t c = 0; c < channels; c++) dap_phaser_filter_init(&st[c], sample_rate, lookup);
   chs = channels;
   return DAP_OK;

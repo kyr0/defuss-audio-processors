@@ -62,7 +62,7 @@ describe('sallen_key_filter (Vital port)', () => {
   test('the test build compiles', () => expect(testBuild.stderr).toBe(''));
 
   // Vital's arithmetic in Vital's order. Its coefficient table is filled with tanf, musl's here and Apple's in the
-  // recording; they differ by 1 ULP on 258 of its 2,052 entries (tests/vital/helpers.test.ts). The modulation case's
+  // recording; they differ by 1 ULP on 258 of its 2,052 entries (tests/lib/helpers.test.ts). The modulation case's
   // cutoff of MIDI 82.55 leans on one of them (entry 42): measured 2.7e-7 at worst (frame 3101); 0 elsewhere.
   for (const [name, tolerance] of Object.entries(TOLERANCE))
     test(`${name}: matches Vital's output within ${tolerance}`, async () => {
@@ -71,7 +71,7 @@ describe('sallen_key_filter (Vital port)', () => {
     });
 
   test("with Vital's recorded coefficient table, every case equals Vital's output bit for bit", async () => {
-    const table = fixture('vital/one_pole_filter_coefficient', 'grid').output[1]!;
+    const table = fixture('lib/one_pole_filter_coefficient', 'grid').output[1]!;
     const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
     for (const name of Object.keys(TOLERANCE)) {
       const f = fixture('filters/sallen_key_filter', name);

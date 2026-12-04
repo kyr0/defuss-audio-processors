@@ -8,7 +8,7 @@
    more is a note-on. The module is a generator with one output. The port runs Vital's process() every 64 samples
    counted from the stream start, so a note-on changes the value at the next 64-sample boundary, as Vital's would for
    a trigger in that call; several note-ons before one boundary draw once. `seed` (0 to 16,777,215, an integer)
-   seeds the generator (c/vital/random_generator.h), which Vital seeds by construction order instead; a seed event
+   seeds the generator (c/lib/random_generator.h), which Vital seeds by construction order instead; a seed event
    restarts the sequence at the next boundary. Vital draws once per triggered voice; the port is one voice and draws
    once per note-on. A reset returns the value to 0 and restarts the sequence from the seed.
    VERIFIED: neither parameter has an entry in vendor/vital/src/common/synth_parameters.cpp (TriggerRandom has only its
@@ -19,14 +19,14 @@
 #ifndef DAP_TRIGGER_RANDOM_H
 #define DAP_TRIGGER_RANDOM_H
 
-#include "../vital/random_generator.h"
+#include "../lib/random_generator.h"
 
 enum { DAP_TRIGGER_RANDOM_SEED = 0, DAP_TRIGGER_RANDOM_NOTE_ON = 1, DAP_TRIGGER_RANDOM_PARAMS = 2 };
 #define DAP_TRIGGER_RANDOM_BLOCK 64u
 #define DAP_TRIGGER_RANDOM_MAX_SEED 16777215.0f /* 2^24 - 1: every integer up to it is a float */
 
 typedef struct {
-  dap_vital_random_generator random;
+  dap_lib_random_generator random;
   uint32_t seed, reseed, note_on; /* reseed and note_on wait for the next boundary */
   float value;
   uint32_t phase; /* samples into the current 64-sample block */
@@ -42,7 +42,7 @@ DAP_INLINE void dap_trigger_random_set(dap_trigger_random *t, uint32_t param, fl
 }
 
 DAP_INLINE void dap_trigger_random_reset(dap_trigger_random *t) {
-  dap_vital_random_init(&t->random, 0.0f, 1.0f, t->seed);
+  dap_lib_random_init(&t->random, 0.0f, 1.0f, t->seed);
   t->reseed = t->note_on = 0;
   t->value = 0.0f;
 }
@@ -56,8 +56,8 @@ DAP_INLINE void dap_trigger_random_init(dap_trigger_random *t, float sample_rate
 
 DAP_INLINE float dap_trigger_random_tick(dap_trigger_random *t) {
   if (t->phase == 0) {
-    if (t->reseed) dap_vital_random_seed(&t->random, t->seed);
-    if (t->note_on) t->value = dap_vital_random_next(&t->random);
+    if (t->reseed) dap_lib_random_seed(&t->random, t->seed);
+    if (t->note_on) t->value = dap_lib_random_next(&t->random);
     t->reseed = t->note_on = 0;
   }
   t->phase = (t->phase + 1u) % DAP_TRIGGER_RANDOM_BLOCK;

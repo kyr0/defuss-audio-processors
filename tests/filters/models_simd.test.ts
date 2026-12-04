@@ -2,7 +2,7 @@
  * dap_*_filter4 cores) against their scalar builds (the same modules compiled without -msimd128, one scalar core per
  * channel), and the diode filter's own vector helpers against their scalar twins. Outputs must hold equal bits wherever
  * the scalar output is a number and a NaN wherever it is NaN: Wasm leaves a NaN result's sign and payload to the engine
- * (.vae/MEMORY.md, c/vital/simd.h). */
+ * (.vae/MEMORY.md, c/lib/simd.h). */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { diodeFilter } from '../../src/filters/diode_filter.ts';

@@ -27,7 +27,7 @@
 #ifndef DAP_LINKWITZ_RILEY_FILTER_H
 #define DAP_LINKWITZ_RILEY_FILTER_H
 
-#include "../vital/utils.h"
+#include "../lib/utils.h"
 
 enum { DAP_LINKWITZ_RILEY_FILTER_CUTOFF = 0, DAP_LINKWITZ_RILEY_FILTER_PARAMS = 1 };
 #define DAP_LINKWITZ_RILEY_FILTER_BLOCK 64u
@@ -49,7 +49,7 @@ typedef struct {
 
 /* LinkwitzRileyFilter::computeCoefficients. */
 DAP_INLINE void dap_linkwitz_riley_filter_coefficients(dap_linkwitz_riley_filter *f) {
-  float warp = 1.0f / dap_vital_tan(DAP_VITAL_PI * f->cutoff / f->sample_rate);
+  float warp = 1.0f / dap_lib_tan(DAP_LIB_PI * f->cutoff / f->sample_rate);
   float warp2 = warp * warp;
   float mult = 1.0f / (1.0f + DAP_LINKWITZ_RILEY_SQRT2 * warp + warp2);
   f->low_in_0 = mult;
@@ -81,10 +81,10 @@ DAP_INLINE void dap_linkwitz_riley_filter_init(dap_linkwitz_riley_filter *f, flo
 
 DAP_INLINE float dap_linkwitz_riley_stage_tick(dap_linkwitz_riley_stage *s, float x, float in_0, float in_1, float in_2,
                                               float out_1, float out_2) {
-  float in01 = dap_vital_mul_add(x * in_0, s->in1, in_1);
-  float in = dap_vital_mul_add(in01, s->in2, in_2);
-  float in_out1 = dap_vital_mul_add(in, s->out1, out_1);
-  float y = dap_vital_mul_add(in_out1, s->out2, out_2);
+  float in01 = dap_lib_mul_add(x * in_0, s->in1, in_1);
+  float in = dap_lib_mul_add(in01, s->in2, in_2);
+  float in_out1 = dap_lib_mul_add(in, s->out1, out_1);
+  float y = dap_lib_mul_add(in_out1, s->out2, out_2);
   s->in2 = s->in1;
   s->in1 = x;
   s->out2 = s->out1;
@@ -122,12 +122,12 @@ DAP_INLINE void dap_linkwitz_riley_filter_process(dap_linkwitz_riley_filter *f, 
 }
 
 #ifdef __wasm_simd128__
-#include "../vital/simd.h"
+#include "../lib/simd.h"
 
 /* Two crossovers in the four lanes of one f32x4: lane 2k runs crossover k's low band, lane 2k + 1 its high band, so the
    four biquads of one stage (a or b) tick as one vector, each lane with its own coefficients. (Vital's compressor
    likewise runs two signals through one four-lane filter, its band_high_filter_.) Lane l computes what
-   dap_linkwitz_riley_stage_tick computes for its biquad, operation for operation (c/vital/simd.h), so the split equals
+   dap_linkwitz_riley_stage_tick computes for its biquad, operation for operation (c/lib/simd.h), so the split equals
    dap_linkwitz_riley_filter_split bit for bit. A core loads the scalar filters' state into this struct, runs a
    stretch of samples and stores it back, so dap_linkwitz_riley_filter keeps its layout and its scalar path, which
    builds without SIMD128 take. effects/compressor uses it for its crossovers, the module for its two channels.
@@ -151,20 +151,20 @@ DAP_INLINE dap_linkwitz_riley_stage4 dap_linkwitz_riley_stage4_make(const dap_li
                                                                     const dap_linkwitz_riley_stage *s1,
                                                                     const dap_linkwitz_riley_stage *s2,
                                                                     const dap_linkwitz_riley_stage *s3) {
-  return (dap_linkwitz_riley_stage4){ dap_vital4_make(s0->in1, s1->in1, s2->in1, s3->in1),
-                                      dap_vital4_make(s0->in2, s1->in2, s2->in2, s3->in2),
-                                      dap_vital4_make(s0->out1, s1->out1, s2->out1, s3->out1),
-                                      dap_vital4_make(s0->out2, s1->out2, s2->out2, s3->out2) };
+  return (dap_linkwitz_riley_stage4){ dap_lib4_make(s0->in1, s1->in1, s2->in1, s3->in1),
+                                      dap_lib4_make(s0->in2, s1->in2, s2->in2, s3->in2),
+                                      dap_lib4_make(s0->out1, s1->out1, s2->out1, s3->out1),
+                                      dap_lib4_make(s0->out2, s1->out2, s2->out2, s3->out2) };
 }
 
 /* Lanes `from` and `from + 1` of s into the scalar stages low and high. */
 DAP_INLINE void dap_linkwitz_riley_stage4_store(const dap_linkwitz_riley_stage4 *s, int from,
                                                 dap_linkwitz_riley_stage *low, dap_linkwitz_riley_stage *high) {
   float in1[4], in2[4], out1[4], out2[4];
-  dap_vital4_store(in1, s->in1);
-  dap_vital4_store(in2, s->in2);
-  dap_vital4_store(out1, s->out1);
-  dap_vital4_store(out2, s->out2);
+  dap_lib4_store(in1, s->in1);
+  dap_lib4_store(in2, s->in2);
+  dap_lib4_store(out1, s->out1);
+  dap_lib4_store(out2, s->out2);
   *low = (dap_linkwitz_riley_stage){ in1[from], in2[from], out1[from], out2[from] };
   *high = (dap_linkwitz_riley_stage){ in1[from + 1], in2[from + 1], out1[from + 1], out2[from + 1] };
 }
@@ -173,11 +173,11 @@ DAP_INLINE void dap_linkwitz_riley_stage4_store(const dap_linkwitz_riley_stage4 
 DAP_INLINE void dap_linkwitz_riley_filter4_coefficients(dap_linkwitz_riley_filter4 *v,
                                                         const dap_linkwitz_riley_filter *f0,
                                                         const dap_linkwitz_riley_filter *f1) {
-  v->in_0 = dap_vital4_make(f0->low_in_0, f0->high_in_0, f1->low_in_0, f1->high_in_0);
-  v->in_1 = dap_vital4_make(f0->low_in_1, f0->high_in_1, f1->low_in_1, f1->high_in_1);
-  v->in_2 = dap_vital4_make(f0->low_in_2, f0->high_in_2, f1->low_in_2, f1->high_in_2);
-  v->out_1 = dap_vital4_make(f0->out_1, f0->out_1, f1->out_1, f1->out_1);
-  v->out_2 = dap_vital4_make(f0->out_2, f0->out_2, f1->out_2, f1->out_2);
+  v->in_0 = dap_lib4_make(f0->low_in_0, f0->high_in_0, f1->low_in_0, f1->high_in_0);
+  v->in_1 = dap_lib4_make(f0->low_in_1, f0->high_in_1, f1->low_in_1, f1->high_in_1);
+  v->in_2 = dap_lib4_make(f0->low_in_2, f0->high_in_2, f1->low_in_2, f1->high_in_2);
+  v->out_1 = dap_lib4_make(f0->out_1, f0->out_1, f1->out_1, f1->out_1);
+  v->out_2 = dap_lib4_make(f0->out_2, f0->out_2, f1->out_2, f1->out_2);
 }
 
 /* f0 in lanes 0 and 1, f1 in lanes 2 and 3; f1 may be f0, for a core with one crossover. */
@@ -201,14 +201,14 @@ DAP_INLINE void dap_linkwitz_riley_filter4_store(const dap_linkwitz_riley_filter
 
 DAP_INLINE dap_f32x4 dap_linkwitz_riley_stage4_tick(dap_linkwitz_riley_stage4 *s, dap_f32x4 x, dap_f32x4 in_0,
                                                     dap_f32x4 in_1, dap_f32x4 in_2, dap_f32x4 out_1, dap_f32x4 out_2) {
-  dap_f32x4 in01 = dap_vital4_mul_add(x * in_0, s->in1, in_1);
-  dap_f32x4 in = dap_vital4_mul_add(in01, s->in2, in_2);
-  dap_f32x4 in_out1 = dap_vital4_mul_add(in, s->out1, out_1);
-  dap_f32x4 y = dap_vital4_mul_add(in_out1, s->out2, out_2);
+  dap_f32x4 in01 = dap_lib4_mul_add(x * in_0, s->in1, in_1);
+  dap_f32x4 in = dap_lib4_mul_add(in01, s->in2, in_2);
+  dap_f32x4 in_out1 = dap_lib4_mul_add(in, s->out1, out_1);
+  dap_f32x4 y = dap_lib4_mul_add(in_out1, s->out2, out_2);
   s->in2 = s->in1;
   s->in1 = x;
   s->out2 = s->out1;
-  s->out1 = dap_vital4_flush(y);
+  s->out1 = dap_lib4_flush(y);
   return y;
 }
 
@@ -235,11 +235,11 @@ DAP_INLINE void dap_linkwitz_riley_filter4_process(dap_linkwitz_riley_filter *f0
     dap_linkwitz_riley_filter_control(&s1);
     dap_linkwitz_riley_filter4_coefficients(&v, &s0, &s1);
     for (uint32_t end = i + n; i < end; i++) {
-      dap_f32x4 y = dap_linkwitz_riley_filter4_split(&v, dap_vital4_make(in0[i], in0[i], in1[i], in1[i]));
-      low0[i] = dap_vital4_lane(y, 0);
-      high0[i] = dap_vital4_lane(y, 1);
-      low1[i] = dap_vital4_lane(y, 2);
-      high1[i] = dap_vital4_lane(y, 3);
+      dap_f32x4 y = dap_linkwitz_riley_filter4_split(&v, dap_lib4_make(in0[i], in0[i], in1[i], in1[i]));
+      low0[i] = dap_lib4_lane(y, 0);
+      high0[i] = dap_lib4_lane(y, 1);
+      low1[i] = dap_lib4_lane(y, 2);
+      high1[i] = dap_lib4_lane(y, 3);
     }
     s0.phase = s1.phase = (phase + n) % DAP_LINKWITZ_RILEY_FILTER_BLOCK;
   }
