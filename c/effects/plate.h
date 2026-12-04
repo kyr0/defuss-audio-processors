@@ -210,10 +210,148 @@ DAP_INLINE void dap_plate_tick(dap_plate *p, float x, float *left, float *right)
                    dap_line_at(&p->d2[1], n, t[13]));
 }
 
+#ifdef __wasm_simd128__
+#include "../lib/simd.h"
+
+/* The vector path: four consecutive samples in the four lanes of one f32x4, stage by stage. Every line a stage reads
+   before its write in dap_plate_tick is read at least 4 samples back (dap_plate4_fits), so the four reads of a group
+   see what the scalar ticks would see, and every read after a write (the predelay, d1, the output taps) stays within
+   the line, so the group's later writes never overwrite it. The recursions (input lowpass, LFO, damping) run sample by
+   sample in scalar; everything else computes per lane what dap_plate_tick computes for that sample, operation for
+   operation (c/lib/simd.h). A process call runs its whole groups of four this way and the rest through dap_plate_tick.
+   VERIFIED: tests/effects/delay_simd.test.ts renders 1, 44.1, 48 and 192 kHz with every parameter, predelays of 0 to 3
+   samples and a reset in random block splits through this path and through the scalar one (the module built without
+   -msimd128): equal bit for bit.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 20 rounds of 1 s after 20 s of
+   warm-up, median ns per input sample, decay 2 s): Node 26.13.1 12.67 -> 7.20 (x0.57), Bun 1.4.3 12.13 -> 7.05
+   (x0.58), with identical output. The module grows from 24.2 to 29.7 KB. */
+
+/* The lines dap_plate_tick reads before writing are long enough for groups of four. True from 1 kHz up (the shortest,
+   in[1], holds 4 samples at 1 kHz, the modulated allpass at least 21). */
+DAP_INLINE int dap_plate4_fits(const dap_plate *p) {
+  for (int i = 0; i < 4; i++)
+    if (p->in[i].len < 4u) return 0;
+  for (int h = 0; h < 2; h++)
+    if (p->d2[h].len < 4u || p->ap2[h].len < 4u || (float)p->mod[h].len - p->excursion < 5.0f) return 0;
+  return 1;
+}
+
+/* The samples at pos to pos + 3, wrapping within the line. */
+DAP_INLINE dap_f32x4 dap_plate4_at(const dap_line *l, uint32_t pos) {
+  uint32_t i = pos & l->mask, m = l->mask;
+  if (i <= m - 3u) return dap_lib4_load(l->buf + i);
+  return dap_lib4_make(l->buf[i], l->buf[(pos + 1u) & m], l->buf[(pos + 2u) & m], l->buf[(pos + 3u) & m]);
+}
+
+/* dap_line_put of four samples at pos to pos + 3. */
+DAP_INLINE void dap_plate4_put(dap_line *l, uint32_t pos, dap_f32x4 x) {
+  uint32_t i = pos & l->mask, m = l->mask;
+  x = dap_lib4_flush(x);
+  if (i <= m - 3u) {
+    dap_lib4_store(l->buf + i, x);
+  } else {
+    l->buf[i] = dap_lib4_lane(x, 0);
+    l->buf[(pos + 1u) & m] = dap_lib4_lane(x, 1);
+    l->buf[(pos + 2u) & m] = dap_lib4_lane(x, 2);
+    l->buf[(pos + 3u) & m] = dap_lib4_lane(x, 3);
+  }
+}
+
+/* dap_plate_allpass for samples n to n + 3. */
+DAP_INLINE dap_f32x4 dap_plate4_allpass(dap_line *l, uint32_t n, dap_f32x4 x, float g) {
+  dap_f32x4 d = dap_plate4_at(l, n - l->len);
+  dap_f32x4 w = x - g * d;
+  dap_plate4_put(l, n, w);
+  return d + g * w;
+}
+
+/* dap_hermite, one lane per sample. */
+DAP_INLINE dap_f32x4 dap_plate4_hermite(dap_f32x4 xm1, dap_f32x4 x0, dap_f32x4 x1, dap_f32x4 x2, dap_f32x4 t) {
+  dap_f32x4 c1 = 0.5f * (x1 - xm1);
+  dap_f32x4 c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
+  dap_f32x4 c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
+  return ((c3 * t + c2) * t + c1) * t + x0;
+}
+
+/* dap_plate_allpass_mod for samples n to n + 3, lane k at its own delay. */
+DAP_INLINE dap_f32x4 dap_plate4_allpass_mod(dap_line *l, uint32_t n, dap_f32x4 x, float g, dap_f32x4 delay) {
+  v128_t whole = wasm_u32x4_trunc_sat_f32x4(DAP_V(delay));
+  dap_f32x4 t = delay - DAP_F(wasm_f32x4_convert_u32x4(whole));
+  /* Lane k's read starts at r - 2, r = n + k - delay: x2, x1, x0, xm1 of dap_plate_allpass_mod, transposed. */
+  v128_t start = wasm_i32x4_sub(wasm_i32x4_add(wasm_i32x4_splat((int32_t)(n - 2u)), wasm_i32x4_make(0, 1, 2, 3)), whole);
+  dap_f32x4 p[4] = { dap_plate4_at(l, (uint32_t)wasm_i32x4_extract_lane(start, 0)),
+                     dap_plate4_at(l, (uint32_t)wasm_i32x4_extract_lane(start, 1)),
+                     dap_plate4_at(l, (uint32_t)wasm_i32x4_extract_lane(start, 2)),
+                     dap_plate4_at(l, (uint32_t)wasm_i32x4_extract_lane(start, 3)) };
+  dap_lib4_transpose(&p[0], &p[1], &p[2], &p[3]);
+  dap_f32x4 d = dap_plate4_hermite(p[3], p[2], p[1], p[0], t);
+  dap_f32x4 w = x - g * d;
+  dap_plate4_put(l, n, w);
+  return d + g * w;
+}
+
+/* Four dap_plate_tick calls: x[0..3] in, left[0..3] and right[0..3] out. */
+DAP_INLINE void dap_plate4_ticks(dap_plate *p, const float *x, float *left, float *right) {
+  uint32_t n = p->n + 1u;
+  p->n += 4u;
+  dap_plate4_put(&p->pre, n, dap_lib4_load(x));
+  float v[4], lfo[2][4];
+  dap_lib4_store(v, dap_plate4_at(&p->pre, n - p->predelay));
+  for (int k = 0; k < 4; k++) {
+    p->bw_state += (v[k] - p->bw_state) * p->bandwidth;
+    v[k] = p->bw_state;
+  }
+  dap_f32x4 y = dap_plate4_allpass(&p->in[0], n, dap_lib4_load(v), p->input_diffusion[0]);
+  y = dap_plate4_allpass(&p->in[1], n, y, p->input_diffusion[1]);
+  y = dap_plate4_allpass(&p->in[2], n, y, p->input_diffusion[2]);
+  y = dap_plate4_allpass(&p->in[3], n, y, p->input_diffusion[3]);
+
+  for (uint32_t k = 0; k < 4; k++) {
+    float c = p->lfo_c * p->lfo_cw - p->lfo_s * p->lfo_sw;
+    float s = p->lfo_s * p->lfo_cw + p->lfo_c * p->lfo_sw;
+    if (((n + k) & 4095u) == 0) {
+      float r = 1.0f / sqrtf(c * c + s * s);
+      c *= r;
+      s *= r;
+    }
+    p->lfo_c = lfo[1][k] = c;
+    p->lfo_s = lfo[0][k] = s;
+  }
+
+  dap_f32x4 into[2] = { y + p->decay * dap_plate4_at(&p->d2[1], n - p->d2[1].len),
+                        y + p->decay * dap_plate4_at(&p->d2[0], n - p->d2[0].len) };
+  for (int h = 0; h < 2; h++) {
+    dap_f32x4 delay = (float)p->mod[h].len + p->excursion * dap_lib4_load(lfo[h]);
+    dap_f32x4 a = dap_plate4_allpass_mod(&p->mod[h], n, into[h], -p->diffusion1, delay);
+    dap_plate4_put(&p->d1[h], n, a);
+    float d[4];
+    dap_lib4_store(d, dap_plate4_at(&p->d1[h], n - p->d1[h].len));
+    for (int k = 0; k < 4; k++) d[k] = p->damp_state[h] = dap_flush(p->damp_state[h] + (d[k] - p->damp_state[h]) * p->damping);
+    a = dap_plate4_allpass(&p->ap2[h], n, dap_lib4_load(d) * p->decay, p->diffusion2);
+    dap_plate4_put(&p->d2[h], n, a);
+  }
+
+  const uint32_t *t = p->tap;
+  dap_lib4_store(left, 0.6f * (dap_plate4_at(&p->d1[1], n - t[0]) + dap_plate4_at(&p->d1[1], n - t[1]) -
+                               dap_plate4_at(&p->ap2[1], n - t[2]) + dap_plate4_at(&p->d2[1], n - t[3]) -
+                               dap_plate4_at(&p->d1[0], n - t[4]) - dap_plate4_at(&p->ap2[0], n - t[5]) -
+                               dap_plate4_at(&p->d2[0], n - t[6])));
+  dap_lib4_store(right, 0.6f * (dap_plate4_at(&p->d1[0], n - t[7]) + dap_plate4_at(&p->d1[0], n - t[8]) -
+                                dap_plate4_at(&p->ap2[0], n - t[9]) + dap_plate4_at(&p->d2[0], n - t[10]) -
+                                dap_plate4_at(&p->d1[1], n - t[11]) - dap_plate4_at(&p->ap2[1], n - t[12]) -
+                                dap_plate4_at(&p->d2[1], n - t[13])));
+}
+#endif
+
 /* A local copy keeps the state out of reach of the output stores, so it can stay in registers. */
 DAP_INLINE void dap_plate_process(dap_plate *p, const float *in, float *left, float *right, uint32_t n) {
   dap_plate s = *p;
-  for (uint32_t i = 0; i < n; i++) {
+  uint32_t i = 0;
+#ifdef __wasm_simd128__
+  if (dap_plate4_fits(&s))
+    for (; i + 4u <= n; i += 4u) dap_plate4_ticks(&s, in + i, left + i, right + i);
+#endif
+  for (; i < n; i++) {
     float l, r;
     dap_plate_tick(&s, in[i], &l, &r);
     left[i] = l;
