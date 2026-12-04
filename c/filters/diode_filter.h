@@ -247,7 +247,7 @@ DAP_INLINE void dap_diode_filter_process(dap_diode_filter *s, const float *in, f
    loops inline in module_process; vector code only in an exported function that the run never calls x1.02; mono
    inlined into module_process and the vector loops in a noinline function x1.00. wasm/filters/diode_filter.c ships
    the last layout: against the previous one, Bun mono 33.6 -> 30.2 (x0.90), four channels 8.52 -> 7.93 (x0.93),
-   stereo x1.01; Node mono x0.99, stereo x1.00, four channels x1.02. UNKNOWN: the mechanism inside JavaScriptCore;
+   stereo x1.01; Node mono x0.99, stereo x1.00, four channels x1.02; the module grows from 22.1 to 22.3 KB. UNKNOWN: the mechanism inside JavaScriptCore;
    HYPOTHESIS: its code for the loop depends on the enclosing function (v128 values live in it, its frame), not on the
    loop's Wasm; falsifier: a mono loop in a noinline function of a module without any v128 code running as slow. */
 typedef struct {

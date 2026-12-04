@@ -312,7 +312,7 @@ DAP_INLINE void dap_synth_lfo_lane_block(dap_synth_lfo *l, uint32_t c, int reset
    warm-up, median ns per output sample, trigger mode): Node 26.13.1 9.75 -> 4.82 (x0.49), Bun 1.4.3 9.31 -> 4.45
    (x0.48), with identical output; of that, copying a block's outputs a run at a time in dap_synth_lfo_process instead
    of a tick per frame gave x0.90 / x0.81. Loop-point mode: 6.62 -> 4.42 (x0.67) / 6.87 -> 4.63 (x0.67) before the
-   copy. */
+   copy. The module grows from 17.6 to 22.5 KB (one loop per mode). */
 
 /* dap_synth_lfo_value_at, one lane per phase; lanes 2 and 3 take lanes 0 and 1's table rows. */
 DAP_INLINE dap_f32x4 dap_synth_lfo4_value_at(const float *buffer, dap_f32x4 phase) {
