@@ -170,7 +170,8 @@ DAP_INLINE void dap_linkwitz_riley_stage4_store(const dap_linkwitz_riley_stage4 
 }
 
 /* The coefficients of f0 (lanes 0, 1) and f1 (lanes 2, 3). */
-DAP_INLINE void dap_linkwitz_riley_filter4_coefficients(dap_linkwitz_riley_filter4 *v, const dap_linkwitz_riley_filter *f0,
+DAP_INLINE void dap_linkwitz_riley_filter4_coefficients(dap_linkwitz_riley_filter4 *v,
+                                                        const dap_linkwitz_riley_filter *f0,
                                                         const dap_linkwitz_riley_filter *f1) {
   v->in_0 = dap_vital4_make(f0->low_in_0, f0->high_in_0, f1->low_in_0, f1->high_in_0);
   v->in_1 = dap_vital4_make(f0->low_in_1, f0->high_in_1, f1->low_in_1, f1->high_in_1);

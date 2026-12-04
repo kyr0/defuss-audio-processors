@@ -2,7 +2,7 @@
  * crossovers in lanes) against their scalar paths: each module built without -msimd128 takes the scalar code that
  * main shipped, and the two builds must give the same bits for every sample. Wasm leaves a NaN result's sign and
  * payload to the engine (.vae/MEMORY.md), so a NaN equals any NaN; every number must match bit for bit. Inputs mix
- * noise, a quiet passage that the lower thresholds lift, a loud burst past the gain clamp, and silence long enough for
+ * noise, a quiet passage that the lower thresholds lift, a burst at 30 times full scale, and silence long enough for
  * the crossovers and envelopes to decay through the 1e-20 flush threshold; events switch every band layout, move every
  * parameter, and reset; the host splits processing into random blocks. */
 import { describe, expect, test } from 'bun:test';

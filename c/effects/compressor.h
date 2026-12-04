@@ -282,14 +282,14 @@ DAP_INLINE float dap_compressor_tick(dap_compressor *c, float x) {
    alone took 42% / 37% of the time (scripts/ab.mjs on stereo builds with parts removed, 2026-12-04, Node / Bun, ns
    per sample: all 74.9 / 83.8, without the f_pow calls 43.2 / 52.4, the bands without crossovers 37.4 / 32.3, the
    crossovers without bands 22.1 / 21.1; the parts do not add up, as they overlap in the pipeline). Bands in lanes
-   turn three band ticks into one and twelve biquad ticks into four for every channel count. The alternative, channels in lanes as in
-   ladder_filter, fills all four lanes only with four channels: a prototype measured, against main in the same runs,
-   x0.39 / x0.41 for stereo, x0.76 / x0.80 for mono and x0.20 / x0.21 for four channels (Node / Bun), where this layout
-   gives x0.31 / x0.33 for each.
+   turn three band ticks into one and twelve biquad ticks into four for every channel count. The alternative, channels
+   in lanes as in ladder_filter, fills all four lanes only with four channels: a prototype measured, against main in
+   the same runs, x0.39 / x0.41 for stereo, x0.76 / x0.80 for mono and x0.20 / x0.21 for four channels (Node / Bun),
+   where this layout gives x0.31 / x0.33 for each.
    VERIFIED: tests/effects/compressor_simd.test.ts renders 1 to 5 channels through every band layout, every parameter,
-   resets, a burst past the gain clamp and a tail through the flush threshold, in random block splits, through this
-   path and through the scalar one (the module built without -msimd128): equal bit for bit. The fixture tests of
-   tests/effects/compressor.test.ts run this path and keep their tolerances.
+   resets, a quiet passage, a burst at 30 times full scale and a tail through the flush threshold, in random block
+   splits, through this path and through the scalar one (the module built without -msimd128): equal bit for bit. The
+   fixture tests of tests/effects/compressor.test.ts run this path and keep their tolerances.
    VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 1 s after 20 s of
    warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, identical output): stereo 77.9 -> 24.3 / 79.5 -> 26.1
    (x0.31 / x0.33), mono 78.4 -> 24.4 / 79.9 -> 26.3 (x0.31 / x0.33), four channels 75.8 -> 23.6 / 79.4 -> 26.1
