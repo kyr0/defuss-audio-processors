@@ -143,7 +143,8 @@ DAP_INLINE void dap_sallen_key_filter_setup(dap_sallen_key_filter *s, const dap_
   s->style = fs->style;
 }
 
-DAP_INLINE void dap_sallen_key_filter_block(dap_sallen_key_filter *s) {
+/* The next 64-sample block's targets, glides and coefficient. */
+DAP_INLINE void dap_sallen_key_filter_control(dap_sallen_key_filter *s) {
   const dap_sallen_key_filter_params *p = &s->next;
   dap_vital_filter_state fs;
   dap_vital_filter_state_init(&fs);
@@ -156,6 +157,10 @@ DAP_INLINE void dap_sallen_key_filter_block(dap_sallen_key_filter *s) {
   }
   s->reset = 0;
   s->coefficient = dap_vital_coefficient_lookup(&s->lookup, dap_vital_min(p->cutoff * s->inv_sample_rate, 1.0f));
+}
+
+DAP_INLINE void dap_sallen_key_filter_block(dap_sallen_key_filter *s) {
+  dap_sallen_key_filter_control(s);
   s->stage1_input = dap_flush(s->stage1_input);
   dap_vital_one_pole_flush(&s->pre_stage1);
   dap_vital_one_pole_flush(&s->pre_stage2);
@@ -163,36 +168,14 @@ DAP_INLINE void dap_sallen_key_filter_block(dap_sallen_key_filter *s) {
   dap_vital_one_pole_flush(&s->stage2);
 }
 
-/* SallenKeyFilter::tick: the resonant stages. */
-DAP_INLINE void dap_sallen_key_filter_stages(dap_sallen_key_filter *s, float audio_in, float coefficient, float resonance,
-                                             float stage1_feedback_mult, float drive, float normalizer) {
-  float mult_stage2 = -coefficient + 1.0f;
-  float feedback = dap_vital_mul_add(stage1_feedback_mult * s->stage1.filter_state, mult_stage2, s->stage2.filter_state);
-  s->stage1_input = dap_vital_f_tanh((drive * audio_in - resonance * feedback) * normalizer);
-  float stage1_out = dap_vital_one_pole_tick_basic(&s->stage1, s->stage1_input, coefficient);
-  dap_vital_one_pole_tick_basic(&s->stage2, stage1_out, coefficient);
-}
+/* The gains of one sample, shared by every channel of a module. pre_normalizer belongs to the pre-stages (not in style
+   12 dB); band is 0 in the dual style. */
+typedef struct {
+  float coefficient, resonance, stage1_feedback_mult, drive, normalizer, pre_normalizer, low, band, high, post;
+} dap_sallen_key_filter_gains;
 
-/* SallenKeyFilter::tick24: the unresonant pre-stages mixed by low, band and high, then the resonant stages. */
-DAP_INLINE void dap_sallen_key_filter_stages24(dap_sallen_key_filter *s, float audio_in, float coefficient,
-                                               float resonance, float stage1_feedback_mult, float drive,
-                                               float pre_normalizer, float normalizer, float low, float band, float high) {
-  float mult_stage2 = -coefficient + 1.0f;
-  float feedback =
-      dap_vital_mul_add(stage1_feedback_mult * s->pre_stage1.filter_state, mult_stage2, s->pre_stage2.filter_state);
-  float stage1_input = (audio_in - feedback) * pre_normalizer;
-  float stage1_out = dap_vital_one_pole_tick_basic(&s->pre_stage1, stage1_input, coefficient);
-  float stage2_out = dap_vital_one_pole_tick_basic(&s->pre_stage2, stage1_out, coefficient);
-  float band_pass_out = stage1_out - stage2_out;
-  float high_pass_out = stage1_input - stage1_out - band_pass_out;
-  float low_out = low * stage2_out;
-  float band_low_out = dap_vital_mul_add(low_out, band, band_pass_out);
-  float audio_out = dap_vital_mul_add(band_low_out, high, high_pass_out);
-  dap_sallen_key_filter_stages(s, audio_out, coefficient, resonance, stage1_feedback_mult, drive, normalizer);
-}
-
-/* One sample of Vital's process12, process24 or processDual loop body. */
-DAP_INLINE float dap_sallen_key_filter_sample(dap_sallen_key_filter *s, float x) {
+/* The glides step one sample and the gains of Vital's process12, process24 or processDual loop body follow. */
+DAP_INLINE void dap_sallen_key_filter_step(dap_sallen_key_filter *s, dap_sallen_key_filter_gains *g) {
   float *c = s->cur;
   const float *d = s->delta;
   int dual = s->style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND;
@@ -207,28 +190,68 @@ DAP_INLINE float dap_sallen_key_filter_sample(dap_sallen_key_filter *s, float x)
   c[DAP_SK_HIGH] += d[DAP_SK_HIGH];
   /* tuneResonance(resonance, coefficient2) */
   float resonance = c[DAP_SK_RESONANCE] / dap_vital_max(1.0f, coefficient2 * 0.09f + 0.97f);
-  float normalizer = 1.0f / (resonance * (coefficient_squared - coefficient) + 1.0f);
+  g->coefficient = coefficient;
+  g->resonance = resonance;
+  g->normalizer = 1.0f / (resonance * (coefficient_squared - coefficient) + 1.0f);
   if (s->style == DAP_VITAL_FILTER_12DB) {
-    float stage1_feedback_mult = coefficient2 - coefficient * coefficient - 1.0f;
-    dap_sallen_key_filter_stages(s, x, coefficient, resonance, stage1_feedback_mult, c[DAP_SK_DRIVE], normalizer);
+    g->stage1_feedback_mult = coefficient2 - coefficient * coefficient - 1.0f;
+    g->pre_normalizer = 0.0f;
   } else {
-    float stage1_feedback_mult = coefficient2 - coefficient_squared - 1.0f;
-    float pre_normalizer = 1.0f / ((coefficient_squared - coefficient) + 1.0f);
-    dap_sallen_key_filter_stages24(s, x, coefficient, resonance, stage1_feedback_mult, c[DAP_SK_DRIVE], pre_normalizer,
-                                   normalizer, c[DAP_SK_LOW], dual ? 0.0f : c[DAP_SK_BAND], c[DAP_SK_HIGH]);
+    g->stage1_feedback_mult = coefficient2 - coefficient_squared - 1.0f;
+    g->pre_normalizer = 1.0f / ((coefficient_squared - coefficient) + 1.0f);
   }
+  g->drive = c[DAP_SK_DRIVE], g->post = c[DAP_SK_POST];
+  g->low = c[DAP_SK_LOW], g->band = dual ? 0.0f : c[DAP_SK_BAND], g->high = c[DAP_SK_HIGH];
+}
+
+/* SallenKeyFilter::tick: the resonant stages. */
+DAP_INLINE void dap_sallen_key_filter_stages(dap_sallen_key_filter *s, float audio_in,
+                                             const dap_sallen_key_filter_gains *g) {
+  float coefficient = g->coefficient;
+  float mult_stage2 = -coefficient + 1.0f;
+  float feedback =
+      dap_vital_mul_add(g->stage1_feedback_mult * s->stage1.filter_state, mult_stage2, s->stage2.filter_state);
+  s->stage1_input = dap_vital_f_tanh((g->drive * audio_in - g->resonance * feedback) * g->normalizer);
+  float stage1_out = dap_vital_one_pole_tick_basic(&s->stage1, s->stage1_input, coefficient);
+  dap_vital_one_pole_tick_basic(&s->stage2, stage1_out, coefficient);
+}
+
+/* SallenKeyFilter::tick24: the unresonant pre-stages mixed by low, band and high, then the resonant stages. */
+DAP_INLINE void dap_sallen_key_filter_stages24(dap_sallen_key_filter *s, float audio_in,
+                                               const dap_sallen_key_filter_gains *g) {
+  float coefficient = g->coefficient;
+  float mult_stage2 = -coefficient + 1.0f;
+  float feedback =
+      dap_vital_mul_add(g->stage1_feedback_mult * s->pre_stage1.filter_state, mult_stage2, s->pre_stage2.filter_state);
+  float stage1_input = (audio_in - feedback) * g->pre_normalizer;
+  float stage1_out = dap_vital_one_pole_tick_basic(&s->pre_stage1, stage1_input, coefficient);
+  float stage2_out = dap_vital_one_pole_tick_basic(&s->pre_stage2, stage1_out, coefficient);
+  float band_pass_out = stage1_out - stage2_out;
+  float high_pass_out = stage1_input - stage1_out - band_pass_out;
+  float low_out = g->low * stage2_out;
+  float band_low_out = dap_vital_mul_add(low_out, g->band, band_pass_out);
+  float audio_out = dap_vital_mul_add(band_low_out, g->high, high_pass_out);
+  dap_sallen_key_filter_stages(s, audio_out, g);
+}
+
+/* One sample of Vital's process12, process24 or processDual loop body. */
+DAP_INLINE float dap_sallen_key_filter_sample(dap_sallen_key_filter *s, float x) {
+  dap_sallen_key_filter_gains g;
+  dap_sallen_key_filter_step(s, &g);
+  if (s->style == DAP_VITAL_FILTER_12DB) dap_sallen_key_filter_stages(s, x, &g);
+  else dap_sallen_key_filter_stages24(s, x, &g);
   float stage2_input = s->stage1.current_state;
   float low_pass = s->stage2.current_state;
-  if (dual) {
+  if (s->style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND) {
     float high_pass = s->stage1_input - stage2_input - stage2_input + low_pass;
-    float low = c[DAP_SK_HIGH] * low_pass;
-    return dap_vital_mul_add(low, c[DAP_SK_LOW], high_pass) * c[DAP_SK_POST];
+    float low = g.high * low_pass;
+    return dap_vital_mul_add(low, g.low, high_pass) * g.post;
   }
   float band_pass = stage2_input - low_pass;
   float high_pass = s->stage1_input - stage2_input - band_pass;
-  float low = c[DAP_SK_LOW] * low_pass;
-  float band_low = dap_vital_mul_add(low, c[DAP_SK_BAND], band_pass);
-  return dap_vital_mul_add(band_low, c[DAP_SK_HIGH], high_pass) * c[DAP_SK_POST];
+  float low = g.low * low_pass;
+  float band_low = dap_vital_mul_add(low, g.band, band_pass);
+  return dap_vital_mul_add(band_low, g.high, high_pass) * g.post;
 }
 
 DAP_INLINE float dap_sallen_key_filter_tick(dap_sallen_key_filter *s, float x) {
@@ -242,5 +265,119 @@ DAP_INLINE void dap_sallen_key_filter_process(dap_sallen_key_filter *s, const fl
   for (uint32_t i = 0; i < frames; i++) out[i] = dap_sallen_key_filter_tick(&st, in[i]);
   *s = st;
 }
+
+#ifdef __wasm_simd128__
+#include "../vital/simd.h"
+
+/* Up to four channels in the four lanes of one f32x4, as in dap_ladder_filter4 (c/filters/ladder_filter.h): the lanes
+   share one scalar core for the glides, the style and the coefficient, stepped once per sample
+   (dap_sallen_key_filter_step) and splatted; only the audio state is per lane. Lane c computes what
+   dap_sallen_key_filter_sample computes for channel c, operation for operation (c/vital/simd.h). The four one-poles
+   cannot share vectors instead: each needs an output of the one before it from the same sample. A group of one lane
+   runs the scalar core s instead (wasm/filters/sallen_key_filter.c).
+   VERIFIED: tests/filters/models_simd.test.ts renders 1 to 5 channels with every parameter and style, resets, random
+   block splits and a tail through the flush threshold through this path and through the scalar one (the module built
+   without -msimd128): equal bit for bit. The recorded-table check of tests/filters/sallen_key_filter.test.ts runs this
+   path, two lanes.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 4 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, outputs identical): stereo 13.8 -> 7.2 / 14.0 -> 7.2
+   (x0.52 / x0.52), four channels 13.8 -> 3.6 / 14.0 -> 3.7 (x0.26 / x0.26), mono on the scalar core 13.9 -> 14.2 /
+   14.2 -> 14.3 (x1.02 / x1.01); mono on one vector lane measured x1.01 to x1.03 / x1.02 (20 to 60 rounds). */
+typedef struct {
+  dap_sallen_key_filter s; /* parameters, glides, style and coefficient; its audio state serves a group of one lane */
+  dap_f32x4 stage1_input;
+  dap_vital4_one_pole pre_stage1, pre_stage2, stage1, stage2;
+} dap_sallen_key_filter4;
+
+DAP_INLINE void dap_sallen_key_filter4_reset(dap_sallen_key_filter4 *v) {
+  dap_sallen_key_filter_reset(&v->s);
+  v->stage1_input = dap_vital4_splat(0.0f);
+  dap_vital4_one_pole_reset(&v->pre_stage1);
+  dap_vital4_one_pole_reset(&v->pre_stage2);
+  dap_vital4_one_pole_reset(&v->stage1);
+  dap_vital4_one_pole_reset(&v->stage2);
+}
+
+DAP_INLINE void dap_sallen_key_filter4_init(dap_sallen_key_filter4 *v, float sample_rate,
+                                            const dap_vital_lookup *lookup) {
+  dap_sallen_key_filter_init(&v->s, sample_rate, lookup);
+  dap_sallen_key_filter4_reset(v);
+}
+
+DAP_INLINE void dap_sallen_key_filter4_block(dap_sallen_key_filter4 *v) {
+  dap_sallen_key_filter_control(&v->s);
+  v->stage1_input = dap_vital4_flush(v->stage1_input);
+  dap_vital4_one_pole_flush(&v->pre_stage1);
+  dap_vital4_one_pole_flush(&v->pre_stage2);
+  dap_vital4_one_pole_flush(&v->stage1);
+  dap_vital4_one_pole_flush(&v->stage2);
+}
+
+DAP_INLINE void dap_sallen_key_filter4_stages(dap_sallen_key_filter4 *v, dap_f32x4 audio_in,
+                                              const dap_sallen_key_filter_gains *g) {
+  dap_f32x4 coefficient = dap_vital4_splat(g->coefficient);
+  float mult_stage2 = -g->coefficient + 1.0f;
+  dap_f32x4 feedback = dap_vital4_mul_add(g->stage1_feedback_mult * v->stage1.filter_state,
+                                          dap_vital4_splat(mult_stage2), v->stage2.filter_state);
+  v->stage1_input = dap_vital4_f_tanh((g->drive * audio_in - g->resonance * feedback) * g->normalizer);
+  dap_f32x4 stage1_out = dap_vital4_one_pole_tick_basic(&v->stage1, v->stage1_input, coefficient);
+  dap_vital4_one_pole_tick_basic(&v->stage2, stage1_out, coefficient);
+}
+
+DAP_INLINE void dap_sallen_key_filter4_stages24(dap_sallen_key_filter4 *v, dap_f32x4 audio_in,
+                                                const dap_sallen_key_filter_gains *g) {
+  dap_f32x4 coefficient = dap_vital4_splat(g->coefficient);
+  float mult_stage2 = -g->coefficient + 1.0f;
+  dap_f32x4 feedback = dap_vital4_mul_add(g->stage1_feedback_mult * v->pre_stage1.filter_state,
+                                          dap_vital4_splat(mult_stage2), v->pre_stage2.filter_state);
+  dap_f32x4 stage1_input = (audio_in - feedback) * g->pre_normalizer;
+  dap_f32x4 stage1_out = dap_vital4_one_pole_tick_basic(&v->pre_stage1, stage1_input, coefficient);
+  dap_f32x4 stage2_out = dap_vital4_one_pole_tick_basic(&v->pre_stage2, stage1_out, coefficient);
+  dap_f32x4 band_pass_out = stage1_out - stage2_out;
+  dap_f32x4 high_pass_out = stage1_input - stage1_out - band_pass_out;
+  dap_f32x4 low_out = g->low * stage2_out;
+  dap_f32x4 band_low_out = dap_vital4_mul_add(low_out, dap_vital4_splat(g->band), band_pass_out);
+  dap_f32x4 audio_out = dap_vital4_mul_add(band_low_out, dap_vital4_splat(g->high), high_pass_out);
+  dap_sallen_key_filter4_stages(v, audio_out, g);
+}
+
+DAP_INLINE dap_f32x4 dap_sallen_key_filter4_sample(dap_sallen_key_filter4 *v, dap_f32x4 x) {
+  dap_sallen_key_filter_gains g;
+  dap_sallen_key_filter_step(&v->s, &g);
+  if (v->s.style == DAP_VITAL_FILTER_12DB) dap_sallen_key_filter4_stages(v, x, &g);
+  else dap_sallen_key_filter4_stages24(v, x, &g);
+  dap_f32x4 stage2_input = v->stage1.current_state;
+  dap_f32x4 low_pass = v->stage2.current_state;
+  if (v->s.style == DAP_VITAL_FILTER_DUAL_NOTCH_BAND) {
+    dap_f32x4 high_pass = v->stage1_input - stage2_input - stage2_input + low_pass;
+    dap_f32x4 low = g.high * low_pass;
+    return dap_vital4_mul_add(low, dap_vital4_splat(g.low), high_pass) * g.post;
+  }
+  dap_f32x4 band_pass = stage2_input - low_pass;
+  dap_f32x4 high_pass = v->stage1_input - stage2_input - band_pass;
+  dap_f32x4 low = g.low * low_pass;
+  dap_f32x4 band_low = dap_vital4_mul_add(low, dap_vital4_splat(g.band), band_pass);
+  return dap_vital4_mul_add(band_low, dap_vital4_splat(g.high), high_pass) * g.post;
+}
+
+/* Channel c < lanes reads in[c] and writes out[c]; the lanes above run on silence and stay 0. Callers pass lanes as a
+   constant, so the per-sample lane selection folds away. */
+DAP_INLINE void dap_sallen_key_filter4_process(dap_sallen_key_filter4 *v, const float *const *in, float *const *out,
+                                               uint32_t lanes, uint32_t frames) {
+  dap_sallen_key_filter4 st = *v;
+  for (uint32_t i = 0; i < frames; i++) {
+    if (st.s.phase == 0) dap_sallen_key_filter4_block(&st);
+    st.s.phase = (st.s.phase + 1u) & (DAP_SALLEN_KEY_FILTER_BLOCK - 1u);
+    dap_f32x4 x = dap_vital4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
+                                  lanes > 3 ? in[3][i] : 0.0f);
+    dap_f32x4 y = dap_sallen_key_filter4_sample(&st, x);
+    out[0][i] = dap_vital4_lane(y, 0);
+    if (lanes > 1) out[1][i] = dap_vital4_lane(y, 1);
+    if (lanes > 2) out[2][i] = dap_vital4_lane(y, 2);
+    if (lanes > 3) out[3][i] = dap_vital4_lane(y, 3);
+  }
+  *v = st;
+}
+#endif
 
 #endif
