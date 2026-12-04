@@ -226,7 +226,19 @@ DAP_INLINE void dap_lm_end_sub(dap_loudness_meter *m) {
 DAP_INLINE void dap_loudness_meter_tick(dap_loudness_meter *m, float left, float right) {
   double yl = dap_kw_tick(&m->kw, &m->ks[0], left), yr = dap_kw_tick(&m->kw, &m->ks[1], right);
   m->acc += yl * yl + yr * yr;
+#ifdef __wasm_simd128__
+  /* Each channel's four true-peak phases in the lanes of an f32x4 (c/lib/true_peak.h). VERIFIED: tests/lib/
+     true_peak_simd.test.ts renders 44.1 to 192 kHz with standby, running and a reset in random block splits through
+     this path and through the scalar one (the module built without -msimd128): equal bit for bit. VERIFIED
+     (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 20 rounds of 1 s after 20 s of warm-up,
+     median ns per sample, stereo, 48 kHz): Node 26.13.1 10.36 -> 6.11 (x0.59), Bun 1.4.3 10.55 -> 6.85 (x0.65), with
+     identical output; the module grows from 15.9 to 17.3 KB. Both channels' K-weighting in the lanes of f64x2 on top
+     measured x0.97 / x0.97 (30 rounds), inside the A/B's self-noise, and was left out; so was filling the readings
+     a run at a time (x1.00 / x1.01). */
+  m->peak = fmaxf(m->peak, fmaxf(dap_true_peak4_tick(&m->tp[0], left), dap_true_peak4_tick(&m->tp[1], right)));
+#else
   m->peak = fmaxf(m->peak, fmaxf(dap_true_peak_tick(&m->tp[0], left), dap_true_peak_tick(&m->tp[1], right)));
+#endif
   if (++m->phase == m->sub_end) dap_lm_end_sub(m);
 }
 

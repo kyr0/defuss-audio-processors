@@ -45,6 +45,7 @@ static const int32_t dap_true_peak_annex[DAP_TRUE_PEAK_TAPS][4] = {
 typedef struct {
   float x[2 * DAP_TRUE_PEAK_TAPS]; /* the last 12 samples, stored twice so a window is contiguous */
   float c[4][DAP_TRUE_PEAK_TAPS];  /* phase coefficients, oldest sample first */
+  float ct[DAP_TRUE_PEAK_TAPS][4]; /* c transposed for dap_true_peak4_tick: ct[k][p] = c[p][k] */
   uint32_t pos, phases, step;      /* phases evaluated: 4 (4x), 2 (2x, every second phase) or 0 (1x) */
 } dap_true_peak;
 
@@ -65,7 +66,7 @@ DAP_INLINE void dap_true_peak_init(dap_true_peak *t, float sample_rate) {
   /* y_p[n] = sum_m A[m][p] x[n - m]; the window holds x[n - 11 + k] at k, so c[p][k] = A[11 - k][p]. */
   for (uint32_t p = 0; p < 4; p++)
     for (uint32_t k = 0; k < DAP_TRUE_PEAK_TAPS; k++)
-      t->c[p][k] = (float)dap_true_peak_annex[DAP_TRUE_PEAK_TAPS - 1 - k][p] * (1.0f / 65536.0f);
+      t->ct[k][p] = t->c[p][k] = (float)dap_true_peak_annex[DAP_TRUE_PEAK_TAPS - 1 - k][p] * (1.0f / 65536.0f);
   dap_true_peak_reset(t);
 }
 
@@ -84,6 +85,37 @@ DAP_INLINE float dap_true_peak_tick(dap_true_peak *t, float x) {
   }
   return peak;
 }
+
+#ifdef __wasm_simd128__
+#include <wasm_simd128.h>
+
+/* dap_true_peak_tick with the four phases in the four lanes of one f32x4: lane p sums c[p][k] w[k] over k in the
+   scalar order, so each phase's value has the scalar's bits. The scalar tick folds the phases into the peak with
+   fmaxf, one after another; every operand is an absolute value (sign bit clear), so that chain returns the largest
+   operand that is not NaN, or a NaN when all are NaN, whatever the order. Here NaN lanes (and the odd phases at 2x)
+   become -inf, a lane-wise max and two shuffles give the largest phase, and the sample's own magnitude joins last.
+   VERIFIED: tests/lib/true_peak_simd.test.ts feeds both ticks noise at three levels, zeros of both signs, subnormals,
+   float32's extremes, +-inf and NaN at 44.1, 48, 88.2, 96 and 192 kHz: equal bits wherever the scalar reading is a
+   number, NaN wherever it is NaN. Speed: effects/limiter.h and analysis/loudness_meter.h. */
+DAP_INLINE float dap_true_peak4_tick(dap_true_peak *t, float x) {
+  if (!t->phases) return fabsf(x);
+  uint32_t p = t->pos = t->pos == DAP_TRUE_PEAK_TAPS - 1 ? 0u : t->pos + 1;
+  t->x[p] = t->x[p + DAP_TRUE_PEAK_TAPS] = x;
+  const float *w = t->x + p + 1; /* w[k] = x[n - 11 + k] */
+  float peak = fabsf(w[DAP_TRUE_PEAK_TAPS - 1 - DAP_TRUE_PEAK_DELAY]);
+  v128_t acc = wasm_f32x4_splat(0.0f);
+  for (uint32_t k = 0; k < DAP_TRUE_PEAK_TAPS; k++)
+    acc = wasm_f32x4_add(acc, wasm_f32x4_mul(wasm_v128_load(t->ct[k]), wasm_v128_load32_splat(w + k)));
+  v128_t a = wasm_f32x4_abs(acc), none = wasm_f32x4_splat(-INFINITY);
+  v128_t m = wasm_v128_bitselect(a, none, wasm_f32x4_eq(a, a));
+  if (t->step == 2u) m = wasm_v128_bitselect(none, m, wasm_i32x4_make(0, -1, 0, -1));
+  m = wasm_f32x4_max(m, wasm_i32x4_shuffle(m, m, 2, 3, 0, 1));
+  m = wasm_f32x4_max(m, wasm_i32x4_shuffle(m, m, 1, 0, 3, 2));
+  float most = wasm_f32x4_extract_lane(m, 0);
+  if (peak != peak) return most == -INFINITY ? peak : most;
+  return most > peak ? most : peak;
+}
+#endif
 
 /* Samples a tick lags its input (0 at 1x), and how many input samples one reading depends on (1 at 1x). */
 DAP_INLINE uint32_t dap_true_peak_delay(const dap_true_peak *t) { return t->phases ? DAP_TRUE_PEAK_DELAY : 0u; }
