@@ -27,12 +27,13 @@
    the true rate, so `center` means the note it names; the oracle records Vital with the filter's rate set the same
    way. Vital's second output (the cutoff for its display) and its host-time sync (correctToTime) are not ported.
    One quirk is kept: a phase of exactly 2^31 folds to the most negative integer, so the modulation reads -3 there,
-   not 1 (with `phaseOffset` 1 the right channel starts there).
+   not 1; with `phaseOffset` 1 and the LFO at phase 0 the right channel sits there.
    VERIFIED (tests/effects/phaser.test.ts): the port equals Vital's output bit for bit on a sweep with steps of mix,
    offset, center and feedback, and within 6.0e-7 on noise under a 12 Hz LFO, where musl's powf or tanf round
    differently from the oracle's Apple libm (the same core compiled natively equals the recording bit for bit). With
    the LFO stopped, both channels put the filter's four notches and three peaks where center +
-   (2 phaseOffset - 1) modDepth predicts, notches below -100 dB and peaks within 0.01 dB of 0 dB. */
+   (2 phaseOffset - 1) modDepth predicts, notches below -100 dB and peaks within 0.01 dB of 0 dB; at phaseOffset 1 the
+   right channel's notches sit at center - 3 modDepth. */
 #ifndef DAP_PHASER_H
 #define DAP_PHASER_H
 

@@ -49,6 +49,17 @@ describe('phaser (Vital port)', () => {
       }
     });
 
+  test("phase offset 1 keeps Vital's fold quirk: the right channel's phase 2^31 reads modulation -3", async () => {
+    // Left: +2^31 saturates to 2^31 - 1, modulation 1 - 2^-30. Right: -2^31 is the most negative integer, which the
+    // triangle's negation leaves negative: modulation -3.
+    const x = impulse(16384, 256);
+    const [l, r] = await phaser.render({
+      sampleRate: SR, input: [x, x], params: { mix: 1, rate: 0, feedback: 0, center: 72, modDepth: 12, phaseOffset: 1, blend: 0 },
+    });
+    for (const [y, note] of [[l!, 84], [r!, 36]] as const)
+      for (const hz of crossings(4, stageG(note), true)) expect(db(...response(y.subarray(256), hz))).toBeLessThan(-100);
+  });
+
   test('mix 0 passes the input unchanged', async () => {
     const x = impulse(1024, 300);
     const [l, r] = await phaser.render({ sampleRate: SR, input: [x, x], params: { mix: 0 } });

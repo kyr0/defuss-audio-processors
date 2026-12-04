@@ -80,6 +80,33 @@ Recording phaser(Run run) {
   return {run, drive(phaser, vital::Phaser::kAudio, run, {{vital::Phaser::kAudioOutput, 0}, {vital::Phaser::kAudioOutput, 1}})};
 }
 
+// StereoDelay of Vital's delay module, sized for the port's default capacity (4 s, Vital's kMaxDelayTime). The port
+// numbers its styles 0 to 6; Vital's codes skip kNumStyles (4), so the recorder maps 4..6 to 5..7 before each block.
+constexpr float kDelayCapacity = 4.0f;
+Recording delay(Run run) {
+  vital::StereoDelay delay((int)(kDelayCapacity * kSampleRate));
+  delay.setSampleRate(kSampleRate);
+  Values v;
+  v.add(delay, run, "wet", vital::StereoDelay::kWet, 0.3);
+  v.add(delay, run, "frequency", vital::StereoDelay::kFrequency, 2);
+  v.add(delay, run, "frequencyAux", vital::StereoDelay::kFrequencyAux, 2);
+  v.add(delay, run, "feedback", vital::StereoDelay::kFeedback, 0.5);
+  v.add(delay, run, "damping", vital::StereoDelay::kDamping, 0);
+  v.add(delay, run, "style", -1, 0);
+  v.add(delay, run, "filterCutoff", vital::StereoDelay::kFilterCutoff, 60);
+  v.add(delay, run, "filterSpread", vital::StereoDelay::kFilterSpread, 1);
+  vital::Value vital_style(0.0f);
+  delay.plug(&vital_style, vital::StereoDelay::kStyle);
+  vital::Value* style = run.values.at("style");
+  run.before = [&](int) {
+    int s = (int)style->value();
+    vital_style.set((float)(s < 4 ? s : s + 1));
+  };
+  run.sources = {"src/synthesis/effects/delay.h", "src/synthesis/effects/delay.cpp", "src/synthesis/lookups/memory.h",
+                 "src/synthesis/filters/one_pole_filter.h", "src/synthesis/modules/delay_module.cpp"};
+  return {run, drive(delay, vital::StereoDelay::kAudio, run, {{0, 0}, {0, 1}})};
+}
+
 Run make(const std::string& input, std::map<std::string, double> params, std::vector<Event> events,
          const std::string& note) {
   Run run;
@@ -123,4 +150,37 @@ ORACLE_CASE("effects/phaser", "sweep") {
                      {{1024, "mix", 1}, {2048, "phaseOffset", 0}, {3072, "center", 90}, {3072, "feedback", 0.9}},
                      "mix 0.6, one peak, slow LFO; fully wet from frame 1024, channels in phase from 2048, note 90 and "
                      "feedback 0.9 from 3072"));
+}
+
+ORACLE_CASE("effects/delay", "impulse") {
+  Run run = make("impulse", {{"wet", 1}, {"frequency", 100}, {"feedback", 0.7}, {"style", 6}},
+                 {}, "unclamped unfiltered, fully wet, feedback 0.7; the frequency glides from Vital's initial 2 Hz "
+                     "toward 100 Hz, so the echoes come closer together (the filtered styles would hide this impulse: "
+                     "their filter coefficients ramp in from 0 over the first block)");
+  run.frames = 8192;
+  return delay(run);
+}
+ORACLE_CASE("effects/delay", "noise") {
+  Run run = make("noise", {{"wet", 0.5}, {"frequency", 150}, {"frequencyAux", 230}, {"feedback", -0.6}, {"style", 1}},
+                 {{1024, "style", 0}, {2048, "style", 3}, {2048, "filterSpread", 0.2}},
+                 "stereo style, 150 and 230 Hz, negative feedback; mono style (both 150 Hz) from frame 1024; mid "
+                 "ping-pong with a narrow band from frame 2048");
+  run.frames = 8192;
+  return delay(run);
+}
+ORACLE_CASE("effects/delay", "burst") {
+  Run run = make("burst", {{"wet", 0.7}, {"frequency", 300}, {"frequencyAux", 200}, {"feedback", 0.5}, {"style", 2}},
+                 {{3072, "style", 4}, {3072, "damping", 0.3}},
+                 "ping-pong (mono sum into the crossed lines, right feedback forced to 1); clamped dampened with damping "
+                 "0.3 from frame 3072");
+  run.frames = 8192;
+  return delay(run);
+}
+ORACLE_CASE("effects/delay", "sine") {
+  Run run = make("sine", {{"wet", 0.5}, {"frequency", 400}, {"feedback", 0.9}, {"style", 5}},
+                 {{2048, "style", 6}, {2048, "feedback", 0.5}, {3072, "wet", 0.2}, {3072, "frequency", 100}},
+                 "clamped unfiltered (hardTanh) at feedback 0.9; unclamped unfiltered at 0.5 from frame 2048; wet 0.2 "
+                 "and 100 Hz from 3072");
+  run.frames = 8192;
+  return delay(run);
 }
