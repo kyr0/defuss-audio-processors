@@ -24,3 +24,12 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T13:28:58Z s=afb39ba7 FAIL lint
 2026-12-04T13:29:34Z s=afb39ba7 DONE fp=5963110727c2 cov=91.9% paths=AGENTS.md,ARCH.md,Makefile,README.md(+47)
 2026-12-04T13:29:34Z s=afb39ba7 FINDING tsconfig.json:exclude learn=none: structural: the consumer has its own tsc run in e2e; a fresh-clone CI run would catch a recurrence
+2026-12-04T14:01:31Z s=b1183a63 FAIL prose
+2026-12-04T14:05:13Z s=b1183a63 DONE fp=e42234d85ae0 cov=93.1% paths=ARCH.md,Makefile,README.md,c/fft.h(+33)
+2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:2202 validate_pffft_simd learn=test: tests/runtime.test.ts asserts every module, FFT included, imports nothing
+2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:1307 pffft_new_setup learn=test: tests/fft.test.ts and tests/yin.test.ts run transforms on placed setups for sizes 32 to 4096
+2026-12-04T14:05:13Z s=b1183a63 FINDING c/pffft/pffft_priv_impl.h:348 passf8_ps learn=none: make wasm fails on any recurrence
+2026-12-04T14:05:13Z s=b1183a63 FINDING scripts/yin-ab.mjs:51 warm-up learn=memory: applies to every per-call Wasm timing in this repo; .vae/MEMORY.md line added
+2026-12-04T14:05:13Z s=b1183a63 FINDING ARCH.md:105 P09 learn=none: documentation only
+2026-12-04T14:05:13Z s=b1183a63 FINDING README.md:70 P08 learn=none: documentation only
+2026-12-04T14:05:13Z s=b1183a63 FINDING ARCH.md:124 B01 learn=none: gate prose check catches UNKNOWN on verified pages

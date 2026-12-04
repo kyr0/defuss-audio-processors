@@ -1,21 +1,17 @@
 /* Wasm ABI shared by every processor module: one instance = one processor with fixed I/O buffers of DAP_BLOCK frames
-   per channel at addresses that never move, a bump allocator that grows memory only inside dap_init, and exports
+   per channel at addresses that never move, the bump allocator of module.h used only inside dap_init, and exports
    that JavaScript drives. Each wasm/<name>.c defines DAP_PARAMS, DAP_INPUTS(ch), DAP_OUTPUTS(ch) and the four
-   module_* functions, then includes this file. VERIFIED: the five modules import nothing
-   (WebAssembly.Module.imports, 2026-12-04). */
+   module_* functions, then includes this file. VERIFIED: tests/runtime.test.ts checks that every module imports
+   nothing. */
 #ifndef DAP_ABI_H
 #define DAP_ABI_H
 
 #include "../c/dap.h"
+#include "module.h"
 
 #define DAP_BLOCK 256u
 #define DAP_MAX_CHANNELS 32u
-#define DAP_EXPORT(name) __attribute__((export_name(#name)))
 
-enum { DAP_OK = 0, DAP_E_AGAIN = -1, DAP_E_ARGS = -2, DAP_E_MEMORY = -3 };
-
-extern unsigned char __heap_base;
-static uintptr_t dap_heap;
 static float *dap_in[DAP_MAX_CHANNELS], *dap_out[DAP_MAX_CHANNELS];
 static uint32_t dap_inputs, dap_outputs, dap_ready;
 
@@ -23,15 +19,6 @@ static int module_init(float sample_rate, uint32_t channels, float capacity);
 static void module_set(uint32_t param, float value);
 static void module_reset(void);
 static void module_process(uint32_t offset, uint32_t frames);
-
-/* 16-byte aligned, zeroed (fresh pages), never freed: instances live as long as their memory. */
-static void *dap_alloc(size_t bytes) {
-  uintptr_t p = (dap_heap + 15u) & ~(uintptr_t)15u, end = p + bytes;
-  uintptr_t have = (uintptr_t)__builtin_wasm_memory_size(0) * 65536u;
-  if (end > have && __builtin_wasm_memory_grow(0, (end - have + 65535u) / 65536u) == (size_t)-1) return 0;
-  dap_heap = end;
-  return (void *)p;
-}
 
 DAP_EXPORT(dap_init) int dap_init(float sample_rate, uint32_t channels, float capacity) {
   if (dap_ready) return DAP_E_AGAIN;

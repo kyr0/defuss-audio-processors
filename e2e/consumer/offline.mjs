@@ -1,12 +1,15 @@
-// Renders input/e2e.wav through every processor with the installed package, as a Node user would.
-// VERIFIED: make e2e runs it and fails on silent or non-finite output.
+// Renders input/e2e.wav through every processor with the installed package, as a Node user would, tracks the pitch
+// of its sweep with yin and round-trips a block through the FFT. VERIFIED: make e2e runs it and fails on silent or
+// non-finite output, a yin track outside the sweep's range, or an FFT round trip off by more than 1e-6.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { delay } from 'defuss-audio-processors/delay';
+import { create as createFFT } from 'defuss-audio-processors/fft';
 import { onepole } from 'defuss-audio-processors/onepole';
 import { plate } from 'defuss-audio-processors/plate';
 import { saturate } from 'defuss-audio-processors/saturate';
 import { svf } from 'defuss-audio-processors/svf';
+import { yin } from 'defuss-audio-processors/yin';
 import { decodeWav, encodeWav } from './wav.mjs';
 
 const [wavPath, outDir] = process.argv.slice(2);
@@ -18,16 +21,43 @@ const jobs = [
   [saturate, { input: channels, params: { shape: 0, drive: 18 } }],
   [delay, { input: channels, params: { time: 0.125 }, tail: 0.25 }],
   [plate, { input: mono, params: { decay: 1.5 }, tail: 2 }],
+  [yin, { input: [channels[1]], params: { hop: 0.005, fmax: 20000 } }], // the right channel holds the sweep alone
 ];
 const report = {};
+const outputs = {};
 for (const [processor, options] of jobs) {
   const started = performance.now();
   const output = await processor.render({ sampleRate, ...options });
   const ms = performance.now() - started;
+  outputs[processor.spec.name] = output;
   writeFileSync(join(outDir, `${processor.spec.name}.wav`), encodeWav(sampleRate, output));
   const rms = output.map((c) => Math.sqrt(c.reduce((e, v) => e + v * v, 0) / c.length));
   if (!rms.every((v) => v > 1e-4 && Number.isFinite(v))) throw new Error(`${processor.spec.name}: silent or non-finite output`);
   report[processor.spec.name] = { channels: output.length, frames: output[0].length, rms, ms: Math.round(ms) };
 }
+// yin: every confident estimate must lie on the sweep, 50 Hz * 240^(t / 0.6), between its frequencies at the start and
+// the end of the analysis window.
+const [hz, confidence] = outputs.yin;
+const sweep = (t) => 50 * 240 ** (Math.min(Math.max(t, 0), 0.6) / 0.6);
+const window = 2048 / sampleRate;
+let confident = 0;
+for (let i = 239; i < hz.length; i += 240) {
+  if (confidence[i] < 0.9) continue;
+  confident++;
+  const t = (i + 1) / sampleRate;
+  if (!(hz[i] >= 0.95 * sweep(t - window) && hz[i] <= 1.05 * sweep(t)))
+    throw new Error(`yin: ${hz[i]} Hz at ${t.toFixed(3)} s is off the sweep`);
+}
+if (confident < 10) throw new Error(`yin: only ${confident} confident estimates on the sweep`);
+report.yin.confidentEstimates = confident;
+
+const fft = await createFFT(1024);
+fft.time.set(mono[0].subarray(0, 1024));
+const spectrum = fft.forward().slice();
+const back = fft.inverse();
+const roundTrip = Math.max(...back.map((v, i) => Math.abs(v / 1024 - mono[0][i])));
+if (!(roundTrip < 1e-6) || !spectrum.every(Number.isFinite)) throw new Error(`fft: round trip off by ${roundTrip}`);
+report.fft = { size: fft.size, roundTrip };
+
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

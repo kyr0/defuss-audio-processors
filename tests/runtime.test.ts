@@ -10,9 +10,11 @@ import { audioRings, Control, controlRing, RECORD, statusBuffer } from '../src/r
 import { saturate } from '../src/saturate.ts';
 import { ramp, RESET } from '../src/spec.ts';
 import { svf } from '../src/svf.ts';
+import { yin } from '../src/yin.ts';
+import { fft } from '../src/fft.ts';
 import { impulse, noise, same, SR } from './dsp.ts';
 
-const ALL: Processor[] = [onepole, svf, saturate, delay, plate];
+const ALL: Processor[] = [onepole, svf, saturate, delay, plate, yin];
 const inputFor = (p: Processor, length: number) =>
   Array.from({ length: p.spec.inputs ?? 2 }, (_, c) => noise(length, c + 1, 0.5));
 
@@ -25,6 +27,10 @@ describe('every processor', () => {
       expect(engine.paramCount).toBe(spec.params.length);
       expect(engine.inputs.length).toBe(spec.inputs ?? 2);
       expect(engine.outputs.length).toBe(spec.outputs ?? 2);
+    });
+
+    test(`${spec.name}: the Wasm module imports nothing`, async () => {
+      expect(WebAssembly.Module.imports(await p.load())).toEqual([]);
     });
 
     test(`${spec.name}: spec defaults are the module's defaults`, async () => {
@@ -69,6 +75,10 @@ describe('every processor', () => {
       whole.forEach((c, i) => expect(same(c, out[i]!)).toBe(true));
     });
   }
+});
+
+test('the FFT module imports nothing', async () => {
+  expect(WebAssembly.Module.imports(await fft.load())).toEqual([]);
 });
 
 describe('events and engine', () => {

@@ -1,11 +1,13 @@
-// Runs in Chromium: every processor live (AudioWorklet between rings) against its offline render, then a graph chain.
-// VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
+// Runs in Chromium: every processor live (AudioWorklet between rings) against its offline render, then a graph chain
+// and an FFT round trip. VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
 import { graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
 import { delay } from 'defuss-audio-processors/delay';
+import { create as createFFT } from 'defuss-audio-processors/fft';
 import { onepole } from 'defuss-audio-processors/onepole';
 import { plate } from 'defuss-audio-processors/plate';
 import { saturate } from 'defuss-audio-processors/saturate';
 import { svf } from 'defuss-audio-processors/svf';
+import { yin } from 'defuss-audio-processors/yin';
 
 const SR = 48000;
 const FRAMES = 20000; // not a multiple of the 128-frame quantum or the 256-frame block
@@ -94,9 +96,15 @@ try {
   runs.push(await liveEqualsOffline(context, saturate, { shape: 2, drive: 12 }, { param: 'shape', value: 0 }));
   runs.push(await liveEqualsOffline(context, delay, { time: 0.003 }, { param: 'time', value: 0.01 }));
   runs.push(await liveEqualsOffline(context, plate, { decay: 1.2, predelay: 0.02 }, { param: 'damping', value: 3000 }));
+  runs.push(await liveEqualsOffline(context, yin, { hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }));
+  const fft = await createFFT(512);
+  fft.time.set(noise(512, 9));
+  const original = fft.time.slice();
+  fft.forward();
+  const roundTrip = Math.max(...fft.inverse().map((v, i) => Math.abs(v / 512 - original[i])));
   const chain = await graphChain(context);
   await context.close();
-  window.__result = { ok: errors.length === 0, errors, runs, chain, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, chain, fft: { size: 512, roundTrip }, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

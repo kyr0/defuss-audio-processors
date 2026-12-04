@@ -1,6 +1,6 @@
 # defuss-audio-processors
 
-Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, and mixing, feedback or dry/wet balance stay in your own glue code. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
+Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures, and mixing, feedback or dry/wet balance stay in your own glue code. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
 
 | Export | Job | Parameters | Channels |
 |---|---|---|---|
@@ -9,6 +9,9 @@ Single-purpose audio processors written in C and compiled to WebAssembly. Each p
 | `defuss-audio-processors/saturate` | Antialiased waveshaper | `shape` (tanh, hard, cubic), `drive` dB | one per input |
 | `defuss-audio-processors/delay` | Fractional delay line | `time` s; capacity `maxTime` s | one per input |
 | `defuss-audio-processors/plate` | Dattorro plate reverb, wet signal only | `predelay` s, `decay` (RT60) s, `damping` Hz, `bandwidth` Hz, `modDepth` ms, `modRate` Hz; capacity `maxPredelay` s | 1 in, 2 out |
+| `defuss-audio-processors/yin` | YIN pitch detector | `fmin` Hz, `fmax` Hz, `threshold`, `hop` s; capacity `window` s | 1 in, 2 out (Hz, confidence) |
+
+`defuss-audio-processors/fft` is not a processor: it exposes the real FFT that the pitch detector uses.
 
 Each processor's `spec.params` lists every parameter with its default, range and unit. The Wasm module clamps values to those ranges, and frequencies also to 0.49 × the sample rate. Enumerated parameters take the index of their value name.
 
@@ -36,6 +39,35 @@ const wet = await plate.render({ sampleRate: 48000, input: [left], params: { dec
 ```
 
 `ramp(param, from, to, startFrame, frames, step)` builds the events of a linear parameter ramp, one step every `step` frames (default 32). For streaming or custom loops, `createEngine(spec, await processor.load(), sampleRate, channels)` returns the `Engine` that `render` uses: fill `engine.inputs`, call `engine.process(frames)` with at most `engine.block` frames, read `engine.outputs`.
+
+### Pitch detection
+
+`yin` writes two output channels: the frequency in Hz and a confidence between 0 and 1. Every `hop` seconds it analyzes the last `window` seconds (rounded up to a power of two of samples), and both outputs hold that result until the next analysis. The sample at which an analysis runs already carries its result. The frequency is 0 Hz for a silent window; otherwise it is the best estimate even when the confidence is low, so gate it on the confidence.
+
+```ts
+import { yin } from 'defuss-audio-processors/yin';
+
+const [hz, confidence] = await yin.render({
+  sampleRate: 48000,
+  input: [voice],
+  params: { fmin: 80, fmax: 1000, hop: 0.01 },
+  capacity: 0.04, // window: 1,920 samples, rounded up to 2,048
+});
+```
+
+The window limits the lowest pitch. A window of n samples searches lags up to n / 2, so the lowest pitch it can find is 2 × sampleRate / n (47 Hz for 2,048 samples at 48 kHz), and an `fmin` below that acts as that bound.
+
+### FFT
+
+`create(size)` returns a real FFT of one size in its own Wasm instance. Fill `time`, call `forward()`, read `spectrum`; `inverse()` goes back. Sizes are multiples of 32 whose other prime factors are 2, 3 and 5. Transforms are unscaled, as in PFFFT: `inverse(forward(x))` is `size × x`.
+
+```ts
+import { create } from 'defuss-audio-processors/fft';
+
+const fft = await create(1024);
+fft.time.set(block);
+const spectrum = fft.forward(); // [0] DC, [1] Nyquist, then re, im of bins 1 to 511
+```
 
 ## Live processing
 
@@ -78,7 +110,7 @@ static void strip_process(channel_strip *s, const float *in, float *out, uint32_
 }
 ```
 
-`wasm/abi.h` turns such a module into a Wasm processor that this package's `Engine` and worklet can drive; `wasm/plate.c` shows a module with fixed I/O.
+`wasm/abi.h` turns such a module into a Wasm processor that this package's `Engine` and worklet can drive; `wasm/plate.c` shows a module with fixed I/O. `c/fft.h` and `c/yin.h` use the vendored PFFFT, so a build that includes them also compiles `c/pffft/pffft.c`.
 
 ## Build from source
 
@@ -86,7 +118,7 @@ static void strip_process(channel_strip *s, const float *in, float *out, uint32_
 make setup   # mise tools (bun, node, wasi-sdk 34), locked packages, Chromium for the e2e
 make test    # compile the Wasm modules, run the DSP and runtime tests
 make e2e     # pack, install in a clean consumer, render input/e2e.wav, compare live with offline in Chromium
-make bench   # offline render speed under Node and Bun → output/bench-*.json
+make bench   # offline render speed and YIN's FFT vs direct A/B under Node and Bun → output/bench-*.json, output/yin-ab-*.json
 make metrics # Wasm size and per-instance memory of each module
 ```
 
@@ -102,11 +134,14 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1, 2026-12-04) rendered 20
 | saturate, cubic | 2,102 | 5.0 |
 | delay | 3,770 | 2.8 |
 | plate (mono in, stereo out, per input sample) | 1,607 | 13.0 |
+| yin (window 2,048, hop 10 ms, per input sample) | 1,681 | 12.4 |
 
-VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole, svf and saturate, 1,088 KiB for the delay with 2 s capacity and 384 KiB for the plate with 0.5 s of predelay capacity. The Wasm files are 5 to 24 KB.
+VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole, svf and saturate, 1,088 KiB for the delay with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The Wasm files are 5 to 34 KB.
+
+VERIFIED: one YIN analysis takes 1.4 to 1.6 µs (p50) for a 512-sample window and 9.2 to 12.4 µs for 4,096 samples, with lags up to half the window (`make bench`, Node 26.13.1, 2026-12-04). [ARCH.md](ARCH.md#pitch-detection) has the full table against a direct SIMD loop.
 
 [ARCH.md](ARCH.md) covers the design, the quality measurements and the toolchain decisions.
 
 ## License
 
-MIT. The bundled ringbuf.js is MPL-2.0; see [THIRD_PARTY.txt](THIRD_PARTY.txt).
+MIT. The bundled ringbuf.js is MPL-2.0 and the vendored PFFFT (`c/pffft/`, compiled into `wasm/fft.wasm` and `wasm/yin.wasm`) is under the FFTPACK v5 license; see [THIRD_PARTY.txt](THIRD_PARTY.txt).

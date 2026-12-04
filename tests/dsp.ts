@@ -94,3 +94,68 @@ export function same(a: Float32Array, b: Float32Array): boolean {
   const y = new Uint32Array(b.buffer, b.byteOffset, b.length);
   return x.every((v, i) => v === y[i]);
 }
+
+/** Sum of `harmonics` sines at multiples of `hz`, the k-th at gain/k. */
+export function harmonic(length: number, hz: number, harmonics = 1, gain = 0.5, sampleRate = SR): Float32Array {
+  return Float32Array.from({ length }, (_, i) => {
+    let v = 0;
+    for (let k = 1; k <= harmonics; k++) v += Math.sin((2 * Math.PI * hz * k * i) / sampleRate) / k;
+    return gain * v;
+  });
+}
+
+/** YIN (de Cheveigne and Kawahara 2002) over the n samples before index `end` (zeros before the signal), in double
+ * precision, with the lag range, comparison window and lag choice that c/yin.h documents. Returns [Hz, confidence]. */
+export function yinReference(
+  x: ArrayLike<number>, end: number, n: number, fmin: number, fmax: number, threshold: number, sampleRate = SR,
+): [number, number] {
+  const w = Array.from({ length: n }, (_, k) => x[end - n + k] ?? 0);
+  const tauMax = Math.min(n / 2, Math.max(3, Math.ceil(Math.fround(sampleRate / fmin))));
+  const tauMin = Math.min(tauMax - 1, Math.max(2, Math.trunc(Math.fround(sampleRate / fmax))));
+  const W = n - tauMax;
+  const cm = [1];
+  let sum = 0;
+  for (let t = 1; t <= tauMax; t++) {
+    let d = 0;
+    for (let j = 0; j < W; j++) d += (w[j]! - w[j + t]!) ** 2;
+    sum += d;
+    cm[t] = sum > 0 ? (d * t) / sum : 1;
+  }
+  if (!(sum > 0)) return [0, 0];
+  let pick = -1;
+  for (let t = tauMin; t <= tauMax; t++)
+    if (cm[t]! < threshold) {
+      while (t + 1 <= tauMax && cm[t + 1]! < cm[t]!) t++;
+      pick = t;
+      break;
+    }
+  if (pick < 0) {
+    pick = tauMin;
+    for (let t = tauMin + 1; t <= tauMax; t++) if (cm[t]! < cm[pick]!) pick = t;
+  }
+  let period = pick;
+  if (pick > 1 && pick < tauMax) {
+    const [a, b, c] = [cm[pick - 1]!, cm[pick]!, cm[pick + 1]!];
+    if (b <= a && b <= c && a + c > 2 * b) period += (0.5 * (a - c)) / (a + c - 2 * b);
+  }
+  return [sampleRate / period, Math.min(1, Math.max(0, 1 - cm[pick]!))];
+}
+
+/** Complex DFT of real x in double precision: [re, im] of bins 0 to n/2. */
+export function dft(x: ArrayLike<number>): [number[], number[]] {
+  const n = x.length;
+  const re: number[] = [];
+  const im: number[] = [];
+  for (let k = 0; k <= n / 2; k++) {
+    let r = 0;
+    let i = 0;
+    for (let j = 0; j < n; j++) {
+      const a = (2 * Math.PI * ((k * j) % n)) / n;
+      r += x[j]! * Math.cos(a);
+      i -= x[j]! * Math.sin(a);
+    }
+    re.push(r);
+    im.push(i);
+  }
+  return [re, im];
+}

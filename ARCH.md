@@ -32,9 +32,9 @@ Wasm has no flush-to-zero mode, and subnormal arithmetic is far slower on x86. E
 
 ## Wasm modules
 
-One module per processor, compiled from `wasm/<name>.c` by the wasi-sdk clang that `mise.toml` pins, with musl's libm linked in. A module imports nothing: it cannot call out of its sandbox, and instantiating it needs no JavaScript glue. One instance is one processor. Its input and output buffers (256 frames per channel) and its state sit at addresses fixed at init, and memory grows only inside `dap_init`, so the engine's typed-array views stay valid for the instance's life.
+One module per processor, plus the FFT, compiled from `wasm/<name>.c` by the wasi-sdk clang that `mise.toml` pins, with musl's libm linked in. A module imports nothing: it cannot call out of its sandbox, and instantiating it needs no JavaScript glue. One instance is one processor. Its input and output buffers (256 frames per channel) and its state sit at addresses fixed at init, and memory grows only inside `dap_init`, so the engine's typed-array views stay valid for the instance's life.
 
-VERIFIED: the modules are 5 to 24 KB; reading and compiling one took about 0.3 ms in V8 and JavaScriptCore, and up to 1.6 ms for the first module of a process (`make bench`). Their size keeps instantiation in a worklet constructor cheap; per-channel filters hold 64 KiB of memory per instance.
+VERIFIED: the modules are 5 to 34 KB, and `tests/runtime.test.ts` checks that each imports nothing; reading and compiling one took about 0.3 ms in V8 and JavaScriptCore, and up to 1.6 ms for the first module of a process (`make bench`). Their size keeps instantiation in a worklet constructor cheap; per-channel filters hold 64 KiB of memory per instance.
 
 Delay lines use power-of-two lengths, so indexing is a mask instead of a compare and wrap. That trades memory for speed: a 2 s stereo delay at 48 kHz allocates 1,088 KiB where exact lengths would need about 750 KiB.
 
@@ -44,6 +44,7 @@ Delay lines use power-of-two lengths, so indexing is a mask instead of a compare
 |---|---|
 | `-O3 -msimd128 -fno-slp-vectorize` | VERIFIED: interleaved A/B in Node 26: the SLP vectorizer packed the SVF's scalar recurrence into 19 `f32x4` operations and rendered 4.9 ms against 3.4 to 3.7 ms without it (10 s of stereo). For the other modules the three builds differed by at most 8%, inside this host's run-to-run spread; SIMD stays enabled for loops that vectorize. |
 | 256-frame blocks | VERIFIED: 1,024-frame blocks rendered within 6% of 256 in the same A/B, inside the run-to-run spread; smaller blocks keep each instance's buffers small. |
+| `-DNDEBUG` | The vendored PFFFT asserts, and an assert pulls in WASI's `fd_write` for its message. VERIFIED: the five modules that predate PFFFT compile to the same bytes with and without it. |
 | No `-ffast-math` | Strict IEEE order keeps offline, live and glue builds bit-identical, which the tests and the e2e compare. |
 | wasm32, no memory64 | VERIFIED: wasi-sdk 34 ships C libraries only for wasm32 targets, and the cores need its libm. A processor instance needs well under 4 GiB, and in the sibling defuss-va-synth project a Wasm64 build of its interpreter ran 15 to 20% slower. |
 | No tail calls | The cores are straight loops without dispatch, so there is nothing to tail-call. |
@@ -67,7 +68,7 @@ flowchart LR
   T -->|control ring| P2
 ```
 
-Because the DSP processor computes the same samples in the same order as `render`, live and offline output agree exactly. VERIFIED (`make e2e`, Chromium 151): each of the five processors, fed 20,000 frames in 3,001-frame pieces with a parameter event at frame 7,777, produced output identical to its offline render, sample for sample, and so did the svf under a ramp of 2,501 control records. A graph source through `graphInput`, saturate, svf and `graphOutput` ran 1.5 s with no dropped frames and no underrun.
+Because the DSP processor computes the same samples in the same order as `render`, live and offline output agree exactly. VERIFIED (`make e2e`, Chromium 151): each of the six processors, fed 20,000 frames in 3,001-frame pieces with a parameter event at frame 7,777, produced output identical to its offline render, sample for sample, and so did the svf under a ramp of 2,501 control records. A graph source through `graphInput`, saturate, svf and `graphOutput` ran 1.5 s with no dropped frames and no underrun.
 
 Chromium rejects an AudioWorkletNode with neither inputs nor outputs. VERIFIED: a DSP node with one unconnected input and no output runs every quantum, which the e2e relies on.
 
@@ -81,9 +82,50 @@ A control ring carries float64 records `[frame, code, value]`: frame −1 means 
 
 The worklet moves records into preallocated arrays (1,024 pending), so a quantum allocates nothing. Records beyond that room wait in the ring, and while any wait, the processor runs only up to the latest queued frame. A waiting record written in frame order therefore still lands on its sample; none is dropped.
 
+## Pitch detection
+
+`yin` is YIN (de Cheveigné and Kawahara, 2002) with its difference function computed by FFT. The FFT is PFFFT 1.3.2, vendored in `c/pffft/` so that it can be changed and tuned like the rest of the code. PFFFT is under the permissive FFTPACK v5 license, has a WebAssembly SIMD backend and does real transforms at every power of two from 32. FFTW would also handle arbitrary sizes, but it is GPL-2.0 or a paid license, which this MIT package cannot ship. `c/pffft/UPSTREAM.txt` lists the files taken and the three local changes; the one that matters is that a setup can live in caller-owned memory, because the module's bump allocator owns the heap and there is no `malloc`.
+
+```mermaid
+flowchart LR
+  R["ring: last n samples"] --> X["x: window, oldest first"]
+  X --> E["prefix sums of x² (double)"]
+  X --> H["h: first W samples reversed, zero padded"]
+  X --> C["circular convolution x * h<br/>2 forward FFTs, 1 inverse"]
+  H --> C
+  C --> D["d(τ) = e0 + e(τ) − 2 r(τ)"]
+  E --> D
+  D --> M["d'(τ), first dip below threshold,<br/>parabolic refinement"]
+  M --> O["Hz, confidence"]
+```
+
+With the largest lag T (from `fmin`, at most n/2) and the comparison window W = n − T, YIN needs r(τ) = Σ x[j] x[j+τ] over j < W for τ up to T. Convolving x with its first W samples reversed puts r(τ) at index W − 1 + τ, and none of those indices wraps around, so a circular convolution of length n replaces the T × W multiply-adds of the direct sum. The convolution runs in PFFFT's internal spectrum order, which skips both reorderings. The energies come from prefix sums in double precision. Lag choice, the 0 Hz answer for silence and the parabolic refinement are in `c/yin.h`.
+
+VERIFIED (`tests/yin.test.ts`): at windows of 512, 1,024, 2,048 and 4,096 samples, the module's frequency agrees with a double-precision YIN within 1e-5 relative and its confidence within 1e-5 at every analysis, on a harmonic tone in noise, a glide and noise; tones and harmonic tones from 82 Hz to 1.76 kHz land within 2 cents. The float32 FFT leaves rounding noise of about 1e-7 of the window energy in d(τ), so values below 1e-6 of the pair's energy count as 0; that makes a silent or constant window report 0 Hz.
+
+### FFT against a direct loop
+
+The direct alternative sums (x[j] − x[j+τ])² lag by lag in four f32x4 accumulators and stops at the first accepted dip, which favors short windows and high, clean pitches. `make bench` times both builds per analysis (hop 256, 2,000 timed analyses per case after 4,000 untimed ones, variants alternating in one process). The long warm-up matters: with 200 calls, tier-up compilation fell into the first case and tripled its p95 (observed 2026-12-04).
+
+VERIFIED (Node 26.13.1, µs per analysis, p50 / p95, 2026-12-04):
+
+| Window, lag range | Signal | FFT | Direct |
+|---|---|---|---|
+| 512, whistle preset (600 to 6,000 Hz) | whistle glide | 1.25 / 1.46 | 1.00 / 1.33 |
+| 512, whistle preset | noise | 1.29 / 1.58 | 2.08 / 2.29 |
+| 512, lags to 256 | voiced | 1.37 / 1.50 | 3.25 / 3.38 |
+| 1,024, lags to 512 | noise | 2.96 / 3.04 | 14.04 / 14.71 |
+| 2,048, lags to 1,024 | noise | 6.12 / 6.71 | 56.71 / 65.92 |
+| 4,096, lags to 2,048 | voiced | 9.17 / 12.42 | 23.37 / 32.38 |
+| 4,096, lags to 2,048 | noise | 12.42 / 14.12 | 224 / 252 |
+
+Bun 1.4.3 (JavaScriptCore) ranks them the same. The direct loop wins only on voiced whistle frames, by about 0.25 µs at the median; on unvoiced frames of the same preset it costs more, and the real-time budget is set by the worst frame. So the module ships the FFT path alone; `DAP_YIN_DIRECT=1` builds the direct one for the tests and the A/B (`tmp/yin-direct.wasm`).
+
+Relaxed SIMD stays off. PFFFT's README reports 6 to 11% more FFT throughput with it at sizes from 1,024, but its multiply-add may round differently from one engine to the next, and offline renders in Node are meant to equal live output in the browser bit for bit.
+
 ## Operations
 
-`make setup` installs bun, node and wasi-sdk 34 through mise, the locked packages and Playwright's Chromium. `make test` compiles the modules and runs the tests, `make e2e` packs the tarball, installs it in a clean consumer, renders `input/e2e.wav` through every processor with Node into `output/*.wav` and compares live with offline in Chromium (`output/e2e-browser.json`). `make bench` and `make metrics` print speed, size and memory. There is no service to run.
+`make setup` installs bun, node and wasi-sdk 34 through mise, the locked packages and Playwright's Chromium. `make test` compiles the modules and runs the tests, `make e2e` packs the tarball, installs it in a clean consumer, renders `input/e2e.wav` through every processor with Node into `output/*.wav` and compares live with offline in Chromium (`output/e2e-browser.json`). `make bench` and `make metrics` print speed, size and memory; `make bench` also writes the YIN A/B to `output/yin-ab-*.json`. There is no service to run.
 
 Hosting live processing needs a secure, cross-origin-isolated page and serves `dist/worklet.js`, its chunk and `wasm/*.wasm` at their package-relative URLs. The modules are compiled from bytes, so the server's MIME type for `.wasm` does not matter.
 

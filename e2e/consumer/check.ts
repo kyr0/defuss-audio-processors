@@ -3,6 +3,8 @@
 import { graphInput, graphOutput, RingBuffer, type Live, type ParamEvent } from 'defuss-audio-processors';
 import { plate } from 'defuss-audio-processors/plate';
 import { render as renderSvf, spec } from 'defuss-audio-processors/svf';
+import { create, type FFT } from 'defuss-audio-processors/fft';
+import { yin } from 'defuss-audio-processors/yin';
 
 export async function chain(context: AudioContext, input: Float32Array[]): Promise<Float32Array[]> {
   const events: ParamEvent[] = [{ frame: 0, param: 'cutoff', value: 500 }];
@@ -14,4 +16,13 @@ export async function chain(context: AudioContext, input: Float32Array[]): Promi
   new RingBuffer(reverb.input[0]!, Float32Array).push(filtered[0]!, filtered[0]!.length);
   reverb.control.ramp('decay', 4, context.sampleRate);
   return filtered;
+}
+
+// yin's two output channels and the FFT's views, typed as a consumer reads them.
+export async function pitch(sampleRate: number, input: Float32Array): Promise<{ hz: number; confidence: number; spectrum: FFT }> {
+  const [hz, confidence] = await yin.render({ sampleRate, input: [input], params: { fmin: 80, hop: 0.01 }, capacity: 0.05 });
+  const spectrum = await create(1024);
+  spectrum.time.set(input.subarray(0, 1024));
+  spectrum.forward();
+  return { hz: hz![hz!.length - 1]!, confidence: confidence![confidence!.length - 1]!, spectrum };
 }

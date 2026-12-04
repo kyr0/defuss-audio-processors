@@ -6,8 +6,9 @@ import { onepole } from '../src/onepole.ts';
 import { plate } from '../src/plate.ts';
 import { saturate } from '../src/saturate.ts';
 import { svf } from '../src/svf.ts';
+import { yin } from '../src/yin.ts';
 
-for (const p of [onepole, svf, saturate, delay, plate]) {
+for (const p of [onepole, svf, saturate, delay, plate, yin]) {
   const bytes = readFileSync(p.spec.wasm);
   const exports = new WebAssembly.Instance(await p.load(), {}).exports as {
     memory: WebAssembly.Memory;

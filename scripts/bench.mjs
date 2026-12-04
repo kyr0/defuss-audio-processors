@@ -1,5 +1,5 @@
 // Times offline rendering of the built package (dist/) in whatever runtime runs this file: 20 s of stereo noise at
-// 48 kHz per processor (mono for the plate), best of 5 renders after one warm-up. Writes JSON to argv[2].
+// 48 kHz per processor (mono for the plate and yin), best of 5 renders after one warm-up. Writes JSON to argv[2].
 // VERIFIED: the README speed table comes from this script (Node 26.13.1, 2026-12-04).
 import { writeFileSync } from 'node:fs';
 import { delay } from '../dist/delay.js';
@@ -7,6 +7,7 @@ import { onepole } from '../dist/onepole.js';
 import { plate } from '../dist/plate.js';
 import { saturate } from '../dist/saturate.js';
 import { svf } from '../dist/svf.js';
+import { yin } from '../dist/yin.js';
 
 const SR = 48000;
 const SECONDS = 20;
@@ -26,6 +27,7 @@ for (const [p, params] of [
   [saturate, { shape: 2, drive: 12 }],
   [delay, { time: 0.3 }],
   [plate, { decay: 2 }],
+  [yin, { hop: 0.01 }],
 ]) {
   const input = p.spec.inputs === 1 ? [stereo[0]] : stereo;
   let t0 = performance.now();

@@ -1,7 +1,7 @@
 {
   "name": "defuss-audio-processors",
   "version": "0.1.0",
-  "description": "Single-purpose audio processors in C compiled to Wasm: offline rendering and AudioWorklets wired by ringbuf.js rings",
+  "description": "Single-purpose audio processors in C compiled to Wasm: offline rendering and AudioWorklets wired by ringbuf.js rings, plus a SIMD FFT and a YIN pitch detector",
   "type": "module",
   "license": "MIT",
   "author": "Aron Homberg and contributors",
@@ -14,7 +14,10 @@
     "ringbuf",
     "filter",
     "reverb",
-    "saturation"
+    "saturation",
+    "pitch",
+    "yin",
+    "fft"
   ],
   "exports": {
     ".": {
@@ -40,6 +43,14 @@
     "./plate": {
       "types": "./dist/plate.d.ts",
       "import": "./dist/plate.js"
+    },
+    "./yin": {
+      "types": "./dist/yin.d.ts",
+      "import": "./dist/yin.js"
+    },
+    "./fft": {
+      "types": "./dist/fft.d.ts",
+      "import": "./dist/fft.js"
     },
     "./worklet": {
       "types": "./dist/worklet.d.ts",

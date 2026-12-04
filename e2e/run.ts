@@ -1,6 +1,6 @@
 // e2e: build and pack the library, install the tarball in a clean consumer, render input/e2e.wav offline in Node,
 // type-check a consumer against the declarations, then run every processor live in Chromium against its offline
-// render and play a graph → rings → processor → rings → graph chain. Results go to output/.
+// render, play a graph → rings → processor → rings → graph chain and round-trip the FFT. Results go to output/.
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -68,10 +68,12 @@ try {
   log('browser run', { report: 'output/e2e-browser.json' });
   const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number }[];
   const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number } | undefined;
+  const fft = result.fft as { roundTrip: number } | undefined;
   const failures = [
     ...problems,
     ...((result.errors as string[]) ?? []),
-    ...(runs.length === 6 ? [] : [`expected 6 live runs, got ${runs.length}`]),
+    ...(runs.length === 7 ? [] : [`expected 7 live runs, got ${runs.length}`]),
+    ...(fft && fft.roundTrip < 1e-6 ? [] : [`fft round trip in Chromium: ${JSON.stringify(fft)}`]),
     ...runs.filter((r) => r.differing !== 0 || r.position !== r.frames).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
   ];
