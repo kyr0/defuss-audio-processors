@@ -225,13 +225,16 @@ DAP_INLINE void dap_phaser_filter_end(dap_phaser_filter *f) {
   f->allpass_output = dap_flush(f->allpass_output);
 }
 
+/* The stand-alone filter's block start: the parameters latched now, and the coefficient of their cutoff. */
+DAP_INLINE void dap_phaser_filter_block(dap_phaser_filter *f) {
+  const dap_phaser_filter_params *n = &f->next;
+  dap_phaser_filter_begin(f, n->resonance, n->drive, n->blend, n->style, n->clean, n->cutoff);
+  f->coefficient = dap_phaser_filter_coefficient(f, n->cutoff);
+}
+
 /* One sample of the stand-alone filter, whose cutoff is a parameter and so constant across a block. */
 DAP_INLINE float dap_phaser_filter_tick(dap_phaser_filter *f, float x) {
-  if (f->phase == 0) {
-    const dap_phaser_filter_params *n = &f->next;
-    dap_phaser_filter_begin(f, n->resonance, n->drive, n->blend, n->style, n->clean, n->cutoff);
-    f->coefficient = dap_phaser_filter_coefficient(f, n->cutoff);
-  }
+  if (f->phase == 0) dap_phaser_filter_block(f);
   float y = dap_phaser_filter_sample(f, x, f->coefficient);
   if (++f->phase == DAP_PHASER_FILTER_BLOCK) {
     dap_phaser_filter_end(f);
@@ -245,5 +248,162 @@ DAP_INLINE void dap_phaser_filter_process(dap_phaser_filter *f, const float *in,
   for (uint32_t i = 0; i < frames; i++) out[i] = dap_phaser_filter_tick(&s, in[i]);
   *f = s;
 }
+
+#ifdef __wasm_simd128__
+#include "../vital/simd.h"
+
+/* Up to four filters in the four lanes of one f32x4: the channels of the stand-alone module, the left and right
+   filters of the phaser effect. The lanes share one scalar dap_phaser_filter for the settings, the ramps and the base
+   cutoff, stepped once per sample and splatted; only the audio state is per lane, and the coefficient may differ per
+   lane (the effect's channels sweep their own cutoffs). Lane l computes what dap_phaser_filter_sample computes for
+   filter l, operation for operation (c/vital/simd.h). The twelve stages cannot share one vector instead: each needs
+   the previous stage's output of the same sample, and the feedback needs the last stage's output of the previous
+   sample, so a filter is one serial chain per sample and only separate filters run side by side.
+   VERIFIED (scripts/ab.mjs, 2026-12-04, Apple M5 Max, Node 26.13.1 and Bun 1.4.3): that chain's latency, not the
+   operation count, sets the speed. One, two or four lanes take the same 52.8 to 53.4 ns per sample, and the scalar
+   phaser effect, whose left and right chains the CPU overlaps, takes 30 ns per channel and sample where this module,
+   one channel after the other, takes 51. A probe build without the twelve stages ran at 0.41 of the scalar module's
+   time (Node, stereo): the stages are 59% of a sample, the feedback path with its two one-poles and the saturation
+   the other 41%.
+   VERIFIED: tests/filters/phaser_simd.test.ts renders 1 to 5 channels with every parameter, a NaN, an infinity,
+   subnormal input and a reset through this path and through the scalar one (the module built without -msimd128), in
+   random block splits: equal bit for bit. The Vital fixtures of tests/filters/phaser_filter.test.ts run this path.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 5 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3): stereo 52.0 -> 26.7 / 51.1 -> 26.4 (x0.51 / x0.52), four
+   channels 50.8 -> 13.3 / 51.0 -> 13.2 (x0.26), mono 51.4 -> 52.9 / 51.8 -> 53.2 (x1.03 / x1.03, outside that run's
+   spread of a build against itself, x0.99 to x1.01). Mono stays on the lanes: a scalar fallback inside the SIMD
+   module ran at x1.00 to x1.05 in Node and x1.09 to x1.13 in Bun. */
+typedef struct {
+  dap_vital4_one_pole stages[DAP_PHASER_FILTER_STAGES], remove_lows, remove_highs;
+  dap_f32x4 allpass_output;
+} dap_phaser_filter4_lanes;
+
+/* dap_phaser_filter_clear on every lane. */
+DAP_INLINE void dap_phaser_filter4_clear(dap_phaser_filter4_lanes *v) {
+  v->allpass_output = dap_vital4_splat(0.0f);
+  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_vital4_one_pole_reset(&v->stages[i]);
+  dap_vital4_one_pole_reset(&v->remove_lows);
+  dap_vital4_one_pole_reset(&v->remove_highs);
+}
+
+/* dap_phaser_filter_end on every lane. */
+DAP_INLINE void dap_phaser_filter4_end(dap_phaser_filter4_lanes *v) {
+  for (int i = 0; i < DAP_PHASER_FILTER_STAGES; ++i) dap_vital4_one_pole_flush(&v->stages[i]);
+  dap_vital4_one_pole_flush(&v->remove_lows);
+  dap_vital4_one_pole_flush(&v->remove_highs);
+  v->allpass_output = dap_vital4_flush(v->allpass_output);
+}
+
+/* dap_phaser_filter_sample on every lane: f holds the shared settings and steps the shared ramps. */
+DAP_INLINE dap_f32x4 dap_phaser_filter4_sample(dap_phaser_filter *f, dap_phaser_filter4_lanes *v, dap_f32x4 audio_in,
+                                               dap_f32x4 coefficient) {
+  f->cur_resonance += f->d_resonance;
+  f->cur_drive += f->d_drive;
+  f->cur_peak1 += f->d_peak1;
+  f->cur_peak3 += f->d_peak3;
+  f->cur_peak5 += f->d_peak5;
+
+  dap_f32x4 lows_coefficient = dap_vital4_min(coefficient * DAP_PHASER_FILTER_CLEAR_RATIO, dap_vital4_splat(0.9f));
+  dap_f32x4 lows = dap_vital4_one_pole_tick_basic(&v->remove_lows, v->allpass_output, lows_coefficient);
+  dap_f32x4 highs =
+      dap_vital4_one_pole_tick_basic(&v->remove_highs, lows, coefficient * (1.0f / DAP_PHASER_FILTER_CLEAR_RATIO));
+  dap_f32x4 filter_state = f->cur_resonance * (lows - highs);
+  if (f->clean) filter_state = dap_vital4_f_tanh(filter_state);
+  dap_f32x4 filter_input = dap_vital4_mul_add(f->cur_drive * audio_in, dap_vital4_splat(f->invert_mult), filter_state);
+  dap_f32x4 all_pass_input = f->clean ? filter_input : dap_vital4_f_hard_tanh(filter_input);
+
+  dap_f32x4 peak_out[3];
+  for (int group = 0; group < 3; ++group) {
+    for (int i = group * DAP_PHASER_FILTER_PEAK_STAGE; i < (group + 1) * DAP_PHASER_FILTER_PEAK_STAGE; ++i) {
+      dap_f32x4 stage_out = dap_vital4_one_pole_tick_basic(&v->stages[i], all_pass_input, coefficient);
+      all_pass_input = dap_vital4_mul_add(all_pass_input, stage_out, dap_vital4_splat(-2.0f));
+    }
+    peak_out[group] = all_pass_input;
+  }
+  dap_f32x4 all_pass_output_1_3 =
+      dap_vital4_mul_add(f->cur_peak1 * peak_out[0], dap_vital4_splat(f->cur_peak3), peak_out[1]);
+  v->allpass_output = dap_vital4_mul_add(all_pass_output_1_3, dap_vital4_splat(f->cur_peak5), peak_out[2]);
+  return (audio_in + f->invert_mult * v->allpass_output) * 0.5f;
+}
+
+/* Catmull-Rom weights of utils.h's dap_vital_catmull_weights, one lane per t. */
+DAP_INLINE void dap_phaser_filter4_catmull_weights(dap_f32x4 t, dap_f32x4 w[4]) {
+  dap_f32x4 half_t = t * 0.5f;
+  dap_f32x4 half_t2 = t * half_t;
+  dap_f32x4 half_t3 = half_t2 * t;
+  dap_f32x4 half_three_t3 = half_t3 * 3.0f;
+  w[0] = half_t2 * 2.0f - half_t3 - half_t;
+  w[1] = dap_vital4_mul_sub(half_three_t3, half_t2, dap_vital4_splat(5.0f)) + 1.0f;
+  w[2] = dap_vital4_mul_add(half_t, half_t2, dap_vital4_splat(4.0f)) - half_three_t3;
+  w[3] = half_t3 - half_t2;
+}
+
+/* lookup_table.h's dap_vital_lookup_cubic, one lane per value: the index truncates and is clamped unsigned, each
+   lane's four points are loaded and transposed, as in the reverb's feedback read. */
+DAP_INLINE dap_f32x4 dap_phaser_filter4_lookup_cubic(const dap_vital_lookup *l, dap_f32x4 value) {
+  dap_f32x4 boost = value * l->scale;
+  v128_t index = wasm_u32x4_min(dap_vital4_to_int(boost), wasm_i32x4_splat((int32_t)l->resolution));
+  dap_f32x4 t = boost - dap_vital4_to_float(index);
+  dap_f32x4 w[4], p[4];
+  dap_phaser_filter4_catmull_weights(t, w);
+  p[0] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 0));
+  p[1] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 1));
+  p[2] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 2));
+  p[3] = dap_vital4_load(l->table + wasm_u32x4_extract_lane(index, 3));
+  dap_vital4_transpose(&p[0], &p[1], &p[2], &p[3]);
+  return dap_vital4_weighted_sum(w, p);
+}
+
+/* dap_phaser_filter_coefficient on every lane: lane l's cutoff (MIDI note) relative to lane l's base cutoff, as a
+   note and as a frequency ratio (dap_phaser_filter's base_midi and base_frequency). */
+DAP_INLINE dap_f32x4 dap_phaser_filter4_coefficient(const dap_vital_lookup *lookup, dap_f32x4 base_midi,
+                                                    dap_f32x4 base_frequency, dap_f32x4 midi_cutoff) {
+  dap_f32x4 midi_delta = midi_cutoff - base_midi;
+  dap_f32x4 frequency =
+      dap_vital4_min(base_frequency * dap_vital4_f_midi_offset_to_ratio(midi_delta), dap_vital4_splat(1.0f));
+  return dap_phaser_filter4_lookup_cubic(lookup, frequency);
+}
+
+/* The stand-alone module's channels in lanes: a module sets all its channels alike, so one scalar core serves the
+   group's parameters, ramps and coefficient; its audio state stays unused. */
+typedef struct {
+  dap_phaser_filter s;
+  dap_phaser_filter4_lanes lanes;
+} dap_phaser_filter4;
+
+DAP_INLINE void dap_phaser_filter4_init(dap_phaser_filter4 *v, float sample_rate, dap_vital_lookup lookup) {
+  dap_phaser_filter_init(&v->s, sample_rate, lookup);
+  dap_phaser_filter4_clear(&v->lanes);
+}
+
+DAP_INLINE void dap_phaser_filter4_reset(dap_phaser_filter4 *v) {
+  dap_phaser_filter_reset(&v->s);
+  dap_phaser_filter4_clear(&v->lanes);
+}
+
+/* Four channels, one per lane: lane c reads in[c] and writes out[c]. A group with fewer channels points the other
+   lanes at silence and a scratch buffer; they cost nothing extra, because a sample's chain of dependent operations,
+   not the operation count, sets the speed. */
+DAP_INLINE void dap_phaser_filter4_process(dap_phaser_filter4 *v, const float *const in[4], float *const out[4],
+                                           uint32_t frames) {
+  /* The lanes stay in memory: copied into locals like s, they ran 24% slower in JavaScriptCore (Bun 1.4.3, 32.1 against
+     25.9 ns per sample, stereo) and no faster in V8. */
+  dap_phaser_filter s = v->s;
+  for (uint32_t i = 0; i < frames; i++) {
+    if (s.phase == 0) dap_phaser_filter_block(&s);
+    dap_f32x4 x = dap_vital4_make(in[0][i], in[1][i], in[2][i], in[3][i]);
+    dap_f32x4 y = dap_phaser_filter4_sample(&s, &v->lanes, x, dap_vital4_splat(s.coefficient));
+    out[0][i] = dap_vital4_lane(y, 0);
+    out[1][i] = dap_vital4_lane(y, 1);
+    out[2][i] = dap_vital4_lane(y, 2);
+    out[3][i] = dap_vital4_lane(y, 3);
+    if (++s.phase == DAP_PHASER_FILTER_BLOCK) {
+      dap_phaser_filter4_end(&v->lanes);
+      s.phase = 0;
+    }
+  }
+  v->s = s;
+}
+#endif
 
 #endif
