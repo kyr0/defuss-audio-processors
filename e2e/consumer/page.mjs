@@ -97,6 +97,8 @@ try {
     delay_line: [{ time: 0.003 }, { param: 'time', value: 0.01 }],
     plate: [{ decay: 1.2, predelay: 0.02 }, { param: 'damping', value: 3000 }],
     yin: [{ hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }],
+    distortion: [{ type: 3, drive: 12 }, { param: 'type', value: 5 }],
+    compressor: [{}, { param: 'enabledBands', value: 2 }], // a band layout change resets the state
   };
   const runs = [];
   for (const p of all) {

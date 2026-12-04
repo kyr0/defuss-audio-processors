@@ -1,0 +1,249 @@
+{
+  "block": 64,
+  "case": "types_noise",
+  "events": [
+    {
+      "frame": 512,
+      "param": "type",
+      "value": 1
+    },
+    {
+      "frame": 1024,
+      "param": "type",
+      "value": 2
+    },
+    {
+      "frame": 1536,
+      "param": "type",
+      "value": 3
+    },
+    {
+      "frame": 2048,
+      "param": "type",
+      "value": 4
+    },
+    {
+      "frame": 2560,
+      "param": "type",
+      "value": 5
+    },
+    {
+      "frame": 3072,
+      "param": "type",
+      "value": 0
+    },
+    {
+      "frame": 3584,
+      "param": "type",
+      "value": 5
+    }
+  ],
+  "frames": 4096,
+  "input": {
+    "file": "../../inputs/noise.f32",
+    "name": "noise",
+    "sha256": "79cf4b8ca8ce9847ae5dcb6085d61ffebf24a1b432d30e0d9a90200ea0dc507e"
+  },
+  "module": "effects/distortion",
+  "note": "every type in turn on noise at 6 dB drive; the second down sample starts from a cleared hold",
+  "oracle": {
+    "arch": "arm64",
+    "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
+    "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
+    "harness": "4f32bed34ea9ec4f"
+  },
+  "output": {
+    "channels": 2,
+    "file": "types_noise.f32",
+    "layout": "planar float32 little-endian",
+    "sha256": "963467abeddc06f32d66d5d3ed84f992e0b0cbc9166f4d7249001a7502ad8541",
+    "stats": [
+      {
+        "rms": 0.48890562220101325,
+        "peak": 0.9999929666519165,
+        "dc": -0.001089028823376026,
+        "histogram": {
+          "min": -0.9999929666519165,
+          "max": 0.9998694658279419,
+          "bins": [
+            71,
+            41,
+            32,
+            23,
+            21,
+            27,
+            21,
+            44,
+            56,
+            52,
+            64,
+            48,
+            56,
+            42,
+            34,
+            39,
+            62,
+            87,
+            92,
+            49,
+            227,
+            60,
+            53,
+            69,
+            75,
+            65,
+            74,
+            88,
+            78,
+            52,
+            56,
+            78,
+            271,
+            85,
+            59,
+            59,
+            74,
+            61,
+            75,
+            60,
+            78,
+            66,
+            60,
+            196,
+            89,
+            62,
+            101,
+            118,
+            50,
+            41,
+            46,
+            41,
+            51,
+            54,
+            68,
+            62,
+            36,
+            20,
+            18,
+            26,
+            29,
+            17,
+            38,
+            49
+          ]
+        },
+        "bands": [
+          -0.7057,
+          3.8844,
+          3.8323,
+          6.9085,
+          10.2373,
+          13.2488,
+          16.269,
+          18.0422,
+          20.0748,
+          23.2013
+        ]
+      },
+      {
+        "rms": 0.49206155080529523,
+        "peak": 0.9999906420707703,
+        "dc": 0.002661272542862747,
+        "histogram": {
+          "min": -0.9999369978904724,
+          "max": 0.9999906420707703,
+          "bins": [
+            60,
+            45,
+            29,
+            20,
+            24,
+            30,
+            26,
+            43,
+            50,
+            60,
+            51,
+            50,
+            46,
+            53,
+            54,
+            44,
+            45,
+            82,
+            93,
+            71,
+            223,
+            56,
+            80,
+            61,
+            82,
+            59,
+            51,
+            71,
+            86,
+            48,
+            85,
+            269,
+            60,
+            66,
+            47,
+            57,
+            48,
+            53,
+            91,
+            90,
+            77,
+            85,
+            66,
+            227,
+            92,
+            80,
+            76,
+            71,
+            44,
+            46,
+            39,
+            51,
+            52,
+            46,
+            54,
+            56,
+            33,
+            33,
+            24,
+            37,
+            35,
+            24,
+            30,
+            59
+          ]
+        },
+        "bands": [
+          1.4971,
+          -0.3498,
+          4.3498,
+          8.8804,
+          9.488,
+          14.2385,
+          14.9414,
+          18.2642,
+          20.6548,
+          23.1313
+        ]
+      }
+    ]
+  },
+  "params": {
+    "drive": 6,
+    "type": 0
+  },
+  "sampleRate": 48000,
+  "vital": {
+    "commit": "636ca0ef517a4db087a6a08a6a8a5e704e21f836",
+    "sources": [
+      "src/synthesis/effects/distortion.h",
+      "src/synthesis/effects/distortion.cpp"
+    ]
+  }
+}

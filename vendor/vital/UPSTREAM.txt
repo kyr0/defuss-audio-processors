@@ -10,6 +10,7 @@ Files taken, unmodified:
   src/synthesis/                         all of it
   src/common/synth_constants.h           included by the synthesis modules
   src/common/line_generator.h, .cpp      the LFO shape used by synth_lfo and random_lfo
+  src/common/synth_parameters.cpp        parameter ranges and defaults the ports cite (not compiled)
   third_party/json/json.h                included by line_generator.h and sample_source.h
   LICENSE
 

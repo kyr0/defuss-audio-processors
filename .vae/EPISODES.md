@@ -51,3 +51,11 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T16:10:32Z s=b1183a63 FINDING e2e/consumer/offline.mjs:chosen.legato_filter learn=none: make e2e fails on recurrence
 2026-12-04T16:10:32Z s=b1183a63 FINDING package.json:exports learn=none: the e2e discovers modules from these exports
 2026-12-04T16:10:32Z s=b1183a63 FINDING tests/fixtures/filters/dc_filter/*.json:oracle.harness learn=none: provenance refresh only
+2026-12-04T16:36:45Z s=b1183a63 DONE fp=87fb4ff48bc1 cov=95.9% paths=Makefile,c/effects/compressor.h,c/effects/distortion.h,c/filters/linkwitz_riley_filter.h(+94)
+2026-12-04T16:36:45Z s=b1183a63 FINDING Makefile:wasm/%.wasm learn=none: a stale build shows only when an included header changes semantically; a check would need to compare against a clean build each gate
+2026-12-04T16:36:45Z s=b1183a63 FINDING vendor/vital/src/common/synth_parameters.cpp learn=none: vendor/vital/UPSTREAM.txt lists it
+2026-12-04T16:36:45Z s=b1183a63 FINDING e2e/consumer/page.mjs:chosen.distortion,compressor learn=none: make e2e covers it
+2026-12-04T16:36:45Z s=b1183a63 FINDING c/effects/distortion.h:header learn=none: requirement interpretation documented in the header
+2026-12-04T16:36:45Z s=b1183a63 FINDING c/effects/compressor.h, c/effects/distortion.h, c/filters/linkwitz_riley_filter.h learn=none: covered by tests and the runtime contracts
+2026-12-04T16:36:45Z s=b1183a63 FINDING c/effects/compressor.h:49, c/effects/distortion.h:29, c/filters/linkwitz_riley_filter.h:19 learn=none: the docs gate rejects files without the prefix, so a recurrence is caught there
+2026-12-04T16:36:45Z s=b1183a63 FINDING tests/fixtures/**/*.json:oracle.harness learn=none: provenance refresh only

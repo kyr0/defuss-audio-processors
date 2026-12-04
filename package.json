@@ -36,9 +36,17 @@
       "types": "./dist/effects/adaa_saturate.d.ts",
       "import": "./dist/effects/adaa_saturate.js"
     },
+    "./effects/compressor": {
+      "types": "./dist/effects/compressor.d.ts",
+      "import": "./dist/effects/compressor.js"
+    },
     "./effects/delay_line": {
       "types": "./dist/effects/delay_line.d.ts",
       "import": "./dist/effects/delay_line.js"
+    },
+    "./effects/distortion": {
+      "types": "./dist/effects/distortion.d.ts",
+      "import": "./dist/effects/distortion.js"
     },
     "./effects/plate": {
       "types": "./dist/effects/plate.d.ts",
@@ -47,6 +55,10 @@
     "./filters/dc_filter": {
       "types": "./dist/filters/dc_filter.d.ts",
       "import": "./dist/filters/dc_filter.js"
+    },
+    "./filters/linkwitz_riley_filter": {
+      "types": "./dist/filters/linkwitz_riley_filter.d.ts",
+      "import": "./dist/filters/linkwitz_riley_filter.js"
     },
     "./filters/onepole_filter": {
       "types": "./dist/filters/onepole_filter.d.ts",
