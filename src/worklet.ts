@@ -3,7 +3,7 @@
  * input bridge drops a quantum its rings cannot take, the output bridge plays silence for frames its rings lack.
  * VERIFIED: make e2e finds live output equal to offline output in Chromium 151, including under a 2,501-record ramp. */
 import { RingBuffer } from 'ringbuf.js';
-import { Engine } from './engine.ts';
+import { Engine, type Recording } from './engine.ts';
 import { DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions } from './protocol.ts';
 import { RECORD } from './rings.ts';
 
@@ -27,9 +27,10 @@ class DspProcessor extends AudioWorkletProcessor {
   private readonly status: Float64Array;
   private readonly records = new Float64Array(64 * RECORD);
 
-  constructor({ processorOptions: o }: { processorOptions: DspOptions }) {
+  constructor({ processorOptions: o }: { processorOptions: DspOptions & { sample?: Recording } }) {
     super();
     this.engine = new Engine(o.module, sampleRate, o.channels, o.capacity);
+    if (o.sample) this.engine.loadSample(o.sample);
     for (const [id, value] of o.params) this.engine.set(id, value);
     this.input = o.input.map(f32);
     this.output = o.output.map(f32);
