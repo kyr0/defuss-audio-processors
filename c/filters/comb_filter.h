@@ -1,0 +1,255 @@
+/* Comb and flanger filter with a filtered feedback path, ported from Vital
+   (vendor/vital/src/synthesis/filters/comb_filter.cpp, CombFilter, Copyright 2013-2019 Matt Tytel,
+   GPL-3.0-or-later). A delay line of one period of the cutoff frequency feeds back through two one-pole filters, so
+   the comb's peaks (or notches) sit near the cutoff and its harmonics, and the filters choose which harmonics ring.
+
+   Three feedback styles: comb (the scaled input plus the delayed, filtered output; the loop saturates through
+   futils::hardTanh), positive flange (the delayed signal, filtered, added to the dry input) and negative flange (the
+   same, subtracted, at half the delay). Two filter styles shape the feedback: low/high blend (a lowpass at the cutoff
+   plus transpose and its highpass complement, mixed by blend, then a highpass four octaves below the cutoff) and band
+   spread (a band around the cutoff plus transpose that widens with blend, up to four octaves either side). Vital
+   numbers its filter feedback style + 3 * filter style; the style parameter keeps that numbering, so Vital's style
+   values carry over unchanged, where separate feedback and filter style parameters would need a mapping.
+
+   Parameters, in Vital's units unless stated: style 0 to 5 (low/high comb, low/high positive flange, low/high
+   negative flange, band-spread comb, band-spread positive flange, band-spread negative flange); cutoff in Hz from 10
+   to 20000, which the port turns into Vital's MIDI note with Vital's frequencyToMidiNote; resonance 0 to 1, the
+   feedback (for the combs 0.5 is none, 0 and 1 the strongest negative and positive feedback; for the flanges 0 is
+   none); blend 0 to 2 (Vital's pass blend); transpose in semitones from -48 to 48, the shift of the feedback filters
+   against the cutoff. UNKNOWN: Vital's own ranges and defaults, which live in synth_parameters.cpp, not vendored;
+   these ranges and defaults (440 Hz, resonance 0.75, blend 1) are this port's. Like every Vital port here, parameters
+   take effect at the next 64-sample boundary counted from the stream start. There the port computes Vital's
+   setupFilter and then, as Vital does within one process() call, moves feedback, scale, filter gains and coefficients
+   linearly to the new values over the 64 samples; the stream starts from zeros, so the first block fades in. A reset
+   (Vital's kReset trigger) also waits for that boundary: it clears the one-poles and the recent end of the delay line
+   as Vital does, holds scale and filter gains at 0 for that block and fades them in over the next.
+
+   The loop is one sample longer than the period P = sample_rate / cutoff, because Vital reads the delay line before
+   it writes the current sample: the comb's response is scale HP / (1 - feedback HP z^-(P + 1)), HP the four-octaves-
+   down highpass, when the blend leaves the first filter transparent. VERIFIED: per tests/filters/comb_filter.test.ts,
+   tones from 500 Hz to 2 kHz follow that formula within 0.05 dB (low/high comb at 1 kHz, resonance 0.9, blend 1), so
+   the first peak sits below the cutoff: near 989.5 Hz, 18 cents flat, in a probe that scanned 940 to 1020 Hz.
+
+   The delay line is Vital's Memory (c/vital/memory.h) of 25,000 samples, as Vital's comb module allocates it, rounded
+   up to 32,768; the period is capped at 32,760 samples, so below sample_rate / 32,760 Hz (1.5 Hz at 48 kHz, 23 Hz at
+   768 kHz) the comb stops following the cutoff. Each channel owns dap_comb_filter_floats() floats (256 KiB). Values
+   written into the delay line pass through dap_flush, and so do the one-pole states at each 64-sample boundary;
+   Vital flushes neither.
+   VERIFIED: per tests/filters/comb_filter.test.ts, the output equals Vital's bit for bit on all six styles, on
+   parameter changes across a style switch and on a reset, except two band-spread cases (800 Hz and 2 kHz), where
+   musl's tanf rounds the feedback filter's coefficient 1 ULP away from Apple's and the output differs by 2.8e-7 at
+   most. After a reset at a boundary, a ringing comb with silent input gives exact zeros, and a reset record 36 frames
+   before the boundary acts on it. */
+#ifndef DAP_COMB_FILTER_H
+#define DAP_COMB_FILTER_H
+
+#include "../vital/futils.h"
+#include "../vital/memory.h"
+#include "../vital/one_pole.h"
+
+enum {
+  DAP_COMB_FILTER_STYLE = 0,
+  DAP_COMB_FILTER_CUTOFF = 1,
+  DAP_COMB_FILTER_RESONANCE = 2,
+  DAP_COMB_FILTER_BLEND = 3,
+  DAP_COMB_FILTER_TRANSPOSE = 4,
+  DAP_COMB_FILTER_PARAMS = 5
+};
+enum { DAP_COMB_FILTER_COMB, DAP_COMB_FILTER_POSITIVE_FLANGE, DAP_COMB_FILTER_NEGATIVE_FLANGE };
+#define DAP_COMB_FILTER_BLOCK 64u
+#define DAP_COMB_FILTER_MEMORY 25000 /* CombModule::kMaxFeedbackSamples */
+#define DAP_COMB_FILTER_FLANGE_SCALE 0.70710678119f
+#define DAP_VITAL_MIN_NYQUIST_MULT 0.45351473923f /* common.h kMinNyquistMult */
+
+typedef struct {
+  float sample_rate;
+  dap_vital_memory memory;
+  dap_vital_one_pole filter1, filter2;
+  /* parameters set since the last boundary; midi is the cutoff as a MIDI note */
+  float midi, resonance, blend, transpose;
+  int32_t style;
+  uint32_t reset_pending;
+  /* Vital's members: the values the current block moves to */
+  int32_t feedback_style;
+  float feedback, scale, low_gain, high_gain, filter_coefficient, filter2_coefficient, max_period;
+  /* the current block's values and their per-sample steps */
+  float cur_feedback, cur_scale, cur_low_gain, cur_high_gain, cur_coefficient, cur_coefficient2;
+  float step_feedback, step_scale, step_low_gain, step_high_gain, step_coefficient, step_coefficient2;
+  float period;
+  uint32_t phase; /* frames into the current 64-frame block */
+} dap_comb_filter;
+
+/* Floats of delay line one channel needs. */
+DAP_INLINE uint32_t dap_comb_filter_floats(void) { return dap_vital_memory_floats(DAP_COMB_FILTER_MEMORY); }
+
+DAP_INLINE void dap_comb_filter_set(dap_comb_filter *c, uint32_t param, float value) {
+  switch (param) {
+    case DAP_COMB_FILTER_STYLE: c->style = dap_vital_to_int(dap_clamp(value, 0.0f, 5.0f)); break;
+    case DAP_COMB_FILTER_CUTOFF: c->midi = dap_vital_frequency_to_midi_note(dap_clamp(value, 10.0f, 20000.0f)); break;
+    case DAP_COMB_FILTER_RESONANCE: c->resonance = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_COMB_FILTER_BLEND: c->blend = dap_clamp(value, 0.0f, 2.0f); break;
+    case DAP_COMB_FILTER_TRANSPOSE: c->transpose = dap_clamp(value, -48.0f, 48.0f); break;
+    default: break;
+  }
+}
+
+DAP_INLINE void dap_comb_filter_reset(dap_comb_filter *c) { c->reset_pending = 1; }
+
+/* buffer: dap_comb_filter_floats() floats, owned by the caller. */
+DAP_INLINE void dap_comb_filter_init(dap_comb_filter *c, float sample_rate, float *buffer) {
+  c->sample_rate = sample_rate;
+  dap_vital_memory_init(&c->memory, buffer, DAP_COMB_FILTER_MEMORY);
+  dap_vital_one_pole_reset(&c->filter1);
+  dap_vital_one_pole_reset(&c->filter2);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_STYLE, 0.0f);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_CUTOFF, 440.0f);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_RESONANCE, 0.75f);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_BLEND, 1.0f);
+  dap_comb_filter_set(c, DAP_COMB_FILTER_TRANSPOSE, 0.0f);
+  c->reset_pending = 0;
+  /* CombFilter's constructor: everything 0, max_period_ = Memory::kMinPeriod */
+  c->feedback_style = DAP_COMB_FILTER_COMB;
+  c->feedback = c->scale = c->low_gain = c->high_gain = c->filter_coefficient = c->filter2_coefficient = 0.0f;
+  c->max_period = DAP_VITAL_MEMORY_MIN_PERIOD;
+  c->phase = 0;
+}
+
+/* CombFilter::setupFilter from the latched parameters, in Vital's operation order. */
+DAP_INLINE void dap_comb_filter_setup(dap_comb_filter *c) {
+  float sample_rate = c->sample_rate;
+  c->feedback_style = c->style % 3;
+  float resonance = dap_vital_clamp(c->resonance, 0.0f, 1.0f);
+  if (c->feedback_style == DAP_COMB_FILTER_COMB) {
+    float feedback = dap_vital_interpolate(-1.0f, 1.0f, resonance);
+    feedback /= dap_vital_sqrt(fabsf(feedback) + 0.00001f);
+    c->feedback = feedback;
+    c->scale = -feedback * feedback * 0.5f + 1.0f;
+  } else {
+    c->feedback = dap_vital_interpolate(0.0f, 1.0f, resonance);
+    c->scale = 1.0f / (c->feedback + 1.0f);
+  }
+
+  float midi_cutoff = c->midi;
+  float min_nyquist = sample_rate * DAP_VITAL_MIN_NYQUIST_MULT;
+  float blend = c->blend;
+  float min_cutoff = midi_cutoff - 4 * DAP_VITAL_NOTES_PER_OCTAVE;
+  float filter1_cutoff, filter2_cutoff;
+  if (c->style / 3 == 1) { /* band spread */
+    float center_midi_cutoff = midi_cutoff + c->transpose;
+    float midi_band_range = (blend * 0.5f * 8.0f + 0.0f) * DAP_VITAL_NOTES_PER_OCTAVE;
+    float filter_midi_cutoff = center_midi_cutoff + midi_band_range;
+    float filter2_midi_cutoff = dap_vital_max(min_cutoff, center_midi_cutoff - midi_band_range);
+    filter1_cutoff = dap_vital_midi_note_to_frequency(filter_midi_cutoff);
+    filter2_cutoff = dap_vital_midi_note_to_frequency(filter2_midi_cutoff);
+    filter1_cutoff = dap_vital_clamp(filter1_cutoff, 1.0f, sample_rate / 2.1f);
+    filter2_cutoff = dap_vital_clamp(filter2_cutoff, 1.0f, sample_rate / 2.1f);
+    c->low_gain = filter2_cutoff / filter1_cutoff + 1.0f;
+    c->high_gain = 0.0f;
+  } else { /* low/high blend */
+    c->low_gain = dap_vital_clamp(-blend + 2.0f, 0.0f, 1.0f);
+    c->high_gain = dap_vital_clamp(blend, 0.0f, 1.0f);
+    filter1_cutoff = dap_vital_midi_note_to_frequency(midi_cutoff + c->transpose);
+    filter2_cutoff = dap_vital_midi_note_to_frequency(min_cutoff);
+    filter1_cutoff = dap_vital_clamp(filter1_cutoff, 1.0f, min_nyquist);
+    filter2_cutoff = dap_vital_clamp(filter2_cutoff, 1.0f, min_nyquist);
+  }
+  c->filter_coefficient = dap_vital_one_pole_coefficient(filter1_cutoff, sample_rate);
+  c->filter2_coefficient = dap_vital_one_pole_coefficient(filter2_cutoff, sample_rate);
+}
+
+/* The start of CombFilter::processFilter for one 64-sample block: new targets, the reset, the per-sample steps and the
+   period, which is constant within a block because the cutoff is. */
+DAP_INLINE void dap_comb_filter_block(dap_comb_filter *c) {
+  dap_vital_one_pole_flush(&c->filter1);
+  dap_vital_one_pole_flush(&c->filter2);
+  float feedback = c->feedback, coefficient = c->filter_coefficient, coefficient2 = c->filter2_coefficient;
+  float scale = c->scale, low_gain = c->low_gain, high_gain = c->high_gain;
+  dap_comb_filter_setup(c);
+
+  float sample_rate = c->sample_rate;
+  float min_frequency = dap_vital_midi_note_to_frequency(c->midi);
+  float min_nyquist = sample_rate * DAP_VITAL_MIN_NYQUIST_MULT;
+  c->max_period = sample_rate / dap_vital_clamp(min_frequency, 1.0f, min_nyquist);
+  float min_period = DAP_VITAL_MEMORY_MIN_PERIOD;
+  if (c->feedback_style == DAP_COMB_FILTER_NEGATIVE_FLANGE) min_period *= 2.0f;
+  float memory_max = (float)dap_vital_memory_max_period(&c->memory) - 5.0f;
+  c->max_period = dap_vital_clamp(c->max_period, min_period, memory_max);
+
+  if (c->reset_pending) { /* CombFilter::reset, then the current values jump to the targets */
+    int32_t clear = (int32_t)c->memory.size - 1;
+    int32_t needed = (int32_t)c->max_period + 1;
+    dap_vital_memory_clear(&c->memory, needed < clear ? needed : clear);
+    c->scale = c->low_gain = c->high_gain = 0.0f;
+    dap_vital_one_pole_reset(&c->filter1);
+    dap_vital_one_pole_reset(&c->filter2);
+    feedback = dap_vital_mask_load(feedback, c->feedback, 1);
+    coefficient = dap_vital_mask_load(coefficient, c->filter_coefficient, 1);
+    coefficient2 = dap_vital_mask_load(coefficient2, c->filter2_coefficient, 1);
+    scale = dap_vital_mask_load(scale, c->scale, 1);
+    low_gain = dap_vital_mask_load(low_gain, c->low_gain, 1);
+    high_gain = dap_vital_mask_load(high_gain, c->high_gain, 1);
+    c->reset_pending = 0;
+  }
+
+  const float tick_increment = 1.0f / (float)DAP_COMB_FILTER_BLOCK;
+  c->cur_feedback = feedback;
+  c->cur_coefficient = coefficient;
+  c->cur_coefficient2 = coefficient2;
+  c->cur_scale = scale;
+  c->cur_low_gain = low_gain;
+  c->cur_high_gain = high_gain;
+  c->step_feedback = (c->feedback - feedback) * tick_increment;
+  c->step_coefficient = (c->filter_coefficient - coefficient) * tick_increment;
+  c->step_scale = (c->scale - scale) * tick_increment;
+  c->step_coefficient2 = (c->filter2_coefficient - coefficient2) * tick_increment;
+  c->step_low_gain = (c->low_gain - low_gain) * tick_increment;
+  c->step_high_gain = (c->high_gain - high_gain) * tick_increment;
+
+  float base_frequency = dap_vital_midi_note_to_frequency(c->midi);
+  float frequency = base_frequency * dap_vital_f_midi_offset_to_ratio(c->midi - c->midi);
+  c->period = dap_vital_clamp(sample_rate / frequency, min_period, memory_max);
+}
+
+/* The two feedback filters of every style: a lowpass, its highpass complement mixed by the gains, then a highpass. */
+DAP_INLINE float dap_comb_filter_shape(dap_comb_filter *c, float x) {
+  float low_output = dap_vital_one_pole_tick_basic(&c->filter1, x, c->cur_coefficient);
+  float high_output = x - low_output;
+  float stage1_output = dap_vital_mul_add(c->cur_low_gain * low_output, c->cur_high_gain, high_output);
+  float stage2_output = dap_vital_one_pole_tick_basic(&c->filter2, stage1_output, c->cur_coefficient2);
+  return stage1_output - stage2_output;
+}
+
+DAP_INLINE float dap_comb_filter_tick(dap_comb_filter *c, float x) {
+  if (c->phase == 0) dap_comb_filter_block(c);
+  c->phase = (c->phase + 1u) % DAP_COMB_FILTER_BLOCK;
+  c->cur_feedback += c->step_feedback;
+  c->cur_coefficient += c->step_coefficient;
+  c->cur_coefficient2 += c->step_coefficient2;
+  c->cur_scale += c->step_scale;
+  c->cur_low_gain += c->step_low_gain;
+  c->cur_high_gain += c->step_high_gain;
+
+  if (c->feedback_style == DAP_COMB_FILTER_COMB) {
+    float read = dap_vital_memory_get(&c->memory, c->period);
+    float result = dap_comb_filter_shape(c, dap_vital_mul_add(c->cur_scale * x, read, c->cur_feedback));
+    dap_vital_memory_push(&c->memory, dap_flush(dap_vital_f_hard_tanh(result)));
+    return result;
+  }
+  float scaled_input = x * DAP_COMB_FILTER_FLANGE_SCALE;
+  if (c->feedback_style == DAP_COMB_FILTER_POSITIVE_FLANGE) {
+    float filter_output = dap_comb_filter_shape(c, dap_vital_memory_get(&c->memory, c->period));
+    dap_vital_memory_push(&c->memory, dap_flush(scaled_input + dap_vital_f_hard_tanh(filter_output * c->cur_feedback)));
+    return scaled_input * c->cur_scale + filter_output;
+  }
+  float filter_output = dap_comb_filter_shape(c, dap_vital_memory_get(&c->memory, c->period * 0.5f));
+  dap_vital_memory_push(&c->memory, dap_flush(scaled_input - dap_vital_f_hard_tanh(filter_output * c->cur_feedback)));
+  return scaled_input * c->cur_scale - filter_output;
+}
+
+DAP_INLINE void dap_comb_filter_process(dap_comb_filter *c, const float *in, float *out, uint32_t frames) {
+  dap_comb_filter s = *c;
+  for (uint32_t i = 0; i < frames; i++) out[i] = dap_comb_filter_tick(&s, in[i]);
+  *c = s;
+}
+
+#endif

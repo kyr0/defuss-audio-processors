@@ -40,6 +40,10 @@
       "types": "./dist/effects/compressor.d.ts",
       "import": "./dist/effects/compressor.js"
     },
+    "./effects/delay": {
+      "types": "./dist/effects/delay.d.ts",
+      "import": "./dist/effects/delay.js"
+    },
     "./effects/delay_line": {
       "types": "./dist/effects/delay_line.d.ts",
       "import": "./dist/effects/delay_line.js"
@@ -48,13 +52,53 @@
       "types": "./dist/effects/distortion.d.ts",
       "import": "./dist/effects/distortion.js"
     },
+    "./effects/phaser": {
+      "types": "./dist/effects/phaser.d.ts",
+      "import": "./dist/effects/phaser.js"
+    },
     "./effects/plate": {
       "types": "./dist/effects/plate.d.ts",
       "import": "./dist/effects/plate.js"
     },
+    "./effects/reverb": {
+      "types": "./dist/effects/reverb.d.ts",
+      "import": "./dist/effects/reverb.js"
+    },
+    "./filters/comb_filter": {
+      "types": "./dist/filters/comb_filter.d.ts",
+      "import": "./dist/filters/comb_filter.js"
+    },
     "./filters/dc_filter": {
       "types": "./dist/filters/dc_filter.d.ts",
       "import": "./dist/filters/dc_filter.js"
+    },
+    "./filters/decimator": {
+      "types": "./dist/filters/decimator.d.ts",
+      "import": "./dist/filters/decimator.js"
+    },
+    "./filters/diode_filter": {
+      "types": "./dist/filters/diode_filter.d.ts",
+      "import": "./dist/filters/diode_filter.js"
+    },
+    "./filters/dirty_filter": {
+      "types": "./dist/filters/dirty_filter.d.ts",
+      "import": "./dist/filters/dirty_filter.js"
+    },
+    "./filters/fir_halfband_decimator": {
+      "types": "./dist/filters/fir_halfband_decimator.d.ts",
+      "import": "./dist/filters/fir_halfband_decimator.js"
+    },
+    "./filters/formant_filter": {
+      "types": "./dist/filters/formant_filter.d.ts",
+      "import": "./dist/filters/formant_filter.js"
+    },
+    "./filters/iir_halfband_decimator": {
+      "types": "./dist/filters/iir_halfband_decimator.d.ts",
+      "import": "./dist/filters/iir_halfband_decimator.js"
+    },
+    "./filters/ladder_filter": {
+      "types": "./dist/filters/ladder_filter.d.ts",
+      "import": "./dist/filters/ladder_filter.js"
     },
     "./filters/linkwitz_riley_filter": {
       "types": "./dist/filters/linkwitz_riley_filter.d.ts",
@@ -64,9 +108,25 @@
       "types": "./dist/filters/onepole_filter.d.ts",
       "import": "./dist/filters/onepole_filter.js"
     },
+    "./filters/phaser_filter": {
+      "types": "./dist/filters/phaser_filter.d.ts",
+      "import": "./dist/filters/phaser_filter.js"
+    },
+    "./filters/sallen_key_filter": {
+      "types": "./dist/filters/sallen_key_filter.d.ts",
+      "import": "./dist/filters/sallen_key_filter.js"
+    },
+    "./filters/svf_filter": {
+      "types": "./dist/filters/svf_filter.d.ts",
+      "import": "./dist/filters/svf_filter.js"
+    },
     "./filters/trapezoidal_svf": {
       "types": "./dist/filters/trapezoidal_svf.d.ts",
       "import": "./dist/filters/trapezoidal_svf.js"
+    },
+    "./filters/upsampler": {
+      "types": "./dist/filters/upsampler.d.ts",
+      "import": "./dist/filters/upsampler.js"
     },
     "./producers/sample_source": {
       "types": "./dist/producers/sample_source.d.ts",

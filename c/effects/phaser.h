@@ -1,0 +1,165 @@
+/* Phaser effect, ported from Vital (vendor/vital/src/synthesis/effects/phaser.cpp and phaser.h, Phaser, Copyright
+   2013-2019 Matt Tytel, GPL-3.0-or-later): Vital's phaser filter (c/filters/phaser_filter.h, clean mode) per channel,
+   its cutoff swept by an internal triangle LFO, then crossfaded with the dry signal. Stereo in, stereo out: the LFO
+   phase of the right channel runs behind the left by `phaseOffset` of a cycle, the left one ahead by the same amount.
+
+   The LFO, as Vital has it: a 32-bit phase advances by rate * 64 / rate_hz of a cycle per 64-sample block and holds
+   within a block; only the stereo offset and the depth ramp per sample. The phase plus the channel's offset folds into
+   a triangle (phases at or above 2^31 are negated), so the modulation runs -1 to 1 and the cutoff is
+   center + modulation * depth semitones. The phaser filter reads that cutoff on every sample. Why a stepped integer
+   phase: wrap-around is free in unsigned arithmetic and the triangle is one compare and one negation; a per-sample
+   sine LFO would cost a polynomial per sample for a sweep that the ear cannot tell from 750 steps per second. At rates
+   up to 20 Hz the phase steps at most 1/37 of a cycle per block at 48 kHz.
+
+   Parameters, in Vital's input order and units: mix 0 to 1 (dry to wet, linear crossfade); rate in Hz; feedback 0 to 1
+   (the filter's resonance); center in MIDI notes (Hz = 8.1758 * 2^(note / 12)); modDepth in semitones (the sweep is
+   center +- modDepth); phaseOffset 0 to 1 (stereo LFO offset, in half cycles: 0.5 puts the channels a quarter cycle
+   apart each way); blend 0 to 2 (the filter's pass blend: one, three or five peaks). The ranges and defaults are this
+   port's. UNKNOWN: Vital's own ranges and defaults, which live in synth_parameters.cpp (not vendored). Vital ramps mix,
+   depth and offset across each process() call; the port does that per 64-sample block counted from the stream start,
+   with parameters latched at the block's start, so a change takes effect at the next 64-sample boundary. A reset is
+   Vital's hardReset: it clears the filters and makes the depth and offset jump to their parameters; the LFO phase runs
+   on.
+
+   Deviations from Vital, both deliberate. Vital's phaser never passes its sample rate on to its filter (an idle
+   processor, which ProcessorRouter::setSampleRate skips), so at any host rate the filter places its cutoff as if the
+   rate were 44,100 Hz. VERIFIED: a probe on 2026-12-04 built Vital's Phaser at 48,000 Hz and read 44,100 from its
+   filter. The port uses the true rate, so `center` means the note it names; the oracle records Vital with the filter's
+   rate set the same way. Vital's second output (the cutoff for its display) and its host-time sync (correctToTime) are
+   not ported.
+   One quirk is kept: a phase of exactly 2^31 folds to the most negative integer, so the modulation reads -3 there,
+   not 1; with `phaseOffset` 1 and the LFO at phase 0 the right channel sits there.
+   VERIFIED: per tests/effects/phaser.test.ts, the port equals Vital's output bit for bit on a sweep with steps of
+   mix, offset, center and feedback, and within 6.0e-7 on noise under a 12 Hz LFO, where musl's powf or tanf round
+   differently from the oracle's Apple libm (the same core compiled natively equals the recording bit for bit).
+   VERIFIED: per the same tests, with the LFO stopped both channels put the filter's four notches and three peaks where
+   center +
+   (2 phaseOffset - 1) modDepth predicts, notches below -100 dB and peaks within 0.01 dB of 0 dB; at phaseOffset 1 the
+   right channel's notches sit at center - 3 modDepth. */
+#ifndef DAP_PHASER_H
+#define DAP_PHASER_H
+
+#include "../filters/phaser_filter.h"
+
+enum {
+  DAP_PHASER_MIX = 0,          /* 0 to 1 */
+  DAP_PHASER_RATE = 1,         /* Hz */
+  DAP_PHASER_FEEDBACK = 2,     /* 0 to 1 */
+  DAP_PHASER_CENTER = 3,       /* MIDI note */
+  DAP_PHASER_MOD_DEPTH = 4,    /* semitones */
+  DAP_PHASER_PHASE_OFFSET = 5, /* 0 to 1 */
+  DAP_PHASER_BLEND = 6,        /* 0 to 2 */
+  DAP_PHASER_PARAMS = 7
+};
+#define DAP_PHASER_BLOCK DAP_PHASER_FILTER_BLOCK
+
+typedef struct {
+  float mix, rate, feedback, center, mod_depth, phase_offset, blend;
+} dap_phaser_params;
+
+typedef struct {
+  float sample_rate;
+  dap_phaser_params next; /* set since the last block boundary */
+  dap_phaser_filter filter[2];
+  float mix, mod_depth, phase_offset; /* Phaser's mix_, mod_depth_, phase_offset_: the latest block's targets */
+  uint32_t lfo;                       /* Phaser's phase_: 2^32 is one cycle */
+  float cur_mix, d_mix;               /* the running block's crossfade */
+  float cutoff[2][DAP_PHASER_BLOCK];  /* the running block's cutoff per channel and sample, MIDI notes */
+  uint32_t phase;                     /* samples into the current 64-sample block */
+} dap_phaser;
+
+DAP_INLINE void dap_phaser_set(dap_phaser *p, uint32_t param, float value) {
+  dap_phaser_params *n = &p->next;
+  switch (param) {
+    case DAP_PHASER_MIX: n->mix = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_PHASER_RATE: n->rate = dap_clamp(value, 0.0f, 20.0f); break;
+    case DAP_PHASER_FEEDBACK: n->feedback = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_PHASER_CENTER: n->center = dap_clamp(value, 0.0f, 140.0f); break;
+    case DAP_PHASER_MOD_DEPTH: n->mod_depth = dap_clamp(value, 0.0f, 48.0f); break;
+    case DAP_PHASER_PHASE_OFFSET: n->phase_offset = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_PHASER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
+    default: break;
+  }
+}
+
+/* Phaser::hardReset. */
+DAP_INLINE void dap_phaser_reset(dap_phaser *p) {
+  dap_phaser_filter_clear(&p->filter[0]);
+  dap_phaser_filter_clear(&p->filter[1]);
+  p->mod_depth = p->next.mod_depth;
+  p->phase_offset = p->next.phase_offset;
+}
+
+/* lookup: a reader of a table filled by dap_phaser_filter_table, which must outlive the phaser. The state is Vital's
+   after construction: mix, depth, offset and LFO phase 0, the filters' ramp targets 0. */
+DAP_INLINE void dap_phaser_init(dap_phaser *p, float sample_rate, dap_vital_lookup lookup) {
+  p->sample_rate = sample_rate;
+  p->next = (dap_phaser_params){ .mix = 1.0f, .rate = 0.5f, .feedback = 0.5f, .center = 80.0f, .mod_depth = 24.0f,
+                                 .phase_offset = 0.33f, .blend = 1.0f };
+  dap_phaser_filter_init(&p->filter[0], sample_rate, lookup);
+  dap_phaser_filter_init(&p->filter[1], sample_rate, lookup);
+  p->mix = p->mod_depth = p->phase_offset = 0.0f;
+  p->lfo = 0;
+  p->cur_mix = p->d_mix = 0.0f;
+  p->phase = 0;
+}
+
+/* The block prologue of Phaser::processWithInput: the cutoff buffer from the LFO, the filters' ramps, the LFO step
+   and the crossfade ramp, with the parameters latched now. */
+DAP_INLINE void dap_phaser_begin(dap_phaser *p) {
+  const dap_phaser_params *n = &p->next;
+  const float tick_inc = 1.0f / (float)DAP_PHASER_BLOCK;
+  const float int_max = 2147483648.0f;   /* INT_MAX as float */
+  const float uint_max = 4294967296.0f;  /* UINT_MAX as float */
+  float tick_delta = n->rate * (1.0f / p->sample_rate);
+  float start_offset = p->phase_offset;
+  p->phase_offset = n->phase_offset;
+  float start_depth = p->mod_depth;
+  p->mod_depth = n->mod_depth;
+  float delta_depth = (p->mod_depth - start_depth) * tick_inc;
+  for (int c = 0; c < 2; ++c) {
+    float split = c ? -1.0f : 1.0f; /* constants::kStereoSplit */
+    float phase_spread = start_offset * split;
+    uint32_t offset = (uint32_t)dap_vital_to_int(phase_spread * int_max);
+    float delta_spread = (p->phase_offset * split - phase_spread) * tick_inc;
+    uint32_t delta_offset = (uint32_t)dap_vital_to_int(delta_spread * int_max);
+    float depth = start_depth;
+    for (uint32_t i = 0; i < DAP_PHASER_BLOCK; ++i) {
+      offset += delta_offset;
+      depth += delta_depth;
+      uint32_t shifted = p->lfo + offset;
+      uint32_t folded = shifted > 0x7fffffffu ? 0u - shifted : shifted;
+      float modulation = dap_vital_to_float((int32_t)folded) * (2.0f / int_max) - 1.0f;
+      p->cutoff[c][i] = n->center + modulation * depth;
+    }
+    dap_phaser_filter_begin(&p->filter[c], n->feedback, 0.0f, n->blend, 0, 1, p->cutoff[c][DAP_PHASER_BLOCK - 1]);
+  }
+  p->lfo += (uint32_t)dap_vital_to_int((tick_delta * (float)DAP_PHASER_BLOCK) * uint_max);
+  p->cur_mix = p->mix;
+  p->mix = dap_vital_clamp(n->mix, 0.0f, 1.0f);
+  p->d_mix = (p->mix - p->cur_mix) * (1.0f / (float)DAP_PHASER_BLOCK);
+}
+
+DAP_INLINE void dap_phaser_tick(dap_phaser *p, float in_l, float in_r, float *out_l, float *out_r) {
+  if (p->phase == 0) dap_phaser_begin(p);
+  dap_phaser_filter *f = p->filter;
+  float wet_l = dap_phaser_filter_sample(&f[0], in_l, dap_phaser_filter_coefficient(&f[0], p->cutoff[0][p->phase]));
+  float wet_r = dap_phaser_filter_sample(&f[1], in_r, dap_phaser_filter_coefficient(&f[1], p->cutoff[1][p->phase]));
+  p->cur_mix += p->d_mix;
+  *out_l = dap_vital_interpolate(in_l, wet_l, p->cur_mix);
+  *out_r = dap_vital_interpolate(in_r, wet_r, p->cur_mix);
+  if (++p->phase == DAP_PHASER_BLOCK) {
+    dap_phaser_filter_end(&f[0]);
+    dap_phaser_filter_end(&f[1]);
+    p->phase = 0;
+  }
+}
+
+DAP_INLINE void dap_phaser_process(dap_phaser *p, const float *in_l, const float *in_r, float *out_l, float *out_r,
+                                   uint32_t frames) {
+  dap_phaser s = *p;
+  for (uint32_t i = 0; i < frames; i++) dap_phaser_tick(&s, in_l[i], in_r[i], &out_l[i], &out_r[i]);
+  *p = s;
+}
+
+#endif

@@ -66,3 +66,9 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T16:41:00Z s=b1183a63 FINDING Makefile:VITAL_CPP learn=none: make oracle fails on recurrence
 2026-12-04T16:41:00Z s=b1183a63 FINDING e2e/consumer/page.mjs, e2e/consumer/offline.mjs learn=none: make e2e covers it
 2026-12-04T16:41:00Z s=b1183a63 FINDING src/live.ts:LiveOptions.sample learn=none: no browser measurement yet
+2026-12-04T16:45:42Z s=b1183a63 DONE fp=f6c2921dbaaa cov=97.5% paths=ARCH.md,c/effects/delay.h,c/effects/phaser.h,c/effects/reverb.h(+217)
+2026-12-04T16:45:42Z s=b1183a63 FINDING wt/effects-b, wt/filters-a, wt/filters-b staged changes learn=none: orchestrator merges staged worktree work through the main gate
+2026-12-04T16:45:42Z s=b1183a63 FINDING tests/filters/{svf,sallen_key,ladder,diode,dirty,formant}_filter.test.ts:runCase learn=none: duplication removed; later ports reuse the helper
+2026-12-04T16:45:42Z s=b1183a63 FINDING ARCH.md:Quality, Filters learn=none: docs corrected
+2026-12-04T16:45:42Z s=b1183a63 FINDING e2e/consumer/page.mjs:chosen.delay, e2e/consumer/offline.mjs:chosen.delay,reverb learn=none: make e2e covers it
+2026-12-04T16:45:42Z s=b1183a63 FINDING c/filters/*.h, c/effects/{phaser,delay,reverb}.h learn=none: covered by tests/runtime.test.ts

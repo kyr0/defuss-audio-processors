@@ -5,6 +5,7 @@ import { expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { create, type FFT } from '../src/analysis/fft.ts';
+import type { ProcessorSpec } from '../src/spec.ts';
 
 export const FIXTURES = join(import.meta.dir, 'fixtures');
 /** Centers of the octave bands in Stats.bands, Hz; each band spans center / sqrt 2 to center * sqrt 2. */
@@ -108,4 +109,30 @@ export async function expectFixture(actual: Float32Array[], f: Fixture, toleranc
       if (recorded.bands[k]! > strongest - 40) expect({ band: k, delta: Math.abs(b - recorded.bands[k]!) < 0.1 }).toEqual({ band: k, delta: true });
     });
   }
+}
+
+/** A module instance's exports as tests call them directly. */
+export type Exports = { memory: WebAssembly.Memory } & Record<string, (...args: number[]) => number>;
+
+/** Runs a recorded stereo case through one instance of `module` in blocks of the oracle's control block: the case's
+ * params, then each event before its block ("reset" as a reset). render() cannot replay a case with resets, which is
+ * why the filter tests use this. `table`, for a test build with -DDAP_TEST_TABLE, replaces the module's coefficient
+ * table with the one Vital recorded. */
+export function runCase(spec: ProcessorSpec, module: WebAssembly.Module, f: Fixture, table?: Float32Array): Float32Array[] {
+  const ex = new WebAssembly.Instance(module, {}).exports as Exports;
+  expect(ex.dap_init!(f.json.sampleRate, 2, 0)).toBe(0);
+  if (table) new Float32Array(ex.memory.buffer, ex.dap_test_table!(), table.length).set(table);
+  const id = (name: string) => spec.params.findIndex((p) => p.name === name);
+  for (const [name, value] of Object.entries(f.json.params)) ex.dap_set!(id(name), value);
+  const out = [0, 1].map(() => new Float32Array(f.json.frames));
+  const block = f.json.block;
+  for (let b = 0; b < f.json.frames; b += block) {
+    for (const e of f.json.events.filter((e) => e.frame === b))
+      if (e.param === 'reset') ex.dap_reset!();
+      else ex.dap_set!(id(e.param), e.value);
+    for (let c = 0; c < 2; c++) new Float32Array(ex.memory.buffer, ex.dap_input!(c), block).set(f.input![c]!.subarray(b, b + block));
+    ex.dap_process!(0, block);
+    for (let c = 0; c < 2; c++) out[c]!.set(new Float32Array(ex.memory.buffer, ex.dap_output!(c), block), b);
+  }
+  return out;
 }

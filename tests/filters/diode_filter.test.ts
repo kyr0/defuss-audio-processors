@@ -1,0 +1,59 @@
+import { describe, expect, test } from 'bun:test';
+import { diodeFilter } from '../../src/filters/diode_filter.ts';
+import { compileWasm } from '../cc.ts';
+import { db, impulse, response, SR } from '../dsp.ts';
+import { expectFixture, fixture, runCase } from '../vital.ts';
+
+const { spec } = diodeFilter;
+/** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). */
+const TOLERANCE: Record<string, number> = { styles: 0, resonance: 0, modulation: 1e-7 };
+
+/** A test build of the module that exports its coefficient table (DAP_TEST_TABLE). */
+const testBuild = compileWasm('wasm/filters/diode_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE']);
+
+/** The response to a 1e-3 impulse at frame 128 (two control blocks in), scaled to a unit impulse. */
+async function impulseResponse(params: Record<string, number>): Promise<Float32Array> {
+  const [y] = await diodeFilter.render({ sampleRate: SR, input: [impulse(16384, 128).map((v) => v * 1e-3)], params });
+  return y!.subarray(128).map((v) => v * 1e3);
+}
+
+/** Gain of `ir` at `hz`, dB. */
+const gainDb = (ir: Float32Array, hz: number) => db(...response(ir, hz));
+
+describe('diode_filter (Vital port)', () => {
+  test('the test build compiles', () => expect(testBuild.stderr).toBe(''));
+
+  // Vital's arithmetic in Vital's order. Its coefficient table is filled with tanf, musl's here and Apple's in the
+  // recording; they differ by 1 ULP on 258 of its 2,052 entries (tests/vital/helpers.test.ts). The modulation case's
+  // cutoff of MIDI 82.55 leans on one of them (entry 42): measured 3.3e-8 at worst (frame 3093); 0 elsewhere.
+  for (const [name, tolerance] of Object.entries(TOLERANCE))
+    test(`${name}: matches Vital's output within ${tolerance}`, async () => {
+      const f = fixture('filters/diode_filter', name);
+      await expectFixture(runCase(spec, await diodeFilter.load(), f), f, tolerance);
+    });
+
+  test("with Vital's recorded coefficient table, every case equals Vital's output bit for bit", async () => {
+    const table = fixture('vital/one_pole_filter_coefficient', 'grid').output[1]!;
+    const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
+    for (const name of Object.keys(TOLERANCE)) {
+      const f = fixture('filters/diode_filter', name);
+      await expectFixture(runCase(spec, module, f, table), f, 0);
+    }
+  });
+  // Far above the cutoff an n-pole lowpass falls 6n dB per octave; from 2 to 4 kHz at a 500 Hz cutoff (48 kHz) the
+  // bilinear warping adds a little. 1e-3 keeps the saturators linear.
+  test('a 24 dB per octave lowpass: four poles', async () => {
+    const ir = await impulseResponse({ cutoff: 500, resonance: 0 });
+    expect(Math.abs(gainDb(ir, 4000) - gainDb(ir, 2000) + 24)).toBeLessThan(1);
+  });
+
+  // Style 0 mixes in a 12 dB highpass at half the cutoff by (blend / 2)^2: at blend 2 a tone two octaves below that
+  // highpass loses about 24 dB more than without it.
+  test('style 0, blend 2: a 12 dB highpass at half the cutoff in front', async () => {
+    const plain = await impulseResponse({ cutoff: 2000, resonance: 0 });
+    const cut = await impulseResponse({ cutoff: 2000, resonance: 0, blend: 2 });
+    const loss = (hz: number) => gainDb(plain, hz) - gainDb(cut, hz);
+    expect(Math.abs(loss(250) - 24)).toBeLessThan(2);
+    expect(loss(250) - loss(125)).toBeLessThan(-10); // still rising 12 dB per octave below
+  });
+});
