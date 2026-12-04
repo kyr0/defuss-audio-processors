@@ -1,0 +1,154 @@
+{
+  "block": 64,
+  "case": "dahdsr",
+  "events": [
+    {
+      "frame": 37,
+      "param": "gate",
+      "value": 1
+    },
+    {
+      "frame": 2001,
+      "param": "gate",
+      "value": 0
+    },
+    {
+      "frame": 2600,
+      "param": "gate",
+      "value": 1
+    },
+    {
+      "frame": 2650,
+      "param": "gate",
+      "value": 0
+    },
+    {
+      "frame": 3400,
+      "param": "gate",
+      "value": 1
+    }
+  ],
+  "frames": 4096,
+  "input": null,
+  "module": "modulators/envelope",
+  "note": "delay and hold end on block ends; a note-off at 2650 during the delay; a note-on at 3400 after the release, whose delay fades from 0",
+  "oracle": {
+    "arch": "arm64",
+    "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
+    "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
+    "harness": "4a9b911a17892569"
+  },
+  "output": {
+    "channels": 1,
+    "file": "dahdsr.f32",
+    "layout": "planar float32 little-endian",
+    "sha256": "4b87f9ff1c45e7dc5f85acc41ffd6bb294e3ba426b7612baad39f0c3f8b55217",
+    "stats": [
+      {
+        "rms": 0.544226448998256,
+        "peak": 1,
+        "dc": 0.38495015376338415,
+        "histogram": {
+          "min": 0,
+          "max": 1,
+          "bins": [
+            1571,
+            44,
+            40,
+            36,
+            34,
+            29,
+            29,
+            27,
+            26,
+            27,
+            23,
+            23,
+            21,
+            21,
+            20,
+            19,
+            19,
+            18,
+            18,
+            15,
+            17,
+            17,
+            16,
+            16,
+            15,
+            15,
+            15,
+            15,
+            14,
+            14,
+            14,
+            14,
+            13,
+            13,
+            14,
+            12,
+            13,
+            15,
+            603,
+            53,
+            46,
+            39,
+            36,
+            32,
+            30,
+            28,
+            26,
+            24,
+            23,
+            22,
+            21,
+            20,
+            19,
+            19,
+            18,
+            17,
+            17,
+            16,
+            16,
+            16,
+            15,
+            15,
+            14,
+            589
+          ]
+        },
+        "bands": [
+          13.2147,
+          19.8727,
+          10.6283,
+          5.1219,
+          2.3018,
+          -0.6028,
+          -3.6339,
+          -6.5827,
+          -9.2797,
+          -10.976
+        ]
+      }
+    ]
+  },
+  "params": {
+    "attack": 0.004,
+    "decay": 0.01,
+    "decayPower": -2,
+    "delay": 0.006,
+    "hold": 0.007,
+    "release": 0.012,
+    "releasePower": -2,
+    "sustain": 0.6
+  },
+  "sampleRate": 48000,
+  "vital": {
+    "commit": "636ca0ef517a4db087a6a08a6a8a5e704e21f836",
+    "sources": [
+      "src/synthesis/modulators/envelope.h",
+      "src/synthesis/modulators/envelope.cpp"
+    ]
+  }
+}

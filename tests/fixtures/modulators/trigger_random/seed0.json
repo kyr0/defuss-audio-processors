@@ -1,0 +1,1146 @@
+{
+  "block": 64,
+  "case": "seed0",
+  "events": [
+    {
+      "frame": 0,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 1280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 1600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 1920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 2240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 2560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 2880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 3200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 3520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 3840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 4160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 4480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 4800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 5120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 5440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 5760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 6080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 6400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 6720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 7040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 7360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 7680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 8000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 8320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 8640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 8960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 9280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 9600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 9920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 10240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 10560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 10880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 11200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 11520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 11840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 12160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 12480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 12800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 13120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 13440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 13760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 14080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 14400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 14720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 15040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 15360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 15680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 16000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 16320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 16640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 16960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 17280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 17600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 17920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 18240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 18560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 18880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 19200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 19520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 19840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 20160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 20480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 20800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 21120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 21440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 21760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 22080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 22400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 22720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 23040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 23360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 23680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 24000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 24320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 24640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 24960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 25280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 25600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 25920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 26240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 26560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 26880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 27200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 27520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 27840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 28160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 28480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 28800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 29120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 29440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 29760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 30080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 30400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 30720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 31040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 31360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 31680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 32000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 32320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 32640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 32960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 33280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 33600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 33920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 34240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 34560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 34880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 35200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 35520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 35840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 36160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 36480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 36800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 37120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 37440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 37760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 38080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 38400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 38720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 39040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 39360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 39680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 40000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 40320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 40640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 40960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 41280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 41600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 41920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 42240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 42560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 42880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 43200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 43520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 43840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 44160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 44480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 44800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 45120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 45440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 45760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 46080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 46400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 46720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 47040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 47360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 47680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 48000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 48320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 48640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 48960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 49280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 49600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 49920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 50240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 50560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 50880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 51200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 51520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 51840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 52160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 52480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 52800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 53120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 53440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 53760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 54080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 54400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 54720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 55040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 55360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 55680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 56000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 56320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 56640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 56960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 57280,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 57600,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 57920,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 58240,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 58560,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 58880,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 59200,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 59520,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 59840,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 60160,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 60480,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 60800,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 61120,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 61440,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 61760,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 62080,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 62400,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 62720,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 63040,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 63360,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 63680,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 64000,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 64320,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 64640,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 64960,
+      "param": "noteOn",
+      "value": 1
+    },
+    {
+      "frame": 65280,
+      "param": "noteOn",
+      "value": 1
+    }
+  ],
+  "frames": 65536,
+  "input": null,
+  "module": "modulators/trigger_random",
+  "note": "seed 0: a note-on every 5 blocks for 65536 frames; one value per 64-sample block",
+  "oracle": {
+    "arch": "arm64",
+    "compiler": "Apple LLVM 21.0.0 (clang-2100.1.1.101)",
+    "flags": "-std=c++17 -O2 -ffp-contract=off -w -include algorithm -include futils.h -Itools/vital-oracle -Ivendor/vital/src/synthesis/framework -Ivendor/vital/src/synthesis/lookups -Ivendor/vital/src/synthesis/effects -Ivendor/vital/src/synthesis/filters -Ivendor/vital/src/synthesis/modulators -Ivendor/vital/src/synthesis/producers -Ivendor/vital/src/synthesis/utilities -Ivendor/vital/src/common -Ivendor/vital/third_party -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk",
+    "harness": "4a9b911a17892569"
+  },
+  "output": {
+    "channels": 1,
+    "file": "seed0.f32",
+    "layout": "planar float32 little-endian",
+    "sha256": "859ce67be103373bfe1e029556a653b04b5e619025467d630deca5a80f8f47a9",
+    "stats": [
+      {
+        "rms": 0.5784572711378613,
+        "peak": 0.9952995777130127,
+        "dc": 0.5042255590356035,
+        "histogram": {
+          "min": 0.004695482086390257,
+          "max": 0.9952995777130127,
+          "bins": [
+            30,
+            5,
+            10,
+            20,
+            5,
+            25,
+            20,
+            15,
+            30,
+            15,
+            15,
+            10,
+            5,
+            20,
+            5,
+            5,
+            20,
+            20,
+            15,
+            0,
+            30,
+            10,
+            15,
+            20,
+            15,
+            10,
+            15,
+            15,
+            20,
+            20,
+            30,
+            0,
+            10,
+            20,
+            10,
+            10,
+            35,
+            20,
+            15,
+            35,
+            10,
+            35,
+            20,
+            30,
+            15,
+            15,
+            5,
+            14,
+            10,
+            15,
+            10,
+            10,
+            10,
+            20,
+            20,
+            20,
+            10,
+            10,
+            10,
+            20,
+            10,
+            20,
+            30,
+            10
+          ]
+        },
+        "bands": [
+          -300,
+          -5.3643,
+          -4.4987,
+          4.276,
+          4.303,
+          6.8195,
+          10.8102,
+          10.7312,
+          4.7286,
+          4.7297
+        ]
+      }
+    ]
+  },
+  "params": {},
+  "sampleRate": 48000,
+  "vital": {
+    "commit": "636ca0ef517a4db087a6a08a6a8a5e704e21f836",
+    "sources": [
+      "src/synthesis/modulators/trigger_random.h",
+      "src/synthesis/modulators/trigger_random.cpp",
+      "src/synthesis/framework/utils.h"
+    ]
+  }
+}
