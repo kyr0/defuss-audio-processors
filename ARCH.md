@@ -46,7 +46,7 @@ Delay lines use power-of-two lengths, so indexing is a mask instead of a compare
 
 | Decision | Evidence |
 |---|---|
-| `-O3 -msimd128 -fno-slp-vectorize` | VERIFIED: interleaved A/B in Node 26: the SLP vectorizer packed the SVF's scalar recurrence into 19 `f32x4` operations and rendered 4.9 ms against 3.4 to 3.7 ms without it (10 s of stereo). For the other modules the three builds differed by at most 8%, inside this host's run-to-run spread; SIMD stays enabled for loops that vectorize. |
+| `-O3 -msimd128 -fno-slp-vectorize` | VERIFIED: interleaved A/B in Node 26: the SLP vectorizer packed the SVF's scalar recurrence into 19 `f32x4` operations and rendered 4.9 ms against 3.4 to 3.7 ms without it (10 s of stereo). For the other modules the three builds differed by at most 8%, inside this host's run-to-run spread; SIMD stays enabled for loops that vectorize. VERIFIED: on the hand-vectorized ladder_filter and reverb (`c/vital/simd.h`), turning the SLP vectorizer back on changed nothing measurable (x1.007 to x1.063 over 30 interleaved rounds, `scripts/ab.mjs`, 2026-12-04). |
 | 256-frame blocks | VERIFIED: 1,024-frame blocks rendered within 6% of 256 in the same A/B, inside the run-to-run spread; smaller blocks keep each instance's buffers small. |
 | `-DNDEBUG` | The vendored PFFFT asserts, and an assert pulls in WASI's `fd_write` for its message. VERIFIED: the five modules that predate PFFFT compile to the same bytes with and without it. |
 | No `-ffast-math` | Strict IEEE order keeps offline, live and glue builds bit-identical, which the tests and the e2e compare. |

@@ -96,3 +96,9 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T17:19:44Z s=b1183a63 FINDING tools/vital-oracle/cases/{modulators,producers,utilities}.cpp, e2e/consumer/page.mjs:102 learn=none: comments match the code
 2026-12-04T17:19:44Z s=b1183a63 FINDING c/utilities/legato_filter.h learn=none: stays open
 2026-12-04T17:19:44Z s=b1183a63 FINDING tools/vital-oracle/cases/utilities.cpp:6 learn=none: docs gate requires a claim per changed file
+2026-12-04T17:44:25Z s=b1183a63 DONE fp=770d22b7725e cov=97.8% paths=ARCH.md,c/effects/reverb.h,c/filters/ladder_filter.h,c/vital/ARCH.md(+5)
+2026-12-04T17:44:25Z s=b1183a63 FINDING c/filters/ladder_filter.h, wasm/filters/ladder_filter.c learn=none: speed claim reproduced independently
+2026-12-04T17:44:25Z s=b1183a63 FINDING c/vital/simd.h:48-49 learn=none: lane semantics checked by tests/vital/simd.test.ts
+2026-12-04T17:44:25Z s=b1183a63 FINDING tests/vital/simd.test.ts:NaN handling learn=none: engine-defined NaN bits; memory line added
+2026-12-04T17:44:25Z s=b1183a63 FINDING ARCH.md:Compiler decisions, c/vital/ARCH.md learn=none: docs follow code
+2026-12-04T17:44:25Z s=b1183a63 FINDING scripts/ab.mjs learn=none: one measuring tool for M6

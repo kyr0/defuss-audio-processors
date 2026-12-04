@@ -171,7 +171,8 @@ DAP_INLINE void dap_ladder_filter_setup(dap_ladder_filter *s, const dap_vital_fi
   t[DAP_LADDER_POST] = post;
 }
 
-DAP_INLINE void dap_ladder_filter_block(dap_ladder_filter *s) {
+/* The next 64-sample block's targets, glides and coefficient. */
+DAP_INLINE void dap_ladder_filter_control(dap_ladder_filter *s) {
   const dap_ladder_filter_params *p = &s->next;
   dap_vital_filter_state fs;
   dap_vital_filter_state_init(&fs);
@@ -185,6 +186,10 @@ DAP_INLINE void dap_ladder_filter_block(dap_ladder_filter *s) {
   s->reset = 0;
   float frequency = dap_vital_min(p->cutoff * s->inv_sample_rate, s->max_frequency);
   s->coefficient = dap_vital_coefficient_lookup(&s->lookup, frequency);
+}
+
+DAP_INLINE void dap_ladder_filter_block(dap_ladder_filter *s) {
+  dap_ladder_filter_control(s);
   s->filter_input = dap_flush(s->filter_input);
   for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_vital_one_pole_flush(&s->stages[i]);
 }
@@ -224,5 +229,87 @@ DAP_INLINE void dap_ladder_filter_process(dap_ladder_filter *s, const float *in,
   for (uint32_t i = 0; i < frames; i++) out[i] = dap_ladder_filter_tick(&st, in[i]);
   *s = st;
 }
+
+#ifdef __wasm_simd128__
+#include "../vital/simd.h"
+
+/* Up to four channels in the four lanes of one f32x4, Vital's own layout (voices x stereo in a poly_float). A module
+   sets all its channels alike, so the lanes share one scalar core for the glides and the coefficient, stepped once per
+   sample and splatted; only the audio state is per lane. Lane c computes what dap_ladder_filter_sample computes for
+   channel c, operation for operation (c/vital/simd.h). The four stages cannot share one vector instead: each stage
+   needs the previous stage's output of the same sample, and the feedback needs all four of the previous sample.
+   VERIFIED: tests/vital/simd.test.ts renders 1 to 5 channels with every parameter and a reset through this path and
+   through the scalar one (the module built without -msimd128): equal bit for bit. The recorded-table check of
+   tests/filters/ladder_filter.test.ts runs this path, two lanes.
+   VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 1 s after 20 s of
+   warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3): stereo 34.4 -> 17.3 / 37.1 -> 18.9 (x0.50 / x0.51), four
+   channels 34.2 -> 8.7 / 37.3 -> 9.8 (x0.26), mono 34.8 -> 34.8 / 37.5 -> 38.1 (x1.00 / x1.01, inside the A/B's
+   spread of a build against itself, x0.96 to x0.99). One lane costs what the scalar core costs, so mono needs no
+   scalar fallback. */
+typedef struct {
+  dap_ladder_filter s; /* parameters, glides and coefficient; its audio state stays unused */
+  dap_f32x4 filter_input;
+  dap_vital4_one_pole stages[DAP_LADDER_FILTER_STAGES];
+} dap_ladder_filter4;
+
+DAP_INLINE void dap_ladder_filter4_reset(dap_ladder_filter4 *v) {
+  dap_ladder_filter_reset(&v->s);
+  v->filter_input = dap_vital4_splat(0.0f);
+  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_vital4_one_pole_reset(&v->stages[i]);
+}
+
+DAP_INLINE void dap_ladder_filter4_init(dap_ladder_filter4 *v, float sample_rate, const dap_vital_lookup *lookup) {
+  dap_ladder_filter_init(&v->s, sample_rate, lookup);
+  dap_ladder_filter4_reset(v);
+}
+
+DAP_INLINE dap_f32x4 dap_ladder_filter4_sample(dap_ladder_filter4 *v, dap_f32x4 audio_in) {
+  dap_ladder_filter *s = &v->s;
+  float *c = s->cur;
+  for (int i = 0; i < DAP_LADDER_VALUES; i++) c[i] += s->delta[i];
+  float coefficient = s->coefficient;
+  dap_vital4_one_pole *st = v->stages;
+  float g1 = coefficient * 1.66f; /* kResonanceTuning */
+  float g2 = g1 * g1;
+  float g3 = g1 * g2;
+  dap_f32x4 filter_state1 = dap_vital4_mul_add(st[3].sat_filter_state, dap_vital4_splat(g1), st[2].sat_filter_state);
+  dap_f32x4 filter_state2 = dap_vital4_mul_add(filter_state1, dap_vital4_splat(g2), st[1].sat_filter_state);
+  dap_f32x4 filter_state = dap_vital4_mul_add(filter_state2, dap_vital4_splat(g3), st[0].sat_filter_state);
+  dap_f32x4 filter_input = audio_in * c[DAP_LADDER_DRIVE] - c[DAP_LADDER_RESONANCE] * filter_state;
+  v->filter_input = dap_vital4_f_tanh(filter_input);
+  dap_f32x4 coefficients = dap_vital4_splat(coefficient);
+  dap_f32x4 stage_out = dap_vital4_one_pole_tick(&st[0], v->filter_input, coefficients, dap_vital4_f_algebraic_sat);
+  stage_out = dap_vital4_one_pole_tick(&st[1], stage_out, coefficients, dap_vital4_f_algebraic_sat);
+  stage_out = dap_vital4_one_pole_tick(&st[2], stage_out, coefficients, dap_vital4_f_algebraic_sat);
+  dap_vital4_one_pole_tick(&st[3], stage_out, coefficients, dap_vital4_f_algebraic_sat);
+  const float *scales = c + DAP_LADDER_SCALES;
+  dap_f32x4 total = scales[0] * v->filter_input;
+  for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) total += scales[i + 1] * st[i].current_state;
+  return total * c[DAP_LADDER_POST];
+}
+
+/* Channel c < lanes reads in[c] and writes out[c]; the lanes above run on silence and stay 0. Callers pass lanes as a
+   constant, so the per-sample lane selection folds away. */
+DAP_INLINE void dap_ladder_filter4_process(dap_ladder_filter4 *v, const float *const *in, float *const *out,
+                                           uint32_t lanes, uint32_t frames) {
+  dap_ladder_filter4 st = *v;
+  for (uint32_t i = 0; i < frames; i++) {
+    if (st.s.phase == 0) {
+      dap_ladder_filter_control(&st.s);
+      st.filter_input = dap_vital4_flush(st.filter_input);
+      for (int k = 0; k < DAP_LADDER_FILTER_STAGES; k++) dap_vital4_one_pole_flush(&st.stages[k]);
+    }
+    st.s.phase = (st.s.phase + 1u) & (DAP_LADDER_FILTER_BLOCK - 1u);
+    dap_f32x4 x = dap_vital4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
+                                  lanes > 3 ? in[3][i] : 0.0f);
+    dap_f32x4 y = dap_ladder_filter4_sample(&st, x);
+    out[0][i] = dap_vital4_lane(y, 0);
+    if (lanes > 1) out[1][i] = dap_vital4_lane(y, 1);
+    if (lanes > 2) out[2][i] = dap_vital4_lane(y, 2);
+    if (lanes > 3) out[3][i] = dap_vital4_lane(y, 3);
+  }
+  *v = st;
+}
+#endif
 
 #endif
