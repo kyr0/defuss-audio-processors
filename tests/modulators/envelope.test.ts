@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { envelope } from '../../src/modulators/envelope.ts';
 import { SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
-import { renderRecords } from './records.ts';
 
 const linear = { decayPower: 0, releasePower: 0 };
 const maxError = (y: Float32Array, from: number, to: number, f: (n: number) => number) => {
@@ -79,7 +78,10 @@ describe('envelope (Vital port)', () => {
   });
 
   test('a reset returns to the initial state on its sample: 0 until the next note-on', async () => {
-    const [y] = await renderRecords(envelope, 2048, { gate: 1, attack: 0.001 }, [[1000, 'reset', 0], [1500, 'gate', 1]]);
+    const [y] = await envelope.render({
+      sampleRate: SR, frames: 2048, params: { gate: 1, attack: 0.001 },
+      events: [{ frame: 1000, reset: true }, { frame: 1500, param: 'gate', value: 1 }],
+    });
     expect(y![999]).toBe(1);
     expect(y!.subarray(1000, 1501).every((v) => v === 0)).toBe(true);
     expect(y![1501]).toBeGreaterThan(0);

@@ -1,10 +1,11 @@
 // Type-level use of the published declarations (compiled with tsc --noEmit, never run).
 // VERIFIED: make e2e compiles it with tsc --strict against the packed tarball.
-import { graphInput, graphOutput, RingBuffer, type Live, type ParamEvent } from 'defuss-audio-processors';
+import { graphInput, graphOutput, RingBuffer, type Live, type ParamEvent, type Recording, type ResetEvent } from 'defuss-audio-processors';
 import { plate } from 'defuss-audio-processors/effects/plate';
 import { render as renderSvf, spec } from 'defuss-audio-processors/filters/trapezoidal_svf';
 import { create, type FFT } from 'defuss-audio-processors/analysis/fft';
 import { yin } from 'defuss-audio-processors/analysis/yin';
+import { sampleSource } from 'defuss-audio-processors/producers/sample_source';
 
 export async function chain(context: AudioContext, input: Float32Array[]): Promise<Float32Array[]> {
   const events: ParamEvent[] = [{ frame: 0, param: 'cutoff', value: 500 }];
@@ -25,4 +26,12 @@ export async function pitch(sampleRate: number, input: Float32Array): Promise<{ 
   spectrum.time.set(input.subarray(0, 1024));
   spectrum.forward();
   return { hz: hz![hz!.length - 1]!, confidence: confidence![confidence!.length - 1]!, spectrum };
+}
+
+// A reset event between parameter events, and a recording swapped on a running sample player.
+export async function swap(context: AudioContext, first: Recording, second: Recording): Promise<number> {
+  const events: (ParamEvent | ResetEvent)[] = [{ frame: 0, param: 'transpose', value: 7 }, { frame: 4800, reset: true }];
+  await sampleSource.render({ sampleRate: context.sampleRate, frames: 9600, sample: first, events });
+  const player: Live = await sampleSource.live(context, { sample: first, capacity: 2 });
+  return player.loadSample(second);
 }

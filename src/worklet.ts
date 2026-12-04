@@ -4,12 +4,16 @@
  * VERIFIED: make e2e finds live output equal to offline output in Chromium 151, including under a 2,501-record ramp. */
 import { RingBuffer } from 'ringbuf.js';
 import { Engine } from './engine.ts';
-import { DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions } from './protocol.ts';
+import {
+  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type SampleMessage,
+  type SampleReply,
+} from './protocol.ts';
 import { RECORD } from './rings.ts';
 
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {
   constructor(options?: unknown);
+  readonly port: MessagePort;
 }
 declare function registerProcessor(name: string, processor: new (options: { processorOptions: never }) => AudioWorkletProcessor): void;
 
@@ -36,6 +40,18 @@ class DspProcessor extends AudioWorkletProcessor {
     this.output = o.output.map(f32);
     this.control = new RingBuffer(o.control, Float64Array);
     this.status = new Float64Array(o.status);
+    // Port messages run on the audio thread between two process() calls, so a new recording lands between quanta.
+    this.port.onmessage = ({ data }: MessageEvent<SampleMessage>) => this.port.postMessage(this.load(data.sample));
+  }
+
+  /** Engine.loadSample with its outcome as the reply Live.loadSample waits for. */
+  private load(sample: SampleMessage['sample']): SampleReply {
+    try {
+      this.engine.loadSample(sample);
+      return { frame: this.engine.position };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   process(): boolean {

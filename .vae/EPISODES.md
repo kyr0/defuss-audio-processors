@@ -21,20 +21,16 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:26 B04 learn=none: documentation only
 2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:38 L03 learn=none: documentation only
 2026-12-04T14:56:00Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:43 T06 learn=none: static prose check covers arrows
-2026-12-04T15:38:22Z s=b1183a63 DONE fp=334eb39a8604 cov=94.4% paths=ARCH.md,Makefile,README.md,c/analysis/fft.h(+71)
 2026-12-04T15:38:22Z s=b1183a63 FINDING tests/vital.ts:expectFixture learn=none: helper contract documented in its doc comment; exercised by every module test
-2026-12-04T15:38:22Z s=b1183a63 FINDING src/offline.ts:render learn=test: tests/runtime.test.ts asserts the rejection
 2026-12-04T15:38:22Z s=b1183a63 FINDING e2e/consumer/offline.mjs:pkg learn=none: make e2e fails on recurrence
 2026-12-04T15:38:22Z s=b1183a63 FINDING tests/filters/dc_filter.test.ts:time constant learn=none: documented in c/filters/dc_filter.h
 2026-12-04T15:38:22Z s=b1183a63 FINDING Makefile:VITAL_CPP learn=none: oracle build fails on recurrence
 2026-12-04T15:38:22Z s=b1183a63 FINDING c/*/*.h, wasm/*/*.c, c/pffft/*, ARCH.md:104, THIRD_PARTY.txt:14, tests/dsp.ts:108 learn=none: a check for dangling path references in comments would need a parser for prose paths; one-off after a move
 2026-12-04T15:38:22Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md learn=none: documentation only
-2026-12-04T16:10:32Z s=b1183a63 DONE fp=ccd0e14d7757 cov=95.2% paths=e2e/consumer/offline.mjs,e2e/consumer/page.mjs,e2e/run.ts,package.json(+3)
 2026-12-04T16:10:32Z s=b1183a63 FINDING e2e/run.ts:runs check learn=none: make e2e exercises both branches on every run (two generators, eight processors)
 2026-12-04T16:10:32Z s=b1183a63 FINDING e2e/consumer/offline.mjs:chosen.legato_filter learn=none: make e2e fails on recurrence
 2026-12-04T16:10:32Z s=b1183a63 FINDING package.json:exports learn=none: the e2e discovers modules from these exports
 2026-12-04T16:10:32Z s=b1183a63 FINDING tests/fixtures/filters/dc_filter/*.json:oracle.harness learn=none: provenance refresh only
-2026-12-04T16:36:45Z s=b1183a63 DONE fp=87fb4ff48bc1 cov=95.9% paths=Makefile,c/effects/compressor.h,c/effects/distortion.h,c/filters/linkwitz_riley_filter.h(+94)
 2026-12-04T16:36:45Z s=b1183a63 FINDING Makefile:wasm/%.wasm learn=none: a stale build shows only when an included header changes semantically; a check would need to compare against a clean build each gate
 2026-12-04T16:36:45Z s=b1183a63 FINDING vendor/vital/src/common/synth_parameters.cpp learn=none: vendor/vital/UPSTREAM.txt lists it
 2026-12-04T16:36:45Z s=b1183a63 FINDING e2e/consumer/page.mjs:chosen.distortion,compressor learn=none: make e2e covers it
@@ -42,29 +38,24 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T16:36:45Z s=b1183a63 FINDING c/effects/compressor.h, c/effects/distortion.h, c/filters/linkwitz_riley_filter.h learn=none: covered by tests and the runtime contracts
 2026-12-04T16:36:45Z s=b1183a63 FINDING c/effects/compressor.h:49, c/effects/distortion.h:29, c/filters/linkwitz_riley_filter.h:19 learn=none: the docs gate rejects files without the prefix, so a recurrence is caught there
 2026-12-04T16:36:45Z s=b1183a63 FINDING tests/fixtures/**/*.json:oracle.harness learn=none: provenance refresh only
-2026-12-04T16:41:00Z s=b1183a63 DONE fp=eab41c5ea370 cov=96.1% paths=Makefile,c/producers/sample_source.h,c/vital/mt19937.h,e2e/consumer/offline.mjs(+106)
 2026-12-04T16:41:00Z s=b1183a63 FINDING wt/producers staged changes learn=none: orchestrator merges staged worktree work through the main gate
 2026-12-04T16:41:00Z s=b1183a63 FINDING src/live.ts:processorOptions, src/worklet.ts:constructor learn=none: bun run lint typechecks both sides
 2026-12-04T16:41:00Z s=b1183a63 FINDING src/index.ts learn=none: e2e consumer typecheck passes
 2026-12-04T16:41:00Z s=b1183a63 FINDING Makefile:VITAL_CPP learn=none: make oracle fails on recurrence
 2026-12-04T16:41:00Z s=b1183a63 FINDING e2e/consumer/page.mjs, e2e/consumer/offline.mjs learn=none: make e2e covers it
 2026-12-04T16:41:00Z s=b1183a63 FINDING src/live.ts:LiveOptions.sample learn=none: no browser measurement yet
-2026-12-04T16:45:42Z s=b1183a63 DONE fp=f6c2921dbaaa cov=97.5% paths=ARCH.md,c/effects/delay.h,c/effects/phaser.h,c/effects/reverb.h(+217)
 2026-12-04T16:45:42Z s=b1183a63 FINDING wt/effects-b, wt/filters-a, wt/filters-b staged changes learn=none: orchestrator merges staged worktree work through the main gate
 2026-12-04T16:45:42Z s=b1183a63 FINDING tests/filters/{svf,sallen_key,ladder,diode,dirty,formant}_filter.test.ts:runCase learn=none: duplication removed; later ports reuse the helper
 2026-12-04T16:45:42Z s=b1183a63 FINDING ARCH.md:Quality, Filters learn=none: docs corrected
 2026-12-04T16:45:42Z s=b1183a63 FINDING e2e/consumer/page.mjs:chosen.delay, e2e/consumer/offline.mjs:chosen.delay,reverb learn=none: make e2e covers it
 2026-12-04T16:45:42Z s=b1183a63 FINDING c/filters/*.h, c/effects/{phaser,delay,reverb}.h learn=none: covered by tests/runtime.test.ts
-2026-12-04T16:49:51Z s=b1183a63 DONE fp=abc4d07552ac cov=97.8% paths=c/effects/compressor.h,c/effects/delay.h,c/effects/phaser.h,c/effects/reverb.h(+206)
 2026-12-04T16:49:51Z s=b1183a63 FINDING c/vital/mt19937.h vs c/vital/random_generator.h learn=none: one owner per helper; the brief now says to check c/vital before adding
 2026-12-04T16:49:51Z s=b1183a63 FINDING wt/modulators uncommitted work learn=none: orchestrator merges worktree work through the main gate
 2026-12-04T16:49:51Z s=b1183a63 FINDING e2e/consumer/offline.mjs:chosen.envelope,trigger_random learn=none: make e2e covers it
 2026-12-04T16:49:51Z s=b1183a63 FINDING c/modulators/*.h learn=none: covered by tests/runtime.test.ts
 2026-12-04T16:49:51Z s=b1183a63 FINDING tests/modulators/records.ts learn=none: follow-up, not a defect
 2026-12-04T16:49:51Z s=b1183a63 FINDING c/effects/{compressor,delay,phaser,reverb}.h, c/filters/{comb,phaser}_filter.h, c/modulators/{envelope,random_lfo,synth_lfo}.h, c/producers/sample_source.h, c/utilities/portamento_slope.h, tools/vital-oracle/cases/effects_dynamics.cpp learn=none: git grep 'not vendored' finds none; the range comparison is a follow-up
-2026-12-04T16:52:11Z s=b1183a63 DONE fp=1afe9c6c7381 cov=97.8% paths=plans/2026-12-04_14-54_vital-port.md
 2026-12-04T16:52:11Z s=b1183a63 FINDING plans/2026-12-04_14-54_vital-port.md:83 B (evidence), P (precision) learn=none: counts in pages are now taken from the repo, not recalled
-2026-12-04T17:16:00Z s=b1183a63 DONE fp=2ccc3a338d5a cov=97.8% paths=ARCH.md,Makefile,README.md,c/analysis/ARCH.md(+9)
 2026-12-04T17:16:00Z s=b1183a63 FINDING c/vital/memory.h:3, c/vital/filter_state.h:3, c/vital/one_pole.h:2 learn=none: comment facts; c/vital/ARCH.md's used-by column comes from the same grep
 2026-12-04T17:16:00Z s=b1183a63 FINDING Makefile:oracle learn=none: make oracle fails visibly on recurrence; no rule needed
 2026-12-04T17:16:00Z s=b1183a63 FINDING README.md:examples learn=none: examples checked by running them
@@ -106,3 +97,12 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T19:20:33Z s=b1183a63 FINDING tests/lib/simd.c:ONE_POLE_TICK learn=none: renames must cover token pasting; grep for the bare token too
 2026-12-04T19:20:33Z s=b1183a63 FINDING tests/fixtures/**/*.json learn=none: provenance fields only
 2026-12-04T19:20:33Z s=b1183a63 FINDING c/lib/ARCH.md:1 learn=none: naming by purpose, origin in a column
+2026-12-04T20:19:00Z s=b1183a63 DONE fp=7073c1e97a96 cov=97.8% paths=plans/2026-12-04_20-17_effects-loudness-api.md
+2026-12-04T20:34:10Z s=b1183a63 DONE fp=92b1911a5b5a cov=97.4% paths=ARCH.md,README.md,e2e/consumer/check.ts,e2e/consumer/page.mjs(+17)
+2026-12-04T20:34:10Z s=b1183a63 FINDING src/offline.ts:record learn=test: regression test
+2026-12-04T20:34:10Z s=b1183a63 FINDING src/engine.ts:loadSample learn=test: regression test
+2026-12-04T20:34:10Z s=b1183a63 FINDING tests/modulators/records.ts, tests/filters/comb_filter.test.ts:renderWithResets learn=none: duplicate machinery removed
+2026-12-04T20:34:10Z s=b1183a63 FINDING ARCH.md:164, ARCH.md:Live processing, e2e/consumer/check.ts learn=none: docs and consumer types follow the API
+2026-12-04T20:34:10Z s=b1183a63 FINDING src/worklet.ts:port.onmessage learn=none: live swap verified in Chromium
+2026-12-04T20:34:10Z s=b1183a63 FINDING reset semantics of comb_filter, delay, formant_filter, phaser, reverb learn=none: open, tracked in the plan
+2026-12-04T20:34:10Z s=b1183a63 FINDING src/live.ts:loadSample learn=none: open

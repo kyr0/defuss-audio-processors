@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { randomLfo } from '../../src/modulators/random_lfo.ts';
 import { SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
-import { renderRecords } from './records.ts';
 
 /** The inputs the recordings ran with (tools/vital-oracle/cases/modulators.cpp) where the spec's defaults, Vital's,
  * differ: a free-running rate. Every case here starts from them. */
@@ -61,7 +60,10 @@ describe('random_lfo (Vital port)', () => {
 
   test('a reset returns to the seeded initial state: a note-on after it plays what a fresh instance plays', async () => {
     const params = { ...RECORDED, frequency: 90, style: 2, stereo: 1, noteOn: 1 };
-    const [left] = await renderRecords(randomLfo, 8192, params, [[2048, 'reset', 0], [2048, 'noteOn', 1]]);
+    const [left] = await randomLfo.render({
+      sampleRate: SR, frames: 8192, params,
+      events: [{ frame: 2048, reset: true }, { frame: 2048, param: 'noteOn', value: 1 }],
+    });
     const [fresh] = await randomLfo.render({ sampleRate: SR, frames: 8192 - 2048, params });
     expect(left!.subarray(2048)).toEqual(fresh!);
   });

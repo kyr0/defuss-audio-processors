@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { customShape, synthLfo } from '../../src/modulators/synth_lfo.ts';
 import { SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
-import { renderRecords } from './records.ts';
 
 /** Vital's triangle shape: 0 at phase 0, 1 at phase 0.5. */
 const triangle = (phase: number) => 1 - Math.abs(1 - 2 * (phase - Math.floor(phase)));
@@ -72,7 +71,10 @@ describe('synth_lfo (Vital port)', () => {
 
   test('a reset keeps the shape: a gate after it plays what a fresh instance plays', async () => {
     const params = { ...RECORDED, frequency: 70, shape: 2, fade: 0.01, gate: 1 };
-    const [left] = await renderRecords(synthLfo, 4096, params, [[1024, 'reset', 0], [1024, 'gate', 1]]);
+    const [left] = await synthLfo.render({
+      sampleRate: SR, frames: 4096, params,
+      events: [{ frame: 1024, reset: true }, { frame: 1024, param: 'gate', value: 1 }],
+    });
     const [fresh] = await synthLfo.render({ sampleRate: SR, frames: 4096 - 1024, params });
     expect(left!.subarray(1024)).toEqual(fresh!);
   });

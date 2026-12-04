@@ -49,10 +49,21 @@ function capacity(options: { sample?: Recording; capacity?: number }, sampleRate
 /** Sample player ported from Vital, a generator with a stereo output: plays `sample` (a recording as Web Audio gives
  * it, mono or stereo at its own rate) from the start at each `noteOn` event (value 1) and at the first sample,
  * transposed by `transpose` + `tune` semitones, once, looped or bouncing back and forth, from a random position with
- * `randomStart`, panned and scaled by `level`^2. Changes apply every 64 samples. Without a sample it outputs silence. */
+ * `randomStart`, panned and scaled by `level`^2. Changes apply every 64 samples. Without a sample it outputs silence.
+ * Live, `loadSample` swaps the recording of the running node; playback goes on at the same position in the new one. Its
+ * capacity is fixed at creation and sized to the first `sample` unless `capacity` is given, so pass `capacity` to swap
+ * in longer recordings. */
 export const sampleSource: Processor = {
   ...base,
   render: async (options) => base.render({ ...options, capacity: capacity(options, options.sampleRate) }),
-  live: async (context, options = {}) => base.live(context, { ...options, capacity: capacity(options, context.sampleRate) }),
+  live: async (context, options = {}) => {
+    const running = await base.live(context, { ...options, capacity: capacity(options, context.sampleRate) });
+    // Channel count, lengths and rate are checked here, so the worklet can only reject a recording for its capacity.
+    const loadSample = async (sample: Recording) => {
+      check(sample);
+      return running.loadSample(sample);
+    };
+    return { ...running, loadSample };
+  },
 };
 export const { spec, load, render, live } = sampleSource;

@@ -74,6 +74,8 @@ flowchart LR
 
 Because the DSP processor computes the same samples in the same order as `render`, live and offline output agree exactly. VERIFIED (`make e2e`, Chromium 151, `output/e2e-browser.json` of 2026-12-04): every processor the package exports, 33 that day, produced 20,000 frames identical to its offline render, sample for sample, with a parameter event at frame 7,777. Processors with inputs were fed in 3,001-frame pieces, and the seven generators ran on the audio clock. trapezoidal_svf under a ramp of 2,501 control records matched too. A graph source through `graphInput`, saturate, svf and `graphOutput` ran 1.5 s with no dropped frames and no underrun.
 
+`live.loadSample(recording)` replaces the recording of a running sample player. The worklet loads it between two render quanta and replies with the frame from which the new recording plays, so the output up to that frame came from the old recording and the rest equals an offline engine that loads at the same frame. VERIFIED (`make e2e`, 2026-12-04): a swap landed at frame 4,352 and 0 of 2 × 20,000 samples differed from that offline render; a recording longer than the node's capacity was refused with a RangeError and the old one kept playing.
+
 Chromium rejects an AudioWorkletNode with neither inputs nor outputs. VERIFIED: a DSP node with one unconnected input and no output runs every quantum, which the e2e relies on.
 
 A ring hop between two processors adds at most one render quantum of latency, because the browser may run them in either order within a quantum; the prefill of `graphOutput` (256 frames by default) absorbs that.
@@ -161,7 +163,7 @@ Vital spreads a parameter change across each `process()` call, so its output dep
 - envelope and legato_filter act on a trigger's own sample, because Vital's code for them reads the trigger's sample offset within the call.
 - formant_filter applies a change one block late, because Vital's router runs its filters before the operators that compute their settings.
 
-`render()` takes no reset event, so the tests that replay a recorded reset drive the module's exports directly, in the oracle's 64-sample blocks (`tests/vital.ts`, `runCase`).
+`render()` replays a recorded reset with a `{ frame, reset: true }` event. `tests/vital.ts` `runCase` still drives the exports directly, because the test-table builds write Vital's coefficient table between init and the first sample, which `render()` has no step for.
 
 ### Tolerances
 

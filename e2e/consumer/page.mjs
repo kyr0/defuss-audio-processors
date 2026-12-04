@@ -1,7 +1,7 @@
 // Runs in Chromium: every processor of the package's exports live (AudioWorklet between rings) against its offline
-// render, then a graph chain and an FFT round trip. VERIFIED: make e2e (Chromium 151) finds 0 differing samples in
-// every run.
-import { graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
+// render, a live sample_source whose recording is swapped mid-run, then a graph chain and an FFT round trip.
+// VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
+import { createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
 import { defaultEvent, processors } from './modules.mjs';
 
@@ -41,20 +41,62 @@ async function liveEqualsOffline(context, processor, params, event, sweep, sampl
       at += n;
     } else await sleep(5);
   }
+  const output = await readOutput(live, spec.name);
+  live.node.disconnect();
+  return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing: differing(output, offline), generator: spec.inputs === 0 };
+}
+
+/** The first FRAMES frames of a live node's output rings, once they are all there. */
+async function readOutput(live, name) {
   const readers = live.output.map((s) => new RingBuffer(s, Float32Array));
   for (let t = 0; readers.some((r) => r.available_read() < FRAMES); t++) {
-    if (t > 400) throw new Error(`${spec.name}: live output stalled at ${readers.map((r) => r.available_read())}`);
+    if (t > 400) throw new Error(`${name}: live output stalled at ${readers.map((r) => r.available_read())}`);
     await sleep(10);
   }
-  const output = readers.map((r) => {
+  return readers.map((r) => {
     const out = new Float32Array(FRAMES);
     r.pop(out, FRAMES);
     return out;
   });
-  let differing = 0;
-  output.forEach((c, k) => c.forEach((v, i) => { if (Object.is(v, offline[k][i]) === false) differing++; }));
+}
+
+const differing = (output, offline) => output.reduce((n, c, k) => n + c.filter((v, i) => !Object.is(v, offline[k][i])).length, 0);
+
+// Swaps the recording of a running sample_source, after a recording beyond its capacity was refused, and compares the
+// output with an offline engine that loads the same recordings at the frame the worklet reports. Live, the frame is
+// whichever quantum boundary the message reaches, so the check is that the reported frame is exact, not chosen.
+async function swapEqualsOffline(context, processor) {
+  const { spec } = processor;
+  const params = { loop: 1 };
+  const capacity = 0.5;
+  const first = { sampleRate: 44100, channels: [noise(11025, 5), noise(11025, 6)] };
+  const second = { sampleRate: SR, channels: [noise(9000, 7)] }; // mono at another rate
+  const live = await processor.live(context, { params, capacity, frames: 32768, sample: first });
+  watch(live.node, `${spec.name} swap`);
+  for (let t = 0; live.control.position < 4096; t++) {
+    if (t > 400) throw new Error(`${spec.name} swap: stalled at frame ${live.control.position}`);
+    await sleep(5);
+  }
+  const refused = await live.loadSample({ sampleRate: SR, channels: [noise(SR, 8)] }).then((f) => `loaded at ${f}`, (e) => e.message);
+  if (!/does not fit the processor's capacity/.test(refused)) errors.push(`${spec.name} swap: 1 s in a 0.5 s capacity: ${refused}`);
+  const frame = await live.loadSample(second);
+  if (!(frame >= 4096 && frame < FRAMES)) errors.push(`${spec.name} swap: landed at frame ${frame}, outside [4096, ${FRAMES})`);
+  const output = await readOutput(live, `${spec.name} swap`);
   live.node.disconnect();
-  return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing, generator: spec.inputs === 0 };
+  const engine = createEngine(spec, await processor.load(), SR, 2, params, capacity);
+  const offline = engine.outputs.map(() => new Float32Array(FRAMES));
+  const run = (end) => {
+    while (engine.position < end) {
+      const at = engine.position, n = Math.min(engine.block, end - at);
+      engine.process(n);
+      engine.outputs.forEach((b, c) => offline[c].set(b.subarray(0, n), at));
+    }
+  };
+  engine.loadSample(first);
+  run(frame);
+  engine.loadSample(second); // also proves loadSample left the caller's arrays intact
+  run(FRAMES);
+  return { name: `${spec.name} + swap`, channels: output.length, frames: FRAMES, position: live.control.position, differing: differing(output, offline), generator: true, swapFrame: frame, refused };
 }
 
 async function graphChain(context, saturate, svf) {
@@ -111,6 +153,7 @@ try {
     runs.push(await liveEqualsOffline(context, p, params, event, undefined, sample));
   }
   runs.push(await liveEqualsOffline(context, byName.trapezoidal_svf, { mode: 0, cutoff: 200, q: 2 }, { param: 'q', value: 8 }, { param: 'cutoff', to: 9000 }));
+  runs.push(await swapEqualsOffline(context, byName.sample_source));
   const fft = await createFFT(512);
   fft.time.set(noise(512, 9));
   const original = fft.time.slice();
@@ -118,7 +161,7 @@ try {
   const roundTrip = Math.max(...fft.inverse().map((v, i) => Math.abs(v / 512 - original[i])));
   const chain = await graphChain(context, byName.adaa_saturate, byName.trapezoidal_svf);
   await context.close();
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 1, chain, fft: { size: 512, roundTrip }, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

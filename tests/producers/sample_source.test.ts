@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { dcFilter } from '../../src/filters/dc_filter.ts';
 import { createEngine } from '../../src/offline.ts';
 import { sampleSource } from '../../src/producers/sample_source.ts';
-import { RESET } from '../../src/spec.ts';
 import { noise, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
@@ -112,20 +111,37 @@ describe('sample_source (Vital port)', () => {
     expect(same(y!.subarray(1024), plain!.subarray(0, 1024))).toBe(true);
   });
 
-  test('a reset record returns to a fresh instance, the recording kept', async () => {
+  test('a reset event on a 64-sample boundary returns to a fresh instance, the recording kept', async () => {
     const sample = mono(noise(3000, 11, 0.5));
     const params = { ...RECORDED, transpose: 3, randomStart: 1, loop: 1 };
     const [fresh] = await play({ sampleRate: SR, frames: 1024, params, sample });
-    const engine = createEngine(sampleSource.spec, await sampleSource.load(), SR, 2, params, 0.1);
-    engine.loadSample(sample);
-    engine.schedule(1024, RESET, 0);
-    const out = new Float32Array(2048);
-    for (let at = 0; at < 2048; at += 256) {
-      engine.process(256);
-      out.set(engine.outputs[0]!.subarray(0, 256), at);
-    }
-    expect(same(out.subarray(1024), fresh!)).toBe(true);
-    expect(same(out.subarray(0, 1024), fresh!)).toBe(true);
+    const [y] = await play({ sampleRate: SR, frames: 2048, params, sample, events: [{ frame: 1024, reset: true }] });
+    expect(same(y!.subarray(1024), fresh!)).toBe(true);
+    expect(same(y!.subarray(0, 1024), fresh!)).toBe(true);
+  });
+
+  // The engine call the worklet makes for live.loadSample; e2e/consumer/page.mjs swaps a live node's recording.
+  test('a recording loaded between process calls plays from the next frame at the kept position', async () => {
+    const a = noise(3000, 14, 0.5), b = noise(3000, 15, 0.5);
+    // 2^-4 s is 3,000 frames at 48 kHz exactly; one frame more does not fit.
+    const engine = createEngine(sampleSource.spec, await sampleSource.load(), SR, 2, { ...RECORDED, loop: 1 }, 2 ** -4);
+    engine.loadSample(mono(a));
+    const y = new Float32Array(2800);
+    const run = (frames: number) => {
+      for (const end = engine.position + frames; engine.position < end; ) {
+        const at = engine.position, n = Math.min(engine.block, end - at);
+        engine.process(n);
+        y.set(engine.outputs[0]!.subarray(0, n), at);
+      }
+    };
+    run(700);
+    expect(() => engine.loadSample(mono(new Float32Array(3001)))).toThrow(/channel 0 \(3001 frames\) does not fit the processor's capacity/);
+    expect(() => engine.loadSample({ sampleRate: SR, channels: [b, b.subarray(1)] })).toThrow(/unequal length/);
+    run(1000 - 700); // off the 64-sample grid
+    engine.loadSample(mono(b));
+    run(1800);
+    for (let i = 3; i < 1000; i++) expect(y[i]).toBe(f32(CENTER * a[i - 3]!)); // the rejected ones left it playing
+    for (let i = 1000; i < 2800; i++) expect(y[i]).toBe(f32(CENTER * b[i - 3]!));
   });
 
   test('any split into process calls gives the same samples, with a recording and events', async () => {

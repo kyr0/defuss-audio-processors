@@ -1,31 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { combFilter } from '../../src/filters/comb_filter.ts';
-import { createEngine } from '../../src/offline.ts';
-import { RESET } from '../../src/spec.ts';
 import { noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture, type Fixture } from '../vital.ts';
 
-/** Renders a fixture case; its "reset" events become reset records on the engine. */
-async function renderCase(f: Fixture): Promise<Float32Array[]> {
-  const events = f.json.events.filter((e) => e.param !== 'reset');
-  const resets = f.json.events.filter((e) => e.param === 'reset');
-  if (!resets.length) return combFilter.render({ sampleRate: SR, input: f.input!, params: f.json.params, events });
-  return renderWithResets(f.input!, f.json.params, resets.map((e) => e.frame));
-}
+/** Renders a fixture case; its "reset" events become render() reset events. */
+const renderCase = (f: Fixture) => renderWithResets(f.input!, f.json.params,
+  f.json.events.filter((e) => e.param === 'reset').map((e) => e.frame), f.json.events.filter((e) => e.param !== 'reset'));
 
-async function renderWithResets(input: Float32Array[], params: Record<string, number>, resets: number[]) {
-  const engine = createEngine(combFilter.spec, await combFilter.load(), SR, input.length, params);
-  for (const frame of resets) engine.schedule(frame, RESET, 0);
-  const n = input[0]!.length;
-  const out = input.map(() => new Float32Array(n));
-  for (let b = 0; b < n; b += engine.block) {
-    const m = Math.min(engine.block, n - b);
-    engine.inputs.forEach((buffer, c) => buffer.set(input[c]!.subarray(b, b + m)));
-    engine.process(m);
-    engine.outputs.forEach((buffer, c) => out[c]!.set(buffer.subarray(0, m), b));
-  }
-  return out;
-}
+const renderWithResets = (input: Float32Array[], params: Record<string, number>, resets: number[],
+  events: { frame: number; param: string; value: number }[] = []) =>
+  combFilter.render({ sampleRate: SR, input, params, events: [...events, ...resets.map((frame) => ({ frame, reset: true as const }))] });
 
 describe('comb_filter (Vital port)', () => {
   // Vital's arithmetic in Vital's order. Where a case differs, the cause is libm: musl's tanf rounds the band-spread
