@@ -1,10 +1,10 @@
 # defuss-audio-processors
 
-Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 33 processors, 28 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the other five leave mixing, feedback and dry/wet balance to your own glue code. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
+Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 41 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the other ten are this library's own and leave mixing, feedback and dry/wet balance to your own glue code. The package also holds two tools that are not processors: an FFT and a sample-rate converter. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
 
 ## Processors
 
-Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; the FFT's path exports `create` and `fft`. "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
+Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; the FFT's path exports `create` and `fft`, the resampler's `resample`, `create` and `resampler`. "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
 
 ### Filters ([c/filters/ARCH.md](c/filters/ARCH.md))
 
@@ -39,6 +39,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/effects/delay` | `delay` | Vital's stereo feedback delay, ping-pong styles included | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb, wet signal only | 1 in, 2 out | this library |
 | `defuss-audio-processors/effects/gate` | `gate` | Noise gate with hysteresis, hold and a closed-gain range, detection linked across channels | one per input | this library |
+| `defuss-audio-processors/effects/limiter` | `limiter` | True-peak lookahead limiter with one gain for both channels; its lookahead is its latency | 2 in, 2 out | this library |
 | `defuss-audio-processors/effects/reverb` | `reverb` | Vital's 16-line feedback-delay-network reverb with chorus and predelay | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/chorus` | `chorus` | Vital's chorus: up to four voice pairs of modulated delays | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/flanger` | `flanger` | Vital's flanger: a short feedback delay swept by a triangle LFO | 2 in, 2 out | Vital |
@@ -50,6 +51,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 |---|---|---|---|---|
 | `defuss-audio-processors/analysis/yin` | `yin` | YIN pitch detector | 1 in; 2 out: Hz and confidence | this library |
 | `defuss-audio-processors/analysis/fft` | `create`, `fft` | Real FFT of one size; not a processor | an API, see [FFT](#fft) | this library |
+| `defuss-audio-processors/analysis/loudness_meter` | `loudnessMeter` | EBU R 128 loudness meter: momentary, short-term and integrated loudness, loudness range, maximum true peak | 2 in; 7 out: the readings, each held for 100 ms | this library |
 
 ### Modulators ([c/modulators/ARCH.md](c/modulators/ARCH.md))
 
@@ -74,13 +76,14 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/utilities/peak_meter` | `peakMeter` | Peak, RMS and remembered peak per channel | 2 in; 6 out: peak, RMS, remembered peak, each left then right | Vital |
 | `defuss-audio-processors/utilities/legato_filter` | `legatoFilter` | Passes voice triggers, dropping a note-on after a note-on while legato is on | generator, 1 out | Vital |
 | `defuss-audio-processors/utilities/portamento_slope` | `portamentoSlope` | A pitch in MIDI notes that glides to its target after a note-on | generator, 1 out | Vital |
-| `defuss-audio-processors/utilities/resampler` | `resample` | Converts a recording to another sample rate (a tool, not a processor) | any channel count | this library |
+| `defuss-audio-processors/utilities/loudness_match` | `loudnessMatch` | Plays a processed signal at the loudness of its dry source, for A/B listening | 4 in: dry left, right, processed left, right; 2 out | this library |
+| `defuss-audio-processors/utilities/resampler` | `resample`, `create` | Converts a recording to another sample rate; not a processor | an API, see [Resampling a recording](#resampling-a-recording) | this library |
 
 ### Parameters
 
 Each processor's `spec.params` lists every parameter with its default, range and unit; the source is `src/<group>/<module>.ts`. The Wasm module clamps values to those ranges. trapezoidal_svf, onepole_filter, linkwitz_riley_filter and the plate also clamp their frequencies to 0.49 × the sample rate. Enumerated parameters take the index of their value name.
 
-A parameter event reaches the processor on its exact frame. This library's own processors and onepole_filter act on that sample. The other ports from Vital apply it at the next 64-sample boundary counted from the stream start, because Vital applies a change once per `process()` call; envelope and legato_filter act on a trigger's own sample. [ARCH.md](ARCH.md#ports-from-vital) explains the rule and its exceptions.
+A parameter event reaches the processor on its exact frame. This library's own processors and onepole_filter act on that sample; loudness_meter and loudness_match take it there, and their output shows it where their 100 ms step or 10 ms sub-block ends. The other ports from Vital apply it at the next 64-sample boundary counted from the stream start, because Vital applies a change once per `process()` call; envelope and legato_filter act on a trigger's own sample. [ARCH.md](ARCH.md#ports-from-vital) explains the rule and its exceptions.
 
 ## Install
 
@@ -114,7 +117,7 @@ Events on one frame apply in the order you list them, so a reset listed after a 
 
 ### Generators
 
-The modulators, sample_source, legato_filter and portamento_slope are generators: they take no input, so `render` takes a number of `frames` instead. A trigger is a parameter event, such as a `gate` of 1 for a note-on and 0 for a note-off:
+The modulators, sample_source, noise, legato_filter and portamento_slope are generators: they take no input, so `render` takes a number of `frames` instead. A trigger is a parameter event, such as a `gate` of 1 for a note-on and 0 for a note-off:
 
 ```ts
 import { envelope } from 'defuss-audio-processors/modulators/envelope';
@@ -130,7 +133,7 @@ const [env] = await envelope.render({
 });
 ```
 
-envelope and legato_filter act on a trigger's own sample; synth_lfo, random_lfo, trigger_random, sample_source and portamento_slope act on a note-on at the next 64-sample boundary. `customShape(points)` from the synth_lfo entry point returns the events that draw a custom LFO shape. Live, a generator has no input rings and makes one render quantum per audio callback.
+envelope and legato_filter act on a trigger's own sample; synth_lfo, random_lfo, trigger_random, sample_source and portamento_slope act on a note-on at the next 64-sample boundary. noise has no trigger: a `seed` event restarts its sequence on that sample. `customShape(points)` from the synth_lfo entry point returns the events that draw a custom LFO shape. Live, a generator has no input rings and makes one render quantum per audio callback.
 
 ### Playing a recording
 
@@ -181,6 +184,43 @@ fft.time.set(block);
 const spectrum = fft.forward(); // [0] DC, [1] Nyquist, then re, im of bins 1 to 511
 ```
 
+### Comparing processed and dry signals
+
+An A/B comparison of a dry and a processed signal should judge the processing, not a difference in level. `loudnessMatch` takes the dry signal as its reference and the processed one as its signal, and outputs the processed signal at the dry one's loudness (ITU-R BS.1770-4, over the last `window` seconds), so switching between the two compares the processing, not the level:
+
+```ts
+import { adaaSaturate } from 'defuss-audio-processors/effects/adaa_saturate';
+import { loudnessMatch } from 'defuss-audio-processors/utilities/loudness_match';
+
+const dry = [left, right];
+const driven = await adaaSaturate.render({ sampleRate: 48000, input: dry, params: { drive: 18 } });
+const matched = await loudnessMatch.render({
+  sampleRate: 48000,
+  input: [...dry, ...driven], // reference left, right, then signal left, right
+  params: { window: 3, maxGain: 24 },
+});
+// Play `dry` and `matched` in turn: they have the same K-weighted loudness.
+```
+
+The gain starts at 0 dB and settles over the first `window` seconds, smoothed with the time constant `smoothing` (0.5 s by default). VERIFIED (`tests/utilities/loudness_match.test.ts`, 48 kHz, default settings): a copy of the reference at −6 dB comes out equal to the reference within 1e-5 of full scale after 5 s. Wherever either input is at or below −70 LUFS, the gain holds: a gap in the processed signal is never boosted, and a reverb tail after the dry signal ends keeps the gain it had. `maxGain` bounds the gain either way. [c/utilities/ARCH.md](c/utilities/ARCH.md#loudness-match) has the signal flow and the measurements.
+
+### Resampling a recording
+
+`resample(recording, sampleRate)` converts a whole recording, in the layout `sampleSource` takes, to another rate. It is a tool, not a processor, because a processor keeps one output frame per input frame. Both rates lie between 1 kHz and 768 kHz, at any ratio, and each channel gets round(frames × new rate / old rate) frames.
+
+```ts
+import { create, resample } from 'defuss-audio-processors/utilities/resampler';
+
+// buffer: any AudioBuffer
+const recording = { sampleRate: buffer.sampleRate, channels: [buffer.getChannelData(0), buffer.getChannelData(1)] };
+const at48k = await resample(recording, 48000); // quality 'high'
+
+const converter = await create('fast'); // builds its kernel table once
+const clips = recordings.map((r) => converter.resample(r, 44100)); // recordings: { sampleRate, channels }[]
+```
+
+`high`, the default, passes frequencies up to 0.90 of the lower rate's Nyquist frequency and attenuates aliases and images by at least 120 dB; `fast` passes up to 0.80 and attenuates by at least 80 dB with a third of the taps. VERIFIED (`tests/utilities/resampler.test.ts`): sines converted between 44.1, 48 and 96 kHz keep frequency, phase and level within 1.8e-7 (high) and 3.4e-5 (fast) of a 0.5 sine. [c/utilities/ARCH.md](c/utilities/ARCH.md#resampler) has the method and the measurements.
+
 ## Live processing
 
 Live use needs a cross-origin-isolated page (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), because the rings are `SharedArrayBuffer`s.
@@ -219,7 +259,7 @@ The channels are copied on the main thread and their buffers transferred, so the
 
 ## C cores for glue code
 
-The DSP lives in header-only C under `c/` in the published package. Each core is a struct plus `static inline` functions: `init(state, sample_rate)`, `set(state, param, value)`, `reset(state)`, a per-sample `tick` and a block `process`. Cores allocate nothing (cores with delay lines, coefficient tables or a recording take caller-owned memory), so glue code embeds them by value and the compiler fuses their ticks into one loop:
+The DSP lives in header-only C under `c/` in the published package. Each core is a struct plus `static inline` functions: `init(state, sample_rate)`, `set(state, param, value)`, `reset(state)`, a per-sample `tick` and a block `process`. Cores allocate nothing (cores with delay lines, coefficient tables, histograms or a recording take caller-owned memory), so glue code embeds them by value and the compiler fuses their ticks into one loop:
 
 ```c
 #include "c/filters/trapezoidal_svf.h"
