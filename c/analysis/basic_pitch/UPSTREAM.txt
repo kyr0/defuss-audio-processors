@@ -1,0 +1,21 @@
+Spotify Basic Pitch weights, for defuss-audio-processors
+
+Model:   nmp.onnx, the ICASSP 2022 note model as ONNX (opset 15, 248 nodes, 36,037 parameter values)
+         sha256 2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec
+Source:  https://github.com/spotify/basic-pitch, revision fa5997af0a8210982619003269994a1be25eddf3, as the
+         chord-ranking prototype ships it in plans/defuss-chord-ranking/models/ (gitignored)
+License: Apache-2.0, Copyright 2022 Spotify AB: LICENSE and NOTICE in this folder, copied byte for byte from the
+         prototype's models/ (sha256 929c910b...af211c37 and b810e55c...2dcde905)
+
+Files:
+  weights.h  generated, do not edit: the weights and constants of the note path (output StatefulPartitionedCall:1),
+             each the model's float32 value as an exact hex float literal; the onset head (output :2) is left out
+  LICENSE, NOTICE  verbatim
+
+Generator (deterministic: a rerun writes the same bytes, sha256 7a7f5339...f754c45c on 2026-12-05):
+  uv run --quiet scripts/basic-pitch-weights.py plans/defuss-chord-ranking/models/nmp.onnx
+  (PEP 723: Python 3.12, numpy 2.3.5, onnx 1.19.1; it checks the model's sha256 and asserts the graph's structure:
+  op types, shapes, strides and pads along the path from output :1 back to the input)
+
+To update: point the generator at a new model, bump SHA256 in it, rerun scripts/basic-pitch-reference.py fixtures and
+corpus, then bun test tests/analysis/basic_pitch.test.ts and scripts/basic-pitch-eval.mjs.
