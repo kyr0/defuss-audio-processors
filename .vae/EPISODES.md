@@ -184,3 +184,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T22:50:25Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: Decisions 2 (B, P) learn=none: epistemic precision in prose; reviewed by the gate's page step
 2026-12-05T22:50:25Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: Decisions 4 (P) learn=none: wording
 2026-12-05T22:50:25Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: gate row (L) learn=none: plan text; M4's bit-exact default test will enforce it when implemented
+2026-12-05T22:51:33Z s=4f09d0b7 FINDING 205ae32/f59f32e delta: c/effects/transient_shaper.h, c/effects/vocoder.h, site/tool-card.ts, tests/dsp.ts, e2e/docs.ts learn=none: no defect
+2026-12-05T23:11:12Z s=b1183a63 FINDING site/catalog.ts:controls (labels inside groups) learn=none: visual wording; checked by screenshot, not mechanically
+2026-12-05T23:11:12Z s=b1183a63 FINDING site/catalog.ts:COMPRESSOR_BANDS caption learn=none: pre-existing caption bug found while reviewing the screenshot; the catalog test counts captions, not their words

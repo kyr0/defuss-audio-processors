@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { catalog, controls, renderCard, renderSections } from '../../site/catalog.ts';
+import { grouped } from '../../site/layouts.ts';
 
 const root = join(import.meta.dir, '../..');
 const cards = await catalog(root, (path) => import(join(root, 'src', `${path}.ts`)));
@@ -83,6 +84,20 @@ describe('docs catalog', () => {
   // Requested 2026-12-05: descriptions say what a module does; the footer credits where it comes from.
   test('no card description names Vital\'s', () => {
     for (const card of cards) expect(`${card.path}: ${card.description}`).not.toContain('Vital\'s');
+  });
+
+  // Requested 2026-12-05: knobs grouped by meaning (plans/2026-12-05_22-48_card-ux.md, M1).
+  test('a module with a layout shows every control once, inside a named group, and groups only its parameters', () => {
+    for (const card of cards.filter((c) => c.processor)) {
+      const names = grouped(card.processor!.spec.name);
+      if (!names) continue;
+      const params = new Set(card.processor!.spec.params.map((p) => p.name));
+      for (const n of names) expect(`${card.path}.${n} ${params.has(n)}`).toBe(`${card.path}.${n} true`);
+      const { rack } = controls(card), shown = [...rack.matchAll(/data-param="([^"]+)"/g)].map((m) => m[1]);
+      const outside = rack.replace(/<fieldset class="dap-group">[\s\S]*?<\/fieldset>/g, '');
+      expect(`${card.path}: ${[...outside.matchAll(/data-param="([^"]+)"/g)].map((m) => m[1]).join(',')}`).toBe(`${card.path}: `);
+      expect(`${card.path}: ${rack.includes('<legend>More</legend>')} ${new Set(shown).size === shown.length}`).toBe(`${card.path}: false true`);
+    }
   });
 
   test('the sections link every card by its route', () => {

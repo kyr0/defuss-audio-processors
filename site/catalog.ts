@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParamSpec, Processor } from '../src/index.ts';
 import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
+import { groups, shortName } from './layouts.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
@@ -204,14 +205,14 @@ export function knobStyle(p: ParamSpec, integer = INTEGER.has(p.name)): { scale:
 
 const label = (name: string) => name.replace(/([a-z])([A-Z0-9])/g, '$1 $2').toLowerCase();
 
-function knob(id: string, p: ParamSpec, size: string, extra = '', value = p.default, integer?: boolean): string {
+function knob(id: string, p: ParamSpec, size: string, extra = '', value = p.default, integer?: boolean, text = label(p.name)): string {
   const s = knobStyle(p, integer), inputId = `${id}-${p.name}`;
   const attrs = [
     `class="knob"`, size && `data-size="${size}"`, `data-scale="${s.scale}"`, `data-format="${s.format}"`,
     s.unit && `data-unit="${s.unit}"`, s.exponent && `data-exponent="${s.exponent}"`, s.origin !== undefined && `data-origin="${s.origin}"`,
     `data-default="${p.default}"`, s.step === '1' && p.max - p.min <= 48 && 'data-ticks', extra,
   ].filter(Boolean).join(' ');
-  return `<div ${attrs}><input class="knob-input" type="range" id="${inputId}" name="${p.name}" data-param="${p.name}" min="${p.min}" max="${p.max}" step="${s.step}" value="${value}" /><label class="knob-label" for="${inputId}">${esc(label(p.name))}</label><output class="knob-value" for="${inputId}">${value}</output></div>`;
+  return `<div ${attrs}><input class="knob-input" type="range" id="${inputId}" name="${p.name}" data-param="${p.name}" min="${p.min}" max="${p.max}" step="${s.step}" value="${value}" /><label class="knob-label" for="${inputId}">${esc(text)}</label><output class="knob-value" for="${inputId}">${value}</output></div>`;
 }
 
 /** One control per parameter: a knob, a select for an enum, a switch for off|on, buttons for events, a number field
@@ -220,7 +221,8 @@ export function controls(card: Card): { rack: string; events: string } {
   const spec = card.processor!.spec, id = card.path.replace('/', '-');
   const shown = spec.params.filter((p) => !HIDDEN[spec.name]?.includes(p.name));
   const size = shown.length > 8 ? 'sm' : '';
-  const rack: string[] = [], events: string[] = [], preset = PRESETS[spec.name] ?? {};
+  const control = new Map<string, string>(), events: string[] = [], preset = PRESETS[spec.name] ?? {};
+  const text = (name: string) => label(shortName(spec.name, name));
   for (const p of shown) {
     const start = preset[p.name] ?? p.default;
     const ev = EVENTS[p.name];
@@ -231,21 +233,26 @@ export function controls(card: Card): { rack: string; events: string } {
     }
     const inputId = `${id}-${p.name}`;
     if (p.values && p.values.length === 2 && /^(off|standby)$/.test(p.values[0]!)) {
-      rack.push(`<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${inputId}" data-param="${p.name}"${start ? ' checked' : ''} /><label for="${inputId}">${esc(label(p.name))}</label></div>`);
+      control.set(p.name, `<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${inputId}" data-param="${p.name}"${start ? ' checked' : ''} /><label for="${inputId}">${esc(text(p.name))}</label></div>`);
     } else if (p.values) {
       const options = p.values.map((v, i) => `<option value="${i}"${i === start ? ' selected' : ''}>${esc(v)}</option>`).join('');
-      rack.push(`<div class="dap-field"><label class="label" for="${inputId}">${esc(label(p.name))}</label><select class="select" data-size="sm" id="${inputId}" data-param="${p.name}">${options}</select></div>`);
+      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">${esc(text(p.name))}</label><select class="select" data-size="sm" id="${inputId}" data-param="${p.name}">${options}</select></div>`);
     } else if (p.name === 'seed') {
-      rack.push(`<div class="dap-field"><label class="label" for="${inputId}">seed</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="seed" min="${p.min}" max="${p.max}" step="1" value="${p.default}" /></div>`);
+      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">seed</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="seed" min="${p.min}" max="${p.max}" step="1" value="${p.default}" /></div>`);
     } else {
       const when = WHEN[spec.name]?.[p.name];
-      rack.push(knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start, INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name)));
+      control.set(p.name, knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start, INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name), text(p.name)));
     }
   }
+  // The controls in their groups (site/layouts.ts): a titled fieldset each, or the bare controls for one untitled group.
+  const rack = groups(spec.name, [...control.keys()]).map((g) => g.title
+    ? `<fieldset class="dap-group"><legend>${esc(g.title)}</legend>${g.params.map((n) => control.get(n)).join('')}</fieldset>`
+    : g.params.map((n) => control.get(n)).join(''));
   // sample_source sizes its capacity to the sample it gets; the others show theirs.
   if (spec.capacity && spec.name !== 'sample_source') {
     const c = spec.capacity;
-    rack.push(knob(id, { name: c.name, default: c.default, min: 0, max: c.max, unit: 's' }, size, 'data-capacity title="Buffer size, fixed when a run starts"'));
+    const buffer = knob(id, { name: c.name, default: c.default, min: 0, max: c.max, unit: 's' }, size, 'data-capacity title="Buffer size, fixed when a run starts"');
+    rack.push(rack.some((g) => g.startsWith('<fieldset')) ? `<fieldset class="dap-group"><legend>Buffer</legend>${buffer}</fieldset>` : buffer);
   }
   // Live, these cards play Render's event pattern too, until this switch stops it (site/processor-card.ts).
   if (events.length && PATTERNED.has(spec.name))
@@ -267,7 +274,7 @@ function extras(card: Card): string {
     case 'effects/equalizer':
       return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Equalizer response"><script type="application/json" class="envelope-source">{"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":82,"Q":0.5},{"id":"band","label":"Band","type":"peaking","frequency":831,"gain":0,"Q":0.6},{"id":"high","label":"High","type":"highshelf","frequency":2637,"Q":0.5}]}</script></div>`;
     case 'effects/compressor':
-      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-readonly data-range="60" aria-label="${b} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${b} band</b> · ${range}: output level against input level, from the band's upper threshold, upper ratio and gain</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
+      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, title, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-readonly data-range="60" aria-label="${title} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${title} band</b> · ${range}: output level against input level, from the band's upper threshold, upper ratio and gain</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
     case 'effects/limiter':
       return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-readonly data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div><figcaption>Output level against input level: unchanged below the ceiling, held at it above</figcaption></figure>${levelChange(card)}</div>`;
     case 'effects/gate':
@@ -303,7 +310,7 @@ function extras(card: Card): string {
 }
 
 /** The compressor's bands with the frequencies its crossovers give them (src/effects/compressor.ts). */
-const COMPRESSOR_BANDS = [['low', 'below 120 Hz'], ['band', '120 Hz to 2.5 kHz'], ['high', 'above 2.5 kHz']] as const;
+const COMPRESSOR_BANDS = [['low', 'Low', 'below 120 Hz'], ['band', 'Mid', '120 Hz to 2.5 kHz'], ['high', 'High', 'above 2.5 kHz']] as const;
 
 /** A level-change tacho for the dynamics processors: output level minus input level. */
 function levelChange(card: Card): string {
