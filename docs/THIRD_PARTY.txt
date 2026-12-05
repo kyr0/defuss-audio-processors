@@ -1,0 +1,109 @@
+Third-party material in this repository and its published package
+
+Vital synthesis sources (vendored in vendor/vital/ as the reference for ported modules; not in the npm package)
+  Source: https://github.com/mtytel/vital, commit 636ca0ef517a4db087a6a08a6a8a5e704e21f836
+  Copyright 2013-2019 Matt Tytel. GNU General Public License v3.0 or later (vendor/vital/LICENSE).
+  Ported modules in c/<group>/ name their Vital source file and carry the same license. Vital's README forbids using
+  the names "Vital", "Vital Audio", "Tytel" or "Matt Tytel" to name distributions; this package uses none of them.
+  vendor/vital/third_party/json/json.h: nlohmann/json 3.1.2, MIT License, Copyright 2013-2018 Niels Lohmann.
+
+defuss chord-ranking lab (ported into c/analysis/chord_spectral.h, c/analysis/chord_decoder.h and
+src/analysis/chords.ts)
+  MIT License, Copyright (c) 2026 defuss chord-ranking contributors. The notice is kept in the ported headers:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+  Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+  WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+  COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Spotify Basic Pitch model weights (c/analysis/basic_pitch/weights.h, compiled into wasm/analysis/basic_pitch.wasm)
+  Source: https://github.com/spotify/basic-pitch, revision fa5997af0a8210982619003269994a1be25eddf3, file nmp.onnx
+  (SHA-256 2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec), as distributed with the chord-ranking lab.
+  Copyright 2022 Spotify AB. Apache License 2.0; the license and NOTICE texts are in c/analysis/basic_pitch/LICENSE and
+  c/analysis/basic_pitch/NOTICE, and c/analysis/basic_pitch/UPSTREAM.txt records the extraction. The weights are the
+  model's float32 values, without the onset head's; the inference code in c/analysis/basic_pitch.h is this package's.
+
+Isolated Guitar Chords Dataset (test and e2e fixtures only; not in the npm package)
+  severyn-k, https://huggingface.co/datasets/severyn-k/isolated-guitar-chords, revision
+  873968c2499d528e57e9909001d4329917f3d677, Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  input/c-major.wav and tests/fixtures/analysis/chords/c-major.wav are its C-major test take 1, unmodified;
+  tests/fixtures/analysis/chords/fender-majmin.json and reference.json hold numbers the lab computed from its takes
+  (tests/fixtures/analysis/chords/RECORDINGS.md).
+
+ringbuf.js 0.4.0 (bundled into dist/)
+  Copyright Paul Adenot. Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
+  Source: https://github.com/padenot/ringbuf.js (unmodified; npm package ringbuf.js@0.4.0)
+
+PFFFT 1.3.2 (vendored in c/pffft/, compiled into the analysis modules fft, yin, tapping, sung_notes, chords and
+basic_pitch in wasm/analysis/)
+  Source: https://github.com/marton78/pffft, tag v1.3.2, commit 74d3570c5f291814454447888ae6bcc4d986b4e3
+  Float transforms only; local changes are listed in c/pffft/UPSTREAM.txt. License (FFTPACK v5 terms):
+
+  Copyright (c) 2020  Dario Mambro ( dario.mambro@gmail.com )
+  Copyright (c) 2019  Hayati Ayguen ( h_ayguen@web.de )
+  Copyright (c) 2013  Julien Pommier ( pommier@modartt.com )
+
+  Copyright (c) 2004 the University Corporation for Atmospheric
+  Research ("UCAR"). All rights reserved. Developed by NCAR's
+  Computational and Information Systems Laboratory, UCAR,
+  www.cisl.ucar.edu.
+
+  Redistribution and use of the Software in source and binary forms,
+  with or without modification, is permitted provided that the
+  following conditions are met:
+
+  - Neither the names of NCAR's Computational and Information Systems
+  Laboratory, the University Corporation for Atmospheric Research,
+  nor the names of its sponsors or contributors may be used to
+  endorse or promote products derived from this Software without
+  specific prior written permission.  
+
+  - Redistributions of source code must retain the above copyright
+  notices, this list of conditions, and the disclaimer below.
+
+  - Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions, and the disclaimer below in the
+  documentation and/or other materials provided with the
+  distribution.
+
+  THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+  EXPRESS OR IMPLIED, INCLUDING, BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE CONTRIBUTORS OR COPYRIGHT
+  HOLDERS BE LIABLE FOR ANY CLAIM, INDIRECT, INCIDENTAL, SPECIAL,
+  EXEMPLARY, OR CONSEQUENTIAL DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+  ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+  CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
+  SOFTWARE.
+
+Docs site (docs/, built by scripts/build-docs.ts; not in the npm package; each license text is copied to
+docs/vendor/licenses/)
+  defuss-shadcn 0.10.2, MIT, Copyright 2026 Aron Homberg and 2026 Cody Lindley: its core and component files, unmodified, in
+  docs/vendor/shadcn/ with its NOTICE.txt; its core embeds defuss-query 0.2.0 and defuss-morph 0.2.0 (MIT).
+  defuss-dom-router 0.1.1, MIT, Copyright 2019-2026 Aron Homberg: bundled into docs/app.js.
+  lucide 1.88.0, ISC, Copyright 2026 Lucide Icons and Contributors: the icons the page uses, bundled into docs/app.js.
+  Bricolage Grotesque, Instrument Sans and JetBrains Mono (npm @fontsource-variable/* 5.3.0), SIL Open Font License
+  1.1: the font files in docs/vendor/fonts/, unmodified.
+  docs/audio/*.wav are synthesized by scripts/docs-audio.ts (this repository, GPL-3.0-or-later); no recording is
+  sampled.
+
+wasi-libc / musl libm (math functions compiled into wasm/*.wasm)
+  musl: MIT License, Copyright 2005-2020 Rich Felker et al.
+  wasi-libc: Apache-2.0 WITH LLVM-exception, MIT, CC0; https://github.com/WebAssembly/wasi-libc
+  Built with wasi-sdk 34, https://github.com/WebAssembly/wasi-sdk
+
+Algorithms implemented from publications (no code copied):
+  A. de Cheveigne, H. Kawahara, "YIN, a fundamental frequency estimator for speech and music", JASA 111(4), 2002
+  J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997
+  A. Simper, "Linear Trap Optimised SVF", Cytomic, 2013
+  V. Zavalishin, "The Art of VA Filter Design", 2018
+  J. Parker, V. Zavalishin, E. Le Bivic, "Reducing the aliasing of nonlinear waveshaping using continuous-time convolution", DAFx 2016
+  R. Bristow-Johnson, "Audio EQ Cookbook", W3C Note, 2021 (test reference)

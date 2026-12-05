@@ -2,6 +2,12 @@
 
 Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 41 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the other ten are this library's own and leave mixing, feedback and dry/wet balance to your own glue code. The package also holds three tools that are not processors: an FFT, a sample-rate converter and a tap detector that turns taps on a table into kick events. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
 
+## Try every module in the browser
+
+`docs/` is a static page with one card per export: the 41 processors and the 6 tools. Each card runs its module live, in an AudioWorklet between rings while its knobs send control events, or offline, rendering the selected recording and playing the result; its status line reports how fast the render ran. The input is one of three recordings in `docs/audio/` (an electric piano playing C, Am, F and G; drums and bass at 100 BPM; a sung melody), synthesized by `scripts/docs-audio.ts` through this package's chorus, plate and limiter and set to -16 LUFS by its loudness meter. Live mode also takes the microphone.
+
+`make docs` rebuilds the site. Serve `docs/` with any static file server, or publish it with GitHub Pages from the `docs/` folder of the branch. The host needs to send no COOP or COEP header: `docs/coi.js` is a service worker that adds both, because live mode needs `SharedArrayBuffer`. VERIFIED: `make e2e` serves `docs/` without those headers to Chromium 151, which runs every card offline and live with sound at the output and requests nothing from another origin; the chord card names C, Am, F and G on the keys recording, the sung-notes card finds the melody's nine notes, and the tap card finds at least 16 taps in the groove.
+
 ## Processors
 
 Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; the FFT's path exports `create` and `fft`, the resampler's `resample`, `create` and `resampler`, and the tap detector's `detectTaps`, `TapDetector` and the calibration and rhythm functions of [Tap detection](#tap-detection). "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
@@ -363,7 +369,8 @@ static void strip_process(channel_strip *s, const float *in, float *out, uint32_
 ```sh
 make setup   # mise tools (bun, node, wasi-sdk 34), locked packages, Chromium for the e2e
 make test    # compile the Wasm modules, run the DSP and runtime tests
-make e2e     # pack, install in a clean consumer, render input/e2e.wav, compare live with offline in Chromium
+make e2e     # pack, install in a clean consumer, render input/e2e.wav, compare live with offline in Chromium, run every docs card
+make docs    # rebuild the docs site in docs/ (make e2e fails while it is stale)
 make bench   # offline render speed, YIN's FFT vs direct A/B and the tap detector's evaluation under Node and Bun → output/
 make metrics # Wasm size and per-instance memory of each module
 make oracle  # rebuild Vital's original modules natively and re-record tests/fixtures/ (not needed for the tests)

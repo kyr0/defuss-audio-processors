@@ -84,6 +84,17 @@ basic_pitch in wasm/analysis/)
   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
   SOFTWARE.
 
+Docs site (docs/, built by scripts/build-docs.ts; not in the npm package; each license text is copied to
+docs/vendor/licenses/)
+  defuss-shadcn 0.10.2, MIT, Copyright 2026 Aron Homberg and 2026 Cody Lindley: its core and component files, unmodified, in
+  docs/vendor/shadcn/ with its NOTICE.txt; its core embeds defuss-query 0.2.0 and defuss-morph 0.2.0 (MIT).
+  defuss-dom-router 0.1.1, MIT, Copyright 2019-2026 Aron Homberg: bundled into docs/app.js.
+  lucide 1.88.0, ISC, Copyright 2026 Lucide Icons and Contributors: the icons the page uses, bundled into docs/app.js.
+  Bricolage Grotesque, Instrument Sans and JetBrains Mono (npm @fontsource-variable/* 5.3.0), SIL Open Font License
+  1.1: the font files in docs/vendor/fonts/, unmodified.
+  docs/audio/*.wav are synthesized by scripts/docs-audio.ts (this repository, GPL-3.0-or-later); no recording is
+  sampled.
+
 wasi-libc / musl libm (math functions compiled into wasm/*.wasm)
   musl: MIT License, Copyright 2005-2020 Rich Felker et al.
   wasi-libc: Apache-2.0 WITH LLVM-exception, MIT, CC0; https://github.com/WebAssembly/wasi-libc

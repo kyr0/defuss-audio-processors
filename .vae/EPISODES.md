@@ -160,3 +160,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T02:54:17Z s=b1183a63 FINDING c/analysis/ARCH.md:Basic Pitch B04 learn=none: Numbers restored to the measurements.
 2026-12-05T02:54:17Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:Integrate learn=none: Honest milestone state.
 2026-12-05T02:54:17Z s=b1183a63 FINDING scripts/basic-pitch-weights.py:header() learn=none: Generated files are edited through their generator; one-off.
+2026-12-05T14:13:05Z s=b1183a63 FINDING site/tool-card.ts:basic_pitch offline learn=none: a display alignment; the e2e checks the card renders and plays, not pixel positions
+2026-12-05T14:13:05Z s=b1183a63 FINDING site/tool-card.ts:screen labels learn=none: label text
+2026-12-05T14:13:05Z s=b1183a63 FINDING package.json:devDependencies learn=none: dependency hygiene

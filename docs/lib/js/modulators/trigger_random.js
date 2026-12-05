@@ -1,0 +1,18 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const triggerRandom = defineProcessor({
+  name: "trigger_random",
+  wasm: new URL("../../wasm/modulators/trigger_random.wasm", import.meta.url),
+  inputs: 0,
+  outputs: 1,
+  params: [
+    { name: "seed", default: 0, min: 0, max: 16777215 },
+    { name: "noteOn", default: 0, min: 0, max: 1 }
+  ]
+});
+const { spec, load, render, live } = triggerRandom;
+
+export { live, load, render, spec, triggerRandom };

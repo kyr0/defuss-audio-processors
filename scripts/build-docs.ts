@@ -1,0 +1,116 @@
+// Builds the docs site into docs/ (GitHub Pages serves docs/index.html): the package's own build (dist/ and wasm/)
+// copied to docs/lib/ and resolved by an import map, the page's script bundled from site/, the defuss-shadcn files it
+// uses, self-hosted fonts and the three input recordings. Everything the page loads comes from docs/, so it works on
+// any static host and sends no request to a third party.
+//
+//     bun scripts/build-docs.ts [outDir]     (default docs; runs `bun run build` first unless --no-package)
+//
+// VERIFIED: two builds on one machine write identical bytes; make e2e rebuilds into tmp/ and fails when docs/ differs.
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { catalog, renderSections } from '../site/catalog.ts';
+import { recordings, wav16 } from './docs-audio.ts';
+
+const root = resolve(import.meta.dir, '..');
+const args = process.argv.slice(2);
+const out = resolve(root, args.find((a) => !a.startsWith('--')) ?? 'docs');
+const log = (msg: string, kv: Record<string, unknown> = {}) =>
+  console.log(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
+
+/** The defuss-shadcn parts the page uses: core, then components (CSS) and their scripts, in load order. */
+const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders'];
+const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders'];
+const FONTS = ['bricolage-grotesque', 'instrument-sans', 'jetbrains-mono'];
+
+function run(cmd: string[]): void {
+  const p = Bun.spawnSync(cmd, { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  if (p.exitCode !== 0) throw new Error(`${cmd.join(' ')} failed (${p.exitCode}):\n${p.stdout}\n${p.stderr}`);
+}
+
+/** Copies the files under `from` whose names pass `keep`, preserving the tree. */
+function copyTree(from: string, to: string, keep: (name: string) => boolean): number {
+  let n = 0;
+  for (const name of readdirSync(from).sort()) {
+    const src = join(from, name);
+    if (statSync(src).isDirectory()) n += copyTree(src, join(to, name), keep);
+    else if (keep(name)) {
+      mkdirSync(to, { recursive: true });
+      cpSync(src, join(to, name));
+      n++;
+    }
+  }
+  return n;
+}
+
+if (!args.includes('--no-package')) run(['bun', 'run', 'build']);
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+
+// The package as a user installs it: dist/ (scripts only, as lib/js/: a folder named dist is gitignored) and the Wasm
+// modules beside it, so dist's relative URLs (../../wasm/<group>/<name>.wasm, ./worklet.js) resolve unchanged.
+const libFiles = copyTree(join(root, 'dist'), join(out, 'lib/js'), (n) => n.endsWith('.js')) + copyTree(join(root, 'wasm'), join(out, 'lib/wasm'), (n) => n.endsWith('.wasm'));
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, { import: string }>; version: string };
+const imports = Object.fromEntries(Object.entries(pkg.exports).map(([key, e]) => [`defuss-audio-processors${key.slice(1)}`, `./lib/js/${e.import.slice('./dist/'.length)}`]));
+
+// defuss-shadcn: the minified core and components, unchanged.
+const shadcn = join(root, 'node_modules/defuss-shadcn/dist/components');
+const shadcnVersion = (JSON.parse(readFileSync(join(root, 'node_modules/defuss-shadcn/package.json'), 'utf8')) as { version: string }).version;
+const file = (name: string, ext: string) => (['core', 'shaders'].includes(name) ? `${name}.min.${ext}` : `${name}/${name}.min.${ext}`);
+for (const name of new Set([...SHADCN_CSS.map((n) => file(n, 'css')), ...SHADCN_JS.map((n) => file(n, 'js'))])) {
+  mkdirSync(dirname(join(out, 'vendor/shadcn', name)), { recursive: true });
+  cpSync(join(shadcn, name), join(out, 'vendor/shadcn', name));
+}
+cpSync(join(shadcn, 'NOTICE.txt'), join(out, 'vendor/shadcn/NOTICE.txt'));
+// The licenses of what the page ships: shadcn (with its NOTICE above), the router and lucide in app.js, the fonts.
+for (const name of ['defuss-shadcn', 'defuss-dom-router', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`)]) {
+  mkdirSync(join(out, 'vendor/licenses'), { recursive: true });
+  cpSync(join(root, 'node_modules', name, 'LICENSE'), join(out, 'vendor/licenses', `${name.replace('@fontsource-variable/', 'font-')}.txt`));
+}
+cpSync(join(root, 'THIRD_PARTY.txt'), join(out, 'THIRD_PARTY.txt'));
+cpSync(join(root, 'LICENSE'), join(out, 'LICENSE.txt'));
+
+// Fonts: each package's CSS with its url()s pointing at the copied files.
+let fontsCss = '';
+for (const font of FONTS) {
+  const dir = join(root, 'node_modules/@fontsource-variable', font), css = readFileSync(join(dir, 'index.css'), 'utf8');
+  for (const [, ref] of css.matchAll(/url\(\.\/files\/([^)]+)\)/g)) {
+    mkdirSync(join(out, 'vendor/fonts'), { recursive: true });
+    cpSync(join(dir, 'files', ref!), join(out, 'vendor/fonts', ref!));
+  }
+  fontsCss += `/* @fontsource-variable/${font} (OFL-1.1) */\n${css.replaceAll('url(./files/', 'url(./fonts/')}\n`;
+}
+writeFileSync(join(out, 'vendor/fonts.css'), fontsCss);
+
+// The page's script: site/app.ts with the package left to the import map.
+const bundle = await Bun.build({
+  entrypoints: [join(root, 'site/app.ts')], target: 'browser', format: 'esm', minify: true, sourcemap: 'none',
+  external: ['defuss-audio-processors', 'defuss-audio-processors/*'],
+});
+if (!bundle.success) throw new AggregateError(bundle.logs, 'site bundle failed');
+writeFileSync(join(out, 'app.js'), await bundle.outputs[0]!.text());
+
+// The cards, rendered from the package's own specs and doc comments.
+const cards = await catalog(root, (path) => import(join(root, 'src', `${path}.ts`)));
+const { sections, index } = renderSections(cards);
+const processors = cards.filter((c) => c.processor).length, tools = cards.length - processors;
+const facts = `<li><b>${processors}</b> processors</li><li><b>${tools}</b> analysis tools</li><li><b>${cards.length * 2}</b> ways to hear them</li><li><b>v${pkg.version}</b> GPL-3.0</li>`;
+const css = SHADCN_CSS.map((n) => `<link rel="stylesheet" href="./vendor/shadcn/${file(n, 'css')}" />`).join('\n');
+const js = SHADCN_JS.map((n) => `<script type="module" src="./vendor/shadcn/${file(n, 'js')}"></script>`).join('\n');
+const html = readFileSync(join(root, 'site/index.html'), 'utf8')
+  .replace('<!--SHADCN_CSS-->', css)
+  .replace('<!--SHADCN_JS-->', js)
+  .replace('IMPORT_MAP', JSON.stringify({ imports }, null, 1))
+  .replace('<!--INDEX-->', index)
+  .replace('<!--FACTS-->', facts)
+  .replace('<!--SECTIONS-->', sections);
+writeFileSync(join(out, 'index.html'), html);
+cpSync(join(root, 'site/site.css'), join(out, 'site.css'));
+cpSync(join(root, 'site/coi.js'), join(out, 'coi.js'));
+// GitHub Pages runs Jekyll unless told not to; the site needs none of it.
+writeFileSync(join(out, '.nojekyll'), '');
+
+// The input recordings.
+mkdirSync(join(out, 'audio'), { recursive: true });
+for (const [name, channels] of Object.entries(await recordings())) writeFileSync(join(out, 'audio', `${name}.wav`), wav16(channels, name.length));
+
+log('docs built', { out: relative(root, out) || '.', cards: cards.length, lib: libFiles, shadcn: shadcnVersion });

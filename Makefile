@@ -22,7 +22,7 @@ LOG   = var/log/$(NAME)
 PID   = tmp/$(NAME).pid
 ALIVE = [ -f $(PID) ] && kill -0 "$$(cat $(PID))" 2>/dev/null
 
-.PHONY: help setup start stop restart status log metrics bench test coverage lint e2e verify wasm build oracle
+.PHONY: help setup start stop restart status log metrics bench test coverage lint e2e verify wasm build oracle docs
 .DEFAULT_GOAL := help
 
 help: ## list the verbs with their usage (default goal)
@@ -91,6 +91,8 @@ oracle: tmp/vital-oracle/oracle wasm/analysis/fft.wasm ## record Vital's referen
 
 build: ## compile Wasm and bundle dist/ with pkgroll
 	bun run build
+docs: ## build the docs site into docs/ (GitHub Pages serves docs/index.html): every module live and offline
+	bun scripts/build-docs.ts
 metrics: wasm ## print each module's Wasm size and per-instance memory
 	@bun scripts/metrics.ts
 # scripts/tapping-eval.mjs also times defuss-drum-machine's original tap detector when plans/defuss-drum-machine (gitignored,
@@ -117,9 +119,10 @@ coverage: wasm tmp/yin-direct.wasm ## the same tests with Bun line coverage
 	bun test --coverage ./tests
 lint: ## oxlint (warnings fail) and typecheck; C warnings fail in `make wasm`
 	bun run lint
-e2e: ## pack, install in a clean consumer, render input/ offline, then live vs offline in real Chromium → output/
+e2e: ## pack, install in a clean consumer, render input/ offline, live vs offline in real Chromium, then the docs site's every card → output/
 	@mkdir -p output tmp
 	bun e2e/run.ts
+	bun e2e/docs.ts
 
 # What CI runs; the gate runs the same verbs one by one and fails while verify skips any. Fail-fast order: cheapest first.
 verify: lint test coverage e2e ## what CI runs: every gate verb, cheapest first

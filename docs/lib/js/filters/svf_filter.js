@@ -1,0 +1,27 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const svfFilter = defineProcessor({
+  name: "svf_filter",
+  wasm: new URL("../../wasm/filters/svf_filter.wasm", import.meta.url),
+  params: [
+    // Vital's filter cutoff: MIDI notes 8 to 136, default 60, in Hz as utils::midiNoteToFrequency computes them.
+    { name: "cutoff", default: 261.6255798339844, min: 12.978272438049316, max: 21096.16015625, unit: "Hz" },
+    { name: "resonance", default: 0.5, min: 0, max: 1 },
+    { name: "drive", default: 0, min: 0, max: 36, unit: "dB" },
+    { name: "blend", default: 0, min: 0, max: 2 },
+    {
+      name: "style",
+      default: 0,
+      min: 0,
+      max: 5,
+      values: ["12db", "24db", "notch swap", "dual notch band", "band peak notch", "shelving"]
+    },
+    { name: "gain", default: 0, min: -15, max: 15, unit: "dB" }
+  ]
+});
+const { spec, load, render, live } = svfFilter;
+
+export { live, load, render, spec, svfFilter };

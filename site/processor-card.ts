@@ -1,0 +1,461 @@
+/** A processor's card: its knobs set the parameters, Live runs it in an AudioWorklet between rings (control changes go
+ * through its control ring), Render renders the selected recording through a fresh instance and plays the result.
+ * How the output is heard depends on the card's kind (site/catalog.ts): audio plays, a modulator's output is the
+ * input's gain, a meter's readings move tachos while the input plays. VERIFIED: e2e/docs.ts runs every processor card
+ * offline and live in Chromium and fails when one stays silent. */
+import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
+import { encodeWav, mono, playing, recording, RingReader, RATE, RECORDINGS, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
+import { Card, rmsDb, selection, shadcn } from './card.ts';
+import { series, spectrum } from './draw.ts';
+
+type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
+const noteHz = (n: number) => 440 * 2 ** ((n - 69) / 12);
+const hzNote = (f: number) => 69 + 12 * Math.log2(f / 440);
+const db = (v: number) => 20 * Math.log10(Math.max(1e-6, Math.abs(v)));
+const SVF_TYPES = ['lowpass', 'highpass', 'bandpass', 'notch', 'allpass', 'peaking', 'lowshelf', 'highshelf'];
+const eqQ = (r: number) => 0.5 + 15.5 * r ** 3;
+
+/** Offline event patterns for the modules that wait for events: a note every `every` seconds. */
+function pattern(name: string, seconds: number): ParamEvent[] {
+  const events: ParamEvent[] = [];
+  const at = (t: number, param: string, value: number) => events.push({ frame: Math.round(t * RATE), param, value });
+  const melody = [60, 67, 64, 72, 65, 69, 62, 67];
+  for (let k = 0, t = 0.05; t < seconds; k++, t += name === 'trigger_random' ? 0.3 : 1.2) {
+    switch (name) {
+      case 'envelope': at(t, 'gate', 1); at(t + 0.6, 'gate', 0); break;
+      case 'synth_lfo': if (k === 0) at(t, 'gate', 1); break;
+      case 'random_lfo': case 'trigger_random': at(t, 'noteOn', 1); break;
+      case 'portamento_slope': at(t, 'source', melody[(k + 7) % 8]!); at(t, 'target', melody[k % 8]!); at(t, 'noteOn', 1); break;
+      case 'legato_filter': at(t, 'trigger', 2); at(t + 0.3, 'trigger', 2); at(t + 0.7, 'trigger', 5); break;
+    }
+  }
+  return events.sort((a, b) => a.frame - b.frame);
+}
+
+export class ProcessorCard extends Card {
+  readonly kind: string;
+  private processor: Processor | null = null;
+  private control: ((name: string, value: number) => void) | null = null;
+  private rerender = 0;
+
+  constructor(el: HTMLElement) {
+    super(el);
+    this.kind = el.dataset.kind!;
+    for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-param]')) {
+      const knob = input.closest('.knob');
+      const changed = () => this.changed(input.dataset.param!, this.value(input));
+      if (knob) knob.addEventListener('knob-change', changed);
+      else input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', changed);
+    }
+    for (const button of el.querySelectorAll<HTMLButtonElement>('[data-event]')) {
+      const send = (value: number) => this.send(button.dataset.event!, value);
+      if (button.hasAttribute('data-hold')) {
+        const up = () => { if (button.getAttribute('aria-pressed') === 'true') { button.setAttribute('aria-pressed', 'false'); send(0); } };
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('pointerdown', (e) => { try { button.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ } button.setAttribute('aria-pressed', 'true'); send(Number(button.dataset.value)); });
+        button.addEventListener('pointerup', up);
+        button.addEventListener('pointercancel', up);
+        button.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { button.setAttribute('aria-pressed', 'true'); send(1); } });
+        button.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') up(); });
+      } else button.addEventListener('click', () => send(Number(button.dataset.value)));
+    }
+    for (const env of el.querySelectorAll<HTMLElement>('.envelope:not([data-readonly])'))
+      env.addEventListener('envelope-change', (e) => { const d = (e as CustomEvent).detail; if (d.handle !== null) this.fromEnvelope(d.params); });
+    for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
+      t.addEventListener('click', () => { for (const o of el.querySelectorAll('[data-band-picker] .toggle')) o.setAttribute('aria-pressed', String(o === t)); this.bands?.(); });
+    this.syncEnvelope();
+  }
+
+  private bands: (() => void) | null = null;
+
+  private value(input: HTMLInputElement | HTMLSelectElement): number {
+    return input instanceof HTMLInputElement && input.type === 'checkbox' ? Number(input.checked) : Number(input.value);
+  }
+
+  /** The parameter values the controls show now. */
+  params(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const input of this.el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-param]'))
+      if (!input.closest('[data-capacity]')) out[input.dataset.param!] = this.value(input);
+    return out;
+  }
+
+  /** The capacity knob's seconds; none (the module's own choice) without the knob or at 0. */
+  private capacity(): number | undefined {
+    const input = this.el.querySelector<HTMLInputElement>('[data-capacity] input');
+    return input && Number(input.value) > 0 ? Number(input.value) : undefined;
+  }
+
+  private async module(): Promise<Processor> {
+    if (this.processor) return this.processor;
+    const specifier = `defuss-audio-processors/${this.path}`;
+    const m = (await import(/* @vite-ignore */ specifier)) as Record<string, unknown>;
+    const found = Object.values(m).find((v) => (v as Processor)?.spec && typeof (v as Processor).render === 'function') as Processor | undefined;
+    if (!found) throw new Error(`${this.path}: no processor`);
+    return (this.processor = found);
+  }
+
+  private changed(name: string, value: number): void {
+    this.syncEnvelope();
+    if (this.session?.mode === 'live') this.control?.(name, value);
+    if (this.session?.mode === 'offline') {
+      clearTimeout(this.rerender);
+      this.rerender = setTimeout(() => void this.toggle('offline'), 250) as unknown as number;
+    }
+  }
+
+  private send(name: string, value: number): void {
+    const env = this.el.querySelector('.envelope:not([data-readonly])');
+    if (env && name === 'gate') {
+      if (value) shadcn().envelope.noteOn(env);
+      else shadcn().envelope.noteOff(env);
+    }
+    if (this.session?.mode === 'live') this.control?.(name, value);
+    else if (value) this.say('Start Live to send events; Render plays a pattern of them.');
+  }
+
+  /** Draws the parameters into the card's envelope, when it has one. */
+  private syncEnvelope(): void {
+    const p = this.params(), env = shadcn()?.envelope;
+    if (!env) return;
+    const el = (suffix = '') => this.el.querySelector<HTMLElement>(`#env-${this.path.replace('/', '-')}${suffix}`);
+    switch (this.path) {
+      case 'modulators/envelope': {
+        const c = (x: number) => Math.max(-1, Math.min(1, x / 10));
+        env.params(el()!, { delay: p.delay, attack: p.attack, hold: p.hold, decay: p.decay, sustain: p.sustain, release: p.release, attackCurve: c(p.attackPower!), decayCurve: c(-p.decayPower!), releaseCurve: c(-p.releasePower!) });
+        break;
+      }
+      case 'filters/trapezoidal_svf': {
+        const type = SVF_TYPES[p.mode!]!, cut = type === 'lowpass' || type === 'highpass';
+        env.params(el()!, { bands: [{ id: 'f', type, frequency: p.cutoff, Q: cut ? db(p.q!) : p.q, gain: p.gain }] });
+        break;
+      }
+      case 'effects/equalizer':
+        env.params(el()!, { bands: [
+          { id: 'low', label: 'Low', type: p.lowMode ? 'highpass' : 'lowshelf', frequency: noteHz(p.lowCutoff!), gain: p.lowGain, Q: p.lowMode ? db(eqQ(p.lowResonance!)) : eqQ(p.lowResonance!) },
+          { id: 'band', label: 'Band', type: p.bandMode ? 'notch' : 'peaking', frequency: noteHz(p.bandCutoff!), gain: p.bandGain, Q: eqQ(p.bandResonance!) },
+          { id: 'high', label: 'High', type: p.highMode ? 'lowpass' : 'highshelf', frequency: noteHz(p.highCutoff!), gain: p.highGain, Q: p.highMode ? db(eqQ(p.highResonance!)) : eqQ(p.highResonance!) },
+        ] });
+        break;
+      case 'effects/compressor':
+        for (const b of ['low', 'band', 'high']) {
+          const r = p[`${b}UpperRatio`]!;
+          env.params(el(`-${b}`)!, { threshold: p[`${b}UpperThreshold`], ratio: r >= 0.99 ? 100 : 1 / (1 - r), makeup: p[`${b}Gain`], knee: 0 });
+        }
+        break;
+      case 'effects/limiter':
+        env.params(el()!, { threshold: p.ceiling, ratio: 100, knee: 0, makeup: 0, release: Math.min(1, p.release!) });
+        break;
+    }
+  }
+
+  /** A handle of the card's envelope moved: the knobs follow, and through them the processor. */
+  private fromEnvelope(params: Record<string, unknown>): void {
+    const set = (name: string, v: number) => {
+      const input = this.el.querySelector<HTMLInputElement>(`[data-param="${name}"]`);
+      if (!input || !Number.isFinite(v)) return;
+      const knob = input.closest('.knob');
+      if (knob) shadcn().knob.value(knob, v);
+    };
+    const bands = (params.bands ?? []) as { id: string; frequency: number; gain?: number; Q?: number; type: string }[];
+    switch (this.path) {
+      case 'modulators/envelope':
+        for (const k of ['delay', 'attack', 'hold', 'decay', 'sustain', 'release']) if (typeof params[k] === 'number') set(k, params[k] as number);
+        if (typeof params.attackCurve === 'number') set('attackPower', 10 * (params.attackCurve as number));
+        if (typeof params.decayCurve === 'number') set('decayPower', -10 * (params.decayCurve as number));
+        if (typeof params.releaseCurve === 'number') set('releasePower', -10 * (params.releaseCurve as number));
+        break;
+      case 'filters/trapezoidal_svf': {
+        const b = bands[0];
+        if (!b) break;
+        set('cutoff', b.frequency);
+        if (b.gain !== undefined) set('gain', b.gain);
+        if (b.Q !== undefined) set('q', b.type === 'lowpass' || b.type === 'highpass' ? 10 ** (b.Q / 20) : b.Q);
+        break;
+      }
+      case 'effects/equalizer':
+        for (const b of bands) {
+          set(`${b.id}Cutoff`, hzNote(b.frequency));
+          if (b.gain !== undefined && b.type !== 'highpass' && b.type !== 'lowpass' && b.type !== 'notch') set(`${b.id}Gain`, b.gain);
+          if (b.Q !== undefined && b.type !== 'lowshelf' && b.type !== 'highshelf') {
+            const q = b.type === 'highpass' || b.type === 'lowpass' ? 10 ** (b.Q / 20) : b.Q;
+            set(`${b.id}Resonance`, Math.cbrt(Math.max(0, q - 0.5) / 15.5));
+          }
+        }
+        break;
+    }
+  }
+
+  protected override generates(): boolean {
+    return this.kind === 'generator' || this.kind === 'pitch';
+  }
+
+  private async inputChannels(name: RecordingName, inputs: number): Promise<Float32Array[]> {
+    const { channels } = await recording(name);
+    return inputs === 1 ? [mono(channels)] : channels.slice(0, inputs);
+  }
+
+  /** The other recording for loudness_match. */
+  private reference(): RecordingName {
+    const v = this.el.querySelector<HTMLSelectElement>('[data-reference]')?.value as RecordingName | undefined;
+    return v && RECORDINGS.includes(v) ? v : 'groove';
+  }
+
+  private band(): string {
+    return this.el.querySelector('[data-band-picker] [aria-pressed="true"]')?.getAttribute('value') ?? 'both';
+  }
+
+  protected async live(g: Graph): Promise<Parts> {
+    const processor = await this.module(), { spec } = processor, kind = this.kind, ctx = g.context;
+    const params = this.params(), inputs = spec.inputs ?? 2;
+    const stops: (() => void)[] = [];
+    let src: Source | null = null;
+    // The input: the selected recording or microphone, and for loudness_match the reference beside it.
+    if (kind === 'match') {
+      const reference = await source(g, this.reference()), signal = await source(g, selection.input);
+      const merge = new ChannelMergerNode(ctx, { numberOfInputs: 4 });
+      const split = (s: Source, at: number) => { const sp = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 }); s.node.connect(sp); sp.connect(merge, 0, at); sp.connect(merge, 1, at + 1); };
+      split(reference, 0);
+      split(signal, 2);
+      src = { node: merge, stop: () => { reference.stop(); signal.stop(); } };
+    } else if (inputs > 0 || kind === 'modulator' || kind === 'meter' || kind === 'events') src = await source(g, selection.input);
+    if (src) stops.push(() => src!.stop());
+    const sample = spec.name === 'sample_source' && selection.input !== 'mic' ? await recording(selection.input as RecordingName) : undefined;
+    const bridge = inputs > 0 ? await graphInput(ctx, { channels: inputs, frames: 16384 }) : null;
+    if (bridge && src) src.node.connect(bridge.node);
+    const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: bridge?.rings, frames: 16384, sample });
+    this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
+    stops.push(() => { this.control = null; });
+    const inputTap = new AnalyserNode(ctx, { fftSize: 2048 });
+    if (src) src.node.connect(inputTap);
+    let readings: RingReader | null = null, tick: (() => void) | undefined;
+    const outTap = new Float32Array(2048), inTap = new Float32Array(2048);
+    const level = this.el.querySelector('[data-tacho="change"]');
+    const screen = () => {
+      spectrum(this.canvas, g.analyser);
+      if (level) {
+        g.analyser.getFloatTimeDomainData(outTap);
+        inputTap.getFloatTimeDomainData(inTap);
+        const inDb = rmsDb(inTap, inTap.length, inTap.length);
+        if (inDb > -70) shadcn().tacho.value(level, Math.max(-24, Math.min(12, rmsDb(outTap, outTap.length, outTap.length) - 20 * Math.log10(g.master.gain.value) - inDb)));
+      }
+    };
+    switch (kind) {
+      case 'effect': case 'generator': case 'match': {
+        const out = await graphOutput(ctx, { rings: live.output });
+        out.node.connect(g.master);
+        tick = screen;
+        this.screenLabel.textContent = 'live · spectrum and waveform of the output';
+        break;
+      }
+      case 'split': {
+        const out = await graphOutput(ctx, { rings: live.output });
+        const split = new ChannelSplitterNode(ctx, { numberOfOutputs: 4 }), merge = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+        const gains = [0, 1, 2, 3].map(() => new GainNode(ctx));
+        out.node.connect(split);
+        gains.forEach((gn, k) => { split.connect(gn, k); gn.connect(merge, 0, k % 2); });
+        merge.connect(g.master);
+        this.bands = () => { const b = this.band(); gains.forEach((gn, k) => gn.gain.setTargetAtTime(b === 'both' || (b === 'low') === (k < 2) ? 1 : 0, ctx.currentTime, 0.01)); };
+        this.bands();
+        stops.push(() => { this.bands = null; });
+        tick = screen;
+        this.screenLabel.textContent = 'live · the band you pick, after the crossover';
+        break;
+      }
+      case 'modulator': {
+        const out = await graphOutput(ctx, { rings: live.output });
+        const vca = new GainNode(ctx, { gain: 0 });
+        src!.node.connect(vca).connect(g.master);
+        out.node.connect(vca.gain);
+        const scope = new AnalyserNode(ctx, { fftSize: 2048 });
+        out.node.connect(scope);
+        const history: number[] = [], buf = new Float32Array(2048);
+        tick = () => {
+          scope.getFloatTimeDomainData(buf);
+          history.push(buf[buf.length - 1]!);
+          if (history.length > 600) history.shift();
+          series(this.canvas, [history], 0, 1, null, ['output']);
+        };
+        this.screenLabel.textContent = 'live · the modulator output (0 to 1), which is the input\'s gain';
+        break;
+      }
+      case 'pitch': {
+        const out = await graphOutput(ctx, { rings: live.output });
+        const osc = new OscillatorNode(ctx, { type: 'triangle', frequency: noteHz(60) });
+        const toCents = new GainNode(ctx, { gain: 100 }), offset = new ConstantSourceNode(ctx, { offset: -6000 });
+        out.node.connect(toCents).connect(osc.detune);
+        offset.connect(osc.detune);
+        osc.connect(new GainNode(ctx, { gain: 0.25 })).connect(g.master);
+        osc.start();
+        offset.start();
+        tick = screen;
+        this.screenLabel.textContent = 'live · a triangle oscillator follows the glide; press Note on';
+        break;
+      }
+      case 'events': {
+        src!.node.connect(g.master);
+        readings = new RingReader(live.output);
+        const log: number[] = [];
+        tick = () => {
+          const r = readings!.read()[0]!;
+          for (const v of r) if (v !== 0) log.push(v);
+          while (log.length > 12) log.shift();
+          this.result.hidden = false;
+          this.result.textContent = log.length ? `Output events: ${log.map((v) => ['none', 'idle', 'on', 'hold', 'decay', 'off', 'kill'][v] ?? v).join(' · ')}` : 'Press Note on and Note off; with legato on, a second note-on before a note-off is dropped.';
+          spectrum(this.canvas, g.analyser);
+        };
+        this.screenLabel.textContent = 'live · event codes out';
+        break;
+      }
+      case 'meter': {
+        src!.node.connect(g.master);
+        readings = new RingReader(live.output);
+        tick = () => {
+          const r = readings!.read();
+          if (r[0]!.length) this.reading(r.map((c) => c[c.length - 1]!));
+          spectrum(this.canvas, g.analyser);
+        };
+        this.screenLabel.textContent = 'live · the input; its readings move the meters';
+        break;
+      }
+    }
+    this.say(`Live at ${ctx.sampleRate / 1000} kHz in an AudioWorklet · ${selection.input}`);
+    return { tick, stop: () => stops.forEach((f) => f()) };
+  }
+
+  /** Shows one frame of a meter's outputs on its tachos. */
+  private reading(v: number[]): void {
+    const t = (key: string) => this.el.querySelector(`[data-tacho="${key}"]`);
+    const stat = (key: string, text: string) => { const el = this.el.querySelector(`[data-stat="${key}"]`); if (el) el.textContent = text; };
+    const lufs = (x: number) => (x <= -119 ? '-' : `${x.toFixed(1)}`);
+    switch (this.path) {
+      case 'utilities/peak_meter':
+        shadcn().tacho.value(t('peakL')!, Math.max(-60, db(v[0]!)));
+        shadcn().tacho.value(t('peakR')!, Math.max(-60, db(v[1]!)));
+        for (const [key, rms, held] of [['peakL', v[2]!, v[4]!], ['peakR', v[3]!, v[5]!]] as const) {
+          const caption = t(key)?.querySelector('.tacho-caption');
+          if (caption) caption.textContent = `RMS ${db(rms).toFixed(1)} · held ${db(held).toFixed(1)} dB`;
+        }
+        break;
+      case 'analysis/loudness_meter':
+        shadcn().tacho.value(t('momentary')!, Math.max(-60, v[0]!));
+        shadcn().tacho.value(t('shortTerm')!, Math.max(-60, v[1]!));
+        stat('integrated', `${lufs(v[2]!)} LUFS`);
+        stat('range', `${v[3]!.toFixed(1)} LU`);
+        stat('truePeak', `${lufs(v[4]!)} dBTP`);
+        stat('maxMomentary', `${lufs(v[5]!)} LUFS`);
+        break;
+      case 'analysis/yin': {
+        const tuner = t('tuner')!;
+        shadcn().tacho.tune(tuner, v[1]! >= 0.5 && v[0]! > 0 ? v[0]! : null);
+        const caption = tuner.querySelector('.tacho-caption');
+        if (caption && v[1]! >= 0.5 && v[0]! > 0) caption.textContent = `${v[0]!.toFixed(1)} Hz · confidence ${v[1]!.toFixed(2)}`;
+        break;
+      }
+    }
+  }
+
+  protected async offline(g: Graph): Promise<Parts> {
+    const processor = await this.module(), { spec } = processor, kind = this.kind;
+    const inputs = spec.inputs ?? 2, name = selection.input as RecordingName;
+    const dry = this.generates() ? null : await this.inputChannels(name, kind === 'match' ? 2 : Math.max(inputs, 2));
+    const seconds = dry ? dry[0]!.length / RATE : 8;
+    let input: Float32Array[] | undefined;
+    if (kind === 'match') {
+      // The reference loops to the signal's length: the module takes four channels of one length.
+      const n = dry![0]!.length, loop = (c: Float32Array) => Float32Array.from({ length: n }, (_, i) => c[i % c.length]!);
+      input = [...(await this.inputChannels(this.reference(), 2)).map(loop), ...dry!];
+    }
+    else if (inputs === 1) input = [mono(dry!)];
+    else if (inputs > 0) input = dry!.slice(0, inputs);
+    const sample = spec.name === 'sample_source' ? await recording(name === ('mic' as RecordingName) ? 'keys' : name) : undefined;
+    const tail = /reverb|plate|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : 0;
+    const t0 = performance.now();
+    const out = await processor.render({
+      sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
+      events: pattern(spec.name, seconds), sample, tail,
+    });
+    const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
+    let play: Float32Array[] = out, draw: () => void, label = 'offline · the rendered output';
+    const marks: number[] = [];
+    switch (kind) {
+      case 'modulator': {
+        const mod = out[0]!;
+        play = dry!.map((c) => c.map((v, i) => v * mod[i]!));
+        label = 'offline · the modulator output, which is the input\'s gain';
+        draw = () => series(this.canvas, [mod], 0, 1, this.position(play), ['output']);
+        break;
+      }
+      case 'pitch': {
+        const notes = out[0]!, tone = new Float32Array(notes.length);
+        let phase = 0;
+        for (let i = 0; i < notes.length; i++) { phase += noteHz(notes[i]!) / RATE; tone[i] = 0.25 * (2 * Math.abs(2 * (phase % 1) - 1) - 1); }
+        play = [tone, tone];
+        label = 'offline · the glide in MIDI notes, played by a triangle wave';
+        draw = () => series(this.canvas, [notes], 48, 84, this.position(play), ['MIDI note']);
+        break;
+      }
+      case 'events': {
+        const codes = out[0]!, counts: Record<number, number> = {};
+        for (const v of codes) if (v) counts[v] = (counts[v] ?? 0) + 1;
+        for (let i = 0; i < codes.length; i++) if (codes[i] === 2) marks.push(i / codes.length);
+        play = dry!;
+        this.result.hidden = false;
+        this.result.textContent = `Pattern: note-on, a second note-on 0.3 s later, note-off, every 1.2 s. Out: ${counts[2] ?? 0} note-ons, ${counts[5] ?? 0} note-offs.`;
+        label = 'offline · note-ons out (marks)';
+        draw = () => series(this.canvas, [codes], 0, 6, null, ['event code']);
+        break;
+      }
+      case 'meter': {
+        play = dry!;
+        const rows = out;
+        const lines = this.path === 'analysis/yin'
+          ? [rows[0]!.map((f, i) => (rows[1]![i]! >= 0.5 && f > 0 ? hzNote(f) : NaN))]
+          : this.path === 'utilities/peak_meter' ? [rows[0]!.map(db), rows[1]!.map(db)] : [rows[0]!, rows[1]!, rows[2]!];
+        const [lo, hi, names] = this.path === 'analysis/yin' ? [40, 90, ['pitch (MIDI)']] : this.path === 'utilities/peak_meter' ? [-60, 3, ['peak L', 'peak R']] : [-60, 0, ['momentary', 'short-term', 'integrated']];
+        label = 'offline · the readings over the whole recording';
+        draw = () => {
+          const p = this.position(play);
+          series(this.canvas, lines, lo, hi, p, names);
+          if (p !== null) this.reading(rows.map((c) => c[Math.min(c.length - 1, Math.floor(p * c.length))]!));
+        };
+        break;
+      }
+      case 'split': {
+        const b = this.band();
+        play = [0, 1].map((k) => out[k]!.map((v, i) => (b === 'high' ? 0 : v) + (b === 'low' ? 0 : out[k + 2]![i]!)));
+        draw = () => this.drawPlayback(play, started, duration);
+        break;
+      }
+      default:
+        draw = () => this.drawPlayback(play, started, duration);
+    }
+    const level = this.el.querySelector('[data-tacho="change"]');
+    const player = playing(g, play.length === 1 ? [play[0]!, play[0]!] : play.slice(0, 2), true);
+    const { started, duration } = player;
+    this.startedAt = started;
+    this.offer(play, RATE, encodeWav);
+    this.screenLabel.textContent = label;
+    this.say(`Rendered ${rendered.toFixed(1)} s in ${ms.toFixed(1)} ms · ${(rendered / (ms / 1000)).toFixed(0)}× real time`);
+    return {
+      stop: () => player.stop(),
+      tick: () => {
+        draw();
+        if (level && dry) {
+          const p = this.position(play) ?? 0, at = Math.floor(p * play[0]!.length);
+          const inDb = rmsDb(dry[0]!, at, 4096);
+          if (inDb > -70) shadcn().tacho.value(level, Math.max(-24, Math.min(12, rmsDb(play[0]!, at, 4096) - inDb)));
+        }
+      },
+    };
+  }
+
+  /** Where the playing render is, 0-1. */
+  private position(channels: readonly Float32Array[]): number | null {
+    const s = this.session;
+    if (!s) return null;
+    const duration = channels[0]!.length / RATE;
+    return ((s.graph.context.currentTime - (this.startedAt ?? 0)) / duration) % 1;
+  }
+  private startedAt: number | null = null;
+}

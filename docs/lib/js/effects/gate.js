@@ -1,0 +1,20 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const gate = defineProcessor({
+  name: "gate",
+  wasm: new URL("../../wasm/effects/gate.wasm", import.meta.url),
+  params: [
+    { name: "threshold", default: -40, min: -100, max: 0, unit: "dB" },
+    { name: "hysteresis", default: 6, min: 0, max: 40, unit: "dB" },
+    { name: "attack", default: 1e-3, min: 0, max: 1, unit: "s" },
+    { name: "hold", default: 0.05, min: 0, max: 4, unit: "s" },
+    { name: "release", default: 0.1, min: 0, max: 10, unit: "s" },
+    { name: "range", default: -80, min: -100, max: 0, unit: "dB" }
+  ]
+});
+const { spec, load, render, live } = gate;
+
+export { gate, live, load, render, spec };

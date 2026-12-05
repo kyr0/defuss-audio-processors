@@ -8,7 +8,7 @@ CONFIG = {
     "integration_commands": [],    # [] → `make integration` if present.
     "e2e_commands": [],            # [] → `make e2e`: build + consume the publishable artifact.
     "e2e_paths": [],               # globs e2e depends on, e.g. ["web/*"]: e2e reruns only when one (or a build file) changed; [] → any code file.
-    "timeout_s": 180,
+    "timeout_s": 600,             # make e2e runs every docs card offline and live in Chromium (about 70 s more, 2026-12-05)
     # `init` on a GitHub remote writes .github/workflows/verify.yml (uv/bun via their official setup actions) unless a
     # workflow already runs `make verify`, these commands or every verify verb. None → make setup, make verify.
     "ci": None,                    # None | False (no CI workflow) | ["make setup", "make ci"] (one step each)

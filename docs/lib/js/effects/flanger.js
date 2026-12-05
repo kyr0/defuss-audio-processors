@@ -1,0 +1,22 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const flanger = defineProcessor({
+  name: "flanger",
+  wasm: new URL("../../wasm/effects/flanger.wasm", import.meta.url),
+  inputs: 2,
+  outputs: 2,
+  params: [
+    { name: "wet", default: 0.5, min: 0, max: 0.5 },
+    { name: "frequency", default: 4, min: 0.03125, max: 4, unit: "Hz" },
+    { name: "feedback", default: 0.5, min: -1, max: 1 },
+    { name: "center", default: 64, min: 8, max: 136, unit: "note" },
+    { name: "modDepth", default: 0.5, min: 0, max: 1 },
+    { name: "phaseOffset", default: 0.33333333, min: 0, max: 1 }
+  ]
+});
+const { spec, load, render, live } = flanger;
+
+export { flanger, live, load, render, spec };

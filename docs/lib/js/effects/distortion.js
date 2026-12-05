@@ -1,0 +1,22 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const distortion = defineProcessor({
+  name: "distortion",
+  wasm: new URL("../../wasm/effects/distortion.wasm", import.meta.url),
+  params: [
+    {
+      name: "type",
+      default: 0,
+      min: 0,
+      max: 5,
+      values: ["softClip", "hardClip", "linearFold", "sinFold", "bitCrush", "downSample"]
+    },
+    { name: "drive", default: 0, min: -30, max: 30, unit: "dB" }
+  ]
+});
+const { spec, load, render, live } = distortion;
+
+export { distortion, live, load, render, spec };

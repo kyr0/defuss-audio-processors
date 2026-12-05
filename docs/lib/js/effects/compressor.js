@@ -1,0 +1,35 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const ratio = (band, kind, value) => ({ name: `${band}${kind}Ratio`, default: value, min: kind === "Upper" ? 0 : -1, max: 1 });
+const threshold = (band, kind, value) => ({ name: `${band}${kind}Threshold`, default: value, min: -100, max: 12, unit: "dB" });
+const compressor = defineProcessor({
+  name: "compressor",
+  wasm: new URL("../../wasm/effects/compressor.wasm", import.meta.url),
+  params: [
+    ratio("low", "Upper", 0.9),
+    ratio("band", "Upper", 0.857),
+    ratio("high", "Upper", 1),
+    ratio("low", "Lower", 0.8),
+    ratio("band", "Lower", 0.8),
+    ratio("high", "Lower", 0.8),
+    threshold("low", "Upper", -28),
+    threshold("band", "Upper", -25),
+    threshold("high", "Upper", -30),
+    threshold("low", "Lower", -35),
+    threshold("band", "Lower", -36),
+    threshold("high", "Lower", -35),
+    { name: "lowGain", default: 16.3, min: -30, max: 30, unit: "dB" },
+    { name: "bandGain", default: 11.7, min: -30, max: 30, unit: "dB" },
+    { name: "highGain", default: 16.3, min: -30, max: 30, unit: "dB" },
+    { name: "attack", default: 0.5, min: 0, max: 1 },
+    { name: "release", default: 0.5, min: 0, max: 1 },
+    { name: "enabledBands", default: 0, min: 0, max: 3, values: ["multiband", "lowBand", "highBand", "singleBand"] },
+    { name: "mix", default: 1, min: 0, max: 1 }
+  ]
+});
+const { spec, load, render, live } = compressor;
+
+export { compressor, live, load, render, spec };

@@ -186,12 +186,45 @@ A module without audio input (`inputs: 0`), such as an envelope, a sample player
 
 The human deferred `smooth_value`, `value_switch`, `line_map`, `synth_oscillator`, `spectral_morph` and `synth_filter` on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status). Parts of two of them exist as private helpers: line_map's line generator as `c/modulators/line_generator.h`, synth_filter's filter state as `c/lib/filter_state.h`. `vocal_tract` is skipped: VERIFIED (the plan's grounding), Vital's `VocalTract::processWithInput` is empty.
 
+## Docs site
+
+`docs/` is the package demonstrated on itself: one card per export, built from the same specs and doc comments the package ships, so a new module or parameter appears on the page without an edit to the page. `scripts/build-docs.ts` renders the cards to static HTML (`site/catalog.ts`), bundles the page's script (`site/*.ts`) and copies the package build, the defuss-shadcn files the page uses, self-hosted fonts and the three recordings of `scripts/docs-audio.ts` into `docs/`, which GitHub Pages serves as it is.
+
+```mermaid
+flowchart LR
+  S["site/: catalog, cards, index.html, site.css"] --> B["scripts/build-docs.ts"]
+  P["dist/ + wasm/ from bun run build"] --> B
+  A["scripts/docs-audio.ts: keys, groove, voice"] --> B
+  B --> D["docs/: index.html, app.js, lib/, vendor/, audio/"]
+  D --> H["any static host, e.g. GitHub Pages"]
+```
+
+A card's live run uses the package as an app would: the recording or the microphone feeds `graphInput` rings, the processor runs in its AudioWorklet between rings, `graphOutput` plays its output rings, and the knobs write the control ring. Offline, `render` takes the whole recording and the result plays from an AudioBuffer. A modulator's output in [0, 1] becomes the gain of the input, so an LFO or envelope is heard; a meter's readings move tachos while the input plays; the tools read the input on the main thread from `graphInput` rings through their streaming APIs.
+
+```mermaid
+flowchart LR
+  R["recording or microphone"] --> GI["graphInput rings"]
+  GI --> W["processor.live: AudioWorklet"]
+  K["knobs"] --> C["control ring"] --> W
+  W --> GO["graphOutput"] --> M["master gain, analyser, speakers"]
+```
+
+Why this design:
+
+- The page loads the package through an import map onto a copy of `dist/` and `wasm/` (`docs/lib/`) instead of bundling it into the page's script. The package finds its worklet and Wasm files relative to `import.meta.url`, which a bundle would move; the copy is the published artifact itself.
+- Each session (a live run, a played render, the dry input) gets its own AudioContext, closed when it ends. VERIFIED: the package's AudioWorklet processors (`src/worklet.ts`) return true from every `process()` call, so a live node runs until its context closes; closing the context frees the Wasm instances and rings a session started, where a shared context would keep every node a visitor ever started.
+- GitHub Pages sets no headers, and `SharedArrayBuffer` needs a cross-origin-isolated page. `docs/coi.js` registers itself as a service worker that adds COOP and COEP to the page's own responses and reloads the page once. Every resource is same-origin, so `require-corp` blocks nothing.
+- DOM work uses `df$`, the defuss-query on defuss-morph build that defuss-shadcn's `core.js` already holds; defuss-dom-router's README advises reusing it over loading a second engine. Routes are hash URLs (`#/effects/reverb`), which a static host serves without a rewrite rule.
+- The cards are static HTML rather than rendered in the browser, so the shadcn knobs, envelopes and tachos enhance them on load like any page, and `tests/site/catalog.test.ts` checks that every export has a card with Live and Render and that every parameter a card shows has a control.
+
+`make docs` rebuilds `docs/`. `make e2e` builds it again into `tmp/docs-build/` and fails when the committed `docs/` differs, so a commit cannot change a module without its page.
+
 ## Operations
 
-`make setup` installs bun, node and wasi-sdk 34 through mise, the locked packages and Playwright's Chromium. `make test` compiles the modules and runs the tests, `make e2e` packs the tarball, installs it in a clean consumer, renders `input/e2e.wav` through every processor with Node into `output/*.wav`, compares live with offline in Chromium (`output/e2e-browser.json`) and detects the taps of `input/tap-example.wav` in both. `make bench` and `make metrics` print speed, size and memory; `make bench` also writes the YIN A/B to `output/yin-ab-*.json` and the tap detector's evaluation to `output/tapping-eval-*.json`, timed against defuss-drum-machine's original when its built copy sits in `plans/defuss-drum-machine` (gitignored). `node scripts/tapping-reference.mjs <dir>` re-records the original's reference output under `tests/fixtures/analysis/tapping/`; the gate does not run it. `make oracle` re-records the Vital reference fixtures; it needs a native C++ compiler (`ORACLE_CXX`, `ORACLE_FLAGS` in `.env`). There is no service to run.
+`make setup` installs bun, node and wasi-sdk 34 through mise, the locked packages and Playwright's Chromium. `make test` compiles the modules and runs the tests, `make e2e` packs the tarball, installs it in a clean consumer, renders `input/e2e.wav` through every processor with Node into `output/*.wav`, compares live with offline in Chromium (`output/e2e-browser.json`) and detects the taps of `input/tap-example.wav` in both; then it serves `docs/` without isolation headers and runs every card offline and live in Chromium (`output/e2e-docs.json`). `make bench` and `make metrics` print speed, size and memory; `make bench` also writes the YIN A/B to `output/yin-ab-*.json` and the tap detector's evaluation to `output/tapping-eval-*.json`, timed against defuss-drum-machine's original when its built copy sits in `plans/defuss-drum-machine` (gitignored). `node scripts/tapping-reference.mjs <dir>` re-records the original's reference output under `tests/fixtures/analysis/tapping/`; the gate does not run it. `make oracle` re-records the Vital reference fixtures; it needs a native C++ compiler (`ORACLE_CXX`, `ORACLE_FLAGS` in `.env`). There is no service to run.
 
 Hosting live processing needs a secure, cross-origin-isolated page and serves `dist/worklet.js`, its chunk and `wasm/<group>/*.wasm` at their package-relative URLs. The modules are compiled from bytes, so the server's MIME type for `.wasm` does not matter.
 
 ## Security and privacy
 
-The Wasm modules import nothing and each instance has its own memory, so a processor can read and write only its own buffers. Parameter values are validated at the TypeScript boundary and clamped again in C. The package fetches only its own worklet and Wasm files, sends no telemetry and keeps audio in the page or process that renders it. A tap profile holds band statistics and spectral templates of a room and of a person's taps, no audio; the caller decides where it is stored. Live mode requires `SharedArrayBuffer`, which browsers grant only to cross-origin-isolated pages. `vendor/vital/` and `tools/vital-oracle/` are not in the npm package; the oracle is a native program that runs only when a developer calls `make oracle` and writes only under `tests/fixtures/` and `tmp/`.
+The Wasm modules import nothing and each instance has its own memory, so a processor can read and write only its own buffers. Parameter values are validated at the TypeScript boundary and clamped again in C. The package fetches only its own worklet and Wasm files, sends no telemetry and keeps audio in the page or process that renders it. A tap profile holds band statistics and spectral templates of a room and of a person's taps, no audio; the caller decides where it is stored. Live mode requires `SharedArrayBuffer`, which browsers grant only to cross-origin-isolated pages. The docs site requests only its own files (VERIFIED: `make e2e` fails on any request to another origin), stores the light or dark choice in `localStorage` and the service worker's one-reload flag in `sessionStorage`, opens the microphone only when a visitor picks it and presses Live, and keeps all audio in the page. `vendor/vital/` and `tools/vital-oracle/` are not in the npm package; the oracle is a native program that runs only when a developer calls `make oracle` and writes only under `tests/fixtures/` and `tmp/`.

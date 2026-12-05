@@ -1,0 +1,19 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const limiter = defineProcessor({
+  name: "limiter",
+  wasm: new URL("../../wasm/effects/limiter.wasm", import.meta.url),
+  inputs: 2,
+  outputs: 2,
+  params: [
+    { name: "ceiling", default: -1, min: -60, max: 0, unit: "dBTP" },
+    { name: "release", default: 0.1, min: 1e-3, max: 10, unit: "s" }
+  ],
+  capacity: { name: "lookahead", default: 5e-3, max: 0.5 }
+});
+const { spec, load, render, live } = limiter;
+
+export { limiter, live, load, render, spec };
