@@ -58,6 +58,10 @@ try {
   await page.waitForFunction(() => (window as unknown as { __docs?: { ready: boolean } }).__docs?.ready, null, { timeout: 30_000 });
   const cards = (await page.evaluate(() => (window as unknown as { __docs: { cards: string[] } }).__docs.cards)).filter((c) => !only || only.includes(c));
   log('page ready', { cards: cards.length, isolated: await page.evaluate(() => crossOriginIsolated) });
+  // Match loudness is on by default on every card that has it (requested 2026-12-05).
+  const matchOff = await page.$$eval('input[data-match]', (els) => els.filter((e) => !(e as HTMLInputElement).checked).map((e) => e.id));
+  const matchCount = await page.$$eval('input[data-match]', (els) => els.length);
+  if (!matchCount || matchOff.length) failures.push(`match loudness is not on by default: ${matchCount ? matchOff.join(', ') : 'no switch'}`);
 
   const state = () => page.evaluate(() => (window as unknown as { __docs: { session: string | null; peak: number } }).__docs);
   const select = (input: string) => page.selectOption('#dap-source', input);
@@ -185,6 +189,61 @@ try {
     const [dryL, procL, matchL] = [...text.matchAll(/(-?\d+\.\d) LUFS/g)].map((m) => Number(m[1]));
     checks.push(expect('loudness_match brings the compressed input back to the dry loudness', Math.abs(matchL! - dryL!) <= 1 && Math.abs(procL! - dryL!) > 1, text));
   }
+  // Every module card has an on/off switch that never clicks, a loudness match, and the bar shows the live chain's
+  // delay (requested 2026-12-05). The click measure: the largest second difference of the output within 0.11 s of a
+  // switch over the largest in the 0.2 s before and after. On brown noise, which has no onsets of its own, a probe gave
+  // at most 0.98 for the crossfade and up to 12.75 for a hard switch at the same moments (2026-12-05); on the keys
+  // recording a chord onset near a switch alone reached 10.7, so the measure runs on the noise card.
+  if (!only || only.includes('producers/noise')) {
+    await stopAll();
+    await page.selectOption('#producers-noise [data-param="color"]', '2');
+    await exercise('producers/noise', 'live');
+    await page.waitForTimeout(1_000);
+    const recording = page.evaluate(() => (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[]; switches: number[] }> } }).__docs.record(5));
+    for (const wait of [700, 830, 910, 770, 850]) { await page.waitForTimeout(wait); await page.click('#producers-noise label[for$="-power"]'); }
+    const { samples, switches } = await recording;
+    const d2 = (i: number) => Math.abs(samples[i]! - 2 * samples[i - 1]! + samples[i - 2]!);
+    const most = (a: number, b: number) => { let m = 0; for (let i = Math.max(2, a); i < Math.min(samples.length, b); i++) m = Math.max(m, d2(i)); return m; };
+    const ratios = switches.map((f) => most(f - 1024, f + 4096) / Math.max(1e-9, most(f - 10624, f - 1024), most(f + 4096, f + 13696)));
+    checks.push(expect('switching a live module off and on does not click', switches.length === 5 && ratios.every((r) => r <= 1.5) && Math.max(...samples.map(Math.abs)) > 1e-3, ratios.map((r) => r.toFixed(2)).join(' ')));
+    await page.click('#producers-noise label[for$="-power"]');
+    await page.selectOption('#producers-noise [data-param="color"]', '0');
+    await stopAll();
+  }
+  if (!only || only.includes('effects/compressor')) {
+    await select('keys');
+    // Live: the bar reads the chain's delay, and off plays the input.
+    await exercise('effects/compressor', 'live');
+    await page.waitForTimeout(1_000);
+    const delay = (await page.textContent('#dap-delay span')) ?? '';
+    checks.push(expect('the bar shows the live chain\'s delay', /^\d+\.\d ms$/.test(delay) && parseFloat(delay) > 0 && parseFloat(delay) < 100, delay));
+    await page.click('#effects-compressor label[for$="-power"]');
+    await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; });
+    await page.waitForTimeout(500);
+    checks.push(expect('a live module switched off plays its input', (await state()).peak > 1e-3, String((await state()).peak)));
+    await page.click('#effects-compressor label[for$="-power"]');
+    // Render: off offers the input itself, on the render; match loudness brings the render to the input's loudness.
+    await exercise('effects/compressor', 'offline');
+    const download = () => page.evaluate(async () => {
+      const v = new DataView(await (await fetch(document.querySelector<HTMLAnchorElement>('#effects-compressor [data-action="download"]')!.href)).arrayBuffer());
+      return Array.from({ length: 4800 }, (_, i) => v.getFloat32(44 + 8 * (24000 + i), true));
+    });
+    const keys = await page.evaluate(async () => {
+      const v = new DataView(await (await fetch('./audio/keys.wav')).arrayBuffer());
+      return Array.from({ length: 4800 }, (_, i) => v.getInt16(44 + 4 * (24000 + i), true) / 32768);
+    });
+    const differs = (a: number[]) => Math.max(...a.map((x, i) => Math.abs(x - keys[i]!)));
+    const rendered = differs(await download());
+    await page.click('#effects-compressor label[for$="-power"]');
+    const bypassed = differs(await download());
+    await page.click('#effects-compressor label[for$="-power"]');
+    checks.push(expect('a rendered module switched off plays its input', bypassed < 1e-6 && rendered > 1e-2, `off ${bypassed} on ${rendered}`));
+    // Match loudness is on by default (requested 2026-12-05), so this render is the matched one.
+    const text = await result('effects/compressor');
+    const [dryL, procL, matchL] = [...text.matchAll(/(-?\d+\.\d) LUFS/g)].map((m) => Number(m[1]));
+    checks.push(expect('match loudness plays the compressor at the input\'s loudness', Math.abs(matchL! - dryL!) <= 1 && Math.abs(procL! - dryL!) > 1, text));
+    await stopAll();
+  }
   // legato_filter drives a synth: legato on lets fewer note-ons through than off, so fewer envelope restarts are heard.
   if (!only || only.includes('utilities/legato_filter')) {
     await exercise('utilities/legato_filter', 'offline');
@@ -196,7 +255,7 @@ try {
     checks.push(expect('legato on lets fewer note-ons through', changed && out(on) < out(off), `${off} | ${on}`));
     await page.click('#utilities-legato_filter [data-param="legato"]');
   }
-  // Every distortion type has its own knob and renders through Vital's section around the module (requested 2026-12-05).
+  // Every distortion type has its own knob and renders through the distortion section around the module (requested 2026-12-05).
   if (!only || only.includes('effects/distortion')) {
     for (const [type, name] of ['soft clip', 'hard clip', 'linear fold', 'sine fold', 'bit crush', 'down sample'].entries()) {
       await page.selectOption('#effects-distortion [data-param="type"]', String(type));

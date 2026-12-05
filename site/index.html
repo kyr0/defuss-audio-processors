@@ -48,7 +48,10 @@
       <div class="knob" data-size="sm" data-scale="decibel" data-format="signed" data-unit="dB" data-default="-6"><input class="knob-input" type="range" id="dap-volume" min="-60" max="6" step="any" value="-6" /><label class="knob-label" for="dap-volume">Volume</label><output class="knob-value" for="dap-volume">-6 dB</output></div>
       </div>
       <div class="tacho" data-size="sm" id="dap-master" data-format="number" data-unit="dBFS" data-decimals="1" data-ticks="7" data-rest="-60" data-sweep="270" data-needle="smooth"><span class="tacho-label">Out</span><meter class="tacho-meter" min="-60" max="3" low="-12" high="-1" optimum="-30" value="-60" aria-label="Output level">-60</meter><output class="tacho-value"></output></div>
+      <div class="dap-transport-end">
+      <output class="dap-delay" id="dap-delay" title="How far the live chain (ring buffers, the module's AudioWorklet and the loudness match stage) delays what you hear behind the input, measured from the rings' frame counters. A module's own lookahead is not part of it."><small>processing delay</small><span>-</span></output>
       <button class="btn dap-stop" data-variant="destructive" data-size="sm" type="button" data-action="stop-all" disabled title="Stops the demo that plays"><i data-lucide="square" aria-hidden="true"></i> Stop</button>
+      </div>
     </div>
   </section>
   <!--SECTIONS-->

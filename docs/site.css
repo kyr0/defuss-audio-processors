@@ -127,7 +127,11 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-transport .tacho { --tacho-size: 4.6rem; position: relative; box-sizing: border-box; display: grid; place-items: center; inline-size: 6.5rem; block-size: 6.5rem; margin-block: -1.9rem; padding: 0 0 0.5rem; justify-self: center; border: 1px solid color-mix(in oklch, var(--primary) 45%, var(--border)); border-radius: 50%; background: radial-gradient(circle at 50% 40%, color-mix(in oklch, var(--card) 70%, var(--primary) 6%), var(--background) 75%); box-shadow: 0 0 24px -8px color-mix(in oklch, var(--primary) 50%, transparent); }
 .dap-transport .tacho .tacho-value { position: absolute; inset-inline: 0; bottom: 0.5rem; font-size: 0.62rem; text-align: center; }
 .dap-transport-side { display: flex; align-items: center; gap: 1.25rem; min-width: 0; }
-.dap-transport .dap-stop { justify-self: end; }
+/* right of the meter: the live chain's delay, then Stop at the edge */
+.dap-transport-end { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 0; }
+.dap-delay { display: grid; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.dap-delay small { color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.dap-delay span { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.9rem; }
 
 /* sections and the grid of cards */
 .dap-section { padding: clamp(3rem, 7vw, 5rem) max(clamp(1rem, 4vw, 2.5rem), calc((100% - 84rem) / 2)) 0; }
@@ -171,7 +175,11 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-tachos { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 1rem; }
 /* compressor and limiter: their curves and the level-change meter in one row */
 .dap-dynamics { display: flex; align-items: center; gap: 0.5rem; }
-.dap-dynamics > .envelope { flex: 1 1 0; min-width: 0; }
+.dap-dynamics > .dap-curve { flex: 1 1 0; min-width: 0; margin: 0; display: grid; gap: 0.35rem; }
+.dap-curve figcaption { color: var(--muted-foreground); font-size: 0.75rem; line-height: 1.35; }
+.dap-curve figcaption b { color: var(--foreground); text-transform: capitalize; }
+/* the row under a card's screen: its input picker and its on/off and match switches */
+.dap-routing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
 .dap-dynamics > .tacho { flex: 0 0 auto; --tacho-size: 8.5rem; }
 .dap-card-input { max-width: 14rem; }
 /* distortion: the selected type's own knob, then the filter and mix around the module */
@@ -204,7 +212,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 }
 @media (max-width: 40rem) {
   .dap-dynamics { flex-wrap: wrap; }
-  .dap-dynamics > .envelope { flex-basis: 100%; }
+  .dap-dynamics > .dap-curve { flex-basis: 100%; }
   .dap-stats { grid-template-columns: repeat(2, 1fr); }
   .dap-transport .dap-field { min-width: 0; flex: 1 1 100%; }
 }

@@ -28,7 +28,7 @@ export interface Card {
 
 export const GROUPS = [
   { id: 'effects', title: 'Effects', blurb: 'Saturation, modulation, delays, dynamics and space.' },
-  { id: 'filters', title: 'Filters', blurb: 'Vital\'s filter models, crossovers and the resampling stages.' },
+  { id: 'filters', title: 'Filters', blurb: 'Filter models, crossovers and the resampling stages.' },
   { id: 'modulators', title: 'Modulators', blurb: 'Envelopes and LFOs. Their output is the gain of the input here, so you hear them.' },
   { id: 'producers', title: 'Producers', blurb: 'Sources: noise and a sample player that plays the selected input.' },
   { id: 'utilities', title: 'Utilities', blurb: 'Meters, loudness matching, glide and voice logic, resampling.' },
@@ -105,7 +105,10 @@ export function describe(file: string, marker?: string): string {
   const comments = [...text.slice(0, end < 0 ? undefined : end).matchAll(/\/\*\*([\s\S]*?)\*\//g)];
   const body = (marker && end >= 0 ? comments.at(-1) : comments[0])?.[1] ?? '';
   const flat = body.replace(/^\s*\* ?/gm, '').replace(/\s+/g, ' ').trim();
-  const sentences = flat.split(/(?<=\.)\s+(?=[A-Z`(])/).filter((s) => !/^(VERIFIED|HYPOTHESIS|UNKNOWN)\b/.test(s));
+  // The page names the modules' origin once, in the footer; descriptions say what a module does (requested
+  // 2026-12-05): "Vital's chorus" reads "Chorus", "with Vital's pass blend" reads "with the pass blend".
+  const sentences = flat.split(/(?<=\.)\s+(?=[A-Z`(])/).filter((s) => !/^(VERIFIED|HYPOTHESIS|UNKNOWN)\b/.test(s))
+    .map((s) => s.replace(/^Vital's ("?)(\w)/, (_, q: string, c: string) => q + c.toUpperCase()).replace(/\bVital's /g, 'the '));
   let out = '';
   for (const s of sentences) {
     if (out && out.length + s.length > 260) break;
@@ -225,9 +228,9 @@ function extras(card: Card): string {
     case 'effects/equalizer':
       return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Equalizer response"><script type="application/json" class="envelope-source">{"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":82,"Q":0.5},{"id":"band","label":"Band","type":"peaking","frequency":831,"gain":0,"Q":0.6},{"id":"high","label":"High","type":"highshelf","frequency":2637,"Q":0.5}]}</script></div>`;
     case 'effects/compressor':
-      return `<div class="dap-dynamics">${['low', 'band', 'high'].map((b) => `<div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-readonly data-range="60" aria-label="${b} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div>`).join('')}${levelChange(card)}</div>`;
+      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-readonly data-range="60" aria-label="${b} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${b} band</b> · ${range}: output level against input level, from the band's upper threshold, upper ratio and gain</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
     case 'effects/limiter':
-      return `<div class="dap-dynamics"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-readonly data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div>${levelChange(card)}</div>`;
+      return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-readonly data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div><figcaption>Output level against input level: unchanged below the ceiling, held at it above</figcaption></figure>${levelChange(card)}</div>`;
     case 'effects/gate':
       return levelChange(card);
     case 'utilities/peak_meter':
@@ -256,6 +259,9 @@ function extras(card: Card): string {
   return '';
 }
 
+/** The compressor's bands with the frequencies its crossovers give them (src/effects/compressor.ts). */
+const COMPRESSOR_BANDS = [['low', 'below 120 Hz'], ['band', '120 Hz to 2.5 kHz'], ['high', 'above 2.5 kHz']] as const;
+
 /** A level-change tacho for the dynamics processors: output level minus input level. */
 function levelChange(card: Card): string {
   if (!/^effects\/(gate|compressor|limiter)$/.test(card.path)) return '';
@@ -274,6 +280,24 @@ function inputPicker(card: Card): string {
   const options = [['', 'page input'], ...RECORDING_TITLES, ...(analyzer ? [['mic', 'Microphone']] : [])]
     .map(([v, t]) => `<option value="${v}"${v === (preferred ?? '') ? ' selected' : ''}>${t}</option>`).join('');
   return `<div class="dap-field dap-card-input"><label class="label" for="${id}-input">input</label><select class="select" data-size="sm" id="${id}-input" data-card-input>${options}</select></div>`;
+}
+
+/** Cards that play a module's output get an on/off switch; those with an input also a loudness match against it
+ * (site/routing.ts). Meters play their input, the legato and loudness_match cards their own A/B, tools no module. */
+const SWITCHED: readonly Kind[] = ['effect', 'generator', 'split', 'modulator', 'pitch'];
+const MATCHED: readonly Kind[] = ['effect', 'split', 'modulator'];
+
+/** The row under a card's screen: its input picker, if any, and its switches. */
+function routing(card: Card): string {
+  const id = card.path.replace('/', '-');
+  const toggle = (key: string, title: string, label: string, checked: boolean) =>
+    `<div class="dap-switch" title="${esc(title)}"><input class="switch" type="checkbox" role="switch" id="${id}-${key}" data-${key}${checked ? ' checked' : ''} /><label for="${id}-${key}">${label}</label></div>`;
+  const parts = [
+    inputPicker(card),
+    SWITCHED.includes(card.kind) ? toggle('power', 'Off plays the input without the module; the switch crossfades, so it never clicks', 'on', true) : '',
+    MATCHED.includes(card.kind) ? toggle('match', 'Plays the module at the input\'s loudness (loudness_match, ITU-R BS.1770), so on/off compares sound, not level', 'match loudness', true) : '',
+  ].join('');
+  return parts ? `<div class="dap-routing">${parts}</div>` : '';
 }
 
 /** Controls of the analysis tools, which have no spec. */
@@ -302,7 +326,7 @@ export function renderCard(card: Card): string {
   const importLine = `import { ${card.symbol} } from 'defuss-audio-processors/${card.path}';`;
   return `<article class="card dap-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}"${spec ? ` data-inputs="${spec.inputs ?? 2}" data-outputs="${spec.outputs ?? 2}"` : ''}>
 <div class="card-header dap-card-head"><div class="dap-card-title"><h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${esc(importLine)}</code></div>
-<div class="card-content dap-card-body"><div class="dap-screen"><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label" data-screen-label>idle · Live runs it in an AudioWorklet, Render renders the input</span></div>${inputPicker(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
+<div class="card-content dap-card-body"><div class="dap-screen"><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label" data-screen-label>idle · Live runs it in an AudioWorklet, Render renders the input</span></div>${routing(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
 <div class="card-footer dap-card-foot"><button class="btn" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live</span></button><button class="btn" data-variant="outline" type="button" data-action="offline">${ICON('cpu')} <span>Render offline</span></button><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;
 }

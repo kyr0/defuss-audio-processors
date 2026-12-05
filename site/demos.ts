@@ -16,10 +16,10 @@
  * legato on lets fewer note-ons through than legato off, that every distortion type renders, and that the upsampler card
  * renders the plain and oversampled distortion. */
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
-import { render as loudness } from 'defuss-audio-processors/analysis/loudness_meter';
 import { encodeWav, playing, RATE, RingReader, source, type Graph, type Input, type Session } from './audio.ts';
 import { amountOf, describeMode, driveFor } from './distortion-modes.ts';
 import { spectrum, waveform } from './draw.ts';
+import { integrated, routeLive, routeOffline } from './routing.ts';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
 
@@ -85,12 +85,6 @@ function abButtons(host: DemoHost, pick: () => void): () => void {
   const handlers = buttons.map((b) => [b, on(b)] as const);
   for (const [b, h] of handlers) b.addEventListener('click', h);
   return () => { for (const [b, h] of handlers) b.removeEventListener('click', h); };
-}
-
-/** Integrated loudness in LUFS of a stereo recording (the package's loudness meter, read at the last frame). */
-async function integrated(x: readonly Float32Array[]): Promise<number> {
-  const out = await loudness({ sampleRate: RATE, input: x.slice(0, 2) });
-  return out[2]![out[2]!.length - 1]!;
 }
 
 export async function liveMatch(host: DemoHost, g: Graph): Promise<Parts> {
@@ -293,8 +287,9 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
   const out = await graphOutput(ctx, { rings });
   const wet = new GainNode(ctx, { gain: p.mix }), dry = new GainNode(ctx, { gain: 1 - p.mix! }), level = new GainNode(ctx, { gain: gainOf(p.output!) });
   const align = new DelayNode(ctx, { maxDelayTime: 1 });
-  out.node.connect(wet).connect(level).connect(g.master);
+  out.node.connect(wet).connect(level);
   src.node.connect(align).connect(dry).connect(level);
+  const route = await routeLive(g, host.el, { dry: src.node, wet: level, held: () => into.frames - out.frames });
   const smooth = (param: AudioParam, v: number) => param.setTargetAtTime(v, ctx.currentTime, 0.01);
   host.control = (name, value) => {
     const q = host.params();
@@ -308,9 +303,11 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
   host.result.hidden = false;
   host.result.textContent = describeMode(p.type!, p);
   host.screenLabel.textContent = `live · ${order ? `svf_filter ${order === 1 ? 'before' : 'after'} ` : ''}distortion, dc_filter, dry/wet mix`;
-  host.say('Live: turn the type\'s knob; the filter and mix are Vital\'s distortion section around the module');
+  host.say('Live: turn the type\'s knob; the filter and the mix around the module make up the distortion section');
   return {
+    delay: () => route.delay(),
     tick: () => {
+      route.tick();
       // The ring chain delays the wet path by the frames it holds; the dry path waits as long.
       if (out.frames > 0) {
         const lag = (into.frames - out.frames) / ctx.sampleRate;
@@ -318,7 +315,7 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
       }
       spectrum(host.canvas, g.analyser);
     },
-    stop: () => { host.control = null; src.stop(); },
+    stop: () => { route.stop(); host.control = null; src.stop(); },
   };
 }
 
@@ -334,13 +331,12 @@ export async function offlineDistortion(host: DemoHost, g: Graph): Promise<Parts
   if (order === 2) y = await svf!.render({ sampleRate: RATE, input: y, params: filterParams(p) });
   const ms = performance.now() - t0, mix = p.mix!, gain = gainOf(p.output!);
   const out = y.map((c, k) => c.map((v, i) => gain * (mix * v + (1 - mix) * x[k]![i]!)));
-  const player = playing(g, out, true);
-  host.offer(out, RATE, encodeWav);
+  const route = await routeOffline(g, host.el, { dry: x, variants: [out], changed: (h) => host.offer(h, RATE, encodeWav) });
   host.result.hidden = false;
   host.result.textContent = describeMode(p.type!, p);
   host.screenLabel.textContent = `offline · ${order ? `svf_filter ${order === 1 ? 'before' : 'after'} ` : ''}distortion, dc_filter, dry/wet mix`;
   host.say(`Rendered ${(x[0]!.length / RATE).toFixed(1)} s through ${order ? 3 : 2} modules in ${ms.toFixed(1)} ms`);
-  return { tick: () => waveform(host.canvas, out, ((g.context.currentTime - player.started) / player.duration) % 1), stop: () => player.stop() };
+  return { tick: () => waveform(host.canvas, route.heard(), ((g.context.currentTime - route.started) / route.duration) % 1), stop: () => route.stop() };
 }
 
 // --- upsampler: oversampling ------------------------------------------------------------------------------------
@@ -367,13 +363,8 @@ export async function offlineOversampling(host: DemoHost, g: Graph): Promise<Par
   const decimated = await down!.render({ sampleRate: high, input: shaped, params: { oversampling: o } });
   const oversampled = decimated.map((c) => Float32Array.from({ length: n }, (_, i) => c[F * i + F - 1] ?? 0));
   const ms = performance.now() - t0;
-  const gains = { plain: new GainNode(g.context, { gain: 0 }), oversampled: new GainNode(g.context, { gain: 0 }) };
-  const pick = () => { for (const [k, gn] of Object.entries(gains)) gn.gain.setTargetAtTime(k === osHeard(host) ? 1 : 0, g.context.currentTime, 0.01); };
-  for (const gn of Object.values(gains)) gn.connect(g.master);
-  pick();
-  const players = [plain, oversampled].map((c, k) => { const p = playing(g, c, true, RATE, false); p.node.connect(k ? gains.oversampled : gains.plain); return p; });
-  const unwire = abButtons(host, pick);
-  host.offer(oversampled, RATE, encodeWav);
+  const route = await routeOffline(g, host.el, { dry: x, variants: [plain, oversampled], pick: () => (osHeard(host) === 'plain' ? 0 : 1), changed: (h) => host.offer(h, RATE, encodeWav) });
+  const unwire = abButtons(host, () => route.apply());
   host.result.hidden = false;
   host.result.textContent = F === 1
     ? 'Oversampling 0 passes the input through: both sides are the plain distortion.'
@@ -381,8 +372,8 @@ export async function offlineOversampling(host: DemoHost, g: Graph): Promise<Par
   host.screenLabel.textContent = `offline · distortion at 48 kHz against upsampler → distortion → decimator at ×${F}`;
   host.say(`Rendered both in ${ms.toFixed(0)} ms`);
   return {
-    tick: () => { const p = players[0]!; waveform(host.canvas, osHeard(host) === 'plain' ? plain : oversampled, ((g.context.currentTime - p.started) / p.duration) % 1); },
-    stop: () => { unwire(); for (const p of players) p.stop(); },
+    tick: () => waveform(host.canvas, route.heard(), ((g.context.currentTime - route.started) / route.duration) % 1),
+    stop: () => { unwire(); route.stop(); },
   };
 }
 
@@ -394,9 +385,9 @@ export async function liveOversampling(host: DemoHost, g: Graph): Promise<Parts>
   src.node.connect(into.node);
   const decimated = await down!.live(ctx, { channels: 2, input: into.rings, params: { oversampling: o }, frames: 16384 });
   const held = await up!.live(ctx, { channels: 2, input: decimated.output, params: { oversampling: o }, frames: 16384 });
-  (await graphOutput(ctx, { rings: held.output })).node.connect(g.master);
+  const route = await routeLive(g, host.el, { dry: src.node, wet: held.output, from: into });
   host.control = (name) => { if (name === 'oversampling') host.restart(); };
   host.screenLabel.textContent = `live · decimator → upsampler at ×${2 ** o}: the input band-limited, then held`;
   host.say('Live runs at one rate: Render compares the distortion with and without oversampling');
-  return { tick: () => spectrum(host.canvas, g.analyser), stop: () => { host.control = null; src.stop(); } };
+  return { delay: () => route.delay(), tick: () => { route.tick(); spectrum(host.canvas, g.analyser); }, stop: () => { route.stop(); host.control = null; src.stop(); } };
 }

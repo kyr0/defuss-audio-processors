@@ -181,6 +181,8 @@ export interface Session {
   graph: Graph;
   /** Called on every animation frame while the session runs. */
   tick?(): void;
+  /** Seconds the live chain delays what is heard behind its input, when the session measures it (site/routing.ts). */
+  delay?(): number | null;
   /** Ends the session: stops its sources and closes its context. */
   stop(): void;
 }

@@ -1,0 +1,183 @@
+/** What a card plays around its module: an on/off switch that crossfades between the module's output and the input
+ * without it, a "match loudness" switch that plays the output at the input's loudness (utilities/loudness_match), and
+ * the delay the live chain adds, which the bottom bar shows.
+ *
+ * On/off. Both paths play at once into two gains, and the switch moves the gains in opposite directions along the
+ * same exponential (time constant FADE), so they always sum to one: no step in either signal and no dip in level. The
+ * module keeps running while off, so switching it on again resumes its state (a reverb's tail, a filter's memory)
+ * instead of starting cold. Live, the module's output leaves the rings later than the input enters them; the dry path
+ * waits as long (a DelayNode set from the bridges' frame counters), so the two paths line up and the crossfade does not
+ * comb. The delay only changes while the dry path is silent, because a jump in a DelayNode is a step in its output.
+ *
+ * Match loudness. Live, every card with an input runs loudness_match after its module, with the dry input as the
+ * reference; off sets its maxGain to 0 dB, which clamps its gain to exactly 1, and on sets it to 24 dB, so the gain
+ * glides between the two along the module's own smoothing (0.5 s): a switch that inserted the stage would have to
+ * rebuild the chain. Render renders the match too and crossfades to it like the on/off switch.
+ *
+ * Why a crossfade of two running paths rather than reconnecting nodes: a reconnection switches between two signals in
+ * one sample, which is the click the switch must avoid. VERIFIED: e2e/docs.ts records the master while it switches a
+ * live module off and on, renders a module with the match on (within 1 LU of the input), and reads the delay. */
+import { graphInput, graphOutput, type Bridge } from 'defuss-audio-processors';
+import { render as loudness } from 'defuss-audio-processors/analysis/loudness_meter';
+import { loudnessMatch } from 'defuss-audio-processors/utilities/loudness_match';
+import { playing, RATE, type Graph } from './audio.ts';
+
+/** Time constant of the crossfade in seconds: 99% of the way after 4.6 of them (69 ms). */
+const FADE = 0.015;
+/** loudness_match's range while the match is on; 0 dB holds its gain at exactly 1. */
+const MATCH_DB = 24;
+/** Lag readings the delay estimate takes the median of. */
+const READINGS = 15;
+
+const switches = (el: HTMLElement) => ({
+  power: el.querySelector<HTMLInputElement>('[data-power]'),
+  match: el.querySelector<HTMLInputElement>('[data-match]'),
+});
+
+/** Integrated loudness in LUFS of a stereo recording (the package's loudness meter, read at the last frame). */
+export async function integrated(x: readonly Float32Array[]): Promise<number> {
+  const out = await loudness({ sampleRate: RATE, input: x.slice(0, 2) });
+  return out[2]![out[2]!.length - 1]!;
+}
+
+export interface LivePaths {
+  /** The input as it sounds without the module; null for a generator. */
+  dry: AudioNode | null;
+  /** The module's output: its two (stereo) rings, which the match stage reads directly, or a node. */
+  wet: SharedArrayBuffer[] | AudioNode;
+  /** With rings: the bridge where the input enters the ring chain they come out of. */
+  from?: Bridge;
+  /** With a node: frames the card's ring chain holds before it; omitted when its audio passes no rings. */
+  held?: () => number;
+}
+
+export interface LiveRoute {
+  /** Seconds the heard path lags the input (the live chain's rings and worklets); null without an input. */
+  delay(): number | null;
+  /** Called every animation frame: reads the chain's lag and starts the paths once it is known. */
+  tick(): void;
+  stop(): void;
+}
+
+export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Promise<LiveRoute> {
+  const ctx = g.context, { power, match } = switches(el);
+  const on = () => power?.checked !== false;
+  const wetGain = new GainNode(ctx, { gain: 0 }), dryGain = new GainNode(ctx, { gain: 0 });
+  wetGain.connect(g.master);
+  dryGain.connect(g.master);
+  let out: Bridge | null = null, wetIn: Bridge | null = null, setMatch: ((v: number) => void) | null = null;
+  if (paths.dry) {
+    const reference = await graphInput(ctx, { channels: 2, frames: 16384 });
+    paths.dry.connect(reference.node);
+    let rings: SharedArrayBuffer[];
+    if (Array.isArray(paths.wet)) rings = paths.wet;
+    else {
+      wetIn = await graphInput(ctx, { channels: 2, frames: 16384 });
+      paths.wet.connect(wetIn.node);
+      rings = wetIn.rings;
+    }
+    const m = await loudnessMatch.live(ctx, { input: [...reference.rings, ...rings], params: { maxGain: match?.checked ? MATCH_DB : 0 }, frames: 16384 });
+    setMatch = (v) => void m.control.set('maxGain', v);
+    out = await graphOutput(ctx, { rings: m.output });
+    out.node.connect(wetGain);
+  } else if (Array.isArray(paths.wet)) {
+    out = await graphOutput(ctx, { rings: paths.wet });
+    out.node.connect(wetGain);
+  } else paths.wet.connect(wetGain);
+  const align = new DelayNode(ctx, { maxDelayTime: 1 });
+  paths.dry?.connect(align).connect(dryGain);
+
+  const lag = (): number | null => {
+    if (!paths.dry || !out || !(out.frames > 0)) return null;
+    if (wetIn) return (paths.held?.() ?? 0) + wetIn.frames - out.frames;
+    return paths.from ? paths.from.frames - out.frames : null;
+  };
+  const readings: number[] = [];
+  const estimate = () => (readings.length ? [...readings].sort((a, b) => a - b)[readings.length >> 1]! : null);
+  let ready = !paths.dry, switched = -Infinity;
+  const fade = (gain: GainNode, v: number) => gain.gain.setTargetAtTime(v, ctx.currentTime, FADE);
+  const realign = () => { const e = estimate(); if (e !== null) align.delayTime.setValueAtTime(Math.min(1, Math.max(0, e / ctx.sampleRate)), ctx.currentTime); };
+  const apply = () => {
+    if (!ready) return;
+    // Turning off makes the dry path audible: line it up first, while it is still silent.
+    if (!on() && dryGain.gain.value < 1e-4) realign();
+    fade(wetGain, on() ? 1 : 0);
+    fade(dryGain, on() ? 0 : 1);
+    switched = ctx.currentTime;
+  };
+  const toggled = () => apply();
+  const matched = () => setMatch?.(match?.checked ? MATCH_DB : 0);
+  power?.addEventListener('change', toggled);
+  match?.addEventListener('change', matched);
+  if (ready) apply();
+  return {
+    delay: () => { const e = estimate(); return e === null ? null : e / ctx.sampleRate; },
+    tick: () => {
+      const l = lag();
+      if (l === null) return;
+      readings.push(l);
+      if (readings.length > READINGS) readings.shift();
+      if (!ready && readings.length >= 4) { ready = true; realign(); apply(); return; }
+      // While the module is on and the fade has settled, the dry path is silent: keep it lined up.
+      const e = estimate()!;
+      if (on() && ctx.currentTime - switched > 8 * FADE && Math.abs(e - align.delayTime.value * ctx.sampleRate) >= 32) realign();
+    },
+    stop: () => { power?.removeEventListener('change', toggled); match?.removeEventListener('change', matched); },
+  };
+}
+
+export interface OfflineRoute {
+  /** The channels heard now: the input with the module off, else the output, matched or not. */
+  heard(): Float32Array[];
+  /** Integrated loudness of the input, the output and the matched output (LUFS); null without an input. */
+  loudness: { dry: number; wet: number; matched: number } | null;
+  started: number;
+  duration: number;
+  /** Applies the switches again (after the card picked another variant). */
+  apply(): void;
+  stop(): void;
+}
+
+const stereo = (x: readonly Float32Array[]) => (x.length === 1 ? [x[0]!, x[0]!] : x.slice(0, 2));
+const padded = (x: readonly Float32Array[], n: number) => x.map((c) => { if (c.length >= n) return c.subarray(0, n); const p = new Float32Array(n); p.set(c); return p; });
+
+/** Plays a render with the card's switches: the dry input, the render and the render matched to the input, looped in
+ * step and crossfaded. `variants` are renders the card picks between (the upsampler's two), `pick` says which is
+ * heard; `changed` hears every change of what is heard (for the download). */
+export async function routeOffline(g: Graph, el: HTMLElement, o: { dry: readonly Float32Array[] | null; variants: readonly (readonly Float32Array[])[]; pick?: () => number; changed?: (heard: Float32Array[]) => void }): Promise<OfflineRoute> {
+  const ctx = g.context, { power, match } = switches(el);
+  const wets = o.variants.map(stereo), n = wets[0]![0]!.length;
+  const dry = o.dry ? padded(stereo(o.dry), n) : null;
+  const matcheds = dry ? await Promise.all(wets.map((w) => loudnessMatch.render({ sampleRate: RATE, input: [...dry, ...w] }))) : [];
+  const loud = dry ? await Promise.all([dry, wets[0]!, matcheds[0]!].map(integrated)) : null;
+  const pick = () => Math.min(wets.length - 1, Math.max(0, o.pick?.() ?? 0));
+  const layers: { x: Float32Array[]; heard: () => boolean }[] = [
+    ...wets.map((x, k) => ({ x, heard: () => power?.checked !== false && !match?.checked && pick() === k })),
+    ...matcheds.map((x, k) => ({ x, heard: () => power?.checked !== false && !!match?.checked && pick() === k })),
+    ...(dry ? [{ x: dry, heard: () => power?.checked === false }] : []),
+  ];
+  const players = layers.map((l) => {
+    const p = playing(g, l.x, true, RATE, false), gain = new GainNode(ctx, { gain: l.heard() ? 1 : 0 });
+    p.node.connect(gain).connect(g.master);
+    return { ...p, gain, layer: l };
+  });
+  const heard = () => (players.find((p) => p.layer.heard()) ?? players[0]!).layer.x;
+  const apply = () => {
+    for (const p of players) p.gain.gain.setTargetAtTime(p.layer.heard() ? 1 : 0, ctx.currentTime, FADE);
+    o.changed?.(heard());
+  };
+  power?.addEventListener('change', apply);
+  match?.addEventListener('change', apply);
+  o.changed?.(heard());
+  return {
+    heard, apply, started: players[0]!.started, duration: players[0]!.duration,
+    loudness: loud ? { dry: loud[0]!, wet: loud[1]!, matched: loud[2]! } : null,
+    stop: () => { power?.removeEventListener('change', apply); match?.removeEventListener('change', apply); for (const p of players) p.stop(); },
+  };
+}
+
+/** A line for the card's result area: the loudness of the input, the output and the match. */
+export function loudnessLine(l: { dry: number; wet: number; matched: number }): string {
+  const f = (x: number) => (x <= -119 ? 'silent' : `${x.toFixed(1)} LUFS`);
+  return `Integrated loudness: input ${f(l.dry)}, module ${f(l.wet)}, matched ${f(l.matched)}. Match loudness plays the module at the input's loudness, so on/off compares sound, not level.`;
+}

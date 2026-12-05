@@ -210,12 +210,20 @@ Four cards build a chain around their module, because the module alone does not 
 
 The delays, reverbs and the gate start on the plucks recording, whose silences let a repeat, a tail or a closing gate be heard; the analyzers take the microphone, live or as a 5 s take for Render.
 
+Every card that plays a module has an on/off switch, and every such card with an input has a "match loudness" switch, on by default (`site/routing.ts`). Off plays the input without the module; both paths run all the time and the switch moves their gains in opposite directions along one exponential (15 ms time constant), so they always sum to one. The module keeps running while off, so on resumes its state. Live, the dry path is delayed by the frames the ring chain holds, from the bridges' counters, so the two paths line up during the fade; the delay changes only while the dry path is silent, because a jump in a DelayNode is a step in its output. The match is `loudness_match` after the module with the dry input as reference: live, off sets its `maxGain` to 0 dB, which holds its gain at exactly 1, so the stage stays in the chain and the gain glides along its own smoothing; Render renders the match too and crossfades to it. The bar shows the live chain's processing delay, the median of the same counter readings: ring buffers, the module's worklet and the match stage, without a module's own lookahead. The level-change tacho of the compressor, limiter and gate reads the module's output before the match, which would otherwise cancel the change it shows.
+
+VERIFIED (`make e2e`, 2026-12-05): switching the live noise card (brown) off and on five times, the largest second difference of the output within 0.11 s of a switch stays at 0.87 to 0.98 of the largest in the 0.2 s around it; a probe that set the fade to 10 µs reached 12.75 with the same switch schedule. The rendered compressor switched off offers the keys recording exactly, over the 0.1 s the check compares; matched, it measures -15.2 LUFS against the input's -16.0 (the compressor alone -9.5); the bar read 13.3 ms on the live compressor.
+
 ```mermaid
 flowchart LR
   R["recording or microphone"] --> GI["graphInput rings"]
   GI --> W["processor.live: AudioWorklet"]
   K["knobs"] --> C["control ring"] --> W
-  W --> GO["graphOutput"] --> M["master gain, analyser, speakers"]
+  W --> LM["loudness_match: reference = the input"]
+  R -. "reference, own rings" .-> LM
+  LM --> GO["graphOutput"] --> X["on/off crossfade"]
+  R -- "delayed by the ring chain's frames" --> X
+  X --> M["master gain, guard, analyser, speakers"]
 ```
 
 Why this design:
@@ -223,6 +231,7 @@ Why this design:
 - The page loads the package through an import map onto a copy of `dist/` and `wasm/` (`docs/lib/`) instead of bundling it into the page's script. The package finds its worklet and Wasm files relative to `import.meta.url`, which a bundle would move; the copy is the published artifact itself.
 - Each session (a live run or a played render) gets its own AudioContext, closed when it ends. VERIFIED: the package's AudioWorklet processors (`src/worklet.ts`) return true from every `process()` call, so a live node runs until its context closes; closing the context frees the Wasm instances and rings a session started, where a shared context would keep every node a visitor ever started.
 - Every session ends in an overload guard, a WaveShaperNode that passes levels up to -0.9 dBFS unchanged and bends louder ones toward full scale. The volume reaches +6 dB and a demo can add a signal to itself, so the master can pass full scale, where the output would clip hard. VERIFIED: the delay line card's dry plus delayed groove peaks at 1.04, and `tests/site/guard.test.ts` checks the curve. A limiter was the alternative; it would add latency and change levels below full scale, which the guard leaves alone.
+- The on/off switch crossfades two running paths instead of reconnecting nodes: a reconnection swaps two signals between one sample and the next, which is the click the switch must avoid. The match stays in the live chain at 0 dB when off for the same reason: inserting it would mean rebuilding the chain while it plays.
 - GitHub Pages sets no headers, and `SharedArrayBuffer` needs a cross-origin-isolated page. `docs/coi.js` registers itself as a service worker that adds COOP and COEP to the page's own responses and reloads the page once. Every resource is same-origin, so `require-corp` blocks nothing.
 - DOM work uses `df$`, the defuss-query on defuss-morph build that defuss-shadcn's `core.js` already holds; defuss-dom-router's README advises reusing it over loading a second engine. Routes are hash URLs (`#/effects/reverb`), which a static host serves without a rewrite rule.
 - The cards are static HTML rather than rendered in the browser, so the shadcn knobs, envelopes and tachos enhance them on load like any page, and `tests/site/catalog.test.ts` checks that every export has a card with Live and Render and that every parameter a card shows has a control.

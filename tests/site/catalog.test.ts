@@ -42,6 +42,29 @@ describe('docs catalog', () => {
     }
   });
 
+  // Requested 2026-12-05: an on/off switch on every module card, a loudness match on those with an input.
+  test('cards that play a module have on/off; those with an input also match loudness', () => {
+    const has = (path: string) => { const html = renderCard(cards.find((c) => c.path === path)!); return [html.includes('data-power'), html.includes('data-match')]; };
+    for (const path of ['effects/reverb', 'filters/svf_filter', 'effects/distortion', 'filters/upsampler', 'filters/linkwitz_riley_filter', 'modulators/envelope'])
+      expect(`${path} ${has(path)}`).toBe(`${path} true,true`);
+    for (const path of ['producers/noise', 'producers/sample_source', 'utilities/portamento_slope']) expect(`${path} ${has(path)}`).toBe(`${path} true,false`);
+    for (const path of ['utilities/peak_meter', 'utilities/loudness_match', 'utilities/legato_filter', 'analysis/fft']) expect(`${path} ${has(path)}`).toBe(`${path} false,false`);
+  });
+
+  // Requested 2026-12-05: every compressor curve says what it shows.
+  test('each dynamics curve has a caption', () => {
+    for (const [path, n] of [['effects/compressor', 3], ['effects/limiter', 1]] as const) {
+      const html = renderCard(cards.find((c) => c.path === path)!);
+      expect([...html.matchAll(/data-kind="dynamics"/g)].length).toBe(n);
+      expect([...html.matchAll(/<figcaption>/g)].length).toBe(n);
+    }
+  });
+
+  // Requested 2026-12-05: descriptions say what a module does; the footer credits where it comes from.
+  test('no card description names Vital\'s', () => {
+    for (const card of cards) expect(`${card.path}: ${card.description}`).not.toContain('Vital\'s');
+  });
+
   test('the sections link every card by its route', () => {
     const { sections } = renderSections(cards);
     for (const card of cards) expect(sections).toContain(`href="#/${card.path}"`);

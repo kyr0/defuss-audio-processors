@@ -1,12 +1,15 @@
 /** A processor's card: its knobs set the parameters, Live runs it in an AudioWorklet between rings (control changes go
  * through its control ring), Render renders the selected recording through a fresh instance and plays the result.
  * How the output is heard depends on the card's kind (site/catalog.ts): audio plays, a modulator's output is the
- * input's gain, a meter's readings move tachos while the input plays. VERIFIED: e2e/docs.ts runs every processor card
- * offline and live in Chromium and fails when one stays silent. */
+ * input's gain, a meter's readings move tachos while the input plays. Whatever plays a module's output reaches the
+ * master through site/routing.ts, which owns the on/off and match loudness switches and the measured live delay, so a
+ * card builds its paths and the switches behave the same on every card. VERIFIED: e2e/docs.ts runs every processor
+ * card offline and live in Chromium and fails when one stays silent. */
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { encodeWav, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { bindModes, liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
 import { Card, rmsDb, shadcn } from './card.ts';
+import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
 import { series, spectrum } from './draw.ts';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
@@ -230,6 +233,8 @@ export class ProcessorCard extends Card {
     if (spec.name === 'upsampler') return liveOversampling(this.host(processor), g);
     const params = this.params(), inputs = spec.inputs ?? 2;
     const stops: (() => void)[] = [];
+    // The result area holds the last render's loudness line, which says nothing about a live run.
+    this.result.hidden = true;
     let src: Source | null = null;
     // The input: the card's recording or the microphone.
     if (inputs > 0 || kind === 'modulator' || kind === 'meter') src = await source(g, this.input());
@@ -242,29 +247,37 @@ export class ProcessorCard extends Card {
     stops.push(() => { this.control = null; });
     const inputTap = new AnalyserNode(ctx, { fftSize: 2048 });
     if (src) src.node.connect(inputTap);
-    let readings: RingReader | null = null, tick: (() => void) | undefined;
+    let readings: RingReader | null = null, tick: (() => void) | undefined, route: LiveRoute | null = null;
     const outTap = new Float32Array(2048), inTap = new Float32Array(2048);
-    const level = this.el.querySelector('[data-tacho="change"]');
+    // The level-change tacho reads the module's own output, before the switches: with the match on, what is heard
+    // has the input's loudness by design.
+    const level = this.el.querySelector('[data-tacho="change"]'), moduleTap = level ? new AnalyserNode(ctx, { fftSize: 2048 }) : null;
     const screen = () => {
       spectrum(this.canvas, g.analyser);
-      if (level) {
-        g.analyser.getFloatTimeDomainData(outTap);
+      if (level && moduleTap) {
+        moduleTap.getFloatTimeDomainData(outTap);
         inputTap.getFloatTimeDomainData(inTap);
         const inDb = rmsDb(inTap, inTap.length, inTap.length);
-        if (inDb > -70) shadcn().tacho.value(level, Math.max(-24, Math.min(12, rmsDb(outTap, outTap.length, outTap.length) - 20 * Math.log10(g.master.gain.value) - inDb)));
+        if (inDb > -70) shadcn().tacho.value(level, Math.max(-24, Math.min(12, rmsDb(outTap, outTap.length, outTap.length) - inDb)));
       }
     };
     switch (kind) {
       case 'effect': case 'generator': {
-        const out = await graphOutput(ctx, { rings: live.output });
-        out.node.connect(g.master);
         tick = screen;
         this.screenLabel.textContent = 'live · spectrum and waveform of the output';
-        // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
-        if (spec.name === 'delay_line' && src) {
-          src.node.connect(g.master);
+        if (!src || !bridge) route = await routeLive(g, this.el, { dry: null, wet: live.output });
+        else if (spec.name === 'delay_line') {
+          // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
+          const echo = new GainNode(ctx);
+          (await graphOutput(ctx, { rings: live.output })).node.connect(echo);
+          src.node.connect(echo);
+          route = await routeLive(g, this.el, { dry: src.node, wet: echo });
           this.screenLabel.textContent = 'live · the dry input plus the delay line\'s output';
-        }
+        } else if (moduleTap) {
+          const out = await graphOutput(ctx, { rings: live.output });
+          out.node.connect(moduleTap);
+          route = await routeLive(g, this.el, { dry: src.node, wet: out.node, held: () => bridge.frames - out.frames });
+        } else route = await routeLive(g, this.el, { dry: src.node, wet: live.output, from: bridge });
         break;
       }
       case 'split': {
@@ -273,7 +286,7 @@ export class ProcessorCard extends Card {
         const gains = [0, 1, 2, 3].map(() => new GainNode(ctx));
         out.node.connect(split);
         gains.forEach((gn, k) => { split.connect(gn, k); gn.connect(merge, 0, k % 2); });
-        merge.connect(g.master);
+        route = await routeLive(g, this.el, { dry: src!.node, wet: merge, held: () => bridge!.frames - out.frames });
         this.bands = () => { const b = this.band(); gains.forEach((gn, k) => gn.gain.setTargetAtTime(b === 'both' || (b === 'low') === (k < 2) ? 1 : 0, ctx.currentTime, 0.01)); };
         this.bands();
         stops.push(() => { this.bands = null; });
@@ -284,8 +297,9 @@ export class ProcessorCard extends Card {
       case 'modulator': {
         const out = await graphOutput(ctx, { rings: live.output });
         const vca = new GainNode(ctx, { gain: 0 });
-        src!.node.connect(vca).connect(g.master);
+        src!.node.connect(vca);
         out.node.connect(vca.gain);
+        route = await routeLive(g, this.el, { dry: src!.node, wet: vca });
         const scope = new AnalyserNode(ctx, { fftSize: 2048 });
         out.node.connect(scope);
         const history: number[] = [], buf = new Float32Array(2048);
@@ -304,7 +318,9 @@ export class ProcessorCard extends Card {
         const toCents = new GainNode(ctx, { gain: 100 }), offset = new ConstantSourceNode(ctx, { offset: -6000 });
         out.node.connect(toCents).connect(osc.detune);
         offset.connect(osc.detune);
-        osc.connect(new GainNode(ctx, { gain: 0.25 })).connect(g.master);
+        const tone = new GainNode(ctx, { gain: 0.25 });
+        osc.connect(tone);
+        route = await routeLive(g, this.el, { dry: null, wet: tone });
         osc.start();
         offset.start();
         tick = screen;
@@ -342,7 +358,12 @@ export class ProcessorCard extends Card {
       };
     }
     this.say(`Live at ${ctx.sampleRate / 1000} kHz in an AudioWorklet · ${this.input()}`);
-    return { tick, stop: () => stops.forEach((f) => f()) };
+    if (route) {
+      const r = route, inner = tick;
+      stops.push(() => r.stop());
+      tick = () => { r.tick(); inner?.(); };
+    }
+    return { tick, stop: () => stops.forEach((f) => f()), delay: route ? () => route!.delay() : undefined };
   }
 
   /** Shows one frame of a meter's outputs on its tachos. */
@@ -433,7 +454,7 @@ export class ProcessorCard extends Card {
       case 'split': {
         const b = this.band();
         play = [0, 1].map((k) => out[k]!.map((v, i) => (b === 'high' ? 0 : v) + (b === 'low' ? 0 : out[k + 2]![i]!)));
-        draw = () => this.drawPlayback(play, started, duration);
+        draw = () => this.drawPlayback(heard(), started, duration);
         break;
       }
       default:
@@ -442,13 +463,17 @@ export class ProcessorCard extends Card {
           play = out.map((c, k) => c.map((v, i) => v + (dry[k]![i] ?? 0)));
           label = 'offline · the dry input plus the delay line\'s output';
         }
-        draw = () => this.drawPlayback(play, started, duration);
+        draw = () => this.drawPlayback(heard(), started, duration);
     }
     const level = this.el.querySelector('[data-tacho="change"]');
-    const player = playing(g, play.length === 1 ? [play[0]!, play[0]!] : play.slice(0, 2), true);
+    // Meters play their input; every other card plays its render through the on/off and match switches.
+    const route = kind === 'meter' ? null : await routeOffline(g, this.el, { dry: kind === 'generator' || kind === 'pitch' ? null : dry, variants: [play], changed: (h) => this.offer(h, RATE, encodeWav) });
+    const player = route ?? playing(g, play.length === 1 ? [play[0]!, play[0]!] : play.slice(0, 2), true);
     const { started, duration } = player;
     this.startedAt = started;
-    this.offer(play, RATE, encodeWav);
+    if (!route) this.offer(play, RATE, encodeWav);
+    else if (route.loudness) { this.result.hidden = false; this.result.textContent = loudnessLine(route.loudness); }
+    const heard = () => route?.heard() ?? play;
     this.screenLabel.textContent = label;
     this.say(`Rendered ${rendered.toFixed(1)} s in ${ms.toFixed(1)} ms · ${(rendered / (ms / 1000)).toFixed(0)}× real time`);
     return {
@@ -456,6 +481,7 @@ export class ProcessorCard extends Card {
       tick: () => {
         draw();
         if (level && dry) {
+          // the module's own output, as live
           const p = this.position(play) ?? 0, at = Math.floor(p * play[0]!.length);
           const inDb = rmsDb(dry[0]!, at, 4096);
           if (inDb > -70) shadcn().tacho.value(level, Math.max(-24, Math.min(12, rmsDb(play[0]!, at, 4096) - inDb)));
