@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { vocoder } from '../../src/effects/vocoder.ts';
 import { readFileSync } from 'node:fs';
 import { decodeWav } from '../../site/audio.ts';
-import { biquadResponse, cookbook, noise, rms, same, sine, SR } from '../dsp.ts';
+import { biquadResponse, cookbook, noise, powerAbove, rms, same, sine, SR } from '../dsp.ts';
 
 interface Settings {
   bands: number; lowFrequency: number; highFrequency: number; q: number; attack: number; release: number;
@@ -13,7 +13,7 @@ const DEFAULTS: Settings = {
 };
 const f = Math.fround;
 const hz = (x: number) => Math.min(Math.max(f(x), 1), f(Math.min(20000, f(0.49 * SR))));
-const KAPPA = 0.316, KAPPA_FLAT = 1.78, REFERENCE = 10 ** (-18 / 20), CAP = f(10 ** (-30 / 20)), EPSILON = f(1e-9);
+const KAPPA = 0.251, KAPPA_FLAT = 1.58, REFERENCE = 10 ** (-18 / 20), CAP = f(10 ** (-30 / 20)), EPSILON = f(1e-9);
 
 /** The band design of c/effects/vocoder.h: centers, Q, the TPT SVF coefficients (float) of every band and the two
  * normalizations. */
@@ -39,17 +39,19 @@ function design(s: Settings) {
 }
 
 type Coefs = { a1: number; a2: number; a3: number; k: number };
-/** A TPT SVF in double; band() returns k * v1, high() x - k v1 - v2. */
+/** A TPT SVF in double; band() returns k * v1, high() x - k v1 - v2, magnitude() k sqrt(max(v1^2 - v2 hp, v1^2)) of
+ * the last tick, hp its highpass. */
 function svf(c: Coefs) {
-  let s1 = 0, s2 = 0, v1 = 0, v2 = 0;
+  let s1 = 0, s2 = 0, v1 = 0, v2 = 0, hp = 0;
   const tick = (x: number) => {
     const v3 = x - s2;
     v1 = c.a1 * s1 + c.a2 * v3;
     v2 = s2 + c.a2 * s1 + c.a3 * v3;
     s1 = 2 * v1 - s1;
     s2 = 2 * v2 - s2;
+    hp = x - c.k * v1 - v2;
   };
-  return { band: (x: number) => (tick(x), c.k * v1), high: (x: number) => (tick(x), x - c.k * v1 - v2) };
+  return { band: (x: number) => (tick(x), c.k * v1), high: (x: number) => (tick(x), x - c.k * v1 - v2), magnitude: () => c.k * Math.sqrt(Math.max(v1 * v1 - v2 * hp, v1 * v1)) };
 }
 
 /** The vocoder of c/effects/vocoder.h in double. */
@@ -65,12 +67,13 @@ function model(x: Float32Array[], s: Settings): Float64Array[] {
   for (let i = 0; i < y[0]!.length; i++) {
     const m = f(0.5 * f(x[2]![i]! + x[3]![i]!)), acc = [0, 0], floor = peak.map((p) => Math.max(p * CAP, EPSILON));
     mod.forEach(([s1, s2], j) => {
-      const e = Math.abs(s2!.band(s1!.band(m)));
+      s2!.band(s1!.band(m));
+      const e = s2!.magnitude();
       env[j] = e + (e > env[j]! ? att : rel) * (env[j]! - e);
     });
     for (const c of [0, 1]) {
       const bands = car[c]!.map(([s1, s2], j) => {
-        const b = s2!.band(s1!.band(x[c]![i]!)), e = Math.abs(b), old = carEnv[c]![j]!;
+        const b = s2!.band(s1!.band(x[c]![i]!)), e = s2!.magnitude(), old = carEnv[c]![j]!;
         carEnv[c]![j] = e > old ? e : e + rel * (old - e);
         return b;
       });
@@ -161,8 +164,25 @@ describe('vocoder', () => {
     const level = (from: number) => rms(y!, from + seg / 2, from + seg);
     const inBand = level(seg), released = rms(y!, 3 * seg - 2400, 3 * seg);
     const db = (v: number) => 20 * Math.log10(v / inBand);
-    // Four bands away the skirts of the bands between still meet (-24 dB measured); eight bands away -44 dB.
+    // Four bands away the skirts of the bands between still meet (-24 dB measured); eight bands away -42 dB.
     expect([db(level(3 * seg)) < -20, db(level(4 * seg)) < -40, db(released) < -30]).toEqual([true, true, true]);
+  });
+
+  // Reported 2026-12-05 (crackle and aliasing on the docs card): the envelopes rippled within each cycle. The
+  // modulator's follower on |band| put the ripple on every band's gain (harmonics at -37 dB for a 120 Hz tone), and the
+  // carrier's instant-attack follower on |band| clipped every crest of two partials beating in a band.
+  test('steady tones come out without harmonics; two partials beating in a band are not clipped', async () => {
+    const n = 2 * SR, worst: Record<string, number> = {};
+    for (const hz of [120, 440, 2000]) {
+      const mod = sine(n, hz, 0.3), two = sine(n, hz, 0.2).map((v, i) => v + 0.2 * Math.sin((2 * Math.PI * 1.03 * hz * i) / SR));
+      for (const flatten of [0, 1]) {
+        const [one] = await vocoder.render({ sampleRate: SR, input: [mod, mod, mod, mod], params: { flatten, unvoiced: 0 } });
+        worst.one = Math.max(worst.one ?? -Infinity, powerAbove(one!, 2 * hz));
+      }
+      const [beating] = await vocoder.render({ sampleRate: SR, input: [two, two, mod, mod], params: { unvoiced: 0 } });
+      worst.two = Math.max(worst.two ?? -Infinity, powerAbove(beating!, 2 * hz));
+    }
+    expect({ one: worst.one! < -80, two: worst.two! < -45 }).toEqual({ one: true, two: true });
   });
 
   test('with a silent carrier the output is unvoiced * the modulator highpassed at highFrequency', async () => {
@@ -219,9 +239,11 @@ describe('vocoder', () => {
       return 20 * Math.log10(component(y!, hi) / component(y!, lo));
     };
     const [plain, within, edge, beyond, capped] = [await ratio(-50, 0), await ratio(-20, 1), await ratio(-30, 1), await ratio(-40, 1), await ratio(-50, 1)];
-    // Measured: plain -49.9 dB; flatten 1: +0.7 dB at -20, +0.9 at -30, then -9.0 at -40 and -19.0 at -50.
+    // Measured: plain -49.9 dB; flatten 1: +0.65 dB at -20, +0.45 at -30, then -8.82 at -40 and -18.82 at -50. Below
+    // the cap the steps are exact (-10.000 dB from -40 to -50); at -30 the weak band's envelope, which the strong tone's
+    // leak through the band makes slightly uneven, still sits a little above the floor, so -40 lands 9.27 dB lower.
     expect({ plain: Math.abs(plain + 50) < 1, within: Math.abs(within) < 1.5 && Math.abs(edge) < 1.5,
-      beyond: Math.abs(beyond - edge + 10) < 0.5, capped: Math.abs(capped - edge + 20) < 0.5 })
+      beyond: Math.abs(beyond - edge + 10) < 1, capped: Math.abs(capped - beyond + 10) < 0.05 })
       .toEqual({ plain: true, within: true, beyond: true, capped: true });
   });
 
@@ -235,7 +257,7 @@ describe('vocoder', () => {
     const outs = await Promise.all([1, 0, 0.5].map((flatten) => vocoder.render({ sampleRate: SR, input, params: { flatten } })));
     const [flat, plain, half] = outs.map(([l, r]) => level(l!, r!));
     const top = Math.max(...outs[0]!.map((c) => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
-    // Measured: -22.4 dBFS against the voice's -19.3, peaks -3.3 dBFS; flatten 0 -22.0, flatten 0.5 -22.5.
+    // Measured: -22.5 dBFS against the voice's -19.3, peaks -3.8 dBFS; flatten 0 -22.3, flatten 0.5 -22.6.
     expect({ near: Math.abs(flat! - level(input[2]!, input[3]!)) < 3.5, peak: top < 1, plain: Math.abs(plain! - flat!) < 1, half: Math.abs(half! - flat!) < 1 })
       .toEqual({ near: true, peak: true, plain: true, half: true });
   });

@@ -11,6 +11,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { serveDocs } from '../scripts/serve-docs.ts';
+import { powerAbove } from '../tests/dsp.ts';
 
 const root = resolve(import.meta.dir, '..');
 const docs = join(root, 'docs');
@@ -263,6 +264,22 @@ try {
     checks.push(expect('switching a live module off and on does not click', switches.length === 5 && ratios.every((r) => r <= 1.5) && Math.max(...samples.map(Math.abs)) > 1e-3, ratios.map((r) => r.toFixed(2)).join(' ')));
     await page.click('#producers-noise label[for$="-power"]');
     await page.selectOption('#producers-noise [data-param="color"]', '0');
+    await stopAll();
+  }
+  // The resampler card plays its conversion at the page's rate (reported 2026-12-05: aliasing and crackle). A buffer at
+  // the target rate would be converted up by the browser's own interpolation, which lets images through, and live
+  // chunks played as separate buffers would step at every edge. Measure: of 2 s of the output at 11.025 kHz (Nyquist
+  // frequency 5.5 kHz), the power above 6.5 kHz over the total.
+  if (!only || only.includes('utilities/resampler')) {
+    await select('keys');
+    await page.selectOption('#utilities-resampler [data-option="rate"]', '11025');
+    for (const mode of ['offline', 'live'] as const) {
+      await exercise('utilities/resampler', mode);
+      await page.waitForTimeout(1_000);
+      const { samples } = await page.evaluate(() => (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(2));
+      const high = powerAbove(samples, 6500);
+      checks.push(expect(`the resampler card plays nothing above the target rate's Nyquist frequency (${mode})`, high < -60, `${high.toFixed(1)} dB`));
+    }
     await stopAll();
   }
   if (!only || only.includes('effects/compressor')) {

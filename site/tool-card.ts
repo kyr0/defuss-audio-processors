@@ -3,7 +3,7 @@
  * blocks: the same calls an app makes with a microphone. VERIFIED: e2e/docs.ts runs each tool offline and live and
  * checks the chords of keys.wav (C, Am, F, G) and its key (C major, 8B), the nine notes of voice.wav, at least 16 taps
  * in groove.wav and its tempo (100 BPM within 1). */
-import { graphInput } from 'defuss-audio-processors';
+import { audioRings, graphInput, graphOutput, RingBuffer } from 'defuss-audio-processors';
 import { FRAMES, HOP, LOWEST_MIDI, NOTES, noteActivations, SAMPLE_RATE, SAMPLES, sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes, type AudioRanking } from 'defuss-audio-processors/analysis/chords';
 import { create as createFFT, type FFT } from 'defuss-audio-processors/analysis/fft';
@@ -230,7 +230,10 @@ export class ToolCard extends Card {
       case 'resampler': {
         const rate = Number(this.option('rate')), quality = this.option('quality') as Quality;
         const out = await resample({ sampleRate: RATE, channels }, rate, { quality }), ms = performance.now() - t0;
-        const p2 = playing(g, out.channels, true, rate);
+        // Heard at the page's rate, converted back by this module: a buffer at `rate` would be converted up by the
+        // browser's own interpolation, which lets the images of the conversion through (reported 2026-12-05).
+        const back = await resample({ sampleRate: rate, channels: out.channels }, RATE, { quality: 'high' });
+        const p2 = playing(g, back.channels, true);
         draw = () => spectrum(this.canvas, g.analyser);
         this.screenLabel.textContent = `offline · spectrum of the recording at ${rate / 1000} kHz`;
         this.say(`${channels[0]!.length} → ${out.channels[0]!.length} frames per channel in ${ms.toFixed(1)} ms (${quality})`);
@@ -404,11 +407,20 @@ export class ToolCard extends Card {
         break;
       }
       case 'resampler': {
-        // Streams by overlap: each 0.2 s chunk is converted with one chunk of context on either side, and the middle
-        // third of the result plays, so chunk edges never reach the output.
-        const rate = Number(this.option('rate')), quality = this.option('quality') as Quality, conv = await createResampler(quality);
-        const chunk = Math.round(0.2 * RATE), out = Math.round(0.2 * rate), ring: Float32Array[] = [];
-        let pending = new Float32Array(0), when = 0;
+        // Streams by overlap: each 0.2 s chunk is converted to `rate` and back to the page's rate with one chunk of
+        // context on either side, and the middle third of the result goes into one ring that a graph output plays,
+        // so chunk edges never reach the output and the browser converts no rate (reported 2026-12-05: separate
+        // buffers at `rate` stepped at every edge and let images through). Every listed rate holds 0.2 s in whole
+        // samples, so the thirds line up. The output starts with two chunks queued: one is the margin for the
+        // animation frames that deliver the chunks late.
+        const rate = Number(this.option('rate')), quality = this.option('quality') as Quality;
+        const conv = await createResampler(quality), up = await createResampler('high');
+        const chunk = Math.round(0.2 * RATE), ring: Float32Array[] = [];
+        const rings = audioRings(1, 8 * chunk), queue = new RingBuffer(rings[0]!, Float32Array);
+        const player = await graphOutput(g.context, { rings, prefill: chunk + 1 });
+        player.node.connect(g.master);
+        stops.push(() => player.node.disconnect());
+        let pending = new Float32Array(0);
         tick = () => {
           const block = input.read();
           const merged = new Float32Array(pending.length + block.length);
@@ -422,18 +434,12 @@ export class ToolCard extends Card {
             while (ring.length > 3) ring.shift();
             const joined = new Float32Array(3 * chunk);
             ring.forEach((c, k) => joined.set(c, k * chunk));
-            const y = conv.resample({ sampleRate: RATE, channels: [joined] }, rate).channels[0]!.slice(out, 2 * out);
-            const buffer = new AudioBuffer({ numberOfChannels: 1, length: y.length, sampleRate: rate });
-            buffer.copyToChannel(y, 0);
-            const node = new AudioBufferSourceNode(g.context, { buffer });
-            node.connect(g.master);
-            when = Math.max(when, g.context.currentTime + 0.05);
-            node.start(when);
-            when += 0.2;
+            const y = conv.resample({ sampleRate: RATE, channels: [joined] }, rate);
+            queue.push(up.resample(y, RATE).channels[0]!.subarray(chunk, 2 * chunk));
           }
           spectrum(this.canvas, g.analyser);
         };
-        this.screenLabel.textContent = `live · the input at ${rate / 1000} kHz (0.4 s behind)`;
+        this.screenLabel.textContent = `live · the input at ${rate / 1000} kHz (0.6 s behind)`;
         break;
       }
       default:

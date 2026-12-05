@@ -433,6 +433,8 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-0
 
 VERIFIED: the rows of the fifteen processors of the EDM plan (correlation_meter, clipper, dynamic_eq, exciter, frequency_shifter, parametric_eq, pitch_shifter, sidechain_compressor, stereo_imager, stutter, tape_stop, transient_shaper, vocoder, envelope_follower and step_gate) come from `make bench` on the same machine on 2026-12-05 (Node 26.13.1 and Bun 1.4.3), while other jobs held the load average near 8, so they may read up to 20% high as well: in that run the older rows' processors measured a median 5% slower than in the table (from 15% faster to 16% slower). The modules whose defaults leave the input untouched run with settings from `scripts/bench.mjs`: parametric_eq with all eight bands on, stereo_imager at width 1.5 with mono below 120 Hz, stutter repeating, and tape_stop stopping every 5 s and starting 2 s later, so its ramps fill 80% of the render. dynamic_eq runs its defaults, under which the cut on noise mostly holds at the range, so its coefficients are reused; with a gain that moves on every sample it measured 14.3 ns per sample in Node and 10.7 in Bun in the A/B of its header.
 
+VERIFIED: transient_shaper and vocoder changed after their rows were measured: the transient shaper's 1 ms gain smoother and the vocoder's amplitude envelopes (fixes for crackle, 2026-12-05) cost x1.08 and x1.23 in interleaved A/B runs against the previous builds (`scripts/ab.mjs`, Node 26.13.1; the numbers are in each header), so their rows read that much low.
+
 | Processor | ns per sample, Node | ns per sample, Bun | Times realtime, Node |
 |---|---|---|---|
 | analysis/correlation_meter (stereo in, 3 readings out) | 5.2 | 5.4 | 1,998 |

@@ -159,3 +159,29 @@ export function dft(x: ArrayLike<number>): [number[], number[]] {
   }
   return [re, im];
 }
+
+/** Power above `cut` Hz over the total power, in dB: a Hann-windowed radix-2 FFT of the last 2^15 samples of x. */
+export function powerAbove(x: ArrayLike<number>, cut: number, sampleRate = SR): number {
+  const m = 1 << 15, re = new Float64Array(m), im = new Float64Array(m);
+  for (let i = 0; i < m; i++) re[i] = x[x.length - m + i]! * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / m));
+  for (let i = 1, j = 0; i < m; i++) {
+    let bit = m >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) [re[i], re[j], im[i], im[j]] = [re[j]!, re[i]!, im[j]!, im[i]!];
+  }
+  for (let len = 2; len <= m; len <<= 1)
+    for (let i = 0; i < m; i += len)
+      for (let k = 0; k < len / 2; k++) {
+        const a = (-2 * Math.PI * k) / len, c = Math.cos(a), sn = Math.sin(a), u = i + k, v = u + len / 2;
+        const tr = re[v]! * c - im[v]! * sn, ti = re[v]! * sn + im[v]! * c;
+        [re[v], im[v], re[u], im[u]] = [re[u]! - tr, im[u]! - ti, re[u]! + tr, im[u]! + ti];
+      }
+  let high = 0, all = 0;
+  for (let k = 1; k < m / 2; k++) {
+    const p = re[k]! ** 2 + im[k]! ** 2;
+    all += p;
+    if ((k * sampleRate) / m > cut) high += p;
+  }
+  return 10 * Math.log10(high / all);
+}

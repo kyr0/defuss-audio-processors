@@ -9,20 +9,23 @@ interface Settings { attack: number; sustain: number; speed: number; length: num
 const DEFAULTS: Settings = { attack: 0, sustain: 0, speed: 0.02, length: 0.2, output: 0 };
 const WINDOW = Math.round(0.02 * SR);
 
-/** The shaper as c/effects/transient_shaper.h documents it, in double: the gain on every sample. */
+/** The shaper as c/effects/transient_shaper.h documents it, in double: the gain on every sample, smoothed over 1 ms. */
 function reference(input: Float32Array[], s: Settings): Float64Array {
-  const speed = coefficient(s.speed, SR), length = coefficient(s.length, SR);
+  const speed = coefficient(s.speed, SR), length = coefficient(s.length, SR), glide = coefficient(0.001, SR);
   const level = Float64Array.from(input[0]!, (_, n) => Math.max(...input.map((c) => Math.abs(c[n]!))));
   const db = (v: number) => 20 * Math.log10(Math.max(v, 1e-6));
   const gains = new Float64Array(level.length);
-  let a = 0, r = 0;
+  let a = 0, r = 0, smoothed = 0;
   for (let n = 0; n < level.length; n++) {
     let e = 0;
     for (let k = Math.max(0, n - WINDOW + 1); k <= n; k++) e = Math.max(e, level[k]!);
     a = e > a ? e + speed * (a - e) : e;
     r = e > r ? e : e + length * (r - e);
     const g = s.attack * Math.min(24, db(e) - db(a)) + s.sustain * Math.min(24, db(r) - db(e));
-    gains[n] = 10 ** ((Math.min(24, Math.max(-24, g)) + s.output) / 20);
+    const target = Math.min(24, Math.max(-24, g));
+    smoothed = target + glide * (smoothed - target);
+    if (Math.abs(smoothed - target) < 1e-6) smoothed = target;
+    gains[n] = 10 ** ((smoothed + s.output) / 20);
   }
   return gains;
 }
@@ -103,14 +106,35 @@ describe('transient_shaper', () => {
     expect(fall20(long!)).toBeGreaterThan(0.4); // 0.51 s measured
   });
 
+  // The attack difference stays at its 24 dB cap for 0.065 speed after an onset, 1.3 ms at the default speed, too short
+  // for the 1 ms smoother to arrive (10.42 dB of 12 measured); at speed 0.1 the plateau lasts 6.5 ms (11.989 dB).
   test('each difference is capped at 24 dB and the gain at +-24 dB, the output gain on top', async () => {
     const x = burst(SR / 2, 200, 0.05, 0.1, 0.9);
     for (const [params, bound] of [[{ attack: 1, sustain: 1, output: 3 }, 27], [{ attack: -1, sustain: -1, output: -3 }, -27],
-      [{ attack: 0.5 }, 12], [{ attack: -0.25 }, -6]] as const) {
+      [{ attack: 0.5, speed: 0.1 }, 12], [{ attack: -0.25, speed: 0.1 }, -6]] as const) {
       const [y] = await render([x, x], params);
       const gains = Array.from(y!, (v, n) => (Math.abs(x[n]!) > 1e-3 ? toDb(v / x[n]!) : NaN)).filter((v) => !Number.isNaN(v));
       const extreme = bound > 0 ? Math.max(...gains) : Math.min(...gains);
-      expect(Math.abs(extreme - bound)).toBeLessThan(1e-3); // reached on the onset, never passed
+      expect({ ...params, reached: Math.abs(extreme - bound) < 0.02, passed: Math.abs(extreme) > Math.abs(bound) + 1e-3 })
+        .toEqual({ ...params, reached: true, passed: false });
+    }
+  });
+
+  // Reported 2026-12-05 (crackle on the docs groove): the gain jumped up to 13.3 dB from one sample to the next, at
+  // onsets and where a peak left the 20 ms window. A 1 ms smoother moves it at most 24 (1 - e^(-1/48)) = 0.49 dB.
+  test('the gain glides: it moves by at most 0.5 dB per sample on drum-like bursts', async () => {
+    const length = SR, hits = noise(length, 3, 0.9);
+    for (let n = 0; n < length; n++) hits[n]! *= Math.exp(-((n % (0.25 * SR)) / (0.03 * SR))); // a hit every 250 ms
+    const input = [hits, burst(length, 200, 0.05, 0.1, 0.9)];
+    for (const params of [{ attack: 1, sustain: 1 }, { attack: -1, sustain: -1 }, { attack: 0.5, sustain: -0.5, output: -6 }]) {
+      const out = await render(input, params);
+      let worst = 0;
+      for (let n = 1; n < length; n++) {
+        const c = Math.abs(input[0]![n]!) >= Math.abs(input[1]![n]!) ? 0 : 1, p = Math.abs(input[0]![n - 1]!) >= Math.abs(input[1]![n - 1]!) ? 0 : 1;
+        if (Math.abs(input[c]![n]!) < 1e-3 || Math.abs(input[p]![n - 1]!) < 1e-3) continue;
+        worst = Math.max(worst, Math.abs(toDb(out[c]![n]! / input[c]![n]!) - toDb(out[p]![n - 1]! / input[p]![n - 1]!)));
+      }
+      expect({ ...params, ok: worst <= 0.5 }).toEqual({ ...params, ok: true });
     }
   });
 

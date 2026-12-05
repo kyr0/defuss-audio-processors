@@ -19,6 +19,13 @@
    24) + output, in dB; y = x 10^(g / 20). The cap makes the amounts proportional: from silence E - A starts near
    120 dB, so without it any attack above 0.2 would hit the 24 dB clamp on every onset after a pause, and attack 0.5
    gives at most +12 dB with it.
+   The gain in dB then glides toward that value through a one-pole smoother with a 1 ms time constant, and the output
+   gain is added after it: g_s = g + a (g_s - g), a = exp(-1 / (0.001 fs)), taking g exactly once within 1e-6 dB. Why:
+   E jumps at every onset and drops in one step where a peak leaves its window, and the differences pass those steps
+   to the gain. VERIFIED: on the docs groove with the docs card's settings (attack 0.5, sustain -0.5, output -6) the
+   unsmoothed gain jumped by up to 13.3 dB from one sample to the next, 100 times by more than 1 dB in 10.6 s, which
+   was heard as crackle (reported 2026-12-05); with the smoother the largest move is 0.35 dB per sample. It costs 8%:
+   9.24 -> 10.0 ns per sample (scripts/ab.mjs, Node 26.13.1, 12 rounds, stereo noise, attack 0.5, sustain -0.5).
 
    Why the fast follower is a 20 ms window maximum: a follower with an exponential release dips between the crests of
    a low tone, the more the longer the period, and both differences turn those dips into gain ripple, an amplitude
@@ -28,31 +35,34 @@
    to 0 and the tone passes at the output gain. The price: E reports a decay up to 20 ms late. Attack 0 and hold 20 ms are fixed because `speed` and
    `length`, the slow followers' times, set the shape, and nothing rises faster than the sample peak. A and R follow
    E, not |x|, so both differences compare against the same ripple-free level. There is no lookahead and no latency:
-   a transient's first sample already gets its gain.
+   a transient's gain starts to move on its first sample and covers 63% of its way in 1 ms.
 
    Parameters: attack (-1 to 1, default 0: +1 adds the attack difference in dB to the onset, -1 subtracts it), sustain
    (-1 to 1, default 0: +1 lengthens decays, -1 shortens them), speed (s, 0.001 to 0.1, default 0.02: A's attack
    time, so how long an onset counts as attack), length (s, 0.02 to 2, default 0.2: R's release time), output (dB,
    -24 to 24, default 0). Changes apply from the next sample. A reset empties the window and the followers, as after
    init. The window takes 2 round(0.02 fs) + 1 floats of instance memory (7,684 bytes at 48 kHz).
-   VERIFIED (scripts/ab.mjs against the build with a monotonic deque, 2026-12-05, Apple M5 Max, load average 8 to 14,
-   12 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, attack 0.5, sustain -0.5, Node 26.13.1 /
-   Bun 1.4.3, identical output): 8.56 -> 7.48 / 9.34 -> 8.60 (x0.87 / x0.92). The deque's pops, a loop whose length
-   the noise decides, took 30% (a probe with E = |x|: x0.70); libm's log2f, three calls per sample, about 9%.
+   VERIFIED (before the gain smoother: scripts/ab.mjs against the build with a monotonic deque, 2026-12-05, Apple M5
+   Max, load average 8 to 14, 12 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, attack 0.5,
+   sustain -0.5, Node 26.13.1 / Bun 1.4.3, identical output): 8.56 -> 7.48 / 9.34 -> 8.60 (x0.87 / x0.92). The
+   deque's pops, a loop whose length the noise decides, took 30% (a probe with E = |x|: x0.70); libm's log2f, three
+   calls per sample, about 9%.
 
    Neutral setting: attack 0, sustain 0 and output 0 make g exactly 0 dB and the gain exactly 1, so the input passes
    bit for bit.
 
    VERIFIED: tests/effects/transient_shaper.test.ts at 48 kHz: noise and decaying tone bursts under three settings
-   follow a double-precision model of this header within 2e-3 dB of gain (8.3e-4 dB at worst, measured, where a slow
-   follower has just started rising); attack, sustain and output 0 pass the input bit for bit; with attack and
-   sustain both +1 or both -1, steady sines at 30, 50, 100, 1000 and 5000 Hz pass at unity gain within 0.01 dB from
-   0.2 s on (4.6e-4 dB measured); on a 200 Hz burst decaying with a 0.1 s time constant, attack +1 raises the RMS of
-   its first 10 ms by more than 12 dB (19.2 dB measured) and attack -1 lowers it by more than 10 dB (13.1 dB), and
-   from 0.15 s after the onset on both pass the burst bit for bit; sustain -1 shortens its 20 dB fall from 0.235 s to
-   below 0.15 s (0.135 s measured) and sustain +1 lengthens it beyond 0.4 s (0.51 s); on a burst after silence the
-   gain reaches and never passes +-24 dB plus the output gain at attack and sustain +-1, +12 dB at attack 0.5 and
-   -6 dB at attack -0.25; a burst in one channel sets the gain of the other; a reset at frame n
+   follow a double-precision model of this header within 2e-3 dB of gain (9.9e-5 dB at worst, measured); attack,
+   sustain and output 0 pass the input bit for bit; with attack and sustain both +1 or both -1, steady sines at 30,
+   50, 100, 1000 and 5000 Hz pass at unity gain within 0.01 dB from 0.2 s on (4.8e-4 dB measured); on a 200 Hz burst
+   decaying with a 0.1 s time constant, attack +1 raises the RMS of its first 10 ms by more than 12 dB (16.2 dB
+   measured) and attack -1 lowers it by more than 10 dB (13.5 dB), and from 0.15 s after the onset on both pass the
+   burst bit for bit; sustain -1 shortens its 20 dB fall from 0.235 s to below 0.15 s (0.140 s measured) and sustain
+   +1 lengthens it beyond 0.4 s (0.51 s); on drum-like noise hits and a tone burst the gain moves by at most 0.5 dB per
+   sample; on a burst after silence the gain reaches within 0.02 dB and never passes +-24 dB plus the output gain at
+   attack and sustain +-1, and at speed 0.1 +12 dB at attack 0.5 and -6 dB at attack -0.25 (at the default speed the
+   attack difference holds its cap for 1.3 ms, too short for the smoother: 10.4 dB of 12 measured); a burst in one
+   channel sets the gain of the other; a reset at frame n
    gives a fresh instance's output from n on. A one-sample window (followers on |x|) fails the steady-tone and onset
    tests, and swapping A's attack and release fails the model and onset tests (checked by mutation, 2026-12-05). */
 #ifndef DAP_TRANSIENT_SHAPER_H
@@ -71,11 +81,14 @@ enum {
 
 #define DAP_TRANSIENT_SHAPER_WINDOW 0.02 /* s */
 #define DAP_TRANSIENT_SHAPER_LIMIT 24.0f /* dB */
+#define DAP_TRANSIENT_SHAPER_GLIDE 0.001 /* s: the gain smoother's time constant */
+#define DAP_TRANSIENT_SHAPER_SNAP 1e-6f  /* dB: closer than this, the smoothed gain takes its target */
 
 typedef struct {
   float sample_rate;
   float attack, sustain, output;  /* amounts, output in dB */
   float speed, length;            /* follower coefficients */
+  float glide, gain;              /* the smoother's coefficient and its state: the smoothed gain in dB */
   float *block;                   /* the levels of the current block of `window` samples ... */
   float *suffix;                  /* ... and the previous block's suffix maxima, suffix[window] = 0 */
   float prefix;                   /* the current block's maximum so far */
@@ -113,6 +126,7 @@ DAP_INLINE void dap_transient_shaper_reset(dap_transient_shaper *t) {
   t->prefix = 0.0f;
   for (uint32_t k = 0; k <= t->window; k++) t->suffix[k] = 0.0f; /* levels are >= 0: an empty past reads 0 */
   t->a.input = t->a.distance = t->r.input = t->r.distance = 0.0f;
+  t->gain = 0.0f;
 }
 
 /* `memory`: dap_transient_shaper_bytes(sample_rate) bytes, 4-byte aligned. */
@@ -121,6 +135,7 @@ DAP_INLINE void dap_transient_shaper_init(dap_transient_shaper *t, float sample_
   t->window = dap_transient_shaper_window(sample_rate);
   t->block = (float *)memory;
   t->suffix = t->block + t->window;
+  t->glide = dap_dyn_coefficient((float)DAP_TRANSIENT_SHAPER_GLIDE, sample_rate);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_ATTACK, 0.0f);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SUSTAIN, 0.0f);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SPEED, 0.02f);
@@ -157,7 +172,10 @@ DAP_INLINE float dap_transient_shaper_tick(dap_transient_shaper *t, float level)
   float db = t->attack * attack_diff + t->sustain * sustain_diff;
   db = db > -DAP_TRANSIENT_SHAPER_LIMIT ? (db < DAP_TRANSIENT_SHAPER_LIMIT ? db : DAP_TRANSIENT_SHAPER_LIMIT)
                                         : -DAP_TRANSIENT_SHAPER_LIMIT;
-  return db + t->output;
+  float g = db + t->glide * (t->gain - db);
+  g = fabsf(g - db) < DAP_TRANSIENT_SHAPER_SNAP ? db : g;
+  t->gain = g;
+  return g + t->output;
 }
 
 /* in[c] and out[c] for c < channels; out may alias in. */
