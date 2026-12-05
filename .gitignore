@@ -50,3 +50,4 @@ __pycache__/
 
 # The human's source checkout of defuss-drum-machine (read-only port source)
 defuss-drum-machine/
+defuss-chord-ranking/
