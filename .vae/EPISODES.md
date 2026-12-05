@@ -178,3 +178,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T22:09:08Z s=4f09d0b7 FINDING c/analysis/ARCH.md:128,:35 B04 learn=none: documentation precision
 2026-12-05T22:09:08Z s=4f09d0b7 FINDING site/tool-card.ts:384 learn=none: cost over long sessions is not cheaply checkable in e2e
 2026-12-05T22:09:08Z s=4f09d0b7 FINDING c/lib/dynamics.h:dap_dyn_coefficient learn=none: an accuracy limit of float state, documented rather than changed
+2026-12-05T22:45:53Z s=b1183a63 FINDING c/effects/vocoder.h: carrier normalization paragraph learn=none: wording after a design change; no mechanical check fits prose accuracy
+2026-12-05T22:45:53Z s=b1183a63 FINDING c/effects/vocoder.h:345 and :41-58 (S, line length) learn=none: style only; transient_shaper.h:35 was 148 columns before this change (HEAD line 28) and is left as it was
