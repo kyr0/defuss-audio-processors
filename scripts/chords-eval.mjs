@@ -1,18 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // The chord ranker's evaluation on the lab's four corpora, gesture by gesture against the lab's recorded results,
 // and the port's speed, in whatever runtime runs this file (reads src/ directly; needs wasm/: make wasm):
 //   node scripts/chords-eval.mjs [--lab=<plans/defuss-chord-ranking>] [--corpora=isolated,cantoria,guitarset,profile]
 //        [--resampler=port|fast|high] [--rounds=N] [--out=file.json]
 //   bun scripts/chords-eval.mjs ...
-// Ports study.py (isolated, cantoria, guitarset, summarize, parse_harte, stable_note) and profile.py's fit over the
-// lab's data/ (fetched by its fetch.py; read-only here) and compares each row with results/*-rankings.jsonl (every
-// field: rank, top five, support, bass) and each total with results/*.json. Floats of the profile rows (mass5,
-// labelled_probability, temperature, mean_top5_mass) are compared within a tolerance, reported as the largest
-// difference. The GuitarSet zips are read with `unzip -p`.
+// Ports study.py (isolated, cantoria, guitarset, summarize, parse_harte, stable_note) and profile.py's fit from the
+// defuss chord-ranking lab, whose notice reads: Copyright (c) 2026 defuss chord-ranking contributors, MIT License.
+// It runs them over the lab's data/ (fetched by its fetch.py; read-only here) and compares each row with
+// results/*-rankings.jsonl (every field: rank, top five, support, bass) and each total with results/*.json. Floats of
+// the profile rows (mass5, labelled_probability, temperature, mean_top5_mass) are compared within a tolerance,
+// reported as the largest difference. The GuitarSet zips are read with `unzip -p`.
 // --resampler: `port` (the default) is this module's resample_poly; `fast` and `high` convert with
 // utilities/resampler instead, the alternative the plan's Rate contract measures.
 // Speed (--rounds, default 3, 0 skips): per gesture of the isolated corpus, rankAudio from the 22,050 Hz signal
-// (trim, five slices, all three engines, decoding) and from the file's 44.1 kHz PCM (plus the conversion); median
-// and p95 ms after one untimed round. scripts/chords-reference.py bench times the lab on the same gestures.
+// (trim, five slices, all three engines, decoding) and from the file's PCM (plus the conversion); median and p95 ms
+// after one untimed round. `uv run scripts/chords-reference.py bench` times the lab on the same gestures.
+// VERIFIED: runs on 2026-12-05 (Node 26.13.1 and Bun 1.4.3, load average 5 to 13) found every row equal: 1,764 of
+// 1,764 isolated (147 gestures), 443 of 443 Cantoria (58 windows, 269 exclusions), 25,920 of 25,920 GuitarSet
+// (2,160 events), 144 of 144 profile rows; all totals equal; the fitted temperature within 6.4e-10 relative, mass5
+// within 1.3e-8, labelled probabilities within 3.5e-8 and the fitted templates within 1.3e-8 of the lab's.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';

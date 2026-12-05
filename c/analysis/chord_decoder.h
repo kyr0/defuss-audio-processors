@@ -22,9 +22,11 @@
 
    Units: chroma and bass are dimensionless and unit-norm (or all zero for no evidence); scores are relative template
    similarities, not probabilities.
-   VERIFIED: tests/analysis/chords.test.ts compares the scores and orders on the prototype's evidence of
-   tests/fixtures/analysis/chords/c-major.wav with the prototype's (scripts/chords-reference.py), for all three
-   spectral engines and the Basic Pitch fold, both timings and both palettes. */
+   VERIFIED: tests/analysis/chords.test.ts compares with the lab's output on tests/fixtures/analysis/chords/c-major.wav
+   (scripts/chords-reference.py), both timings: for the three spectral engines all 240 scores within 1.0e-8 (the
+   evidence differs by the float32 FFT) and both palettes' full orders exactly; for the fold of the lab's own Basic
+   Pitch note activations the evidence and scores within 2.2e-16 and both full orders exactly; key names and masks
+   exactly. */
 #ifndef DAP_CHORD_DECODER_H
 #define DAP_CHORD_DECODER_H
 

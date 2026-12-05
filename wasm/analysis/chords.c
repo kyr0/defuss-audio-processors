@@ -12,6 +12,10 @@
    1 nnls, 2 fusion, 3 folded note activations; info, doubles: [0] start, [1] stop, [2] slices, [3] width,
    [4..9) starts, [9..14) RMS, [14..19) weights; scores (240 doubles); order (240 uint32); activations (5 x 88 doubles,
    MIDI 21-108) and their slice RMS (5 doubles).
+   Input is checked in Wasm: chords_push refuses a block with a non-finite sample before converting any of it, and
+   chords_finite and chords_store_finite find one in the input buffer or the store.
+   Size: 62,977 bytes (31.6 KB gzipped) with PFFFT and libm's exp, pow, log2, sin and cos for the basis; memory
+   1.3 MB after chords_init (the dictionary is 0.86 MB), plus the resampler (6,401 taps from 48 kHz) and the store.
    VERIFIED: tests/analysis/chords.test.ts drives every export, and tests/runtime.test.ts checks that the module
    imports nothing. */
 #include "../../c/analysis/chord_spectral.h"

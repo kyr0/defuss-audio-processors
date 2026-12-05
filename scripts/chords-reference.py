@@ -84,7 +84,7 @@ def plain_resample(x, up, down):
     return acc
 
 
-def record(lab, out):
+def record(lab, out, args_out=None):
     sys.path.insert(0, str(lab))
     import chords
     import profile as lab_profile
@@ -243,7 +243,10 @@ def record(lab, out):
     inputs = {p: sha256(lab / p) for p in ("chords.py", "rank.py", "profile.py", "study.py", "examples/c-major.wav",
                                            "models/fender-majmin.npz", "models/nmp.onnx")}
     reference = dict(provenance=dict(
-        command="uv run --quiet scripts/chords-reference.py " + " ".join(sys.argv[1:]),
+        command="uv run --quiet scripts/chords-reference.py" + (
+            "" if lab == (ROOT / "plans/defuss-chord-ranking").resolve() else " --lab <a copy of the lab>") + (
+            f" --out {args_out}" if args_out else ""),
+        lab="plans/defuss-chord-ranking, identified by lab_sha256",
         date=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
         onnxruntime=__import__("onnxruntime").__version__, platform=f"{platform.system()} {platform.machine()}",
@@ -311,4 +314,4 @@ if __name__ == "__main__":
     if args.action == "bench":
         bench(lab, args.rounds)
     else:
-        record(lab, args.out)
+        record(lab, args.out, None if args.out == ROOT / "tests/fixtures/analysis/chords" else str(args.out))

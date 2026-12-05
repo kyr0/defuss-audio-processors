@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /** Chord ranking: up to five chord names for one audio gesture (a strum, an arpeggio, a held chord) from its
  * spectral pitch-class evidence, or for a set of entered notes; plus a 24-label instrument profile with calibrated
  * probabilities. Ported from the defuss chord-ranking lab (plans/defuss-chord-ranking: chords.py, rank.py,
@@ -19,16 +20,16 @@ export const SAMPLE_RATE = 22050;
 export const SLICE = 12128;
 /** Pitch-class names, C = 0, as the lab spells them. */
 export const NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
-/** The 20 qualities in key order, with their intervals above the root (chords.py CHORDS). Key i is quality
- * floor(i / 12) on root i % 12, so the first 24 keys are the major and minor triads. */
+/** The 20 qualities with their intervals above the root (chords.py CHORDS); QUALITIES holds their key order. */
 export const CHORDS: Readonly<Record<string, readonly number[]>> = {
   maj: [0, 4, 7], min: [0, 3, 7], 5: [0, 7], sus2: [0, 2, 7], sus4: [0, 5, 7], dim: [0, 3, 6], aug: [0, 4, 8],
   7: [0, 4, 7, 10], maj7: [0, 4, 7, 11], min7: [0, 3, 7, 10], hdim7: [0, 3, 6, 10], dim7: [0, 3, 6, 9],
   minmaj7: [0, 3, 7, 11], maj6: [0, 4, 7, 9], min6: [0, 3, 7, 9], add9: [0, 2, 4, 7], madd9: [0, 2, 3, 7],
   9: [0, 2, 4, 7, 10], maj9: [0, 2, 4, 7, 11], min9: [0, 2, 3, 7, 10],
 };
-/** The quality names in key order. JavaScript lists the integer-like keys ("5", "7", "9") first, so the order is
- * spelled out rather than read from CHORDS. */
+/** The quality names in key order: key i is quality floor(i / 12) on root i % 12, so the first 24 keys are the
+ * major and minor triads. JavaScript lists CHORDS' integer-like keys ("5", "7", "9") first, so the order is spelled
+ * out here. */
 export const QUALITIES = ['maj', 'min', '5', 'sus2', 'sus4', 'dim', 'aug', '7', 'maj7', 'min7', 'hdim7', 'dim7', 'minmaj7',
   'maj6', 'min6', 'add9', 'madd9', '9', 'maj9', 'min9'] as const;
 const KEYS = 240;
@@ -42,7 +43,8 @@ export interface Evidence {
 }
 export type Evidences = Record<Engine, Evidence>;
 export interface RankOptions {
-  /** Front end: peak chroma, NNLS note templates or their equal blend (default). */
+  /** Front end: peak chroma, NNLS note templates or their equal blend (the default here; the lab's default,
+   * Basic Pitch, ranks through rankActivations). */
   engine?: Engine;
   /** 24 major and minor triads or all 240 names (default). */
   palette?: Palette;

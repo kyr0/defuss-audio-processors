@@ -153,7 +153,11 @@ describe('chords: the lab example (tests/fixtures/analysis/chords/reference.json
     for (const timing of ['first', 'pooled'] as const) {
       const r = ref.timings[timing], want = r.engines['basic-pitch'];
       const slices = r.activations.map((activation: number[], i: number) => ({ activation, rms: r.rms[i] }));
-      expect(evidenceDiff(await foldActivations(slices), want.evidence)).toBeLessThan(1e-14);
+      const folded = await foldActivations(slices);
+      expect(evidenceDiff(folded, want.evidence)).toBeLessThan(1e-14);
+      expect(maxDiff(await scores(folded), want.scores)).toBeLessThan(1e-14);
+      expect({ timing, order: await order(folded, 240) }).toEqual({ timing, order: want.order240 });
+      expect({ timing, order: await order(folded, 24) }).toEqual({ timing, order: want.order24 });
       for (const palette of [24, 240] as const) {
         const got = await rankActivations(slices, { palette });
         const rank = ref.rank.find((x: { engine: string; first: boolean; palette: number | null }) =>
@@ -367,6 +371,8 @@ describe('chords: profile fitting', () => {
     await expect(rankAudio(rec, { palette: 12 as 24 })).rejects.toThrow('palette');
     await expect(rankAudio({ sampleRate: 22050, channels: [new Float32Array([0, NaN])] })).rejects.toThrow('finite');
     await expect(analyze(new Float32Array(0))).rejects.toThrow('Empty gesture');
+    await expect(spectral(new Float32Array([0, Infinity]))).rejects.toThrow('finite');
+    expect((await spectral(new Float32Array(16))).fusion).toEqual(ref.silence_spectral.fusion);
     await expect(ChordGesture.open({ sampleRate: 1000 })).rejects.toThrow('Sample rate');
     expect(() => fitTemperature([[0, 1]], [])).toThrow(RangeError);
   });

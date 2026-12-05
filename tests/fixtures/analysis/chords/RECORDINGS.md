@@ -23,4 +23,6 @@ The chord ranker's tests (`tests/analysis/chords.test.ts`) read these files. Not
 
 The validation logits derive from the dataset's profile takes (CC BY 4.0). The file's `provenance` records the command, the date, the versions, the platform and the SHA-256 of every lab file it read.
 
-VERIFIED (2026-12-05, macOS arm64): the lab's scipy build fuses some multiply-adds in `resample_poly`, so its 22,050 Hz signal differs from the plain float32 replay in 2,079 of 130,680 samples, by one float32 ulp at most. The port reproduces the plain replay bit for bit, and its rankings of `c-major.wav` equal the lab's for every engine, timing and palette.
+VERIFIED: on 2026-12-05 (macOS arm64) the lab's scipy build fuses some multiply-adds in `resample_poly`, so its 22,050 Hz signal differs from the plain float32 replay in 2,079 of 130,680 samples, by one float32 ulp at most. The port reproduces the plain replay bit for bit, and its rankings of `c-major.wav` equal the lab's for every engine, timing and palette.
+
+VERIFIED: a second run of the recorder on 2026-12-05 reproduced every recorded value; only the date and the command in the provenance changed.

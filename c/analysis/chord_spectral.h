@@ -196,10 +196,10 @@ static int dap_chord_spectral_init(dap_chord_spectral *s, void *memory) {
       for (uint32_t b = 0; b < DAP_CHORD_BINS; b++) dot += x[b] * y[b];
       s->gram[i * DAP_CHORD_ATOMS + j] = s->gram[j * DAP_CHORD_ATOMS + i] = dot;
     }
-  /* The eigenvalue search destroys its matrix: it runs on a copy in the FFT buffers (16,384 floats, untyped caller
-     memory), which are cleared afterwards, because the frame's second half must stay zero. */
+  /* The eigenvalue search destroys its matrix: it runs on a copy in the FFT frame (8,192 floats of untyped caller
+     memory), which is cleared afterwards, because the frame's second half must stay zero. */
   double *scratch = (double *)s->frame;
-  _Static_assert(DAP_CHORD_FFT >= DAP_CHORD_ATOMS * DAP_CHORD_ATOMS, "Jacobi scratch");
+  _Static_assert(DAP_CHORD_FFT * sizeof(float) >= DAP_CHORD_ATOMS * DAP_CHORD_ATOMS * sizeof(double), "Jacobi scratch");
   memcpy(scratch, s->gram, sizeof s->gram);
   s->lipschitz = dap_chord_max_eigenvalue(scratch, DAP_CHORD_ATOMS);
   memset(s->frame, 0, 2u * DAP_CHORD_FFT * sizeof(float));
@@ -483,9 +483,9 @@ DAP_INLINE float dap_chord_resample_at(const dap_chord_resampler *r, uint64_t k)
   int64_t lo = p - (int64_t)(r->length - 1), hi = p / up;
   lo = lo <= 0 ? 0 : (lo + up - 1) / up;
   if (hi > (int64_t)r->received - 1) hi = (int64_t)r->received - 1;
-  const float *x = r->history - r->base;
+  const float *x = r->history + (lo - (int64_t)r->base);
   float acc = 0.0f;
-  for (int64_t i = lo; i <= hi; i++) acc = acc + x[i] * r->taps[p - i * up];
+  for (int64_t i = lo; i <= hi; i++) acc = acc + x[i - lo] * r->taps[p - i * up];
   return acc;
 }
 
