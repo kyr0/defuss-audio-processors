@@ -5,7 +5,8 @@
 # Toolchain: new projects start on bun (JS/TS) or uv (Python); each placeholder names the default recipe.
 # RUN e.g. `bun run src/index.ts` (bun loads .env) | `uv run --env-file .env python -m app`; apps log ISO-8601 UTC first, exit cleanly on SIGTERM.
 NAME ?= defuss-audio-processors
-RUN  ?=
+# The service is the docs site: docs/ served as GitHub Pages serves it (scripts/serve-docs.ts, DOCS_PORT in .env).
+RUN  ?= bun scripts/serve-docs.ts
 N    ?= 50
 export RUN
 # Config: KEY=value lines of the gitignored .env reach every recipe and the app `start` runs. Make reads them, so
@@ -36,7 +37,32 @@ setup: ## install pinned tools (mise.toml) and exactly the locked dependencies
 	@if [ -f bun.lock ] || [ -f bun.lockb ]; then command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash; bun install --frozen-lockfile; fi
 	bunx playwright install chromium
 
-start stop restart status log: ; @echo "∅ $@: no service (library)"
+# Own process group (setsid, else job control) so stop reaps children too; redirected stdio keeps agent shells from hanging.
+start: ## serve docs/ detached on 127.0.0.1 (DOCS_PORT, default 8484): pid in tmp/, stdout|stderr appended to var/log/
+	@mkdir -p var/log tmp
+	@if $(ALIVE); then echo "running pid=$$(cat $(PID))"; exit 0; fi; \
+	[ -n "$$RUN" ] || { echo "UNKNOWN[start] BC RUN unset"; exit 6; }; \
+	if command -v setsid >/dev/null 2>&1; then nohup setsid sh -c "$$RUN" >>$(LOG).stdout 2>>$(LOG).stderr </dev/null & \
+	else set -m; nohup sh -c "$$RUN" >>$(LOG).stdout 2>>$(LOG).stderr </dev/null & set +m; fi; \
+	echo $$! >$(PID); sleep 1; \
+	if $(ALIVE); then echo "running pid=$$(cat $(PID)) url=http://127.0.0.1:$${DOCS_PORT:-8484}/"; else echo "dead; see: make log"; exit 1; fi
+
+stop: ## SIGTERM the service group, SIGKILL after 5 s
+	@if $(ALIVE); then p=$$(cat $(PID)); kill -s TERM -- -$$p 2>/dev/null || kill -s TERM $$p; \
+	i=0; while kill -0 $$p 2>/dev/null && [ $$i -lt 50 ]; do sleep 0.1; i=$$((i+1)); done; \
+	kill -s KILL -- -$$p 2>/dev/null || true; fi; rm -f $(PID); echo stopped
+
+restart: stop start ## stop, then start
+
+# LSB codes (make prints them as Error N): 0 running, 1 dead with stale pid, 3 stopped.
+status: ## running | dead (stale pid) | stopped, as LSB exit codes
+	@if $(ALIVE); then echo "running pid=$$(cat $(PID))"; \
+	elif [ -f $(PID) ]; then echo "dead pid=$$(cat $(PID)); see: make log"; exit 1; \
+	else echo stopped; exit 3; fi
+
+log: ## tail stdout and stderr logs (N=50 lines)
+	@for f in $(LOG).stdout $(LOG).stderr; do [ -f $$f ] && { echo "== $$f"; tail -n $(N) $$f; }; done; \
+	ls $(LOG).* >/dev/null 2>&1 || echo "∅ no logs for $(NAME)"
 
 # C → Wasm: one module per processor, compiled by the wasi-sdk clang that mise.toml pins (no Emscripten, no JS glue).
 # -fno-slp-vectorize: the SLP vectorizer packs the SVF's scalar recurrence into f32x4 and made it ~30% slower in V8.

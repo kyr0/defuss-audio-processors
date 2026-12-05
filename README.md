@@ -6,7 +6,7 @@ Single-purpose audio processors written in C and compiled to WebAssembly. Each p
 
 `docs/` is a static page with one card per export: the 41 processors and the 6 tools. Each card runs its module live, in an AudioWorklet between rings while its knobs send control events, or offline, rendering the selected recording and playing the result; its status line reports how fast the render ran. The input is one of three recordings in `docs/audio/` (an electric piano playing C, Am, F and G; drums and bass at 100 BPM; a sung melody), synthesized by `scripts/docs-audio.ts` through this package's chorus, plate and limiter and set to -16 LUFS by its loudness meter. Live mode also takes the microphone.
 
-`make docs` rebuilds the site. Serve `docs/` with any static file server, or publish it with GitHub Pages from the `docs/` folder of the branch. The host needs to send no COOP or COEP header: `docs/coi.js` is a service worker that adds both, because live mode needs `SharedArrayBuffer`. VERIFIED: `make e2e` serves `docs/` without those headers to Chromium 151, which runs every card offline and live with sound at the output and requests nothing from another origin; the chord card names C, Am, F and G on the keys recording, the sung-notes card finds the melody's nine notes, and the tap card finds at least 16 taps in the groove.
+`make docs` rebuilds the site and `make start` serves it at http://127.0.0.1:8484/ (`DOCS_PORT` in `.env` picks another port; `make stop` ends it, `make log` shows its requests). Any static file server works as well, and GitHub Pages publishes it from the `docs/` folder of the branch. The host needs to send no COOP or COEP header: `docs/coi.js` is a service worker that adds both, because live mode needs `SharedArrayBuffer`. VERIFIED: `make e2e` serves `docs/` without those headers to Chromium 151, which runs every card offline and live with sound at the output and requests nothing from another origin; the chord card names C, Am, F and G on the keys recording, the sung-notes card finds the melody's nine notes, and the tap card finds at least 16 taps in the groove.
 
 ## Processors
 
@@ -371,6 +371,7 @@ make setup   # mise tools (bun, node, wasi-sdk 34), locked packages, Chromium fo
 make test    # compile the Wasm modules, run the DSP and runtime tests
 make e2e     # pack, install in a clean consumer, render input/e2e.wav, compare live with offline in Chromium, run every docs card
 make docs    # rebuild the docs site in docs/ (make e2e fails while it is stale)
+make start   # serve docs/ at http://127.0.0.1:8484/ in the background (DOCS_PORT); make stop ends it
 make bench   # offline render speed, YIN's FFT vs direct A/B and the tap detector's evaluation under Node and Bun → output/
 make metrics # Wasm size and per-instance memory of each module
 make oracle  # rebuild Vital's original modules natively and re-record tests/fixtures/ (not needed for the tests)

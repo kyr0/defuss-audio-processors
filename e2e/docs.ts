@@ -7,8 +7,9 @@
 //
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-05.
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { extname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { serveDocs } from '../scripts/serve-docs.ts';
 
 const root = resolve(import.meta.dir, '..');
 const docs = join(root, 'docs');
@@ -34,18 +35,8 @@ if (!args.includes('--no-build')) {
   log('docs freshness', { files: b.length, stale: stale.length });
 }
 
-const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.txt': 'text/plain' };
-// A static server like GitHub Pages: files only, no isolation headers.
-const server = Bun.serve({
-  port: 0,
-  async fetch(request) {
-    let path = decodeURIComponent(new URL(request.url).pathname);
-    if (path.endsWith('/')) path += 'index.html';
-    const file = Bun.file(join(docs, path));
-    if (!join(docs, path).startsWith(docs) || !(await file.exists())) return new Response('not found', { status: 404 });
-    return new Response(file, { headers: { 'content-type': types[extname(path)] ?? 'application/octet-stream' } });
-  },
-});
+// A static server like GitHub Pages, the one `make start` runs: files only, no isolation headers.
+const server = serveDocs(docs, 0);
 
 interface Run { card: string; mode: string; ok: boolean; status: string; peak: number; ms: number }
 const runs: Run[] = [];
@@ -131,9 +122,11 @@ try {
     await select('keys');
     await exercise('effects/chorus', 'live');
     await select('voice');
-    const still = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'effects/chorus:live', null, { timeout: 10_000 }).then(() => true, () => false);
+    // The old run stays the session until the new one starts, so wait for the new run's status line.
+    const restarted = await page.waitForFunction(() => document.querySelector('#effects-chorus [data-status]')?.textContent?.endsWith('· voice'), null, { timeout: 15_000 }).then(() => true, () => false);
+    const session = (await state()).session ?? '';
     const status = (await page.textContent('#effects-chorus [data-status]')) ?? '';
-    checks.push(expect('a new input restarts a live run', still && status.endsWith('voice'), `${still} ${status}`));
+    checks.push(expect('a new input restarts a live run', restarted && session === 'effects/chorus:live', `${session} ${status}`));
   }
   await page.click('[data-action="stop-all"]');
   failures.push(...problems);

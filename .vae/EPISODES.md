@@ -163,3 +163,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T14:13:05Z s=b1183a63 FINDING site/tool-card.ts:basic_pitch offline learn=none: a display alignment; the e2e checks the card renders and plays, not pixel positions
 2026-12-05T14:13:05Z s=b1183a63 FINDING site/tool-card.ts:screen labels learn=none: label text
 2026-12-05T14:13:05Z s=b1183a63 FINDING package.json:devDependencies learn=none: dependency hygiene
+2026-12-05T14:42:16Z s=b1183a63 FINDING scripts/serve-docs.ts:main learn=none: error-message shape; a test would need to occupy a port and spawn the script
+2026-12-05T14:42:16Z s=b1183a63 FINDING scripts/serve-docs.ts:DOCS_PORT default learn=none: which ports are free depends on the machine
