@@ -1,13 +1,13 @@
 # Producers
 
-The producers group holds generators of audio: modules with no audio input whose output is the sound itself. It holds two modules: sample_source, ported from `vendor/vital/src/synthesis/producers/`, plays a recording, and noise, this library's own, makes white, pink or brown noise. Generators of control signals are [modulators](../modulators/ARCH.md). Vital's oscillator, `synth_oscillator`, with its `spectral_morph`, belongs here but was deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
+The producers group holds generators of audio: modules with no audio input whose output is the sound itself. It holds two modules: sample_source, ported from `vendor/vital/src/synthesis/producers/`, plays a recording, and noise, this library's own, makes white, pink, brown, blue, violet or velvet noise. Generators of control signals are [modulators](../modulators/ARCH.md). Vital's oscillator, `synth_oscillator`, with its `spectral_morph`, belongs here but was deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
 
 ## Modules
 
 | Module | Job | Origin | Outputs |
 |---|---|---|---|
 | [sample_source](sample_source.h) | Plays a mono or stereo recording at its own sample rate, transposed, once, looped or bouncing, from its start or a random position, panned and scaled | Vital `sample_source.cpp` (`Sample`, `SampleSource`) | generator, 2 out (left, right) |
-| [noise](noise.h) | White, pink or brown noise at a set RMS level, one independent, seeded stream per channel | this library: PCG32 (O'Neill 2014), Paul Kellet's pink filter, a leaky integrator | generator, 2 out (left, right) |
+| [noise](noise.h) | White, pink, brown, blue, violet or velvet noise at a set RMS level, one independent, seeded stream per channel | this library: PCG32 (O'Neill 2014), Paul Kellet's pink filter, a leaky integrator, a differentiator, velvet noise (Karjalainen and Järveläinen 2007) | generator, 2 out (left, right) |
 
 Parameter names, ranges and defaults are in each spec, `src/producers/<module>.ts`.
 
@@ -56,7 +56,7 @@ Keytracking, transpose quantize and the phase output are left out: a single gene
 
 ## noise
 
-noise makes a signal of known spectrum and level: white, pink or brown noise, each channel at the RMS `level` in dBFS, from a sequence that a seed fixes. Its parameters act on the sample of the event, and it has no latency.
+noise makes a signal of known spectrum and level: white, pink, brown, blue, violet or velvet noise, each channel at the RMS `level` in dBFS, from a sequence that a seed fixes. Its parameters act on the sample of the event, and it has no latency.
 
 ### Generators
 
@@ -65,8 +65,13 @@ noise makes a signal of known spectrum and level: white, pink or brown noise, ea
 | white | PCG32 (M. E. O'Neill, HMC-CS-2014-0905): a 64-bit LCG with the XSH-RR output permutation; the top 24 bits of each output, as a signed integer times 2^−23, give a sample on a uniform grid in [−1, 1) without rounding | flat |
 | pink | Paul Kellet's refined pink filter on the white samples: six one-pole sections and a one-sample delay of the input, summed | −3.01 dB per octave; Kellet states it lies within 0.05 dB of that line above 9.2 Hz at 44.1 kHz |
 | brown | a leaky integrator of the white samples, y[n] = a y[n − 1] + x[n] + 0.152 x[n − 1], with a = exp(−2π × 5 Hz / sample rate) | −6.02 dB per octave above about 20 Hz |
+| blue | the pink samples through the differentiator y[n] = x[n] − x[n − 1] − 0.152 y[n − 1] | +3.01 dB per octave |
+| violet | the white samples through the same differentiator | +6.02 dB per octave |
+| velvet | one impulse of +1 or −1 per period of T = round(sample rate / `density`) samples, at a position drawn uniformly in the period | flat; sparse |
 
-Kellet's coefficients act per sample, so the band of the pink filter scales with the sample rate: it starts at 10 Hz at 48 kHz, 20 Hz at 96 kHz and 40 Hz at 192 kHz (noise.h). Voss-McCartney, the other common method, sums random generators updated at octave-spaced rates, and its spectrum depends on that update pattern; Kellet's filter is one fixed linear filter, seven multiply-adds per sample, which the test can hold the module to sample for sample. The brown integrator leaks at 5 Hz, so its output stays bounded. Its zero at −0.152 corrects the integrator near the Nyquist frequency: a plain random walk lies 1.7 dB above the 1/f² line in the 16 kHz octave at 48 kHz, and with the zero the gain stays within 0.23 dB of that line up to 0.417 of the sample rate (noise.h, computed from the transfer functions on 2026-12-04).
+Kellet's coefficients act per sample, so the band of the pink filter scales with the sample rate: it starts at 10 Hz at 48 kHz, 20 Hz at 96 kHz and 40 Hz at 192 kHz (noise.h). Voss-McCartney, the other common method, sums random generators updated at octave-spaced rates, and its spectrum depends on that update pattern; Kellet's filter is one fixed linear filter, seven multiply-adds per sample, which the test can hold the module to sample for sample. The brown integrator leaks at 5 Hz, so its output stays bounded. Its zero at −0.152 corrects the integrator near the Nyquist frequency: a plain random walk lies 1.7 dB above the 1/f² line in the 16 kHz octave at 48 kHz, and with the zero the gain stays within 0.23 dB of that line up to 0.417 of the sample rate (noise.h, computed from the transfer functions on 2026-12-04). The differentiator of blue and violet is the exact reciprocal of that shaping, a pole at −0.152 over 1 − z⁻¹, so its gain stays within 0.23 dB of the +6.02 dB per octave line over the same band; its zero at DC is exact, so it needs no leak.
+
+Velvet noise has a flat spectrum, because signs of different periods are independent and a period holds one impulse, but most of its samples are 0, so it is cheap to convolve, the property Karjalainen and Järveläinen build their reverb model on. Its RMS is 1 / √T, so the gain is √T and peaks lie that factor above the RMS: 13.8 dB at 2,000 impulses per second at 48 kHz. `density` (1 to 96,000 per second, default 2,000) is realized as sample rate / T with T a whole number of samples; a change takes effect at the next period.
 
 `level` is the stationary RMS of each channel (−120 to 0 dB, default −20); the gain that sets it is computed once from the filter coefficients. Peaks lie higher: 4.8 dB above the RMS for white noise, more for pink and brown. Half of a one-pole spectrum's power lies below its corner, so brown noise at a given RMS level is quieter in the audio band than white noise. The pink and brown filters start at rest, so their level builds up over the first tens of milliseconds; at 48 kHz the slowest pole's time constant is 32 ms for brown and 18 ms for pink.
 
@@ -81,7 +86,8 @@ A seed change restarts the sequence on its sample and keeps the filter state; a 
 VERIFIED (`tests/producers/noise.test.ts`; the measured values are the ones noise.h records):
 
 - A BigInt PCG32 and splitmix64 reproduce the published outputs of pcg-c-basic's pcg32-demo (seed 42, stream 54) and of splitmix64 from 0, and the module's white noise equals that reference's top 24 bits, scaled, bit for bit, for three seeds on both channels.
-- Pink and brown equal Kellet's filter and the integrator with its zero, run in double precision on the same draws, within 1e-5 of the level at 44.1, 48 and 96 kHz.
+- Pink and brown equal Kellet's filter and the integrator with its zero, run in double precision on the same draws, within 1e-5 of the level at 44.1, 48 and 96 kHz; blue and violet equal the pink filter and the differentiator the same way at 44.1 and 48 kHz.
+- Blue, violet and velvet fit slopes of +3.007, +6.008 and +0.007 dB per octave at 48 kHz and +3.002, +6.006 and +0.007 at 96 kHz, no band farther than 0.18 dB from its line, and measure −12.001, −12.001 and −12.000 dB at −12 dB (seed 3 and 4, 2026-12-05). Every velvet period holds exactly one impulse of ± level × √T, and the signs are balanced within 5 sigma.
 - Welch spectra of 40 s (seed 3, both channels, the library's FFT) in the ten octave bands from 31.25 Hz to 16 kHz fit slopes of −0.0004, −3.006 and −6.013 dB per octave at 48 kHz and −0.012, −3.018 and −6.024 at 96 kHz for white, pink and brown, with no band farther than 0.1 dB from its line. Over 20 other seeds the worst were 0.021 dB per octave and 0.24 dB; the test bounds are 0.04 dB per octave and 0.35 dB.
 - The RMS of 60 s at −12 dB measures −11.999, −12.001 and −12.025 dB for white, pink and brown; the test bounds are 0.01, 0.1 and 0.4 dB. The same draws at −120 and 0 dB differ by the factor 1e-6.
 - The two channels, and two seeds, are uncorrelated: |r| < 5 / √n at every lag from 0 to 1,000 samples over one second.

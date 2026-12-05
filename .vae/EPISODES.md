@@ -165,3 +165,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T14:13:05Z s=b1183a63 FINDING package.json:devDependencies learn=none: dependency hygiene
 2026-12-05T14:42:16Z s=b1183a63 FINDING scripts/serve-docs.ts:main learn=none: error-message shape; a test would need to occupy a port and spawn the script
 2026-12-05T14:42:16Z s=b1183a63 FINDING scripts/serve-docs.ts:DOCS_PORT default learn=none: which ports are free depends on the machine
+2026-12-05T16:11:08Z s=b1183a63 FINDING ARCH.md:207 P (precision) learn=none: A wording fix; vae.py prose passes.
+2026-12-05T16:11:08Z s=b1183a63 FINDING site/site.css:.mk-header, .dap-transport-inner learn=none: Headless Chromium does not show the flicker, so no check can reproduce it; the user confirms in a real browser.
+2026-12-05T16:24:03Z s=b1183a63 FINDING c/producers/ARCH.md:73 B (evidence) learn=none: A wording fix; vae.py prose passes.

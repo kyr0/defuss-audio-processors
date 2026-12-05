@@ -77,7 +77,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | Import path | Export | Job | Channels | Origin |
 |---|---|---|---|---|
 | `defuss-audio-processors/producers/sample_source` | `sampleSource` | Plays a recording, transposed, once, looped or bouncing | generator, 2 out | Vital |
-| `defuss-audio-processors/producers/noise` | `noise` | White, pink or brown noise at a set RMS level, seeded | generator, 2 out | this library |
+| `defuss-audio-processors/producers/noise` | `noise` | White, pink, brown, blue, violet or velvet noise at a set RMS level, seeded | generator, 2 out | this library |
 
 ### Utilities ([c/utilities/ARCH.md](c/utilities/ARCH.md))
 

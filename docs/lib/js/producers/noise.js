@@ -9,9 +9,10 @@ const noise = defineProcessor({
   inputs: 0,
   outputs: 2,
   params: [
-    { name: "color", default: 0, min: 0, max: 2, values: ["white", "pink", "brown"] },
+    { name: "color", default: 0, min: 0, max: 5, values: ["white", "pink", "brown", "blue", "violet", "velvet"] },
     { name: "level", default: -20, min: -120, max: 0, unit: "dB" },
-    { name: "seed", default: 0, min: 0, max: 16777215 }
+    { name: "seed", default: 0, min: 0, max: 16777215 },
+    { name: "density", default: 2e3, min: 1, max: 96e3, unit: "Hz" }
   ]
 });
 const { spec, load, render, live } = noise;

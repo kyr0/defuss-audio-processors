@@ -214,6 +214,16 @@ try {
     const text = await result('filters/upsampler');
     checks.push(expect('the upsampler card compares plain and oversampled distortion', text.includes('oversampled ×4'), text));
   }
+  // noise knows six colors (requested 2026-12-05); velvet's density knob shows only while velvet is selected.
+  if (!only || only.includes('producers/noise')) {
+    const density = '#producers-noise [data-when]';
+    const hiddenFirst = !(await page.isVisible(density));
+    await page.selectOption('#producers-noise [data-param="color"]', '5');
+    const shownForVelvet = await page.isVisible(density);
+    const run = await exercise('producers/noise', 'offline');
+    checks.push(expect('velvet noise shows its density and sounds', hiddenFirst && shownForVelvet && run.ok, `${hiddenFirst} ${shownForVelvet} ${run.status}`));
+    await page.selectOption('#producers-noise [data-param="color"]', '0');
+  }
   // A new input restarts a live run on it instead of stopping it (a review finding, 2026-12-05).
   if (!only || only.includes('effects/chorus')) {
     await select('keys');

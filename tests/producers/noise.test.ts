@@ -54,13 +54,25 @@ function brown(x: ArrayLike<number>, sampleRate: number): Float64Array {
   return Float64Array.from({ length: x.length }, (_, n) => (y = a * y + x[n]! + ZERO * (x[n - 1] ?? 0)));
 }
 
+/** The differentiator (1 - z^-1) / (1 + c z^-1) of noise.h, after the pink filter for blue. */
+function differentiate(x: ArrayLike<number>): Float64Array {
+  let prevIn = 0, prevOut = 0;
+  return Float64Array.from({ length: x.length }, (_, n) => {
+    prevOut = x[n]! - prevIn - ZERO * prevOut;
+    prevIn = x[n]!;
+    return prevOut;
+  });
+}
+const blue = (x: Float64Array) => differentiate(pink(x));
+const violet = (x: Float64Array) => differentiate(x);
+
 /** Stationary RMS of a filter for the uniform draws (variance 1/3): sqrt(sum h^2 / 3), summing its impulse response. */
 function stationaryRms(filter: (x: Float64Array) => Float64Array, length: number): number {
   const h = filter(Float64Array.from({ length }, (_, n) => (n === 0 ? 1 : 0)));
   return Math.sqrt(h.reduce((s, v) => s + v * v, 0) / 3);
 }
 
-const COLORS = ['white', 'pink', 'brown'] as const;
+const COLORS = ['white', 'pink', 'brown', 'blue', 'violet', 'velvet'] as const;
 
 describe('noise', () => {
   test('the reference generators reproduce their published outputs', () => {
@@ -95,6 +107,38 @@ describe('noise', () => {
           expect(error).toBeLessThan(1e-5 * 10 ** (level / 20)); // float recursion against double
         });
       }
+  });
+
+  test('blue is pink and violet white through the differentiator with its pole at -0.152, on the same draws, scaled to the level', async () => {
+    for (const sampleRate of [44100, 48000])
+      for (const [color, filter] of [[3, blue], [4, violet]] as const) {
+        const level = -6;
+        const rms = stationaryRms(filter, 20 * sampleRate);
+        const out = await noise.render({ sampleRate, frames: sampleRate, params: { color, level, seed: 9 } });
+        out.forEach((y, stream) => {
+          const want = filter(draws(9, stream, sampleRate)).map((v) => (v * 10 ** (level / 20)) / rms);
+          let error = 0;
+          for (let n = 0; n < y.length; n++) error = Math.max(error, Math.abs(y[n]! - want[n]!));
+          expect(error).toBeLessThan(1e-5 * 10 ** (level / 20));
+        });
+      }
+  });
+
+  test('velvet holds one impulse of +-level x sqrt(T) per period of T = round(rate / density) samples, signs balanced', async () => {
+    for (const [sampleRate, density] of [[48000, 2000], [44100, 1500], [48000, 48000]] as const) {
+      const T = Math.round(sampleRate / density), level = -20, peak = 10 ** (level / 20) * Math.sqrt(T);
+      const out = await noise.render({ sampleRate, frames: 200 * T, params: { color: 5, level, density, seed: 2 } });
+      for (const y of out) {
+        let plus = 0;
+        for (let p = 0; p < 200; p++) {
+          const nonzero = [...y.subarray(p * T, (p + 1) * T)].filter((v) => v !== 0);
+          expect(nonzero.length).toBe(1);
+          expect(Math.abs(Math.abs(nonzero[0]!) - peak)).toBeLessThan(1e-6 * peak);
+          if (nonzero[0]! > 0) plus++;
+        }
+        expect(Math.abs(plus - 100)).toBeLessThan(5 * Math.sqrt(50)); // binomial, 5 sigma
+      }
+    }
   });
 
   test('a seed event restarts the sequence on its sample; a color change starts the new filter from rest', async () => {
@@ -178,9 +222,9 @@ describe('noise', () => {
   }
 
   for (const [sampleRate, size] of [[48000, 16384], [96000, 32768]] as const)
-    test(`at ${sampleRate / 1000} kHz white is flat, pink falls 3.01 and brown 6.02 dB per octave, in octaves 31.25 Hz to 16 kHz`, async () => {
+    test(`at ${sampleRate / 1000} kHz white and velvet are flat, pink and brown fall 3.01 and 6.02, blue and violet rise 3.01 and 6.02 dB per octave, in octaves 31.25 Hz to 16 kHz`, async () => {
       const centers = Array.from({ length: 10 }, (_, k) => 1000 * 2 ** (k - 5)); // 31.25 Hz ... 16 kHz, bands 22 Hz to 22.6 kHz
-      for (const [color, slope] of [[0, 0], [1, -10 * Math.log10(2)], [2, -20 * Math.log10(2)]] as const) {
+      for (const [color, slope] of [[0, 0], [1, -10 * Math.log10(2)], [2, -20 * Math.log10(2)], [3, 10 * Math.log10(2)], [4, 20 * Math.log10(2)], [5, 0]] as const) {
         const out = await noise.render({ sampleRate, frames: 41 * sampleRate, params: { color, seed: 3 } });
         const measured = fit(centers, await octaveBands(out, sampleRate, size, centers));
         // Over 20 seeds the worst cases were 0.021 dB/octave and 0.24 dB (brown at 96 kHz): estimation noise in the
@@ -191,7 +235,7 @@ describe('noise', () => {
     });
 
   test('level is the RMS of each channel in dBFS, for every color', async () => {
-    for (const color of [0, 1, 2]) {
+    for (const color of [0, 1, 2, 3, 4, 5]) {
       const out = await noise.render({ sampleRate: SR, frames: 61 * SR, params: { color, level: -12, seed: 4 } });
       let energy = 0, count = 0;
       for (const y of out)
@@ -201,7 +245,7 @@ describe('noise', () => {
         }
       // Estimation noise of 60 s: white about 0.002 dB (sigma), pink and brown more, because their low frequencies
       // hold few independent samples; over 20 seeds and 40 s the worst errors were 0.005, 0.047 and 0.19 dB.
-      expect(Math.abs(10 * Math.log10(energy / count) + 12)).toBeLessThan([0.01, 0.1, 0.4][color]!);
+      expect(Math.abs(10 * Math.log10(energy / count) + 12)).toBeLessThan([0.01, 0.1, 0.4, 0.01, 0.01, 0.001][color]!);
     }
     // The level scales the same draws: -120 dB and 0 dB differ by exactly that factor, within float rounding.
     const [quiet] = await noise.render({ sampleRate: SR, frames: 1000, params: { color: 2, level: -120 } });

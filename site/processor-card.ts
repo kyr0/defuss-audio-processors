@@ -65,6 +65,14 @@ export class ProcessorCard extends Card {
       t.addEventListener('click', () => { for (const o of el.querySelectorAll('[data-band-picker] .toggle')) o.setAttribute('aria-pressed', String(o === t)); this.bands?.(); });
     this.syncEnvelope();
     if (this.path === 'effects/distortion') bindModes(el);
+    // Controls a module reads for one value of another parameter only (catalog WHEN) show while that value is set.
+    const conditional = [...el.querySelectorAll<HTMLElement>('[data-when]')];
+    const showConditional = () => {
+      const p = this.params();
+      for (const c of conditional) { const [name, value] = c.dataset.when!.split('='); c.hidden = p[name!] !== Number(value); }
+    };
+    if (conditional.length) for (const input of el.querySelectorAll('[data-param]')) input.addEventListener('change', showConditional);
+    showConditional();
     // The chain pickers of the demos restart a running session with the new choice.
     for (const select of el.querySelectorAll<HTMLSelectElement>('[data-chain], [data-shaper]'))
       select.addEventListener('change', () => { if (this.session) void this.toggle(this.session.mode as 'live' | 'offline', true); });
@@ -103,8 +111,10 @@ export class ProcessorCard extends Card {
     this.syncEnvelope();
     if (this.session?.mode === 'live') this.control?.(name, value);
     if (this.session?.mode === 'offline') {
+      // Render again once the knob rests, and only while this card's render still plays: a timer that fired after
+      // another card started took over that card's session (e2e, 2026-12-05).
       clearTimeout(this.rerender);
-      this.rerender = setTimeout(() => void this.toggle('offline'), 250) as unknown as number;
+      this.rerender = setTimeout(() => { if (this.session?.mode === 'offline') void this.toggle('offline'); }, 250) as unknown as number;
     }
   }
 

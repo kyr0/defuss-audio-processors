@@ -1,4 +1,5 @@
-/* Noise generator: white, pink or brown noise at a set RMS level, one independent, seeded stream per channel.
+/* Noise generator: white, pink, brown, blue, violet or velvet noise at a set RMS level, one independent, seeded stream
+   per channel.
 
    White: PCG32 (M. E. O'Neill, "PCG: A Family of Simple Fast Space-Efficient Statistically Good Algorithms for Random
    Number Generation", Harvey Mudd College HMC-CS-2014-0905, 2014): a 64-bit LCG (multiplier 6364136223846793005,
@@ -26,10 +27,27 @@
    48 kHz; with the zero the gain stays within 0.23 dB of 1 / w up to 0.417 fs. Both numbers and the minimax choice
    of c for that band come from the transfer functions (computed 2026-12-04). The zero costs one multiply-add.
 
-   Parameters: color (0 white, 1 pink, 2 brown, rounded to the nearest), level in dB RMS (-120 to 0; the stationary
+   Blue and violet: the differentiator D(z) = (1 - z^-1) / (1 + c z^-1), c = 0.152, the reciprocal of brown's
+   correction, after Kellet's pink filter (blue, -3.01 + 6.02 = +3.01 dB/octave) or on the white draws (violet,
+   +6.02 dB/octave). 1 - z^-1 alone has the gain 2 sin(w / 2) where a slope of 6.02 dB/octave needs w, 3.9 dB short at
+   Nyquist; the pole at -c lifts the top, and as the exact reciprocal of brown's shaping its gain stays within 0.23 dB
+   of w up to 0.417 fs. Its zero at DC is exact, so neither color needs a leak. Inverting the spectrum of pink or brown
+   in the frequency domain was the alternative; a two-tap recursion per sample keeps the module a streaming filter.
+
+   Velvet (Karjalainen and Jarvelainen, "Reverberation modeling using velvet noise", AES 30th International
+   Conference, 2007): in every period of T = round(sample_rate / density) samples, one impulse of +1 or -1 at a
+   position drawn uniformly in the period, zeros elsewhere. One draw per period gives the position (its top 31 bits
+   scaled to T) and the sign (its lowest bit). Its RMS is 1 / sqrt(T), so the level gain is sqrt(T) and the peaks are
+   that factor above the RMS: at 2000 impulses per second and 48 kHz, T = 24, peaks 13.8 dB above the RMS. Signs of
+   different periods are independent and a period holds one impulse, so its spectrum is white; it is sparse, which
+   makes it cheap to convolve, the property the cited paper builds its reverb model on.
+   The density is realized as sample_rate / T: T is a whole number of samples, 1 to 2^24.
+
+   Parameters: color (0 white, 1 pink, 2 brown, 3 blue, 4 violet, 5 velvet, rounded to the nearest), level in dB RMS (-120 to 0; the stationary
    RMS of each channel; peaks are higher: 4.8 dB above the RMS for white, more for pink and brown), seed (0 to
-   16777215, its integer part). A seed change restarts the random sequence on the next sample and keeps the filter
-   state; a color change clears the new color's filter; a reset restarts the sequence and clears the filters. The
+   16777215, its integer part), density in impulses per second (velvet only; 1 to 96000, default 2000). A seed change restarts the random sequence on the next sample and keeps the filter
+   state; a color change clears the new color's filter; a reset restarts the sequence and clears the filters. Velvet
+   counts its periods from the color change or reset, and a density change takes effect at the next period. The
    pink and brown filters start at rest, so their level builds up over the first tens of milliseconds (time constant
    of the slowest pole at 48 kHz: brown 32 ms, pink 18 ms). The level gain is the RMS target over the color's
    stationary RMS, sqrt(sum h^2 / 3), computed once in double from the coefficients as they are rounded to float.
@@ -48,17 +66,24 @@
    0.24 dB, which bounds the test at 0.04 and 0.35. The RMS of 60 s at -12 dB measures -11.999, -12.001 and -12.025
    dB; the same draws at -120 dB and 0 dB differ by the factor 1e-6. Channels and seeds are uncorrelated: |r| < 5 /
    sqrt(n) at every lag from 0 to 1,000 over one second. The same seed repeats its samples, and a reset repeats them
-   from the start. */
+   from the start.
+   VERIFIED: per the same file, blue and violet equal the pink filter and the differentiator, run in double on the same
+   draws, within 1e-5 of the level at 44.1 and 48 kHz; their Welch slopes (seed 3) are +3.007 and +6.008 dB/octave at
+   48 kHz and +3.002 and +6.006 at 96 kHz, velvet's +0.007 at both, no band farther than 0.18 dB from its line; 60 s at
+   -12 dB measure -12.001, -12.001 and -12.000 dB. Every velvet period of round(rate / density) samples holds exactly one
+   impulse of +-level x sqrt(T), at 48 kHz (2000 and 48000 per second) and 44.1 kHz (1500), signs within 5 sigma of
+   half (2026-12-05). */
 #ifndef DAP_NOISE_H
 #define DAP_NOISE_H
 
 #include "../dap.h"
 
-enum { DAP_NOISE_COLOR = 0, DAP_NOISE_LEVEL = 1, DAP_NOISE_SEED = 2, DAP_NOISE_PARAMS = 3 };
-enum { DAP_NOISE_WHITE = 0, DAP_NOISE_PINK = 1, DAP_NOISE_BROWN = 2 };
+enum { DAP_NOISE_COLOR = 0, DAP_NOISE_LEVEL = 1, DAP_NOISE_SEED = 2, DAP_NOISE_DENSITY = 3, DAP_NOISE_PARAMS = 4 };
+enum { DAP_NOISE_WHITE, DAP_NOISE_PINK, DAP_NOISE_BROWN, DAP_NOISE_BLUE, DAP_NOISE_VIOLET, DAP_NOISE_VELVET, DAP_NOISE_COLORS };
 #define DAP_NOISE_MAX_SEED 16777215.0f
 #define DAP_NOISE_BROWN_CORNER 5.0     /* Hz, the leak of the integrator */
-#define DAP_NOISE_BROWN_ZERO 0.152f    /* c: the zero at -c */
+#define DAP_NOISE_BROWN_ZERO 0.152f    /* c: the zero at -c, and the differentiator's pole at -c */
+#define DAP_NOISE_MAX_PERIOD 16777216u /* velvet: 2^24 samples */
 
 /* Kellet's refined filter: pole and input gain of each one-pole section, the direct gain and the delayed gain. */
 static const float dap_noise_pink_pole[6] = {0.99886f, 0.99332f, 0.96900f, 0.86650f, 0.55000f, -0.7616f};
@@ -71,10 +96,14 @@ typedef struct {
   uint32_t stream, seed, color;
   float level;    /* 10^(dB / 20) */
   float gain;     /* level * norm[color] */
-  float norm[3];  /* 1 / stationary RMS of each color for the uniform input */
+  float norm[DAP_NOISE_COLORS]; /* 1 / stationary RMS of each color for its input */
   float leak;     /* a of the brown integrator */
+  float sample_rate;
   float pink[7];  /* Kellet's b0..b6 */
   float brown, previous; /* integrator output and the previous white sample */
+  float diff_in, diff_out; /* the differentiator's previous input and output (blue, violet) */
+  uint32_t period, phase, spot; /* velvet: samples per period, position in the period, the impulse's position */
+  float sign;     /* velvet: the impulse of this period, +1 or -1 */
 } dap_noise;
 
 /* splitmix64's output function: a bijection of 64-bit words. */
@@ -99,6 +128,8 @@ DAP_INLINE float dap_noise_white(dap_noise *s) { return (float)((int32_t)dap_noi
 DAP_INLINE void dap_noise_clear(dap_noise *s) {
   for (int k = 0; k < 7; k++) s->pink[k] = 0.0f;
   s->brown = s->previous = 0.0f;
+  s->diff_in = s->diff_out = 0.0f;
+  s->phase = 0;
 }
 
 DAP_INLINE void dap_noise_reseed(dap_noise *s) { s->state = dap_noise_mix(((uint64_t)s->seed << 32) | s->stream); }
@@ -111,7 +142,7 @@ DAP_INLINE void dap_noise_reset(dap_noise *s) {
 DAP_INLINE void dap_noise_set(dap_noise *s, uint32_t param, float value) {
   switch (param) {
     case DAP_NOISE_COLOR: {
-      uint32_t color = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)DAP_NOISE_BROWN);
+      uint32_t color = (uint32_t)dap_clamp(value + 0.5f, 0.0f, (float)DAP_NOISE_VELVET);
       if (color != s->color) dap_noise_clear(s);
       s->color = color;
       break;
@@ -123,6 +154,12 @@ DAP_INLINE void dap_noise_set(dap_noise *s, uint32_t param, float value) {
       s->seed = (uint32_t)dap_clamp(value, 0.0f, DAP_NOISE_MAX_SEED);
       dap_noise_reseed(s);
       break;
+    case DAP_NOISE_DENSITY: {
+      double period = floor((double)s->sample_rate / (double)dap_clamp(value, 1.0f, 96000.0f) + 0.5);
+      s->period = (uint32_t)dap_clamp((float)period, 1.0f, (float)DAP_NOISE_MAX_PERIOD);
+      s->norm[DAP_NOISE_VELVET] = (float)sqrt((double)s->period);
+      break;
+    }
     default: return;
   }
   s->gain = s->level * s->norm[s->color];
@@ -141,6 +178,26 @@ DAP_INLINE double dap_noise_pink_energy(void) {
   return e + d * d + 2.0 * d * h0 + l * l + 2.0 * l * h1;
 }
 
+/* Sum of h[n]^2 of the differentiator after `pink` (1: Kellet's filter first) or alone (0), in double over the
+   coefficients as they are rounded to float. Violet's has the closed form 1 + (1 + c) / (1 - c): h[0] = 1,
+   h[n] = -(1 + c) (-c)^(n-1). Blue's sums the impulse response: the differentiator's zero at DC leaves the pink
+   filter's slowest pole (0.99886) with a tail below 1e-12 of the energy after 2^14 samples. */
+DAP_INLINE double dap_noise_diff_energy(int pink) {
+  double c = DAP_NOISE_BROWN_ZERO;
+  if (!pink) return 1.0 + (1.0 + c) / (1.0 - c);
+  double b[7] = {0}, in = 0.0, out = 0.0, e = 0.0;
+  for (int n = 0; n < 16384; n++) {
+    double x = n == 0 ? 1.0 : 0.0;
+    for (int k = 0; k < 6; k++) b[k] = (double)dap_noise_pink_pole[k] * b[k] + x * (double)dap_noise_pink_gain[k];
+    double p = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + x * (double)DAP_NOISE_PINK_DIRECT;
+    b[6] = x * (double)DAP_NOISE_PINK_DELAYED;
+    out = p - in - c * out;
+    in = p;
+    e += out * out;
+  }
+  return e;
+}
+
 /* `stream` tells the channels apart: the same seed on another stream is another, independent sequence. */
 DAP_INLINE void dap_noise_init(dap_noise *s, float sample_rate, uint32_t stream) {
   s->stream = stream;
@@ -153,6 +210,10 @@ DAP_INLINE void dap_noise_init(dap_noise *s, float sample_rate, uint32_t stream)
   s->norm[DAP_NOISE_WHITE] = (float)sqrt(3.0);
   s->norm[DAP_NOISE_PINK] = (float)sqrt(3.0 / dap_noise_pink_energy());
   s->norm[DAP_NOISE_BROWN] = (float)sqrt(3.0 / brown);
+  s->norm[DAP_NOISE_BLUE] = (float)sqrt(3.0 / dap_noise_diff_energy(1));
+  s->norm[DAP_NOISE_VIOLET] = (float)sqrt(3.0 / dap_noise_diff_energy(0));
+  s->sample_rate = sample_rate;
+  dap_noise_set(s, DAP_NOISE_DENSITY, 2000.0f);
   s->level = 0.0f;
   dap_noise_set(s, DAP_NOISE_LEVEL, -20.0f);
   dap_noise_reset(s);
@@ -172,14 +233,22 @@ DAP_INLINE float dap_noise_brown_tick(dap_noise *s, float x) {
   return s->brown;
 }
 
-DAP_INLINE float dap_noise_tick(dap_noise *s) {
-  float x = dap_noise_white(s);
-  switch (s->color) {
-    case DAP_NOISE_PINK: x = dap_noise_pink_tick(s, x); break;
-    case DAP_NOISE_BROWN: x = dap_noise_brown_tick(s, x); break;
-    default: break;
+DAP_INLINE float dap_noise_diff_tick(dap_noise *s, float x) {
+  s->diff_out = x - s->diff_in - DAP_NOISE_BROWN_ZERO * s->diff_out;
+  s->diff_in = x;
+  return s->diff_out;
+}
+
+/* One velvet sample: +-1 at this period's drawn position, 0 elsewhere; a period's draw happens at its first sample. */
+DAP_INLINE float dap_noise_velvet_tick(dap_noise *s) {
+  if (s->phase == 0) {
+    uint32_t r = dap_noise_next(s);
+    s->spot = (uint32_t)(((uint64_t)(r >> 1) * s->period) >> 31);
+    s->sign = (r & 1u) ? 1.0f : -1.0f;
   }
-  return s->gain * x;
+  float y = s->phase == s->spot ? s->sign : 0.0f;
+  if (++s->phase >= s->period) s->phase = 0;
+  return y;
 }
 
 DAP_INLINE void dap_noise_process(dap_noise *s, float *out, uint32_t frames) {
@@ -190,6 +259,15 @@ DAP_INLINE void dap_noise_process(dap_noise *s, float *out, uint32_t frames) {
       break;
     case DAP_NOISE_BROWN:
       for (uint32_t i = 0; i < frames; i++) out[i] = st.gain * dap_noise_brown_tick(&st, dap_noise_white(&st));
+      break;
+    case DAP_NOISE_BLUE:
+      for (uint32_t i = 0; i < frames; i++) out[i] = st.gain * dap_noise_diff_tick(&st, dap_noise_pink_tick(&st, dap_noise_white(&st)));
+      break;
+    case DAP_NOISE_VIOLET:
+      for (uint32_t i = 0; i < frames; i++) out[i] = st.gain * dap_noise_diff_tick(&st, dap_noise_white(&st));
+      break;
+    case DAP_NOISE_VELVET:
+      for (uint32_t i = 0; i < frames; i++) out[i] = st.gain * dap_noise_velvet_tick(&st);
       break;
     default:
       for (uint32_t i = 0; i < frames; i++) out[i] = st.gain * dap_noise_white(&st);

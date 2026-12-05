@@ -82,6 +82,9 @@ const PRESETS: Record<string, Record<string, number>> = {
 };
 
 /** Whole-number parameters (voice counts, MIDI notes, seeds). */
+/** Parameters a module reads for one value of another only: the card shows their control while that value is set. */
+const WHEN: Record<string, Record<string, [string, number]>> = { noise: { density: ['color', 5] } };
+
 const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits']);
 
 /** Cards that start on another recording than the page's: time effects and the gate need short sounds with silence
@@ -192,7 +195,10 @@ export function controls(card: Card): { rack: string; events: string } {
       rack.push(`<div class="dap-field"><label class="label" for="${inputId}">${esc(label(p.name))}</label><select class="select" data-size="sm" id="${inputId}" data-param="${p.name}">${options}</select></div>`);
     } else if (p.name === 'seed') {
       rack.push(`<div class="dap-field"><label class="label" for="${inputId}">seed</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="seed" min="${p.min}" max="${p.max}" step="1" value="${p.default}" /></div>`);
-    } else rack.push(knob(id, p, size, '', start));
+    } else {
+      const when = WHEN[spec.name]?.[p.name];
+      rack.push(knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start));
+    }
   }
   // sample_source sizes its capacity to the sample it gets; the others show theirs.
   if (spec.capacity && spec.name !== 'sample_source') {
