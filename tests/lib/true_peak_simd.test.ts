@@ -72,10 +72,12 @@ function run(spec: ProcessorSpec, module: WebAssembly.Module, rate: number, inpu
 }
 
 describe('the SIMD builds equal the scalar builds bit for bit', () => {
-  // Loud noise with quiet stretches, at the 4x, 2x and 1x rates; the ceiling, release and lookahead (capacity) move.
+  // Loud noise with quiet stretches, at the 4x, 2x and 1x rates; the ceiling, release, gain and lookahead (capacity)
+  // move.
   const cases: [string, { spec: ProcessorSpec; load: () => Promise<WebAssembly.Module> }, (rate: number) => Event[], number?][] = [
     ['effects/limiter', limiter, (rate) => [
-      { frame: 0, param: 'ceiling', value: -6 }, { frame: rate * 0.2, param: 'release', value: 0.005 },
+      { frame: 0, param: 'ceiling', value: -6 }, { frame: rate * 0.1, param: 'gain', value: 12 },
+      { frame: rate * 0.2, param: 'release', value: 0.005 }, { frame: rate * 0.6, param: 'gain', value: -12 },
       { frame: rate * 0.4, param: 'ceiling', value: -20 }, { frame: rate * 0.5 + 3, param: 'reset', value: 0 },
       { frame: rate * 0.7, param: 'release', value: 2 }, { frame: rate * 0.8, param: 'ceiling', value: 0 },
     ], 0.01],

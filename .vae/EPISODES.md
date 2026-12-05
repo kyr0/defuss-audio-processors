@@ -189,3 +189,7 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T23:11:12Z s=b1183a63 FINDING site/catalog.ts:COMPRESSOR_BANDS caption learn=none: pre-existing caption bug found while reviewing the screenshot; the catalog test counts captions, not their words
 2026-12-05T23:22:21Z s=b1183a63 FINDING tests/site/catalog.test.ts: grouping test learn=none: a test's own markup regex; the failure surfaced it at once
 2026-12-05T23:22:21Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: M2 scope learn=none: plan wording
+2026-12-05T23:30:17Z s=b1183a63 FINDING site/layouts.ts: new parameters learn=none: the existing test caught it as designed
+2026-12-05T23:30:17Z s=b1183a63 FINDING site/processor-card.ts: limiter view learn=none: new parameter mapping
+2026-12-05T23:30:17Z s=b1183a63 FINDING site/catalog.ts + processor-card.ts: compressor captions learn=none: follows the module header's rule
+2026-12-05T23:30:17Z s=b1183a63 FINDING README.md speed table: adaa_saturate learn=none: host load; no defect

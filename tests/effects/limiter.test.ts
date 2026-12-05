@@ -120,3 +120,45 @@ describe('limiter: delay, latency, link, release', () => {
     expect(Math.abs((1 - gain(t1)) / (1 - gain(t0)) - Math.exp(-1))).toBeLessThan(0.01);
   });
 });
+
+describe('limiter: gain, the input gain before detection and limiting', () => {
+  const rmsDb = (x: Float32Array) => 10 * Math.log10(x.reduce((e, v) => e + v * v, 0) / x.length);
+
+  test('below the ceiling the output is the delayed input times 10^(gain / 20)', async () => {
+    // Noise at -20 dBFS raised by 6 and 12 dB stays under -1 dBTP; lowpassed noise at +8 dBTP lowered by 12 dB too. Each
+    // output sample is the input sample times the gain as a float, rounded once: within 2^-22 of the exact product.
+    const L = 240;
+    for (const [input, gain] of [[[noise(SR, 7, 0.1), noise(SR, 8, 0.1)], 6], [[noise(SR, 7, 0.1), noise(SR, 8, 0.1)], 12],
+      [signals['lowpassed noise, +8 dBTP']!, -12]] as const) {
+      const scaled = input.map((x) => x.map((v) => v * 10 ** (gain / 20)));
+      expect(await annexPeak(scaled)).toBeLessThan(-1);
+      const out = await limiter.render({ sampleRate: SR, input: [...input], params: { gain } });
+      out.forEach((y, c) => {
+        expect(y.subarray(0, L).every((v) => v === 0)).toBe(true);
+        let worst = 0;
+        for (let i = L; i < SR; i++) {
+          const exact = input[c]![i - L]! * 10 ** (gain / 20);
+          worst = Math.max(worst, Math.abs(y[i]! - exact) / Math.max(Math.abs(exact), 1e-30));
+        }
+        expect({ gain, c, ok: worst <= 2 ** -22 }).toEqual({ gain, c, ok: true });
+      });
+    }
+  });
+
+  test('pushed into the ceiling, the true peak stays at it and the output gets louder', async () => {
+    // Lowpassed noise at -6 dBTP pushed by +12 and +24 dB, to +6 and +18 dBTP.
+    const input = [lowpassed(3, 0.6), lowpassed(4, 0.6)];
+    expect(await annexPeak(input)).toBeLessThan(-1);
+    const levels = [];
+    for (const gain of [0, 12, 24])
+      for (const ceiling of [-1, -6]) {
+        const out = await limit(input, 0.005, { gain, ceiling });
+        const peak = await annexPeak(out);
+        expect({ gain, ceiling, peak, ok: peak <= ceiling + 0.001 }).toMatchObject({ ok: true });
+        if (ceiling === -1) levels.push(rmsDb(out[0]!));
+      }
+    // The release (0.1 s) holds the gain down between peaks, so the second 12 dB adds far less than the first.
+    expect(levels[1]! - levels[0]!).toBeGreaterThan(3);
+    expect(levels[2]!).toBeGreaterThan(levels[1]!);
+  });
+});

@@ -27,7 +27,9 @@ const eqBand = (prefix: string, title: string): [string, readonly string[]] =>
 /** The groups by module name (the spec's `name`). */
 const LAYOUTS: Record<string, [string, readonly string[]][]> = {
   // dynamics
-  compressor: [band('low', 'Low'), band('band', 'Mid'), band('high', 'High'), ['Global', ['attack', 'release', 'enabledBands', 'mix']]],
+  compressor: [['Crossovers', ['lowCrossover', 'highCrossover']], band('low', 'Low'), band('band', 'Mid'), band('high', 'High'),
+    ['Global', ['attack', 'release', 'enabledBands', 'mix']]],
+  limiter: [['Input', ['gain']], ['Limit', ['ceiling', 'release']]],
   dynamic_eq: [['Band', ['type', 'frequency', 'q', 'gain']], ['Dynamics', ['threshold', 'ratio', 'range', 'attack', 'release']],
     ['Detector', ['detectorFrequency', 'detectorQ', 'listen']]],
   equalizer: [eqBand('low', 'Low'), eqBand('band', 'Mid'), eqBand('high', 'High')],
@@ -35,8 +37,9 @@ const LAYOUTS: Record<string, [string, readonly string[]][]> = {
     [`Band ${k + 1}`, ['Type', 'Frequency', 'Gain', 'Q', 'Slope'].map((p) => `b${k + 1}${p}`)]),
   sidechain_compressor: [['Detector', ['source', 'keyHighpass']], ['Curve', ['threshold', 'ratio', 'knee', 'makeup']],
     ['Timing', ['attack', 'release']], ['Output', ['mix']]],
-  gate: [['Threshold', ['threshold', 'hysteresis', 'range']], ['Timing', ['attack', 'hold', 'release']]],
-  transient_shaper: [['Attack', ['attack', 'speed']], ['Sustain', ['sustain', 'length']], ['Output', ['output']]],
+  gate: [['Threshold', ['threshold', 'hysteresis', 'range']], ['Detector', ['keyHighpass']], ['Timing', ['attack', 'hold', 'release']]],
+  transient_shaper: [['Attack', ['attack', 'speed']], ['Sustain', ['sustain', 'length']], ['Output', ['output', 'mix']]],
+  adaa_saturate: [['Drive', ['shape', 'drive']], ['Output', ['output', 'mix']]],
   clipper: [['Drive', ['drive', 'knee']], ['Output', ['ceiling']], ['Quality', ['oversampling', 'safety']]],
   envelope_follower: [['Detector', ['detector', 'attack', 'release']], ['Range', ['low', 'high', 'invert']]],
   // tone, time and space
@@ -47,7 +50,7 @@ const LAYOUTS: Record<string, [string, readonly string[]][]> = {
   phaser: [['Motion', ['rate', 'modDepth', 'phaseOffset']], ['Tone', ['center', 'feedback', 'blend']], ['Mix', ['mix']]],
   reverb: [['Space', ['size', 'decay', 'delay']], ['Input filter', ['preLowCutoff', 'preHighCutoff']],
     ['Damping', ['lowCutoff', 'lowGain', 'highCutoff', 'highGain']], ['Motion', ['chorusAmount', 'chorusFrequency']], ['Mix', ['wet']]],
-  plate: [['Space', ['predelay', 'decay']], ['Tone', ['damping', 'bandwidth']], ['Motion', ['modDepth', 'modRate']]],
+  plate: [['Space', ['predelay', 'decay']], ['Tone', ['damping', 'bandwidth']], ['Motion', ['modDepth', 'modRate']], ['Mix', ['mix']]],
   frequency_shifter: [['Shift', ['shift', 'mode', 'spread']], ['Mix', ['mix', 'feedback']]],
   pitch_shifter: [['Pitch', ['semitones', 'cents', 'formant']], ['Mix', ['mix']]],
   vocoder: [['Bands', ['bands', 'lowFrequency', 'highFrequency', 'q', 'formantShift']], ['Envelope', ['attack', 'release']],

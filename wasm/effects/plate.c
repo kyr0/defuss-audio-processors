@@ -1,5 +1,6 @@
 /* VERIFIED: tests/runtime.test.ts checks this module's param count and channels against its spec. */
-/* Processor module: one plate (mono in, stereo out) behind the shared ABI; its lines come from one allocation. */
+/* Processor module: one plate (mono in, stereo out) behind the shared ABI; its lines come from one allocation.
+   Params in the core's enum order: predelay, decay, damping, bandwidth, modDepth, modRate, mix. */
 #include "../../c/effects/plate.h"
 #define DAP_PARAMS DAP_PLATE_PARAMS
 #define DAP_INPUTS(channels) 1u

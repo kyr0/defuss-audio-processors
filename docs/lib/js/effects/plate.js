@@ -14,7 +14,8 @@ const plate = defineProcessor({
     { name: "damping", default: 8e3, min: 10, max: 2e4, unit: "Hz" },
     { name: "bandwidth", default: 12e3, min: 10, max: 2e4, unit: "Hz" },
     { name: "modDepth", default: 0.54, min: 0, max: 2, unit: "ms" },
-    { name: "modRate", default: 1, min: 0, max: 10, unit: "Hz" }
+    { name: "modRate", default: 1, min: 0, max: 10, unit: "Hz" },
+    { name: "mix", default: 1, min: 0, max: 1 }
   ],
   capacity: { name: "maxPredelay", default: 0.5, max: 10 }
 });

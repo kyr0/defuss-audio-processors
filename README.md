@@ -1,6 +1,6 @@
 # defuss-audio-processors
 
-Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 56 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix. The other 25 are this library's own. Of these, the sidechain compressor, exciter, frequency shifter, vocoder and pitch shifter have a dry/wet control; the rest leave mixing, feedback and dry/wet balance to your own glue code. The package also holds eight tools that are not processors: an FFT, a sample-rate converter, a tap detector that turns taps on a table into kick events, Spotify's Basic Pitch note model, a chord ranker, a sung-note accumulator, a key detector and a tempo detector. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
+Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 56 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the compressor adds its two crossovers, which Vital fixes. The other 25 are this library's own. Of these, the sidechain compressor, exciter, frequency shifter, vocoder and pitch shifter have a dry/wet control; the rest leave mixing, feedback and dry/wet balance to your own glue code. The package also holds eight tools that are not processors: an FFT, a sample-rate converter, a tap detector that turns taps on a table into kick events, Spotify's Basic Pitch note model, a chord ranker, a sung-note accumulator, a key detector and a tempo detector. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
 
 ## Try every module in the browser
 
@@ -37,15 +37,15 @@ Modules are grouped by what they do. Each processor's import path exports it und
 
 | Import path | Export | Job | Channels | Origin |
 |---|---|---|---|---|
-| `defuss-audio-processors/effects/adaa_saturate` | `adaaSaturate` | Antialiased waveshaper (tanh, hard clip, cubic) | one per input | this library |
+| `defuss-audio-processors/effects/adaa_saturate` | `adaaSaturate` | Antialiased waveshaper (tanh, hard clip, cubic) with an output trim and a dry/wet mix | one per input | this library |
 | `defuss-audio-processors/effects/distortion` | `distortion` | Vital's six waveshapers and degraders behind one drive control | one per input | Vital |
-| `defuss-audio-processors/effects/compressor` | `compressor` | Three-band compressor with upward compression or expansion | one per input | Vital |
+| `defuss-audio-processors/effects/compressor` | `compressor` | Three-band compressor with upward compression or expansion and movable crossovers (Vital's fixed 120 Hz and 2.5 kHz by default) | one per input | Vital |
 | `defuss-audio-processors/effects/phaser` | `phaser` | Phaser filter swept by a triangle LFO, mixed with the dry signal | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/delay_line` | `delayLine` | Fractional delay line with a gliding time | one per input | this library |
 | `defuss-audio-processors/effects/delay` | `delay` | Vital's stereo feedback delay, ping-pong styles included | 2 in, 2 out | Vital |
-| `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb, wet signal only | 1 in, 2 out | this library |
-| `defuss-audio-processors/effects/gate` | `gate` | Noise gate with hysteresis, hold and a closed-gain range, detection linked across channels | one per input | this library |
-| `defuss-audio-processors/effects/limiter` | `limiter` | True-peak lookahead limiter with one gain for both channels; its lookahead is its latency | 2 in, 2 out | this library |
+| `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb with a dry/wet mix (wet only by default) | 1 in, 2 out | this library |
+| `defuss-audio-processors/effects/gate` | `gate` | Noise gate with hysteresis, hold, a closed-gain range and a highpass on its detector (`keyHighpass`), detection linked across channels | one per input | this library |
+| `defuss-audio-processors/effects/limiter` | `limiter` | True-peak lookahead limiter with an input gain to push into its ceiling and one gain for both channels; its lookahead is its latency | 2 in, 2 out | this library |
 | `defuss-audio-processors/effects/reverb` | `reverb` | Vital's 16-line feedback-delay-network reverb with chorus and predelay | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/chorus` | `chorus` | Vital's chorus: up to four voice pairs of modulated delays | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/flanger` | `flanger` | Vital's flanger: a short feedback delay swept by a triangle LFO | 2 in, 2 out | Vital |
@@ -53,7 +53,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/effects/parametric_eq` | `parametricEq` | Eight-band parametric EQ: matched bells and shelves, Butterworth cuts to 48 dB per octave, notch and band pass, all as state-variable filters that sweep smoothly | one per input | this library, after M. Vicanek's matched designs |
 | `defuss-audio-processors/effects/dynamic_eq` | `dynamicEq` | One bell or shelf whose gain follows a bandpass detector above a threshold, cut or boost within a range; the library's de-esser | one per input | this library, SVF after Simper (Cytomic 2013), gain computer after Giannoulis, Massberg and Reiss (JAES 2012) |
 | `defuss-audio-processors/effects/sidechain_compressor` | `sidechainCompressor` | Compressor whose key input (or the audio itself) drives the gain: soft knee, key highpass, makeup and parallel mix, for ducking and pumping | 4 in: audio left, right, key left, right; 2 out | this library, after Giannoulis, Massberg and Reiss (JAES 2012) |
-| `defuss-audio-processors/effects/transient_shaper` | `transientShaper` | Raises or lowers attack and sustain independently of level, with differential envelopes, detection linked | one per input | this library, on the principle of SPL's Transient Designer |
+| `defuss-audio-processors/effects/transient_shaper` | `transientShaper` | Raises or lowers attack and sustain independently of level, with differential envelopes, detection linked, and a mix for parallel shaping | one per input | this library, on the principle of SPL's Transient Designer |
 | `defuss-audio-processors/effects/clipper` | `clipper` | Clipper with a variable knee, antiderivative antialiasing and 1x to 8x IIR-halfband oversampling; an optional safety clamp holds the ceiling | one per input | this library, halfbands after L. de Soras' HIIR |
 | `defuss-audio-processors/effects/exciter` | `exciter` | Harmonic exciter: the band above a frequency through an antialiased odd/even saturator, added to the dry signal | one per input | this library |
 | `defuss-audio-processors/effects/stereo_imager` | `stereoImager` | Mid/side width from mono to double, optional mono low end (Linkwitz-Riley 24 dB/octave side highpass with the matching mid allpass), mid or side solo | 2 in, 2 out | this library |

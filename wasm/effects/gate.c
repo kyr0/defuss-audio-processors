@@ -1,6 +1,7 @@
 /* VERIFIED: tests/runtime.test.ts checks this module's param count and channels against its spec. */
 /* Processor module: one gate core for all channels, one output per input channel; the detection is linked across
-   every channel. All logic lives in c/effects/gate.h. */
+   every channel. All logic lives in c/effects/gate.h; the detector highpass's state per channel lives in memory
+   allocated here. */
 #include "../../c/effects/gate.h"
 #define DAP_PARAMS DAP_GATE_PARAMS
 #define DAP_INPUTS(channels) (channels)
@@ -12,8 +13,10 @@ static uint32_t chs;
 
 static int module_init(float sample_rate, uint32_t channels, float capacity) {
   (void)capacity;
+  float *memory = dap_alloc(dap_gate_bytes(channels));
+  if (!memory) return DAP_E_MEMORY;
   chs = channels;
-  dap_gate_init(&st, sample_rate);
+  dap_gate_init(&st, sample_rate, channels, memory);
   return DAP_OK;
 }
 static void module_set(uint32_t param, float value) { dap_gate_set(&st, param, value); }

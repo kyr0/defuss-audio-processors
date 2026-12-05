@@ -2,10 +2,12 @@
 import { defineProcessor } from '../processor.ts';
 
 /** True-peak lookahead limiter: stereo, one gain for both channels, detection on the true peak (ITU-R BS.1770-4
- * Annex 2). The output is the input delayed by the lookahead, times a gain that keeps its true peak at or below
- * `ceiling` (dBTP); the gain ramps down over the lookahead and returns toward 1 with time constant `release` (s).
- * Below the ceiling the output is the delayed input, bit for bit. The lookahead (s) is the instance's capacity and its
- * latency: round(lookahead x sample rate) samples, at least 11. */
+ * Annex 2). `gain` (dB, -12 to +24) scales the input before detection and limiting, so raising it pushes the signal
+ * into the ceiling: louder, with the peaks held. The output is that input delayed by the lookahead, times a gain that
+ * keeps its true peak at or below `ceiling` (dBTP); the gain ramps down over the lookahead and returns toward 1 with
+ * time constant `release` (s). Below the ceiling the output is the delayed input times `gain`, bit for bit the input
+ * at 0 dB. The lookahead (s) is the instance's capacity and its latency: round(lookahead x sample rate) samples, at
+ * least 11. */
 export const limiter = defineProcessor({
   name: 'limiter',
   wasm: new URL('../../wasm/effects/limiter.wasm', import.meta.url),
@@ -14,6 +16,7 @@ export const limiter = defineProcessor({
   params: [
     { name: 'ceiling', default: -1, min: -60, max: 0, unit: 'dBTP' },
     { name: 'release', default: 0.1, min: 0.001, max: 10, unit: 's' },
+    { name: 'gain', default: 0, min: -12, max: 24, unit: 'dB' },
   ],
   capacity: { name: 'lookahead', default: 0.005, max: 0.5 },
 });

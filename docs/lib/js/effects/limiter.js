@@ -10,7 +10,8 @@ const limiter = defineProcessor({
   outputs: 2,
   params: [
     { name: "ceiling", default: -1, min: -60, max: 0, unit: "dBTP" },
-    { name: "release", default: 0.1, min: 1e-3, max: 10, unit: "s" }
+    { name: "release", default: 0.1, min: 1e-3, max: 10, unit: "s" },
+    { name: "gain", default: 0, min: -12, max: 24, unit: "dB" }
   ],
   capacity: { name: "lookahead", default: 5e-3, max: 0.5 }
 });

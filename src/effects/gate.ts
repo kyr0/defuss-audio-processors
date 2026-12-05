@@ -4,7 +4,9 @@ import { defineProcessor } from '../processor.ts';
 /** Noise gate, one output per input channel with the detection linked across all of them. It opens on the first
  * sample whose peak, the largest |x| of any channel, reaches `threshold` (dBFS), and closes `hold` seconds after the
  * peak last reached `threshold - hysteresis`. The gain follows with the time constants `attack` and `release` toward
- * 1 or the closed gain `range` (dB; 0 passes everything). No latency. */
+ * 1 or the closed gain `range` (dB; 0 passes everything). `keyHighpass` (Hz, 0 off, 20 to 2000 on) filters what the
+ * detector hears through a second-order Butterworth highpass, the audio not: at 500 Hz a kick's low end can no longer
+ * hold a hi-hat gate open. No latency. */
 export const gate = defineProcessor({
   name: 'gate',
   wasm: new URL('../../wasm/effects/gate.wasm', import.meta.url),
@@ -15,6 +17,7 @@ export const gate = defineProcessor({
     { name: 'hold', default: 0.05, min: 0, max: 4, unit: 's' },
     { name: 'release', default: 0.1, min: 0, max: 10, unit: 's' },
     { name: 'range', default: -80, min: -100, max: 0, unit: 'dB' },
+    { name: 'keyHighpass', default: 0, min: 0, max: 2000, unit: 'Hz' },
   ],
 });
 export const { spec, load, render, live } = gate;

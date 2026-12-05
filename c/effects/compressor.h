@@ -1,11 +1,13 @@
 /* Multiband compressor, ported from Vital (vendor/vital/src/synthesis/effects/compressor.cpp, MultibandCompressor and
    Compressor, Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). Three Linkwitz-Riley crossovers (filters/
-   linkwitz_riley_filter) split the signal into a low, a band and a high band: one at 120 Hz on the input, one at
-   2500 Hz on its high output, which gives the band and the high band, and one at 2500 Hz on its low output, whose two
-   outputs are summed again, so the low band passes the same 2500 Hz allpass as the other two and stays in phase with
-   them. Vital does this with two four-lane filters: its 2500 Hz filter runs the 120 Hz filter's low and high outputs
-   in separate lanes (MultibandCompressor::packFilterOutput), and packLowBandCompressor sums the low lanes' outputs.
-   Each band has its own compressor, and the compressed bands are summed. Per band:
+   linkwitz_riley_filter) split the signal into a low, a band and a high band: one at the low crossover on the input,
+   one at the high crossover on its high output, which gives the band and the high band, and one at the high crossover
+   on its low output, whose two outputs are summed again, so the low band passes the same allpass as the other two and
+   stays in phase with them. Vital fixes the crossovers at 120 and 2500 Hz (compressor.cpp:167); here they are the
+   parameters lowCrossover and highCrossover, with those defaults. Vital does this with two four-lane filters: its
+   2500 Hz filter runs the 120 Hz filter's low and high outputs in separate lanes
+   (MultibandCompressor::packFilterOutput), and packLowBandCompressor sums the low lanes' outputs. Each band has its
+   own compressor, and the compressed bands are summed. Per band:
 
    - Two envelopes follow the squared input, env = (x^2 + env N) / (N + 1), with N the attack length in samples while
      x^2 rises above the envelope and the release length otherwise. The upper envelope is held at or above the upper
@@ -36,8 +38,8 @@
      max(5, base_ms x e^(8 attack - 4) x sample_rate / 1000) samples, with base 2.8, 1.4 and 0.7 ms (low, band, high);
      release likewise with base 40, 28 and 15 ms. 0.5 gives the base times; each end scales them by e^4 (54.6).
      Defaults 0.5.
-   - enabledBands: 0 multiband (three bands), 1 low band (one crossover at 120 Hz: low settings below, band settings
-     above), 2 high band (one crossover at 2500 Hz: band settings below, high settings above), 3 single band (no
+   - enabledBands: 0 multiband (three bands), 1 low band (the low crossover only: low settings below, band settings
+     above), 2 high band (the high crossover only: band settings below, high settings above), 3 single band (no
      crossover, band settings). Default 0. Changing it resets the filters and envelopes, as in Vital.
    - mix: 0 (dry) to 1 (compressed), shared by the bands; default 1. Each band mixes its own filtered input, so with
      more than one band, mix 0 gives the input through the crossovers' allpass, not the input itself.
@@ -46,12 +48,28 @@
    every range the parameter's range (ratios 0 to 1 and -1 to 1, gains -30 to 30 dB, attack, release and mix 0 to 1,
    compressor_enabled_bands 0 to 3) except the thresholds, which stay at compressor.cpp's kMinThreshold and
    kMaxThreshold, explicitly: the recordings drive them to 0 and 12 dB, and the processor takes them.
+   This port adds two parameters after Vital's, so Vital's keep their indices:
+   - lowCrossover: Hz in [40, 1000]; default 120. highCrossover: Hz in [1000, 16000]; default 2500. The defaults are
+     Vital's fixed crossovers. The high crossover applied is max(highCrossover, 2 lowCrossover), so the band spans at
+     least an octave; highCrossover keeps the value set. Both then pass the crossover filter's own clamp ([20, 20000]
+     Hz, at most 0.49 of the sample rate). The rule holds in every layout, so switching enabledBands never moves a
+     crossover. A change applies at the next 64-sample boundary, with the other parameters: the coefficients are
+     recomputed with the crossover's own formula (Vital's, warp = 1 / tanf(pi f / rate)) and the filter states carry
+     over, as in filters/linkwitz_riley_filter's cutoff change. Nothing ramps and nothing resets, so a change sounds as
+     the filters' own coefficient change and no more.
+   Why: a musician sets where the bands split to fit the material, such as the low crossover under a kick's body or the
+   high one under a vocal's sibilance; Vital's fixed 120 and 2500 Hz suit one kind of mix. Why the octave: with
+   |L| = 1 / (1 + W^4) per Linkwitz-Riley slope (the formula the sine levels below confirm), crossovers an octave
+   apart pass the band's centre at about 0.8 x 0.8 (-3.9 dB) and equal ones at 0.5 x 0.5 (-12 dB), so a narrower
+   band would hardly be a band of its own. Raising the applied high crossover, rather than rejecting the setting,
+   keeps every pair of knob positions valid.
 
-   Vital reads its inputs once per process() call and ramps the output gain and the mix linearly across the call;
-   the port does that every 64 samples counted from the stream start, ramping over those 64 samples. A stream starts
-   dry and ramps in over the first block, as Vital's does (its gain and mix ramps start at 0), and so does the block
-   after a change of enabledBands. A reset clears the filters and envelopes and makes the output dry until the next
-   boundary, from which it ramps in again. Vital's meter outputs (the input and output mean squares per band) are
+   Vital reads its inputs once per process() call and ramps the output gain and the mix linearly across the call; the
+   port does that every 64 samples counted from the stream start, ramping over those 64 samples, and moves the
+   crossovers at the same boundaries (above). A stream starts dry and ramps in over the first block, as Vital's does
+   (its gain and mix ramps start at 0), and so does the block after a change of enabledBands. A reset clears the
+   filters and envelopes, keeps the crossovers' coefficients, and makes the output dry until the next boundary, from
+   which it ramps in again. Vital's meter outputs (the input and output mean squares per band) are
    not ported: nothing in its audio path reads them. The envelopes go through dap_flush, which Vital does not do;
    that changes the gain only where the input has stayed below -200 dBFS.
    Channels are independent in Vital (each lane has its own envelopes), so the module runs one core per channel. With
@@ -61,7 +79,24 @@
    differs by at most 8.0e-18, where the crossovers' flushed tails meet the lifting of the lower thresholds. For the
    low, band and high settings, a steady level from -80 to +6 dB lands on the static curve above within 0.0013 dB
    (Vital's exp2 and log2 polynomials). With the band settings, the output follows the envelope model above within
-   1.8e-4 for attack and release knobs from 0 to 1, where lengths 1% off measure 3.8e-3 or more. */
+   1.8e-4 for attack and release knobs from 0 to 1, where lengths 1% off measure 3.8e-3 or more.
+   VERIFIED (2026-12-06): at the default crossovers this build renders what the build before the crossovers (commit
+   413b400) renders, bit for bit. Method: 413b400's c/ and wasm/ from git archive, compiled with make wasm's clang
+   line with and without -msimd128, rendered against this build's two variants through the eight Vital fixture cases
+   and the program of tests/effects/compressor_simd.test.ts without its crossover events (1 to 5 channels, random
+   block splits, every layout, resets): 6,611,072 samples, all bits equal; setting lowCrossover to 121 Hz makes the
+   comparison differ from frame 0. scripts/ab.mjs (Node 26.13.1, 20 rounds, stereo noise) reported identical output
+   at 24.59 -> 24.56 ns per sample (x0.999).
+   VERIFIED: per tests/effects/compressor.test.ts, at neutral band settings (ratios 0, gains 0 dB) the multiband
+   output equals the three splits rendered by the linkwitz_riley_filter module with the same cutoff events, summed in
+   this core's order, bit for bit, and a change first shows at the boundary after its event (frame 3008 for 3000).
+   The bands sum to an allpass at any crossovers: |H| - 1 from 20 Hz to 20 kHz measures at most 3.69e-3 (0.032 dB,
+   at 20 Hz) with the low crossover at 40 Hz, where the float32 direct form loses accuracy, 1.12e-3 at 120 Hz, 8.2e-5
+   at 300 Hz. A sine's level is the in-phase sum of the bands' |L| and |H| times their gains within 0.0011 dB: 300 Hz
+   with the band at -20 dB measures -18.23 dB at the defaults and -0.95 dB with the low crossover at 500 Hz (it moves
+   into the low band); 4 kHz with the high band at -20 dB measures -13.42 dB at the defaults and -0.35 dB with the
+   high crossover at 8 kHz; 1200 Hz with crossovers set to 800 and 1000 Hz measures -3.78 dB, the level predicted for
+   1600 Hz (-10.62 dB for 1000 Hz). */
 #ifndef DAP_COMPRESSOR_H
 #define DAP_COMPRESSOR_H
 
@@ -88,7 +123,9 @@ enum {
   DAP_COMPRESSOR_RELEASE = 16,
   DAP_COMPRESSOR_ENABLED_BANDS = 17,
   DAP_COMPRESSOR_MIX = 18,
-  DAP_COMPRESSOR_PARAMS = 19
+  DAP_COMPRESSOR_LOW_CROSSOVER = 19,
+  DAP_COMPRESSOR_HIGH_CROSSOVER = 20,
+  DAP_COMPRESSOR_PARAMS = 21
 };
 /* enabledBands values (Vital's MultibandCompressor::BandOptions) and the bands (low, band, high). */
 enum { DAP_COMPRESSOR_MULTIBAND, DAP_COMPRESSOR_LOW_BAND, DAP_COMPRESSOR_HIGH_BAND, DAP_COMPRESSOR_SINGLE_BAND };
@@ -109,9 +146,9 @@ typedef struct {
 typedef struct {
   float sample_rate;
   float params[DAP_COMPRESSOR_PARAMS]; /* clamped values, applied at the next boundary */
-  dap_linkwitz_riley_filter low_split;  /* 120 Hz on the input */
-  dap_linkwitz_riley_filter high_split; /* 2500 Hz on the low output of low_split, or on the input (high band) */
-  dap_linkwitz_riley_filter band_split; /* 2500 Hz on the high output of low_split (multiband) */
+  dap_linkwitz_riley_filter low_split;  /* the low crossover on the input */
+  dap_linkwitz_riley_filter high_split; /* the high crossover on the low output of low_split, or on the input */
+  dap_linkwitz_riley_filter band_split; /* the high crossover on the high output of low_split (multiband) */
   dap_compressor_band bands[3];
   int32_t enabled_bands;
   int was_low_enabled, was_high_enabled;
@@ -189,6 +226,8 @@ DAP_INLINE void dap_compressor_set(dap_compressor *c, uint32_t param, float valu
     lo = -100.0f, hi = 12.0f;
   else if (param >= DAP_COMPRESSOR_LOW_GAIN && param <= DAP_COMPRESSOR_HIGH_GAIN) lo = -30.0f, hi = 30.0f;
   else if (param == DAP_COMPRESSOR_ENABLED_BANDS) hi = 3.0f;
+  else if (param == DAP_COMPRESSOR_LOW_CROSSOVER) lo = 40.0f, hi = 1000.0f;
+  else if (param == DAP_COMPRESSOR_HIGH_CROSSOVER) lo = 1000.0f, hi = 16000.0f;
   c->params[param] = dap_clamp(value, lo, hi);
 }
 
@@ -202,14 +241,14 @@ DAP_INLINE void dap_compressor_reset(dap_compressor *c) {
 DAP_INLINE void dap_compressor_init(dap_compressor *c, float sample_rate) {
   static const float defaults[DAP_COMPRESSOR_PARAMS] = {
     0.9f, 0.857f, 1.0f, 0.8f, 0.8f, 0.8f, -28.0f, -25.0f, -30.0f, -35.0f, -36.0f, -35.0f,
-    16.3f, 11.7f, 16.3f, 0.5f, 0.5f, 0.0f, 1.0f,
+    16.3f, 11.7f, 16.3f, 0.5f, 0.5f, 0.0f, 1.0f, 120.0f, 2500.0f,
   };
   static const float base_ms[3][2] = { { 2.8f, 40.0f }, { 1.4f, 28.0f }, { 0.7f, 15.0f } };
   c->sample_rate = sample_rate;
   for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) c->params[k] = defaults[k];
-  dap_linkwitz_riley_filter_init(&c->low_split, sample_rate, 120.0f);
-  dap_linkwitz_riley_filter_init(&c->high_split, sample_rate, 2500.0f);
-  dap_linkwitz_riley_filter_init(&c->band_split, sample_rate, 2500.0f);
+  dap_linkwitz_riley_filter_init(&c->low_split, sample_rate, defaults[DAP_COMPRESSOR_LOW_CROSSOVER]);
+  dap_linkwitz_riley_filter_init(&c->high_split, sample_rate, defaults[DAP_COMPRESSOR_HIGH_CROSSOVER]);
+  dap_linkwitz_riley_filter_init(&c->band_split, sample_rate, defaults[DAP_COMPRESSOR_HIGH_CROSSOVER]);
   for (int k = 0; k < 3; k++) {
     c->bands[k].base_attack_ms = base_ms[k][0];
     c->bands[k].base_release_ms = base_ms[k][1];
@@ -220,10 +259,24 @@ DAP_INLINE void dap_compressor_init(dap_compressor *c, float sample_rate) {
   dap_compressor_reset(c);
 }
 
-/* The start of MultibandCompressor::processWithInput for one 64-sample block: the band layout, the reset when it
-   changes, and the settings of the bands it uses. */
+/* A crossover moved to `cutoff` (already clamped as dap_linkwitz_riley_filter_init clamps): the coefficients
+   recomputed as the filter's init and control step compute them, its state kept. An unchanged cutoff computes
+   nothing, so at the defaults the filters keep the coefficients dap_compressor_init gave them. */
+DAP_INLINE void dap_compressor_crossover(dap_linkwitz_riley_filter *f, float cutoff) {
+  if (cutoff == f->cutoff) return;
+  f->cutoff = f->next_cutoff = cutoff;
+  dap_linkwitz_riley_filter_coefficients(f);
+}
+
+/* The start of MultibandCompressor::processWithInput for one 64-sample block: the crossovers (this port's), the band
+   layout, the reset when it changes, and the settings of the bands it uses. */
 DAP_INLINE void dap_compressor_block(dap_compressor *c) {
   const float *p = c->params;
+  float low_crossover = p[DAP_COMPRESSOR_LOW_CROSSOVER];
+  float high_crossover = dap_lib_max(p[DAP_COMPRESSOR_HIGH_CROSSOVER], 2.0f * low_crossover);
+  dap_compressor_crossover(&c->low_split, dap_hz(low_crossover, 20.0f, 20000.0f, c->sample_rate));
+  dap_compressor_crossover(&c->high_split, dap_hz(high_crossover, 20.0f, 20000.0f, c->sample_rate));
+  dap_compressor_crossover(&c->band_split, dap_hz(high_crossover, 20.0f, 20000.0f, c->sample_rate));
   int32_t enabled = (int32_t)p[DAP_COMPRESSOR_ENABLED_BANDS];
   int low_enabled = enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_LOW_BAND;
   int high_enabled = enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_HIGH_BAND;
@@ -371,8 +424,8 @@ DAP_INLINE dap_f32x4 dap_compressor_bands4_tick(dap_compressor_bands4 *b, dap_f3
 }
 
 /* Up to 64 - phase samples of one band layout: dap_compressor_tick's routing with the crossovers' biquads and the bands
-   in lanes. The 120 Hz split runs its low and high stages in lanes 0 and 1 (2 and 3 repeat them); in the multiband
-   layout the two 2500 Hz splits then run on its low (lanes 0, 1) and high (lanes 2, 3) output, as Vital's
+   in lanes. The low split runs its low and high stages in lanes 0 and 1 (2 and 3 repeat them); in the multiband
+   layout the two high splits then run on its low (lanes 0, 1) and high (lanes 2, 3) output, as Vital's
    band_high_filter_ does. The sums take the scalar tick's operands in its order. */
 DAP_INLINE void dap_compressor4_run(dap_compressor *c, const float *in, float *out, uint32_t frames) {
   dap_compressor_bands4 b;

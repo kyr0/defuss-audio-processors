@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { adaaSaturate } from '../../src/effects/adaa_saturate.ts';
-import { response, sine, SR } from '../dsp.ts';
+import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 
 const curves: [string, (x: number) => number][] = [
   ['tanh', Math.tanh],
@@ -53,5 +53,66 @@ describe('saturate', () => {
       const gain = Math.hypot(yr, yi) / Math.hypot(xr, xi);
       expect(20 * Math.log10(gain / (10 ** (12 / 20) * Math.cos((Math.PI * hz) / SR)))).toBeCloseTo(0, 2);
     }
+  });
+});
+
+/** Largest absolute difference between two equally long signals. */
+const maxDiff = (a: Float32Array, b: ArrayLike<number>) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i]!)), 0);
+
+describe('saturate: output and mix', () => {
+  const x = noise(4803, 3, 0.8);
+
+  test('mix 0 passes the input bit for bit, whatever the shape, drive and output', async () => {
+    for (const shape of [0, 1, 2]) {
+      const [y] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { shape, drive: 18, output: -12, mix: 0 } });
+      expect(same(y!, x)).toBe(true);
+    }
+  });
+
+  test('mix 0.5 is the average of the input and the saturated signal', async () => {
+    for (const shape of [0, 1, 2]) {
+      const [wet] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { shape, drive: 12 } });
+      const [y] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { shape, drive: 12, mix: 0.5 } });
+      // Observed 0: the same float operations.
+      expect(maxDiff(y!, Float32Array.from(x, (v, i) => 0.5 * wet![i]! + 0.5 * v))).toBeLessThan(1e-6);
+    }
+  });
+
+  test('output scales the saturated signal: +6 dB at mix 1, and -9 dB before a 0.3 blend', async () => {
+    const [wet] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12 } });
+    const [up] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12, output: 6 } });
+    const [blend] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12, output: -9, mix: 0.3 } });
+    // Observed 1.2e-7 (peak 1.99) and 6.0e-8: float rounding of the gain and the products.
+    expect(maxDiff(up!, Float32Array.from(wet!, (w) => 10 ** (6 / 20) * w))).toBeLessThan(1e-6);
+    expect(maxDiff(blend!, Float32Array.from(x, (v, i) => 0.3 * 10 ** (-9 / 20) * wet![i]! + 0.7 * v))).toBeLessThan(1e-6);
+  });
+
+  test('the input path is not delayed, so mix 0.5 falls toward Nyquist without a notch', async () => {
+    // Small signals: the curve gives (x[n] + x[n-1]) / 2, so a 1e-4 impulse at mix 0.5 gives 0.75 then 0.25 of it.
+    const a = 1e-4;
+    const [y] = await adaaSaturate.render({ sampleRate: SR, input: [impulse(64).map((v) => v * a)], params: { mix: 0.5 } });
+    const h = Array.from(y!, (v) => v / a);
+    expect(h[0]!).toBeCloseTo(0.75, 6);
+    expect(h[1]!).toBeCloseTo(0.25, 6);
+    expect(h.slice(2).every((v) => Math.abs(v) < 1e-6)).toBe(true);
+    // 0.5 (1 + cos(pi f / fs) e^(-j pi f / fs)): -3.17 dB at 15 kHz, -5.23 dB at 20 kHz, -6.02 dB at Nyquist; a dry
+    // path averaged like the curve would give -5.11 and -11.74 dB (c/effects/adaa_saturate.h).
+    const db = (hz: number) => 20 * Math.log10(Math.hypot(...response(h, hz)));
+    expect(db(15000)).toBeCloseTo(-3.17, 2);
+    expect(db(20000)).toBeCloseTo(-5.23, 2);
+    let last = Infinity;
+    for (let hz = 100; hz < SR / 2; hz += 100) {
+      expect(db(hz)).toBeLessThanOrEqual(last + 1e-9);
+      expect(db(hz)).toBeGreaterThan(-6.03);
+      last = db(hz);
+    }
+  });
+
+  test('at mix 0 the curve keeps following the input: raising the mix continues without a step', async () => {
+    const events = [{ frame: 0, param: 'mix', value: 0 }, { frame: 1001, param: 'mix', value: 1 }];
+    const [wet] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12 } });
+    const [y] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12 }, events });
+    expect(same(y!.subarray(0, 1001), x.subarray(0, 1001))).toBe(true);
+    expect(same(y!.subarray(1001), wet!.subarray(1001))).toBe(true);
   });
 });

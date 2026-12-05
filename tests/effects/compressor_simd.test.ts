@@ -4,7 +4,7 @@
  * payload to the engine (.vae/MEMORY.md), so a NaN equals any NaN; every number must match bit for bit. Inputs mix
  * noise, a quiet passage that the lower thresholds lift, a burst at 30 times full scale, and silence long enough for
  * the crossovers and envelopes to decay through the 1e-20 flush threshold; events switch every band layout, move every
- * parameter, and reset; the host splits processing into random blocks. */
+ * parameter (the crossovers included), and reset; the host splits processing into random blocks. */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { compressor } from '../../src/effects/compressor.ts';
@@ -75,6 +75,10 @@ describe('the SIMD builds equal the scalar builds bit for bit', () => {
       { frame: 60000, param: 'lowLowerThreshold', value: -60 }, { frame: 60000, param: 'lowLowerRatio', value: 1 },
       { frame: 60000, param: 'bandLowerThreshold', value: -55 }, { frame: 60000, param: 'bandLowerRatio', value: 1 },
       { frame: 60000, param: 'highLowerRatio', value: 1 }, { frame: 60000, param: 'release', value: 0 },
+      // The crossovers in every layout; at 43000 the 900 Hz low crossover pushes the high one from 1000 to 1800 Hz.
+      { frame: 19000, param: 'lowCrossover', value: 300 }, { frame: 23000, param: 'highCrossover', value: 6000 },
+      { frame: 33000, param: 'lowCrossover', value: 900 }, { frame: 43000, param: 'highCrossover', value: 1000 },
+      { frame: 52000, param: 'lowCrossover', value: 40 }, { frame: 56000, param: 'highCrossover', value: 16000 },
     ];
     for (let channels = 1; channels <= 5; channels++) {
       const input = Array.from({ length: channels }, (_, c) => program(length, c + 1));

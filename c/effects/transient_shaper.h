@@ -40,16 +40,38 @@
    Parameters: attack (-1 to 1, default 0: +1 adds the attack difference in dB to the onset, -1 subtracts it), sustain
    (-1 to 1, default 0: +1 lengthens decays, -1 shortens them), speed (s, 0.001 to 0.1, default 0.02: A's attack
    time, so how long an onset counts as attack), length (s, 0.02 to 2, default 0.2: R's release time), output (dB,
-   -24 to 24, default 0). Changes apply from the next sample. A reset empties the window and the followers, as after
-   init. The window takes 2 round(0.02 fs) + 1 floats of instance memory (7,684 bytes at 48 kHz).
+   -24 to 24, default 0), mix (0 to 1, default 1). Changes apply from the next sample. A reset empties the window and
+   the followers, as after init. The window takes 2 round(0.02 fs) + 1 floats of instance memory (7,684 bytes at
+   48 kHz).
    VERIFIED (before the gain smoother: scripts/ab.mjs against the build with a monotonic deque, 2026-12-05, Apple M5
    Max, load average 8 to 14, 12 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, attack 0.5,
    sustain -0.5, Node 26.13.1 / Bun 1.4.3, identical output): 8.56 -> 7.48 / 9.34 -> 8.60 (x0.87 / x0.92). The
    deque's pops, a loop whose length the noise decides, took 30% (a probe with E = |x|: x0.70); libm's log2f, three
    calls per sample, about 9%.
 
-   Neutral setting: attack 0, sustain 0 and output 0 make g exactly 0 dB and the gain exactly 1, so the input passes
-   bit for bit.
+   Mix: y = x ((1 - mix) o + mix G), with G = 10^((g_s + output) / 20) the shaped gain above and o = 10^(output / 20):
+   the shaped signal blended with the dry one, both at the output level, so `output` stays the level after the blend
+   (the gain is o ((1 - mix) + mix 10^(g_s / 20)) up to rounding). Why: parallel shaping, the transient shaper's
+   counterpart of parallel compression. Blending the dry signal back keeps a drum's natural attack under a strong cut
+   and tames a boost: at mix 0.5 a cut takes at most 6.02 dB off, since 0.5 + 0.5 G > 0.5. At mix 1, (1 - mix) o = 0
+   and 0 + 1 G = G, so the gain is G exactly, as in the build without mix, for every output; (1 - mix) o is computed
+   when a parameter changes, so the blend costs one multiply-add per sample.
+   VERIFIED (2026-12-06): at mix 1 this build renders bit for bit what the build without the parameter (413b400,
+   compiled into tmp/) renders: 44.1, 48 and 96 kHz; noise and tone bursts, with NaN, infinities and subnormals; the
+   defaults and five settings, among them output +6 and -6 dB; output, sustain and reset events; mix unset and set to
+   1 (144 output channels, NaN compared as NaN). scripts/ab.mjs also reports identical output at the defaults, at the
+   same speed: 7.68 -> 7.65 ns per sample (Node 26.13.1, 12 rounds, stereo).
+   VERIFIED: tests/effects/transient_shaper.test.ts, mix: with attack +1 and sustain -1 on a tone burst and decaying
+   noise, mix 0 passes the input bit for bit, and mix 0.5 equals the mean of the input and the mix 1 output within
+   2^-22 of the larger (1.92 x 2^-24 measured); at mix 0 and output +6 dB the gain is 6 dB within 1e-4 dB (8.1e-7 dB
+   measured); attack -1 lowers the RMS of a burst's first 10 ms by 13.46 dB at mix 1 and by 4.44 dB at mix 0.5, within
+   the 6.02 dB bound. A blend without the dry part, a dry part without the output gain, and an ignored mix each fail
+   these tests (checked by mutation, 2026-12-06).
+
+   Neutral setting: attack 0, sustain 0 and output 0 make g exactly 0 dB and the gain exactly 1 at any mix, so the
+   input passes bit for bit: (1 - mix) + mix rounds to 1 for every float mix in [0, 1]. Above 0.5, 1 - mix is exact;
+   below, it is off by at most 2^-25, half a float step under 1, and the sum rounds back to 1 (checked on 2 million
+   random mixes, 2026-12-06, and in tests/effects/transient_shaper.test.ts at mix 0.1, 0.3 and 0.7).
 
    VERIFIED: tests/effects/transient_shaper.test.ts at 48 kHz: noise and decaying tone bursts under three settings
    follow a double-precision model of this header within 2e-3 dB of gain (9.9e-5 dB at worst, measured); attack,
@@ -76,7 +98,8 @@ enum {
   DAP_TRANSIENT_SHAPER_SPEED = 2,
   DAP_TRANSIENT_SHAPER_LENGTH = 3,
   DAP_TRANSIENT_SHAPER_OUTPUT = 4,
-  DAP_TRANSIENT_SHAPER_PARAMS = 5
+  DAP_TRANSIENT_SHAPER_MIX = 5,
+  DAP_TRANSIENT_SHAPER_PARAMS = 6
 };
 
 #define DAP_TRANSIENT_SHAPER_WINDOW 0.02 /* s */
@@ -87,6 +110,7 @@ enum {
 typedef struct {
   float sample_rate;
   float attack, sustain, output;  /* amounts, output in dB */
+  float mix, dry;                 /* mix 0..1; dry = (1 - mix) x the output gain, linear */
   float speed, length;            /* follower coefficients */
   float glide, gain;              /* the smoother's coefficient and its state: the smoothed gain in dB */
   float *block;                   /* the levels of the current block of `window` samples ... */
@@ -108,17 +132,19 @@ DAP_INLINE size_t dap_transient_shaper_bytes(float sample_rate) {
 
 DAP_INLINE void dap_transient_shaper_set(dap_transient_shaper *t, uint32_t param, float value) {
   switch (param) {
-    case DAP_TRANSIENT_SHAPER_ATTACK: t->attack = dap_clamp(value, -1.0f, 1.0f); break;
-    case DAP_TRANSIENT_SHAPER_SUSTAIN: t->sustain = dap_clamp(value, -1.0f, 1.0f); break;
+    case DAP_TRANSIENT_SHAPER_ATTACK: t->attack = dap_clamp(value, -1.0f, 1.0f); return;
+    case DAP_TRANSIENT_SHAPER_SUSTAIN: t->sustain = dap_clamp(value, -1.0f, 1.0f); return;
     case DAP_TRANSIENT_SHAPER_SPEED:
       t->speed = dap_dyn_coefficient(dap_clamp(value, 0.001f, 0.1f), t->sample_rate);
-      break;
+      return;
     case DAP_TRANSIENT_SHAPER_LENGTH:
       t->length = dap_dyn_coefficient(dap_clamp(value, 0.02f, 2.0f), t->sample_rate);
-      break;
+      return;
     case DAP_TRANSIENT_SHAPER_OUTPUT: t->output = dap_clamp(value, -24.0f, 24.0f); break;
-    default: break;
+    case DAP_TRANSIENT_SHAPER_MIX: t->mix = dap_clamp(value, 0.0f, 1.0f); break;
+    default: return;
   }
+  t->dry = (1.0f - t->mix) * dap_dyn_gain(t->output); /* 0 at mix 1; 1 at mix 0 and output 0 dB */
 }
 
 DAP_INLINE void dap_transient_shaper_reset(dap_transient_shaper *t) {
@@ -140,7 +166,9 @@ DAP_INLINE void dap_transient_shaper_init(dap_transient_shaper *t, float sample_
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SUSTAIN, 0.0f);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SPEED, 0.02f);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_LENGTH, 0.2f);
+  t->mix = 1.0f;
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_OUTPUT, 0.0f);
+  dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_MIX, 1.0f);
   dap_transient_shaper_reset(t);
 }
 
@@ -189,7 +217,8 @@ DAP_INLINE void dap_transient_shaper_process(dap_transient_shaper *t, const floa
       level = v > level ? v : level; /* NaN counts as 0 */
     }
     level = level < DAP_DYN_CEILING ? level : DAP_DYN_CEILING;
-    float gain = dap_dyn_gain(dap_transient_shaper_tick(&st, level));
+    /* (1 - mix) out + mix gain: exactly the shaped gain at mix 1, since 0 + 1 x gain = gain */
+    float gain = st.dry + st.mix * dap_dyn_gain(dap_transient_shaper_tick(&st, level));
     for (uint32_t c = 0; c < channels; c++) out[c][i] = in[c][i] * gain;
   }
   *t = st;

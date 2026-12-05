@@ -5,7 +5,7 @@ import { coefficient, gainError } from '../lib/dynamics_reference.ts';
 
 const toDb = (g: number) => 20 * Math.log10(g);
 
-interface Settings { attack: number; sustain: number; speed: number; length: number; output: number }
+interface Settings { attack: number; sustain: number; speed: number; length: number; output: number; mix?: number }
 const DEFAULTS: Settings = { attack: 0, sustain: 0, speed: 0.02, length: 0.2, output: 0 };
 const WINDOW = Math.round(0.02 * SR);
 
@@ -158,5 +158,44 @@ describe('transient_shaper', () => {
       expect(same(y.subarray(n), fresh[c]!)).toBe(true);
       expect(same(plain[c]!.subarray(n), fresh[c]!)).toBe(false);
     });
+  });
+});
+
+describe('transient_shaper: mix, parallel shaping', () => {
+  const input = [burst(SR / 2, 200, 0.1), noise(SR / 2, 2, 0.3).map((v, i) => v * Math.exp(-i / (0.05 * SR)))];
+  const shaping = { attack: 1, sustain: -1 };
+
+  test('mix 0 passes the input bit for bit; mix 0.5 is the mean of the input and the mix 1 output', async () => {
+    const dry = await render(input, { ...shaping, mix: 0 });
+    dry.forEach((y, c) => expect(same(y, input[c]!)).toBe(true));
+    // The neutral setting stays exact at any mix: (1 - mix) + mix rounds to 1 for every float mix in [0, 1].
+    for (const mix of [0.1, 0.3, 0.7]) (await render(input, { mix })).forEach((y, c) => expect(same(y, input[c]!)).toBe(true));
+    const wet = await render(input, shaping), half = await render(input, { ...shaping, mix: 0.5 });
+    // y = x (0.5 + 0.5 g) against (x + x g) / 2: a few roundings of the larger of |x| and |x g| apart.
+    half.forEach((y, c) => {
+      let worst = 0;
+      for (let n = 0; n < y.length; n++) {
+        const x = input[c]![n]!, mean = (x + wet[c]![n]!) / 2;
+        worst = Math.max(worst, Math.abs(y[n]! - mean) / Math.max(Math.abs(x), Math.abs(wet[c]![n]!), 1e-30));
+      }
+      expect({ c, ok: worst < 2 ** -22 }).toEqual({ c, ok: true });
+    });
+  });
+
+  test('output sets the level after the blend: at mix 0 the input times 10^(output / 20)', async () => {
+    const [y] = await render(input, { ...shaping, mix: 0, output: 6 });
+    let worst = 0;
+    for (let n = 0; n < y!.length; n++) if (Math.abs(input[0]![n]!) > 1e-6) worst = Math.max(worst, Math.abs(toDb(y![n]! / input[0]![n]!) - 6));
+    expect(worst).toBeLessThan(1e-4); // dap_dyn_gain's error, 5.5e-5 dB at most
+  });
+
+  test('at mix 0.5 a cut takes at most 6.02 dB off the onset: the dry half stays', async () => {
+    const x = burst(SR / 2, 200, 0.1), on = 0.1 * SR;
+    const first = (y: Float32Array) => toDb(rms(y, on, on + 0.01 * SR) / rms(x, on, on + 0.01 * SR));
+    const [full] = await render([x, x], { attack: -1 });
+    const [half] = await render([x, x], { attack: -1, mix: 0.5 });
+    expect(first(full!)).toBeLessThan(-10); // as in the attack test above
+    expect(first(half!)).toBeGreaterThan(20 * Math.log10(0.5)); // 0.5 + 0.5 g > 0.5 for any gain g > 0
+    expect(first(half!)).toBeLessThan(-3);
   });
 });

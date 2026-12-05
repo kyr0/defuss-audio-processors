@@ -1,10 +1,26 @@
 /* Plate reverb after J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997: a
    predelay, an input lowpass, four input diffusers and a figure-of-eight tank of two modulated allpasses, four delays,
-   two damping lowpasses and two decay allpasses. Mono in, stereo out, wet signal only. The paper's delay lengths and
-   output taps (at 29761 Hz) scale to the running sample rate. Decay is the RT60 in seconds: the tank gain per pass
-   follows from the loop length, so the time holds at every sample rate, and every allpass coefficient is capped so
-   that no allpass rings longer than that time on its own. VERIFIED: tests/effects/plate.test.ts measures the RT60 within
-   max(0.08 s, 4%) from 0.1 to 10 s at 48 kHz, and within 0.1 s of 1 s from 22.05 to 192 kHz. */
+   two damping lowpasses and two decay allpasses. Mono in, stereo out, the wet signal blended with the input by `mix`.
+   The paper's delay lengths and output taps (at 29761 Hz) scale to the running sample rate. Decay is the RT60 in
+   seconds: the tank gain per pass follows from the loop length, so the time holds at every sample rate, and every
+   allpass coefficient is capped so that no allpass rings longer than that time on its own. VERIFIED:
+   tests/effects/plate.test.ts measures the RT60 within max(0.08 s, 4%) from 0.1 to 10 s at 48 kHz, and within 0.1 s of
+   1 s from 22.05 to 192 kHz.
+
+   Mix: each output channel is mix * wet + (1 - mix) * input, the mono input on both channels; mix 1 (the default) is
+   the wet signal alone, as before this parameter, and mix 0 copies the input to both channels bit for bit while the
+   tank keeps running, so raising the mix brings in a tail already under way. A change applies from its event's sample,
+   without a glide. Why the dry path is not delayed: the plate has no latency, and the gap before its first reflection
+   is part of the sound, as a room's is; predelay lengthens that gap on purpose. The wet is diffused, not a copy of the
+   dry, so the two do not comb. Measured once (2026-12-06): an impulse gives its first non-zero wet sample 8.93 to 8.94
+   ms later at predelay 0 at 44.1, 48 and 96 kHz (the shortest output tap, 266 samples at 29761 Hz, rounded to whole
+   samples), and 10 ms more at the default predelay. VERIFIED: tests/effects/plate.test.ts checks that mix 0 passes the
+   input to both channels bit for bit; that mix 0.5 and 0.2 equal the blend computed in float bit for bit, in the groups
+   of four and in the scalar tail alike (within 3.0e-8 of the blend in double); that at mix 0.5 with predelay 0 an
+   impulse gives 0.5 at once and its first wet sample at 429 (left) and 569 (right) samples at 48 kHz, the taps 266 and
+   353 at 29761 Hz; and that raising the mix from 0 continues as if it had been 1 throughout. VERIFIED (scripts/ab.mjs,
+   2026-12-06): against HEAD 413b400, compiled in tmp/ from `git archive` with the clang command of `make wasm`, the
+   output is bit-identical at the defaults and with predelay 0, decay 20 s, modDepth 2 ms and modRate 10 Hz. */
 #ifndef DAP_PLATE_H
 #define DAP_PLATE_H
 
@@ -17,7 +33,8 @@ enum {
   DAP_PLATE_BANDWIDTH = 3, /* input lowpass cutoff, Hz */
   DAP_PLATE_MOD_DEPTH = 4, /* tank allpass excursion, ms */
   DAP_PLATE_MOD_RATE = 5,  /* Hz */
-  DAP_PLATE_PARAMS = 6
+  DAP_PLATE_MIX = 6,       /* 0 input only, 1 wet only */
+  DAP_PLATE_PARAMS = 7
 };
 
 #define DAP_PLATE_REF 29761.0
@@ -33,7 +50,7 @@ typedef struct {
   dap_line pre, in[4], mod[2], d1[2], ap2[2], d2[2];
   uint32_t n, predelay, max_predelay;
   uint32_t tap[14];
-  float decay, diffusion1, diffusion2, bandwidth, damping, excursion, input_diffusion[4];
+  float decay, diffusion1, diffusion2, bandwidth, damping, excursion, input_diffusion[4], mix;
   float bw_state, damp_state[2];
   float lfo_c, lfo_s, lfo_cw, lfo_sw;
 } dap_plate;
@@ -129,6 +146,7 @@ DAP_INLINE void dap_plate_set(dap_plate *p, uint32_t param, float value) {
       p->lfo_sw = (float)sin(w);
       break;
     }
+    case DAP_PLATE_MIX: p->mix = dap_clamp(value, 0.0f, 1.0f); break;
     default: break;
   }
 }
@@ -164,6 +182,7 @@ DAP_INLINE void dap_plate_init(dap_plate *p, float sample_rate, float *mem, floa
   dap_plate_set(p, DAP_PLATE_BANDWIDTH, 12000.0f);
   dap_plate_set(p, DAP_PLATE_MOD_DEPTH, 0.54f);
   dap_plate_set(p, DAP_PLATE_MOD_RATE, 1.0f);
+  dap_plate_set(p, DAP_PLATE_MIX, 1.0f);
   dap_plate_reset(p);
 }
 
@@ -208,6 +227,11 @@ DAP_INLINE void dap_plate_tick(dap_plate *p, float x, float *left, float *right)
   *right = 0.6f * (dap_line_at(&p->d1[0], n, t[7]) + dap_line_at(&p->d1[0], n, t[8]) - dap_line_at(&p->ap2[0], n, t[9]) +
                    dap_line_at(&p->d2[0], n, t[10]) - dap_line_at(&p->d1[1], n, t[11]) - dap_line_at(&p->ap2[1], n, t[12]) -
                    dap_line_at(&p->d2[1], n, t[13]));
+}
+
+/* mix * wet + (1 - mix) * dry for mix < 1; mix 0 returns dry itself, as 0 * wet would turn a -0 into +0. */
+DAP_INLINE float dap_plate_mix(float wet, float dry, float mix) {
+  return mix == 0.0f ? dry : mix * wet + (1.0f - mix) * dry;
 }
 
 #ifdef __wasm_simd128__
@@ -341,21 +365,35 @@ DAP_INLINE void dap_plate4_ticks(dap_plate *p, const float *x, float *left, floa
                                 dap_plate4_at(&p->d1[1], n - t[11]) - dap_plate4_at(&p->ap2[1], n - t[12]) -
                                 dap_plate4_at(&p->d2[1], n - t[13])));
 }
+
+/* dap_plate_mix in every lane. */
+DAP_INLINE dap_f32x4 dap_plate4_mix(dap_f32x4 wet, dap_f32x4 dry, float mix) {
+  return mix == 0.0f ? dry : mix * wet + (1.0f - mix) * dry;
+}
 #endif
 
-/* A local copy keeps the state out of reach of the output stores, so it can stay in registers. */
+/* A local copy keeps the state out of reach of the output stores, so it can stay in registers. Below mix 1 each group
+   or sample keeps its input before the ticks write, so in may equal left. */
 DAP_INLINE void dap_plate_process(dap_plate *p, const float *in, float *left, float *right, uint32_t n) {
   dap_plate s = *p;
+  const float mix = s.mix;
   uint32_t i = 0;
 #ifdef __wasm_simd128__
   if (dap_plate4_fits(&s))
-    for (; i + 4u <= n; i += 4u) dap_plate4_ticks(&s, in + i, left + i, right + i);
+    for (; i + 4u <= n; i += 4u) {
+      dap_f32x4 x = dap_lib4_load(in + i);
+      dap_plate4_ticks(&s, in + i, left + i, right + i);
+      if (mix != 1.0f) {
+        dap_lib4_store(left + i, dap_plate4_mix(dap_lib4_load(left + i), x, mix));
+        dap_lib4_store(right + i, dap_plate4_mix(dap_lib4_load(right + i), x, mix));
+      }
+    }
 #endif
   for (; i < n; i++) {
-    float l, r;
-    dap_plate_tick(&s, in[i], &l, &r);
-    left[i] = l;
-    right[i] = r;
+    float x = in[i], l, r;
+    dap_plate_tick(&s, x, &l, &r);
+    left[i] = mix == 1.0f ? l : dap_plate_mix(l, x, mix);
+    right[i] = mix == 1.0f ? r : dap_plate_mix(r, x, mix);
   }
   *p = s;
 }

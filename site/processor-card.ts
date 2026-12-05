@@ -233,18 +233,30 @@ export class ProcessorCard extends Card {
           { id: 'high', label: 'High damping', type: 'highshelf', frequency: noteHz(p.highCutoff!), gain: p.highGain },
         ] });
         break;
-      case 'effects/compressor':
+      case 'effects/compressor': {
         for (const b of ['low', 'band', 'high']) {
           const r = p[`${b}UpperRatio`]!;
           env.params(el(`-${b}`)!, { threshold: p[`${b}UpperThreshold`], ratio: r >= 0.99 ? 100 : 1 / (1 - r), makeup: p[`${b}Gain`], knee: 0 });
         }
+        // the captions name the bands' ranges; the high crossover applied is at least an octave above the low one
+        const low = p.lowCrossover ?? 120, high = Math.max(p.highCrossover ?? 2500, 2 * low);
+        const hz = (f: number) => (f >= 1000 ? `${+(f / 1000).toFixed(2)} kHz` : `${Math.round(f)} Hz`);
+        const ranges: Record<string, string> = { low: `below ${hz(low)}`, band: `${hz(low)} to ${hz(high)}`, high: `above ${hz(high)}` };
+        for (const [b, text] of Object.entries(ranges)) {
+          const range = this.el.querySelector(`#env-${this.path.replace('/', '-')}-${b}`)?.closest('figure')?.querySelector('[data-range-text]');
+          if (range) range.textContent = text;
+        }
         break;
+      }
       case 'effects/sidechain_compressor':
         env.params(el()!, { threshold: p.threshold, ratio: p.ratio, knee: p.knee, makeup: p.makeup, attack: p.attack, release: p.release });
         break;
-      case 'effects/limiter':
-        env.params(el()!, { threshold: p.ceiling, ratio: 100, knee: 0, makeup: 0, release: Math.min(1, p.release!) });
+      case 'effects/limiter': {
+        // the input gain moves the curve: out = min(in + gain, ceiling), a threshold of ceiling - gain plus a makeup of gain
+        const gain = p.gain ?? 0;
+        env.params(el()!, { threshold: p.ceiling! - gain, ratio: 100, knee: 0, makeup: gain, release: Math.min(1, p.release!) });
         break;
+      }
     }
     this.measureResponse();
   }
@@ -316,7 +328,7 @@ export class ProcessorCard extends Card {
         for (const k of ['threshold', 'ratio', 'knee', 'makeup', 'attack', 'release']) set(k, params[k]);
         break;
       case 'effects/limiter':
-        set('ceiling', params.threshold);
+        if (typeof params.threshold === 'number') set('ceiling', params.threshold + (this.params().gain ?? 0));
         break;
     }
   }

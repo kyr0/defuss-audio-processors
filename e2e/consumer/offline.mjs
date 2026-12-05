@@ -27,9 +27,9 @@ const mono = [Float32Array.from(channels[0], (v, i) => 0.5 * (v + channels[1][i]
 const chosen = {
   onepole_filter: { params: { mode: 1, cutoff: 200 } },
   trapezoidal_svf: { params: { mode: 0, cutoff: 800, q: 4 }, events: [{ frame: sampleRate / 2, param: 'cutoff', value: 4000 }] },
-  adaa_saturate: { params: { shape: 0, drive: 18 } },
+  adaa_saturate: { params: { shape: 0, drive: 18, output: -12, mix: 0.5 } },
   delay_line: { params: { time: 0.125 }, tail: 0.25 },
-  plate: { input: mono, params: { decay: 1.5 }, tail: 2 },
+  plate: { input: mono, params: { decay: 1.5, mix: 0.4 }, tail: 2 },
   yin: { input: [channels[1]], params: { hop: 0.005, fmax: 20000 } }, // the right channel holds the sweep alone
   legato_filter: { events: [{ frame: 1000, param: 'trigger', value: 2 }] }, // passes this note-on; silent otherwise
   distortion: { params: { type: 2, drive: 12 } },
@@ -40,7 +40,7 @@ const chosen = {
   loudness_meter: { input: channels.map((c) => { const out = new Float32Array(6 * c.length); [1, 0.5, 0.25, 1, 0.5, 0.25].forEach((g, k) => out.set(c.map((v) => g * v), k * c.length)); return out; }) },
   // Reference, then the same signal 6 dB down: the output is the signal brought back to the reference's loudness.
   loudness_match: { input: [channels[0], channels[1], channels[0].map((v) => 0.5 * v), channels[1].map((v) => 0.5 * v)], params: { window: 0.4 } },
-  limiter: { params: { ceiling: -12 } }, // the input peaks near -4 dBTP, so -12 limits
+  limiter: { params: { ceiling: -12, gain: 6 } }, // the input peaks near -4 dBTP, so -12 limits, harder with +6 dB in
   // Generators that stay silent without a trigger: a gate held for 0.5 s, two note-ons.
   envelope: { params: { gate: 1, sustain: 0.5 }, events: [{ frame: sampleRate / 2, param: 'gate', value: 0 }] },
   trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
@@ -50,7 +50,9 @@ const chosen = {
   sidechain_compressor: { input: [channels[0], channels[1], channels[0], channels[1]], params: { threshold: -30, ratio: 10 } },
   vocoder: { input: [channels[0], channels[1], channels[0], channels[1]] },
   // Defaults that pass the input unchanged, or nearly: settings that make each module act.
-  transient_shaper: { params: { attack: 0.5, sustain: -0.5 } },
+  transient_shaper: { params: { attack: 0.5, sustain: -0.5, mix: 0.7 } },
+  gate: { params: { keyHighpass: 300 } },
+  compressor: { params: { lowCrossover: 200, highCrossover: 4000 } },
   parametric_eq: { params: { b1Type: 4, b1Frequency: 120, b4Type: 1, b4Gain: 9, b4Q: 2, b8Type: 5, b8Frequency: 8000 } },
   clipper: { params: { drive: 12, ceiling: -6, safety: 1 } }, // safety on: no sample above the ceiling
   stereo_imager: { params: { width: 1.5, monoBelow: 120 } },

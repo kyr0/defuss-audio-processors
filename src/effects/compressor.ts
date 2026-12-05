@@ -6,13 +6,15 @@ const ratio = (band: string, kind: 'Upper' | 'Lower', value: number) =>
 const threshold = (band: string, kind: 'Upper' | 'Lower', value: number) =>
   ({ name: `${band}${kind}Threshold`, default: value, min: -100, max: 12, unit: 'dB' });
 
-/** Multiband compressor ported from Vital: crossovers at 120 Hz and 2500 Hz split each channel into low, band and
- * high, and each band is compressed above its upper threshold and lifted (positive ratio) or expanded (negative)
- * below its lower threshold. A ratio r turns a level L dB past threshold T into T + (1 - r)(L - T): upper ratio 0.5
- * is 2:1, 1 a limiter. `attack` and `release` are Vital's 0 to 1 knobs (0.5 = each band's base time, 2.8/1.4/0.7 ms
- * attack and 40/28/15 ms release, scaled by e^(8 knob - 4)). `enabledBands` selects three bands, the 120 Hz split
- * only (low and band settings), the 2500 Hz split only (band and high settings) or no split (band settings). Changes
- * apply every 64 samples, gains and mix ramp over them. Defaults are Vital's. */
+/** Multiband compressor ported from Vital: crossovers at `lowCrossover` and `highCrossover` split each channel into
+ * low, band and high, and each band is compressed above its upper threshold and lifted (positive ratio) or expanded
+ * (negative) below its lower threshold. A ratio r turns a level L dB past threshold T into T + (1 - r)(L - T): upper
+ * ratio 0.5 is 2:1, 1 a limiter. `attack` and `release` are Vital's 0 to 1 knobs (0.5 = each band's base time,
+ * 2.8/1.4/0.7 ms attack and 40/28/15 ms release, scaled by e^(8 knob - 4)). `enabledBands` selects three bands, the
+ * low split only (low and band settings), the high split only (band and high settings) or no split (band settings).
+ * The crossovers are this port's: Vital fixes them at its defaults, 120 Hz and 2500 Hz. The high crossover applied is
+ * max(highCrossover, 2 lowCrossover), so the band spans at least an octave, in every layout. Changes apply every 64
+ * samples; gains and mix ramp over them, and a crossover change keeps the filters' state. Defaults are Vital's. */
 export const compressor = defineProcessor({
   name: 'compressor',
   wasm: new URL('../../wasm/effects/compressor.wasm', import.meta.url),
@@ -28,6 +30,8 @@ export const compressor = defineProcessor({
     { name: 'release', default: 0.5, min: 0, max: 1 },
     { name: 'enabledBands', default: 0, min: 0, max: 3, values: ['multiband', 'lowBand', 'highBand', 'singleBand'] },
     { name: 'mix', default: 1, min: 0, max: 1 },
+    { name: 'lowCrossover', default: 120, min: 40, max: 1000, unit: 'Hz' },
+    { name: 'highCrossover', default: 2500, min: 1000, max: 16000, unit: 'Hz' },
   ],
 });
 export const { spec, load, render, live } = compressor;

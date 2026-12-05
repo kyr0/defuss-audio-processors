@@ -27,7 +27,9 @@ const compressor = defineProcessor({
     { name: "attack", default: 0.5, min: 0, max: 1 },
     { name: "release", default: 0.5, min: 0, max: 1 },
     { name: "enabledBands", default: 0, min: 0, max: 3, values: ["multiband", "lowBand", "highBand", "singleBand"] },
-    { name: "mix", default: 1, min: 0, max: 1 }
+    { name: "mix", default: 1, min: 0, max: 1 },
+    { name: "lowCrossover", default: 120, min: 40, max: 1e3, unit: "Hz" },
+    { name: "highCrossover", default: 2500, min: 1e3, max: 16e3, unit: "Hz" }
   ]
 });
 const { spec, load, render, live } = compressor;
