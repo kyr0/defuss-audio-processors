@@ -258,7 +258,8 @@ type Live = Awaited<ReturnType<Processor['live']>>;
 const gainOf = (db: number) => 10 ** (db / 20);
 const FILTER = ['cutoff', 'resonance', 'blend'] as const;
 const filterParams = (p: Record<string, number>) => ({ cutoff: p.cutoff!, resonance: p.resonance!, blend: p.blend! });
-const moduleParams = (p: Record<string, number>) => ({ type: p.type!, drive: driveFor(p.type!, amountOf(p.type!, p)) });
+/** The distortion module's own parameters from its card's knobs (one amount knob per type). */
+export const moduleParams = (p: Record<string, number>) => ({ type: p.type!, drive: driveFor(p.type!, amountOf(p.type!, p)) });
 
 /** Shows the panel of the selected type; the card calls it once, the type select keeps it in step. */
 export function bindModes(el: HTMLElement): void {

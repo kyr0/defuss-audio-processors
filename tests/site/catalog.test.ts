@@ -109,7 +109,15 @@ describe('docs catalog', () => {
     }
     const peq = html('effects/parametric_eq');
     expect([...peq.matchAll(/data-band-select[\s\S]*?<\/div>/g)][0]![0].match(/class="toggle"/g)!.length).toBe(8);
-    for (const path of ['effects/parametric_eq', 'effects/equalizer']) expect(`${path} ${html(path).includes('data-measured-response')}`).toBe(`${path} true`);
+    for (const path of ['effects/parametric_eq', 'effects/equalizer', ...['svf', 'ladder', 'diode', 'dirty', 'sallen_key', 'phaser', 'comb'].map((f) => `filters/${f}_filter`)]) expect(`${path} ${html(path).includes('data-measured-response')}`).toBe(`${path} true`);
+  });
+
+  test("the site's own views: transfer curves, the step grid, the vowel pad and the LFO shape", () => {
+    const html = (path: string) => renderCard(cards.find((c) => c.path === path)!);
+    for (const path of ['effects/clipper', 'effects/adaa_saturate', 'effects/distortion']) expect(`${path} ${html(path).includes('class="dap-transfer"')}`).toBe(`${path} true`);
+    expect(html('modulators/step_gate').match(/class="dap-step"/g)!.length).toBe(16);
+    expect(html('filters/formant_filter')).toContain('data-xy');
+    for (const path of ['modulators/synth_lfo', 'modulators/random_lfo']) expect(`${path} ${html(path).includes('data-shape')}`).toBe(`${path} true`);
   });
 
   test('the sections link every card by its route', () => {

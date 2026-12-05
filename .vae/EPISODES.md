@@ -193,3 +193,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T23:30:17Z s=b1183a63 FINDING site/processor-card.ts: limiter view learn=none: new parameter mapping
 2026-12-05T23:30:17Z s=b1183a63 FINDING site/catalog.ts + processor-card.ts: compressor captions learn=none: follows the module header's rule
 2026-12-05T23:30:17Z s=b1183a63 FINDING README.md speed table: adaa_saturate learn=none: host load; no defect
+2026-12-05T23:55:26Z s=b1183a63 FINDING e2e/docs.ts:293 learn=none: lint catches it
+2026-12-05T23:55:26Z s=b1183a63 FINDING tests/effects/compressor.test.ts + site/curves.ts learn=none: refactor

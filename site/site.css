@@ -189,6 +189,24 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .envelope[data-measured] :is(.envelope-curve, .envelope-fill, .envelope-band-curve) { visibility: hidden; }
 .dap-response { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; }
 .dap-band-select { flex-wrap: wrap; }
+/* a waveshaper's transfer curve (site/transfer.ts): a square plot beside the knobs */
+.dap-transfer-figure { max-width: 15rem; }
+.dap-transfer { width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); }
+.dap-transfer-grid { fill: none; stroke: var(--border); stroke-width: 1; }
+.dap-transfer-identity { fill: none; stroke: var(--muted-foreground); stroke-width: 1; stroke-dasharray: 4 4; opacity: 0.6; }
+.dap-transfer-curve { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; }
+/* the step gate's pattern and the formant filter's vowel pad (site/pads.ts) */
+.dap-steps { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; height: 7rem; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); touch-action: none; cursor: crosshair; }
+.dap-step { position: relative; display: block; border-radius: 3px; background: color-mix(in oklch, var(--foreground) 6%, transparent); outline-offset: 2px; }
+.dap-step-level { position: absolute; inset: auto 0 0 0; height: calc(var(--level, 0) * 100%); border-radius: 3px; background: var(--primary); }
+.dap-step[data-off] { opacity: 0.3; }
+.dap-xy-figure { max-width: 15rem; }
+.dap-xy { position: relative; aspect-ratio: 1; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); touch-action: none; cursor: crosshair; }
+.dap-xy-corner { position: absolute; font: 600 0.8rem/1 var(--font-sans); color: var(--muted-foreground); }
+.dap-xy-corner[data-corner="bl"] { left: 0.5rem; bottom: 0.5rem; } .dap-xy-corner[data-corner="br"] { right: 0.5rem; bottom: 0.5rem; }
+.dap-xy-corner[data-corner="tl"] { left: 0.5rem; top: 0.5rem; } .dap-xy-corner[data-corner="tr"] { right: 0.5rem; top: 0.5rem; }
+.dap-xy-dot { position: absolute; width: 1rem; height: 1rem; margin: -0.5rem 0 0 -0.5rem; border: 2px solid var(--primary); border-radius: 50%; background: var(--background); outline-offset: 2px; }
+.dap-shape { display: block; width: 100%; height: 6rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); }
 /* the row under a card's screen: its input picker and its on/off and match switches */
 .dap-routing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
 .dap-dynamics > .tacho { flex: 0 0 auto; --tacho-size: 8.5rem; }

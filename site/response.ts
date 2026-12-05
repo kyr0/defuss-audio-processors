@@ -12,6 +12,10 @@ export const FREQUENCIES = Float64Array.from({ length: 256 }, (_, i) => 20 * 100
 const LENGTH = 16384;
 /** The impulse's height: low enough that a module with drive stays in its linear range. */
 const HEIGHT = 0.1;
+/** Silence before the impulse, in seconds: Vital's ports drop or fade in their first 64 samples and glide from their
+ * defaults to the set values through smoothers (the equalizer's 5 Hz one settles within 0.01 semitone in about
+ * 0.3 s), so an impulse at the start measures neither the settings nor the steady filter. */
+const WARM = 0.5;
 
 /** The magnitude in dB of `x` at each frequency: a direct DFT at those frequencies only. */
 export function magnitudeDb(x: Float32Array, rate: number, frequencies: ArrayLike<number> = FREQUENCIES): Float64Array {
@@ -35,10 +39,10 @@ export function magnitudeDb(x: Float32Array, rate: number, frequencies: ArrayLik
 
 /** The module's response at `params`, in dB at FREQUENCIES. */
 export async function measure(processor: Processor, params: Record<string, number>, rate: number): Promise<Float64Array> {
-  const impulse = new Float32Array(LENGTH);
-  impulse[0] = HEIGHT;
+  const at = Math.round(WARM * rate), impulse = new Float32Array(at + LENGTH);
+  impulse[at] = HEIGHT;
   const [y] = await processor.render({ sampleRate: rate, input: [impulse], params });
-  const db = magnitudeDb(y!.subarray(0, LENGTH), rate);
+  const db = magnitudeDb(y!.subarray(at, at + LENGTH), rate);
   const offset = 20 * Math.log10(HEIGHT);
   return db.map((v) => v - offset);
 }
@@ -53,6 +57,25 @@ export function draw(view: HTMLElement, db: ArrayLike<number>): void {
   const y = (v: number) => (1 - (Math.max(-1.2 * range, Math.min(1.2 * range, v)) + range) / (2 * range)) * 1000;
   let d = '';
   for (let i = 0; i < FREQUENCIES.length; i++) d += `${i ? 'L' : 'M'}${((i / 255) * 1000).toFixed(1)} ${y(db[i]!).toFixed(1)}`;
+  setPath(view, svg, d);
+}
+
+/** Draws a static level curve, output dB for input dB, into a `dynamics` view in its own coordinates: both axes from
+ * minus the view's data-range (60 by default) to 0 dB, the curve clamped just outside the box as the component does. */
+export function drawLevels(view: HTMLElement, curve: (inDb: number) => number): void {
+  const svg = view.querySelector('.envelope-svg');
+  if (!svg) return;
+  const range = Math.abs(Number(view.getAttribute('data-range') ?? 60)) || 60, f = (v: number) => (v + range) / range;
+  let d = '';
+  for (let i = 0; i <= 160; i++) {
+    const x = -range + (range * i) / 160, fy = Math.max(-0.05, Math.min(1.05, f(curve(x))));
+    d += `${i ? 'L' : 'M'}${(f(x) * 1000).toFixed(1)} ${((1 - fy) * 1000).toFixed(1)}`;
+  }
+  setPath(view, svg, d);
+}
+
+/** Sets the view's measured path, creating it once, and marks the view so its own curves hide. */
+function setPath(view: HTMLElement, svg: Element, d: string): void {
   let path = svg.querySelector<SVGPathElement>('.dap-response');
   if (!path) {
     path = document.createElementNS('http://www.w3.org/2000/svg', 'path');

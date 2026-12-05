@@ -3,6 +3,8 @@
 // (plans/2026-12-05_22-48_card-ux.md, decision 2).
 import { describe, expect, test } from 'bun:test';
 import { dynamicEq } from '../../src/effects/dynamic_eq.ts';
+import { equalizer } from '../../src/effects/equalizer.ts';
+import { combFilter } from '../../src/filters/comb_filter.ts';
 import { trapezoidalSvf } from '../../src/filters/trapezoidal_svf.ts';
 import { FREQUENCIES, measure } from '../../site/response.ts';
 import { biquadResponse, cookbook, SR } from '../dsp.ts';
@@ -24,6 +26,17 @@ describe('measured responses', () => {
       const r = await measure(trapezoidalSvf, { mode: index, cutoff: f0, q, gain }, SR);
       expect(`${mode} ${worst(r, mode, f0, q, gain) < 0.01}`).toBe(`${mode} true`);
     }
+  });
+
+  // VERIFIED defect (2026-12-06): an impulse at the first sample measured the comb filter 73 dB low (Vital's ports
+  // drop their first 64 samples) and the equalizer mid-glide from its defaults.
+  test('a Vital port measures at its settings: the equalizer peak at its cutoff, the comb filter near 0 dB', async () => {
+    const r = await measure(equalizer, { bandCutoff: 95.21, bandGain: 12, bandResonance: 0.6 }, SR); // 2 kHz
+    const peak = FREQUENCIES[r.indexOf(Math.max(...r))]!;
+    expect(Math.abs(12 * Math.log2(peak / 2000))).toBeLessThan(0.5);
+    expect(Math.max(...r)).toBeGreaterThan(11);
+    const comb = await measure(combFilter, { transpose: 42, resonance: 0.5 }, SR);
+    expect(Math.max(...comb)).toBeGreaterThan(-3);
   });
 
   test('dynamic_eq at rest is its cookbook band, so its view may draw the browser curve', async () => {

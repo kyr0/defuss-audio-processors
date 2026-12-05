@@ -4,17 +4,9 @@ import { linkwitzRileyFilter } from '../../src/filters/linkwitz_riley_filter.ts'
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
+import { compressorCurve as staticCurve, type BandCurve as Curve } from '../../site/curves.ts';
+
 const db = (x: number) => 20 * Math.log10(x);
-
-interface Curve { up: number; rUp: number; low: number; rLow: number; gain: number }
-
-/** The static curve: output level (dB) for a steady input level L (dB) under one band's settings. */
-function staticCurve(L: number, s: Curve): number {
-  let out = L;
-  if (L > s.up) out = s.up + (1 - s.rUp) * (L - s.up);
-  else if (L < s.low) out = Math.min(s.low + (1 - s.rLow) * (L - s.low), L + db(32)); // the gain stops at 32
-  return out + s.gain;
-}
 
 describe('compressor (Vital port)', () => {
   // Vital's arithmetic in Vital's order with the futils polynomials, and the crossovers' tanf coefficients equal

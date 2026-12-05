@@ -14,3 +14,8 @@ export const undb = (d: number) => 10 ** (d / 20);
 export const eqQ = (r: number) => 0.5 + 15.5 * r ** 3;
 /** A Q back to Vital's EQ resonance, 0 below Q 0.5. */
 export const eqResonance = (q: number) => Math.cbrt(Math.max(0, q - 0.5) / 15.5);
+/** Vital's filter resonance (0 to 1) as the height of a view's cut handle, -3 to +24 dB: a place to drag, not the
+ * filter's peak, which the measured response under the handle shows. */
+export const resonanceDb = (r: number) => -3 + 27 * r;
+/** A cut handle's height back to Vital's filter resonance. */
+export const dbResonance = (d: number) => Math.min(1, Math.max(0, (d + 3) / 27));

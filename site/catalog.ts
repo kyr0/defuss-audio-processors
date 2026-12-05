@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import type { ParamSpec, Processor } from '../src/index.ts';
 import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
 import { groups, shortName } from './layouts.ts';
+import { transferMarkup } from './transfer.ts';
+import { stepsMarkup, xyMarkup } from './pads.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
@@ -277,9 +279,20 @@ function extras(card: Card): string {
     case 'effects/equalizer':
       return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Equalizer response"><script type="application/json" class="envelope-source">{"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":82,"Q":0.5},{"id":"band","label":"Band","type":"peaking","frequency":831,"gain":0,"Q":0.6},{"id":"high","label":"High","type":"highshelf","frequency":2637,"Q":0.5}]}</script></div>`;
     case 'effects/compressor':
-      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, title, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="${title} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${title} band</b> · <span data-range-text>${range}</span>: output level against input level; drag the upper threshold and ratio, the gain lifts the curve</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
+      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, title, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="${title} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${title} band</b> · <span data-range-text>${range}</span>: output level against input level, the lower threshold and ratio included; drag the upper threshold and ratio, the gain lifts the curve</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
     case 'effects/limiter':
       return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div><figcaption>Output level against input level: unchanged below the ceiling, held at it above; drag the ceiling</figcaption></figure>${levelChange(card)}</div>`;
+    case 'filters/svf_filter': case 'filters/ladder_filter': case 'filters/diode_filter': case 'filters/dirty_filter':
+    case 'filters/sallen_key_filter': case 'filters/phaser_filter': case 'filters/comb_filter':
+      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Filter response">${source({ bands: [{ id: 'f', label: 'Cutoff', type: 'lowpass', frequency: 261.6, Q: 10.5, slope: 12 }] })}</div><figcaption>The filter's own response, measured from a quiet impulse, so drive shows only as its tone; drag the handle: left and right for the cutoff, up and down for the resonance</figcaption></figure>`;
+    case 'modulators/step_gate':
+      return stepsMarkup(16);
+    case 'filters/formant_filter':
+      return xyMarkup('Vowel position');
+    case 'modulators/synth_lfo': case 'modulators/random_lfo':
+      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the output after a note starts, both channels, rendered at the current settings</figcaption></figure>`;
+    case 'effects/clipper': case 'effects/adaa_saturate':
+      return `<figure class="dap-curve dap-transfer-figure">${transferMarkup('Transfer curve')}<figcaption>Output against input from -1.5 to 1.5, full scale marked, the straight line dashed: the module's curve at its settings, measured from held levels</figcaption></figure>`;
     case 'effects/sidechain_compressor':
       return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="Compressor curve">${source({ threshold: -24, ratio: 4, knee: 6, makeup: 0, attack: 0.002, release: 0.15 })}</div><figcaption>Output level against the detector's level: drag the threshold (up and down sets the knee) and the ratio; makeup lifts the curve</figcaption></figure></div>`;
     case 'effects/dynamic_eq':
@@ -310,9 +323,10 @@ function extras(card: Card): string {
       return `<div class="toggle-group" role="group" aria-label="Band to hear" data-type="single" data-variant="outline" data-size="sm" data-band-picker><button class="toggle" type="button" aria-pressed="false" value="low">Low band</button><button class="toggle" type="button" aria-pressed="true" value="both">Both</button><button class="toggle" type="button" aria-pressed="false" value="high">High band</button></div>`;
     case 'effects/distortion': {
       // One panel per type (shown while that type is selected), then Vital's filter and mix around the module.
+      const curve = `<figure class="dap-curve dap-transfer-figure">${transferMarkup('Distortion transfer curve')}<figcaption>Output against input from -1.5 to 1.5, full scale marked: the type's curve at its drive, measured from held levels (before the filter and the mix)</figcaption></figure>`;
       const panels = MODES.map((m) => `<div class="dap-mode" data-mode="${m.type}"${m.type === 0 ? '' : ' hidden'}><p class="dap-mode-hint"><b>${m.name}</b> · ${esc(m.hint)}</p>${knob(id, m.amount, '', '', m.amount.default)}</div>`).join('');
       const order = `<div class="dap-field"><label class="label" for="${id}-filterOrder">filter</label><select class="select" data-size="sm" id="${id}-filterOrder" data-param="filterOrder">${FILTER_ORDERS.map((o, i) => `<option value="${i}">${o}</option>`).join('')}</select></div>`;
-      return `<div class="dap-modes">${panels}</div><div class="dap-rack dap-around">${order}${AROUND.map((p) => knob(id, p, 'sm', '', p.default)).join('')}</div>`;
+      return `${curve}<div class="dap-modes">${panels}</div><div class="dap-rack dap-around">${order}${AROUND.map((p) => knob(id, p, 'sm', '', p.default)).join('')}</div>`;
     }
     case 'filters/upsampler':
       return `<div class="dap-rack"><div class="dap-field"><label class="label" for="${id}-shaper">distortion to oversample</label><select class="select" data-size="sm" id="${id}-shaper" data-shaper><option value="hard" selected>hard clip, +18 dB</option><option value="sine">sine fold, +18 dB</option></select></div><div class="toggle-group" role="group" aria-label="What to hear" data-type="single" data-variant="outline" data-size="sm" data-ab><button class="toggle" type="button" aria-pressed="false" value="plain">At 48 kHz</button><button class="toggle" type="button" aria-pressed="true" value="oversampled">Oversampled</button></div></div>`;

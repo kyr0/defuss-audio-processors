@@ -279,6 +279,58 @@ try {
     const after = Number(await page.inputValue(knob)), shown = await page.isVisible(`${card} fieldset[data-group="Band 3"]`);
     checks.push(expect('the parametric EQ draws its measured response; a band handle moves its knob a semitone and shows its band', drawn && Math.abs(after / before - 2 ** (1 / 12)) < 0.01 && shown, `drawn ${drawn} ${before} -> ${after} Hz, band 3 shown ${shown}`));
   }
+  // The site's own views (plans/2026-12-05_22-48_card-ux.md, M3): each draws, and each control moves its knob.
+  const viewCheck = async (path: string, what: string, run: (card: string) => Promise<[boolean, string]>) => {
+    if (only && !only.includes(path)) return;
+    const card = `#${path.replace('/', '-')}`;
+    await page.locator(card).scrollIntoViewIfNeeded();
+    const [ok, got] = await run(card);
+    checks.push(expect(what, ok, got));
+  };
+  const drawn = (selector: string) => page.waitForFunction((s) => !!document.querySelector(s)?.getAttribute('d'), selector, { timeout: 10_000 }).then(() => true, () => false);
+  const knob = (card: string, name: string) => page.inputValue(`${card} [data-param="${name}"]`).then(Number);
+  await viewCheck('effects/clipper', 'the clipper draws its transfer curve', async (card) => [await drawn(`${card} .dap-transfer-curve`), 'curve']);
+  await viewCheck('effects/compressor', 'each compressor band draws its whole static curve', async () => {
+    const all = await Promise.all(['low', 'band', 'high'].map((b) => drawn(`#env-effects-compressor-${b} .dap-response`)));
+    return [all.every(Boolean), String(all)];
+  });
+  await viewCheck('modulators/step_gate', 'a step of the grid toggles its knob with Enter', async (card) => {
+    const before = await knob(card, 'step2');
+    await page.focus(`${card} .dap-step[data-step="2"]`);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    const after = await knob(card, 'step2');
+    return [after === (before > 0 ? 0 : 1), `${before} -> ${after}`];
+  });
+  await viewCheck('filters/formant_filter', 'the vowel pad moves x with the arrows', async (card) => {
+    const before = await knob(card, 'x');
+    await page.focus(`${card} .dap-xy-dot`);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(100);
+    const after = await knob(card, 'x');
+    return [Math.abs(after - before - 0.02) < 1e-6, `${before} -> ${after}`];
+  });
+  await viewCheck('modulators/synth_lfo', "the LFO's shape preview draws", async (card) => {
+    const ok = await page.waitForFunction((s) => {
+      const c = document.querySelector<HTMLCanvasElement>(s);
+      if (!c || !c.width) return false;
+      const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i]) return true;
+      return false;
+    }, `${card} canvas[data-shape]`, { timeout: 10_000 }).then(() => true, () => false);
+    return [ok, 'pixels'];
+  });
+  if (!only || only.includes('filters/ladder_filter')) {
+    const card = '#filters-ladder_filter', knob = `${card} [data-param="cutoff"]`;
+    await page.locator(card).scrollIntoViewIfNeeded();
+    const drawn = await page.waitForSelector(`${card} .dap-response`, { state: 'attached', timeout: 10_000 }).then(() => true, () => false);
+    const before = Number(await page.inputValue(knob));
+    await page.focus(`${card} .envelope-handle[data-handle="f"]`);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(200);
+    const after = Number(await page.inputValue(knob));
+    checks.push(expect('a Vital filter draws its measured response and its handle moves the cutoff a semitone', drawn && Math.abs(after / before - 2 ** (1 / 12)) < 0.01, `drawn ${drawn} ${before} -> ${after} Hz`));
+  }
   if (!only || only.includes('effects/sidechain_compressor')) {
     const card = '#effects-sidechain_compressor', knob = `${card} [data-param="threshold"]`;
     await page.locator(card).scrollIntoViewIfNeeded();
