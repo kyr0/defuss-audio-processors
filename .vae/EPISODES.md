@@ -180,3 +180,7 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T22:09:08Z s=4f09d0b7 FINDING c/lib/dynamics.h:dap_dyn_coefficient learn=none: an accuracy limit of float state, documented rather than changed
 2026-12-05T22:45:53Z s=b1183a63 FINDING c/effects/vocoder.h: carrier normalization paragraph learn=none: wording after a design change; no mechanical check fits prose accuracy
 2026-12-05T22:45:53Z s=b1183a63 FINDING c/effects/vocoder.h:345 and :41-58 (S, line length) learn=none: style only; transient_shaper.h:35 was 148 columns before this change (HEAD line 28) and is left as it was
+2026-12-05T22:50:25Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: What exists, envelope cards (P) learn=none: a count in a plan; no mechanical check
+2026-12-05T22:50:25Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: Decisions 2 (B, P) learn=none: epistemic precision in prose; reviewed by the gate's page step
+2026-12-05T22:50:25Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: Decisions 4 (P) learn=none: wording
+2026-12-05T22:50:25Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: gate row (L) learn=none: plan text; M4's bit-exact default test will enforce it when implemented
