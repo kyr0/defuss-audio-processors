@@ -8,6 +8,10 @@ import { yin } from 'defuss-audio-processors/analysis/yin';
 import { sampleSource } from 'defuss-audio-processors/producers/sample_source';
 import { combine, SungNotes, sungNotes, type CombinedResult, type SungResult } from 'defuss-audio-processors/analysis/sung_notes';
 import {
+  ChordGesture, learnProfile, rankAudio, rankNotes, rankWithProfile, type AudioRanking, type ChordProfile, type LabelledTake,
+  type NotesRanking,
+} from 'defuss-audio-processors/analysis/chords';
+import {
   detectTaps, kickEvents, learnTaps, measureRoom, quantizeKicks, refineCountIn, TapDetector, type Clock, type Kick, type Tap,
   type TapProfile,
 } from 'defuss-audio-processors/analysis/tapping';
@@ -63,4 +67,15 @@ export async function sing(sampleRate: number, blocks: Float32Array[], other: Fl
   for (const block of blocks) singer.push(block);
   const live: SungResult = singer.finish();
   return combine([live, await sungNotes(other, { sampleRate })]);
+}
+
+// A strum ranked whole and as a held gesture; sung notes named; a profile learned from labelled takes.
+export async function chord(take: Recording, blocks: Float32Array[], sung: SungResult, labelled: { templates: LabelledTake[]; validation: LabelledTake[] }) {
+  const whole: AudioRanking = await rankAudio(take, { engine: 'fusion', palette: 240 });
+  const gesture = await ChordGesture.open({ sampleRate: take.sampleRate });
+  for (const block of blocks) gesture.push(block);
+  const held: AudioRanking = gesture.finish();
+  const named: NotesRanking = rankNotes(sung.notes.map((n) => n.midi), { bass: sung.lowest, complete: true });
+  const profile: ChordProfile = { ...(await learnProfile(labelled)), instrument: 'ukulele' };
+  return { whole, held, named, profiled: await rankWithProfile(profile, take) };
 }

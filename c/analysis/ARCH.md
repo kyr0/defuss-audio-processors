@@ -1,6 +1,6 @@
 # Analysis
 
-The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin, loudness_meter and sung_notes are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
+The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin, loudness_meter and sung_notes are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)), and chords from the defuss chord-ranking lab (see [Chord ranking](#chord-ranking)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
 
 ## Modules
 
@@ -9,10 +9,11 @@ The analysis group holds modules that measure a signal instead of changing it: a
 | [fft](fft.h) | Real FFT of one fixed size, forward and inverse, unscaled; not a processor | this library, over the vendored PFFFT 1.3.2 (`c/pffft/`) | an API: `create(size)` returns a transform with `time` and `spectrum` arrays in its own Wasm instance |
 | [yin](yin.h) | YIN pitch detector whose difference function comes from the FFT | this library, after de Cheveigné and Kawahara (JASA 2002) | 1 in; 2 out: frequency in Hz and confidence, held until the next analysis |
 | [tapping](tap_detector.h) | Finds taps on a table in a microphone signal and dates them to about 1 ms, after a calibration on room tone and example taps; not a processor | defuss-drum-machine's tapping module, ported (`tap_spectrum.h`, `tap_detector.h`, `tap_calibration.h`; rhythm in `src/analysis/tap_rhythm.ts`) | an API: `detectTaps`, `TapDetector`, the calibration and rhythm functions, in one Wasm instance per stream |
+| [chords](chord_decoder.h) | Ranks up to five chord names for one audio gesture or a set of notes; not a processor | the defuss chord-ranking lab (MIT), ported (`chord_spectral.h`, `chord_decoder.h`; notes, profile and pooling glue in `src/analysis/chords.ts`) | an API: `rankAudio`, `ChordGesture`, `rankNotes`, `learnProfile`, `rankWithProfile`, `rankActivations`, in a pool of Wasm instances |
 | [sung_notes](sung_notes.h) | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | this library, on yin.h (see [Sung notes](#sung-notes)) | an API: `SungNotes`, `sungNotes`, `combine`, in one Wasm instance per gesture stream |
 | [loudness_meter](loudness_meter.h) | Loudness meter in EBU Mode: momentary, short-term and integrated loudness, loudness range, maximum true peak | this library, after ITU-R BS.1770-4, EBU R 128 and EBU Tech 3341 and 3342 | 2 in; 7 out: the readings listed under [Loudness meter](#loudness-meter), each held for 100 ms |
 
-yin and tap_spectrum include fft.h, sung_notes includes yin.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
+yin, tap_spectrum and chord_spectral include fft.h, sung_notes includes yin.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
 
 VERIFIED by the named tests:
 
@@ -21,6 +22,7 @@ VERIFIED by the named tests:
 | fft | for sizes 32 to 4096, forward equals a double-precision DFT and inverse(forward(x)) equals size × x; sizes PFFFT cannot transform are rejected | `tests/analysis/fft.test.ts` |
 | yin | at windows of 512 to 4,096 samples, frequency and confidence agree with a double-precision YIN within 1e-5 at every analysis, for both the FFT and the direct difference function; tones and harmonic tones from 82 Hz to 1.76 kHz land within 2 cents; a silent window gives 0 Hz; outputs change only on every `hop`-th sample | `tests/analysis/yin.test.ts` |
 | tapping | on the original's evaluation and unit-test cases, the taps equal the original's frame for frame, with its profiles and result tables; band powers of sines, edge-bin splits and the time-domain features against references; profile checks and calibration errors; any block split gives the same taps | `tests/analysis/tapping.test.ts`, `tests/analysis/tap_rhythm.test.ts` |
+| chords | the lab's outputs on its C-major take for every engine, timing and palette (conversion bit for bit against a float32 replay of scipy, evidence within 1.5e-8, scores within 1.0e-8, equal orders); its Basic Pitch activations ranked through `rankActivations`; profile probabilities within 1.6e-9; the lab's `rank_notes` cases; silence statuses; any block split | `tests/analysis/chords.test.ts` |
 | sung_notes | synthetic sung phrases (E2 to A5) with vibrato, glides, scoops, breath noise and octave slips at 22.05, 44.1 and 48 kHz give exactly their notes and lowest note; each rule's removal fails its test; silence and noise give no notes; any block split gives the same notes | `tests/analysis/sung_notes.test.ts` |
 | loudness_meter | the EBU Tech 3341 and 3342 test signals that can be synthesized, within their tolerances; a double-precision BS.1770-4 reference that keeps every gating block; readings change on the last sample of each 100 ms step; a reset equals a fresh meter; stand-by freezes the integrated loudness | `tests/analysis/loudness_meter.test.ts` |
 
@@ -188,4 +190,59 @@ VERIFIED (`scripts/sung-eval.mjs`, 2026-12-05, Node 26.13.1 and Bun 1.4.3 alike)
 | Nearly unvoiced part-windows with no note returned | 416 of 483 |
 
 The 58 stable windows are the easy case: they were chosen where both reference trackers agree on one held note in every part. Cantoria is a choir with little vibrato; solo singers with wide vibrato, scoops or intonation drift past the 40-cent band were not measured. The YIN threshold was set to 0.1, YIN's own value, after the first Cantoria run showed no difference from 0.15; the other defaults were fixed before it. A voicing of 0.8 scored better on the 1 s windows (231 of 250) but was not adopted, because choosing it on the test set would overfit; that choice needs a separate development set.
+
+## Chord ranking
+
+chords names the chord of one gesture: a strum, a held chord, voices singing together, or a set of entered or sung notes. It is a port of the defuss chord-ranking lab (`plans/defuss-chord-ranking`, MIT, Copyright 2026 defuss chord-ranking contributors; `plans/2026-12-05_01-40_chords.md`). The lab measured its engines on public corpora in its REPORT.md; the port reproduces the lab's recorded result for every gesture, so the lab's figures below hold for the port.
+
+```mermaid
+flowchart LR
+  REC["Recording, 8-192 kHz"] --> RS["resample_poly port<br/>to 22,050 Hz"]
+  RS --> TRIM["10 ms RMS blocks<br/>trim room tone"]
+  TRIM --> SL["five 550 ms slices<br/>sqrt-RMS weights"]
+  SL --> STFT["Hann 4,096, FFT 8,192<br/>mean magnitude 57-5,400 Hz"]
+  STFT --> NNLS["54 harmonic atoms<br/>FISTA NNLS"]
+  STFT --> PK["spectral peaks<br/>peak chroma, low bass"]
+  NNLS --> FUS["fusion: equal blend"]
+  PK --> FUS
+  FUS --> DEC["240 templates<br/>bass root, extension cost"]
+  DEC --> TOP["top five names"]
+```
+
+The signal path, from the conversion to the decoder, is C (`chord_spectral.h`, `chord_decoder.h`, `wasm/analysis/chords.c`); the symbolic ranker, the profile maths (24 labels, a softmax temperature fitted with a port of scipy's bounded Brent search) and the pooling of instances stay TypeScript, because they work on at most 240 scores or 36-value vectors. `rankActivations` takes per-slice note activations from another front end, such as Basic Pitch, and applies the lab's fold, weights and decoder.
+
+### Equivalence with the lab
+
+The arithmetic is the lab's in double, with two exceptions. The FFT is PFFFT in float32, where numpy uses float64. The stages numpy computes in float32 (the conversion, the block and slice RMS, the slice weights) are replayed in float32 in numpy's summation order and match it bit for bit.
+
+The conversion to 22,050 Hz is a port of `scipy.signal.resample_poly` with its default filter, not the package's resampler, chosen by measurement. VERIFIED (`scripts/chords-eval.mjs --resampler=fast|high`, 2026-12-05): with `utilities/resampler`, 124 (fast) and 119 (high) of 25,920 GuitarSet rows and one of 443 Cantoria rows changed, and four GuitarSet totals moved by one. With the port none changed. The filter's half length is 10·max(up, down) at the upsampled rate, so rates with no common factor with 22,050 Hz get long filters (44,101 Hz: 882,021 taps); the common rates 44.1, 48 and 96 kHz take a few thousand.
+
+VERIFIED (`scripts/chords-eval.mjs`, 2026-12-05, Node 26.13.1 and Bun 1.4.3): every row of the lab's per-gesture results is equal (rank, top five, bass hint):
+
+| Corpus | Gestures | Rows equal |
+|---|---|---|
+| Isolated guitar chords (severyn-k, 144 labelled takes and 3 noise takes) | 147 | 1,764 of 1,764 |
+| Cantoría vocal quartet, stable 300 ms windows and exclusions | 58 | 443 of 443 |
+| GuitarSet accompaniment events, chart and performed labels | 2,160 | 25,920 of 25,920 |
+| Fender profile, 144 test takes | 144 | 144 of 144 |
+
+### Accuracy (the lab's study, reproduced by the port)
+
+The lab's results, which the port reproduces row for row (labelled chord within the five names, 240 candidates unless stated):
+
+| Corpus and engine | Rank 1 | Within 5 |
+|---|---|---|
+| Isolated guitar, fusion, whole gesture | 96 of 144 | 142 of 144 |
+| Isolated guitar, fusion, 24 major and minor candidates | 141 of 144 | 142 of 144 |
+| Isolated guitar, fusion, first 550 ms | 67 of 144 | 130 of 144 |
+| Cantoría windows, exact pitch-class set: chroma, NNLS, fusion | 8, 35, 27 of 58 | 37, 54, 48 of 58 |
+| GuitarSet, lead-sheet chord, fusion | 646 of 2,160 | 1,412 of 2,160 |
+| GuitarSet, performed root and pitch classes, fusion | 815 of 2,160 | 1,458 of 2,160 |
+| Fender profile, 24 labels, conditional probabilities | 125 of 144 | 141 of 144 |
+
+These measure one acoustic guitar, one player and one quartet; the lab's REPORT.md has the protocols and the limits. The lab's Basic Pitch front end ranked the labelled chord first on 120 of the 144 guitar takes and gave the exact pitch-class set first on all 58 quartet windows.
+
+### Speed
+
+VERIFIED (`scripts/chords-eval.mjs` and the lab's timing in `scripts/chords-reference.py bench`, back to back on 2026-12-05 while other agents compiled, load average near 5.5): the median gesture of the isolated corpus took 1.08 ms in Node 26.13.1 and 1.56 ms in Bun 1.4.3 from 22,050 Hz, and 1.72 ms and 2.48 ms from the file's 44.1 kHz, against the lab's 3.69 ms and 4.76 ms in numpy. The Wasm module is 62,977 bytes; an instance holds about 1.3 MB after building its dictionary, which takes about 10 ms in Node, so one-shot calls share a pooled instance and a `ChordGesture` holds its own until `finish()`.
 

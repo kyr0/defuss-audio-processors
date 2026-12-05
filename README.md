@@ -52,6 +52,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/analysis/yin` | `yin` | YIN pitch detector | 1 in; 2 out: Hz and confidence | this library |
 | `defuss-audio-processors/analysis/fft` | `create`, `fft` | Real FFT of one size; not a processor | an API, see [FFT](#fft) | this library |
 | `defuss-audio-processors/analysis/tapping` | `detectTaps`, `TapDetector`, `measureRoom`, `learnTaps`, ... | Finds taps on a table in a microphone signal, with a tempo, a clock and kick events from them; not a processor | an API, see [Tap detection](#tap-detection) | defuss-drum-machine |
+| `defuss-audio-processors/analysis/chords` | `rankAudio`, `ChordGesture`, `rankNotes`, `learnProfile`, ... | Ranks up to five chord names for one strum, held chord or set of notes; not a processor | an API, see [Chord ranking](#chord-ranking) | defuss chord-ranking lab |
 | `defuss-audio-processors/analysis/sung_notes` | `SungNotes`, `sungNotes`, `combine` | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | an API, see [Sung notes](#sung-notes) | this library |
 | `defuss-audio-processors/analysis/loudness_meter` | `loudnessMeter` | EBU R 128 loudness meter: momentary, short-term and integrated loudness, loudness range, maximum true peak | 2 in; 7 out: the readings, each held for 100 ms | this library |
 
@@ -208,6 +209,27 @@ export async function transcribeKickTake(roomPCM: Float32Array, isolatedTapClips
 Each tap has its `frame` and `time` (the attack), `reportedFrame` (where the detector decided), a MIDI `velocity`, `snrDb`, `similarity` to the learned taps and `lowHighDb`. For a stream, `TapDetector.open(profile)` returns a detector whose `push(block)` takes blocks of any size and returns the taps they complete, and `finish()` flushes the last one. A tap is reported once the audio to half an analysis window plus 8 ms past its onset has arrived; VERIFIED (`reference.json`, 24 kHz): 46 ms after the attack at the 95th percentile. `estimatePulse(times)` proposes tempos for free playing, `anchoredClock(bpm, downbeat)` takes a known transport, and `groupTaps(taps, profile.roll)` or a `TapGestureGrouper` keeps one kick per multi-finger roll when the calibration learned one. `TapSpectrum.open(rate)` exposes the detector's per-hop features: seven band powers, four 1 ms energies, the clip count and the peak.
 
 VERIFIED (`tests/analysis/tapping.test.ts`, against the original's output recorded in `tests/fixtures/analysis/tapping/reference.json`): on the original's evaluation, 16 takes with 400 contacts built from CC0 recordings of real taps plus natural takes, finger rolls and background noise, the port reports the original's taps frame for frame and reproduces its results: 397 of 400 contacts with 3 extras, and 334 of 336 kicks on their sixteenth after a count-in. VERIFIED (`make e2e`): Node and Chromium find the ten taps of `input/tap-example.wav` with the original's saved profile at the same frames. [c/analysis/ARCH.md](c/analysis/ARCH.md#tap-detection) has the method, the evaluation and the measurements.
+
+### Chord ranking
+
+The chord ranker names the chord of one audio gesture, such as a strum, a held chord or voices singing together, or of a set of notes. It returns up to five names out of 240 (12 roots times 20 qualities, from triads to ninths) or out of the 24 major and minor triads. It is ported from the defuss chord-ranking lab (`plans/defuss-chord-ranking`, MIT) with the lab's option names and JSON output. The audio input is a `Recording` at 8 to 192 kHz; the ranker converts it to 22,050 Hz, trims the room tone at both ends and pools five slices of 550 ms across the gesture.
+
+```ts
+import { ChordGesture, rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
+
+export async function nameChord(take: { sampleRate: number; channels: Float32Array[] }, liveBlocks: Float32Array[]) {
+  const ranked = await rankAudio(take, { palette: 240 }); // { palette, bass_hint, choices: [{ chord: 'C:maj', score }] }
+  const gesture = await ChordGesture.open({ sampleRate: take.sampleRate }); // while the chord slot is held
+  for (const block of liveBlocks) gesture.push(block);
+  const held = gesture.finish(); // the same ranking as rankAudio on the whole gesture
+  const named = rankNotes(['C3', 'E', 'G', 'A'], { bass: 'C', complete: true }); // C:maj6 and A:min7/C tie
+  return { ranked, held, named };
+}
+```
+
+A ranking's `score` is a relative template similarity, not a probability; a gesture without signal returns `status: 'silence'`, one without pitch evidence `status: 'no_pitch_evidence'`. The `engine` option picks the evidence: `fusion` (the default), `nnls` (harmonic note templates fitted by nonnegative least squares) or `chroma` (spectral peaks). `first: true` ranks only the first 550 ms. `rankNotes` takes note names or MIDI numbers, so the notes of [Sung notes](#sung-notes) rank directly, with `bass`, `root` and `complete` (unplayed chord tones count against a chord) and `equally_scored_at_cutoff` for ties the five hide. `learnProfile({ templates, validation })` fits an instrument profile from labelled takes, and `rankWithProfile(profile, take)` then returns probabilities conditional on the 24 major and minor triads.
+
+VERIFIED (`scripts/chords-eval.mjs`, 2026-12-05, Node 26.13.1): on the lab's four corpora the port returns the lab's recorded top five and rank for every gesture: 147 isolated guitar takes, 58 vocal-quartet windows and 2,160 GuitarSet accompaniment events, in every timing, engine, palette and label type the lab recorded (28,127 rows), and all 144 profile rankings; every total of the lab's study is reproduced. VERIFIED (`make e2e`): Node and Chromium rank the lab's C-major guitar take `input/c-major.wav` (severyn-k, CC BY 4.0) C:maj, C:maj7, C:5, C:add9, C:7, whole and pushed in 128-frame blocks. [c/analysis/ARCH.md](c/analysis/ARCH.md#chord-ranking) has the method, the lab's accuracy figures and the measurements.
 
 ### Sung notes
 

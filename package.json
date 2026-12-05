@@ -26,6 +26,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./analysis/chords": {
+      "types": "./dist/analysis/chords.d.ts",
+      "import": "./dist/analysis/chords.js"
+    },
     "./analysis/fft": {
       "types": "./dist/analysis/fft.d.ts",
       "import": "./dist/analysis/fft.js"
@@ -222,7 +226,7 @@
   ],
   "scripts": {
     "build": "make wasm && pkgroll --clean-dist",
-    "test": "bun test tests",
+    "test": "bun test ./tests",
     "lint": "oxlint --deny-warnings src tests scripts e2e && tsc --noEmit"
   },
   "devDependencies": {

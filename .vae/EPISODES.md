@@ -150,3 +150,7 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T02:19:12Z s=b1183a63 FINDING README.md:Measurements B01 learn=none: Attribution fix; no mechanical check.
 2026-12-05T02:19:12Z s=b1183a63 FINDING README.md:Sung notes A10 learn=none: Structure fix in this page.
 2026-12-05T02:19:28Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:109 learn=none: Milestone bookkeeping per the plan's own rule.
+2026-12-05T02:41:53Z s=b1183a63 FINDING scripts/chords-eval.mjs:38 learn=none: Consistent with the other corpus evaluations; checked with --lab=/nonexistent (exit 0).
+2026-12-05T02:41:53Z s=b1183a63 FINDING README.md:Chord ranking B03 learn=none: Precision fix in my text.
+2026-12-05T02:41:53Z s=b1183a63 FINDING src/analysis/chords.ts:2 B02 learn=none: Scope of a claim restored to its source.
+2026-12-05T02:42:17Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:M1 learn=none: Milestone bookkeeping per the plan's rule.

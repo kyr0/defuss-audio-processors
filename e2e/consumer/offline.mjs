@@ -1,11 +1,13 @@
 // Renders input/e2e.wav through every processor with the installed package, as a Node user would, tracks the pitch
 // of its sweep with yin, round-trips a block through the FFT and transcribes the taps of input/tap-example.wav with
 // the profile defuss-drum-machine saved for it, and collects the notes of a synthesized sung phrase. VERIFIED: make e2e
-// runs it and fails on silent or non-finite output, a yin track outside the sweep's range, an FFT round trip off by
-// more than 1e-6, taps off the example's schedule, or sung notes other than the phrase's.
+// runs it, ranks the chord of the CC BY guitar take input/c-major.wav, and fails on silent or non-finite output, a yin
+// track outside the sweep's range, an FFT round trip off by more than 1e-6, taps off the example's schedule, sung notes
+// other than the phrase's, or chord lists other than the chord-ranking lab's for the take.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
 import { combine, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, kickEvents, quantizeKicks, refineCountIn } from 'defuss-audio-processors/analysis/tapping';
 import { resample } from 'defuss-audio-processors/utilities/resampler';
@@ -118,6 +120,16 @@ const sung = { notes: upper.notes.map((n) => n.midi), lowest: upper.lowest, comb
 if (sung.notes.join() !== '60,64,67' || sung.lowest !== 60 || both.lowest !== 48 || sung.combined.length !== 4)
   throw new Error(`sung notes: ${JSON.stringify(sung)}`);
 report.sung = sung;
+
+// Chord ranking is a tool: the lab's fusion ranking of its C-major guitar take (severyn-k, Isolated Guitar Chords
+// Dataset, CC BY 4.0), and the sung phrase's notes ranked by name over their lowest note.
+const take = decodeWav(readFileSync(join(dirname(wavPath), 'c-major.wav')));
+const ranked = await rankAudio(take);
+const named = rankNotes(upper.notes.map((n) => n.midi), { bass: upper.lowest });
+const chords = { whole: ranked.choices.map((c) => c.chord), bassHint: ranked.bass_hint, notes: named.choices.map((c) => c.chord) };
+if (chords.whole.join() !== 'C:maj,C:maj7,C:5,C:add9,C:7' || chords.bassHint !== 'C' || chords.notes[0] !== 'C:maj')
+  throw new Error(`chords: ${JSON.stringify(chords)}`);
+report.chords = chords;
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

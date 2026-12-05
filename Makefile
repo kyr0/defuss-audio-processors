@@ -96,7 +96,8 @@ metrics: wasm ## print each module's Wasm size and per-instance memory
 # scripts/tapping-eval.mjs also times defuss-drum-machine's original tap detector when plans/defuss-drum-machine (gitignored,
 # built) is present, and the port alone otherwise. scripts/sung-eval.mjs evaluates the sung-note accumulator on Cantoria's
 # single-voice stems when plans/defuss-chord-ranking/data holds them (gitignored, CC BY-NC 4.0) and warns otherwise.
-bench: build tmp/yin-direct.wasm ## time every processor, YIN's FFT vs direct difference, the tap detector and the sung-note accumulator under Node (V8) and Bun (JSC) → output/
+# scripts/chords-eval.mjs compares the chord ranker with the lab's results on its corpora in the same folder.
+bench: build tmp/yin-direct.wasm ## time every processor, YIN's FFT vs direct difference, the tap detector, the sung-note accumulator and the chord ranker under Node (V8) and Bun (JSC) → output/
 	@mkdir -p output
 	node scripts/bench.mjs output/bench-node.json
 	bun scripts/bench.mjs output/bench-bun.json
@@ -106,10 +107,12 @@ bench: build tmp/yin-direct.wasm ## time every processor, YIN's FFT vs direct di
 	bun scripts/tapping-eval.mjs --out=output/tapping-eval-bun.json
 	node scripts/sung-eval.mjs --out=output/sung-eval-node.json
 	bun scripts/sung-eval.mjs --out=output/sung-eval-bun.json
+	node scripts/chords-eval.mjs --out=output/chords-eval-node.json
+	bun scripts/chords-eval.mjs --out=output/chords-eval-bun.json
 test: wasm tmp/yin-direct.wasm ## DSP contracts against their specs, runtime and control-ring behavior
-	bun test tests
+	bun test ./tests
 coverage: wasm tmp/yin-direct.wasm ## the same tests with Bun line coverage
-	bun test --coverage tests
+	bun test --coverage ./tests
 lint: ## oxlint (warnings fail) and typecheck; C warnings fail in `make wasm`
 	bun run lint
 e2e: ## pack, install in a clean consumer, render input/ offline, then live vs offline in real Chromium → output/

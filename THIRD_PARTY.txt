@@ -7,6 +7,30 @@ Vital synthesis sources (vendored in vendor/vital/ as the reference for ported m
   the names "Vital", "Vital Audio", "Tytel" or "Matt Tytel" to name distributions; this package uses none of them.
   vendor/vital/third_party/json/json.h: nlohmann/json 3.1.2, MIT License, Copyright 2013-2018 Niels Lohmann.
 
+defuss chord-ranking lab (ported into c/analysis/chord_spectral.h, c/analysis/chord_decoder.h and
+src/analysis/chords.ts)
+  MIT License, Copyright (c) 2026 defuss chord-ranking contributors. The notice is kept in the ported headers:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+  rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+  Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+  WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+  COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Isolated Guitar Chords Dataset (test and e2e fixtures only; not in the npm package)
+  severyn-k, https://huggingface.co/datasets/severyn-k/isolated-guitar-chords, revision
+  873968c2499d528e57e9909001d4329917f3d677, Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  input/c-major.wav and tests/fixtures/analysis/chords/c-major.wav are its C-major test take 1, unmodified;
+  tests/fixtures/analysis/chords/fender-majmin.json and reference.json hold numbers the lab computed from its takes
+  (tests/fixtures/analysis/chords/RECORDINGS.md).
+
 ringbuf.js 0.4.0 (bundled into dist/)
   Copyright Paul Adenot. Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
   Source: https://github.com/padenot/ringbuf.js (unmodified; npm package ringbuf.js@0.4.0)

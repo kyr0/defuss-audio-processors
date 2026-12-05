@@ -41,6 +41,7 @@ wasm/**/*.wasm
 !input/e2e.wav
 !input/tap-example.wav
 !input/tap-example-profile.json
+!input/c-major.wav
 __pycache__/
 .venv/
 *.pyc

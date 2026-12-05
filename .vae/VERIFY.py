@@ -53,4 +53,12 @@ RULES = [{
                r"jest\.(?:mock|fn|spyOn)\(|vi\.(?:mock|fn|spyOn)\(|sinon\.|gomock\.|mock\.Mock\b|Mockito\.|@Mock\s|mockk\(|"
                r"@Mock(?:ito)?Bean\b|new\s+Mock<|Mock\.Of<|Substitute\.For<|A\.Fake<|mockall:{2}|#\[automock\]",
     "claim": "tests exercise real subsystems, not mock frameworks",
+}, {
+    "id": "tests.bun-path-not-filter",
+    "kind": "not_regex",
+    "path": "Makefile",
+    # `bun test tests` is a substring filter: it also ran the test suites of the gitignored checkouts in plans/
+    # (defuss-drum-machine's engine test timed out in make test, 2026-12-05). `./tests` is a path.
+    "pattern": r"bun test (?:--\S+ )*tests\b",
+    "claim": "make test and make coverage run only this repo's tests/ (a ./tests path, not a substring filter)",
 }]
