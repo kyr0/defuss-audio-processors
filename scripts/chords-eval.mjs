@@ -76,7 +76,7 @@ function readWav(bytes) {
   for (let i = 12; i + 8 <= b.length;) {
     const id = b.toString('ascii', i, i + 4), size = b.readUInt32LE(i + 4), d = i + 8;
     if (id === 'fmt ') {
-      format = b.readUInt16LE(d), channels = b.readUInt16LE(d + 2), rate = b.readUInt32LE(d + 4), bits = b.readUInt16LE(d + 14);
+      [format, channels, rate, bits] = [b.readUInt16LE(d), b.readUInt16LE(d + 2), b.readUInt32LE(d + 4), b.readUInt16LE(d + 14)];
       if (format === 0xfffe) format = b.readUInt16LE(d + 24);
     } else if (id === 'data') {
       const width = bits / 8, frames = Math.floor(Math.min(size, b.length - d) / (width * channels));
@@ -173,7 +173,9 @@ function stableNote(pyin, crepe, times) {
   if (good.filter(Boolean).length < 18) return null;
   const a = [], b = [];
   good.forEach((g, i) => {
-    if (g) a.push(69 + 12 * Math.log2(p[i][1] / 440)), b.push(69 + 12 * Math.log2(q[i][1] / 440));
+    if (!g) return;
+    a.push(69 + 12 * Math.log2(p[i][1] / 440));
+    b.push(69 + 12 * Math.log2(q[i][1] / 440));
   });
   const agree = a.map((x, i) => Math.abs(x - b[i]) <= 0.45);
   const agreeing = agree.filter(Boolean).length;
