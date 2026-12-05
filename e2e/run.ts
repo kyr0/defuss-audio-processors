@@ -2,7 +2,8 @@
 // transcribe the taps of input/tap-example.wav and the notes of a synthesized sung phrase, rank the chord of
 // input/c-major.wav, type-check a consumer against the declarations, then run every
 // processor live in Chromium against its offline render, play a graph → rings → processor → rings → graph chain,
-// round-trip the FFT and detect the example's taps, the phrase's notes and the guitar take's chord in the page. Results go to output/.
+// round-trip the FFT and detect the example's taps, the phrase's notes, the guitar take's chord and key and a click
+// track's tempo in the page. Results go to output/.
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -87,6 +88,9 @@ try {
   // The page's chord lists, whole and streamed, and Basic Pitch's sine activations must be the Node consumer's.
   const chords = result.chords as { whole: string[]; fusion: string[]; streamed: string[]; notes: string[]; sine: number[] } | undefined;
   const nodeChords = JSON.stringify(offline.chords.whole), nodeNoteChords = JSON.stringify(offline.chords.notes);
+  // The page's key of the guitar take and tempo of the click track, whole and streamed, must be the Node consumer's.
+  const key = result.key as { best: { key: string; camelot: string; score: number }; streamed: string } | undefined;
+  const tempo = result.tempo as { bpm: number; beatOffset: number; streamed: number } | undefined;
   const failures = [
     ...problems,
     ...((result.errors as string[]) ?? []),
@@ -100,11 +104,13 @@ try {
     // A processor consumes exactly its input; a generator keeps running on the audio clock past the compared frames.
     ...runs.filter((r) => r.differing !== 0 || (r.generator ? r.position < r.frames : r.position !== r.frames)).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
+    ...(key && JSON.stringify(key.best) === JSON.stringify(offline.key.best) && key.streamed === offline.key.streamed ? [] : [`key in Chromium ${JSON.stringify(key)}, in Node ${JSON.stringify(offline.key.best)}`]),
+    ...(tempo && tempo.bpm === offline.tempo.bpm && tempo.beatOffset === offline.tempo.beatOffset && tempo.streamed === offline.tempo.streamed ? [] : [`tempo in Chromium ${JSON.stringify(tempo)}, in Node ${JSON.stringify(offline.tempo)}`]),
   ];
   if (failures.length) {
     console.error(failures.join('\n'));
     process.exitCode = 1;
-  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3), taps: tapping!.frames.length, sungNotes: sung!.notes.join(' '), chords: chords!.whole.join(' ') });
+  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3), taps: tapping!.frames.length, sungNotes: sung!.notes.join(' '), chords: chords!.whole.join(' '), key: key!.best.key, bpm: tempo!.bpm.toFixed(3) });
 } finally {
   await browser.close();
   server.stop(true);

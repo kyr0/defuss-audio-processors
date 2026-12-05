@@ -29,8 +29,9 @@ describe('docs catalog', () => {
       const { rack, events } = controls(card);
       const bound = new Set([...`${rack}${events}`.matchAll(/data-(?:param|event)="([^"]+)"/g)].map((m) => m[1]));
       // set another way: synth_lfo's custom shape is not drawn, distortion's drive comes from one knob per type
-      // (tests/site/distortion-modes.test.ts), legato_filter's triggers from the melody its card plays
-      const hidden = { synth_lfo: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/ }[card.processor!.spec.name] ?? /^$/;
+      // (tests/site/distortion-modes.test.ts), legato_filter's triggers from the melody its card plays, step_gate's
+      // steps beyond its default 16 from stepPattern()
+      const hidden = { synth_lfo: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/ }[card.processor!.spec.name] ?? /^$/;
       for (const p of card.processor!.spec.params) if (!hidden.test(p.name)) expect(`${card.path}.${p.name}: ${bound.has(p.name)}`).toBe(`${card.path}.${p.name}: true`);
     }
   });
@@ -45,10 +46,29 @@ describe('docs catalog', () => {
   // Requested 2026-12-05: an on/off switch on every module card, a loudness match on those with an input.
   test('cards that play a module have on/off; those with an input also match loudness', () => {
     const has = (path: string) => { const html = renderCard(cards.find((c) => c.path === path)!); return [html.includes('data-power'), html.includes('data-match')]; };
-    for (const path of ['effects/reverb', 'filters/svf_filter', 'effects/distortion', 'filters/upsampler', 'filters/linkwitz_riley_filter', 'modulators/envelope'])
+    for (const path of ['effects/reverb', 'filters/svf_filter', 'effects/distortion', 'filters/upsampler', 'filters/linkwitz_riley_filter', 'modulators/envelope',
+      'effects/sidechain_compressor', 'effects/vocoder', 'modulators/envelope_follower', 'modulators/step_gate', 'effects/tape_stop', 'effects/pitch_shifter'])
       expect(`${path} ${has(path)}`).toBe(`${path} true,true`);
     for (const path of ['producers/noise', 'producers/sample_source', 'utilities/portamento_slope']) expect(`${path} ${has(path)}`).toBe(`${path} true,false`);
-    for (const path of ['utilities/peak_meter', 'utilities/loudness_match', 'utilities/legato_filter', 'analysis/fft']) expect(`${path} ${has(path)}`).toBe(`${path} false,false`);
+    for (const path of ['utilities/peak_meter', 'utilities/loudness_match', 'utilities/legato_filter', 'analysis/fft', 'analysis/correlation_meter', 'analysis/key_detect', 'analysis/tempo_detect'])
+      expect(`${path} ${has(path)}`).toBe(`${path} false,false`);
+  });
+
+  // Requested 2026-12-05 (EDM modules): the sidechain compressor, the vocoder and the envelope follower take a second
+  // recording as their key; the others have no key picker.
+  test('the keyed cards have a key picker beside their input', () => {
+    const key = (path: string) => /data-card-key/.test(renderCard(cards.find((c) => c.path === path)!)) && /data-card-input/.test(renderCard(cards.find((c) => c.path === path)!));
+    for (const path of ['effects/sidechain_compressor', 'effects/vocoder', 'modulators/envelope_follower']) expect(`${path} ${key(path)}`).toBe(`${path} true`);
+    for (const path of ['effects/compressor', 'effects/reverb', 'modulators/step_gate']) expect(`${path} ${key(path)}`).toBe(`${path} false`);
+  });
+
+  test('tape_stop and stutter switch their on/off parameters; step_gate has a restart button and no pattern switch', () => {
+    const html = (path: string) => renderCard(cards.find((c) => c.path === path)!);
+    expect(html('effects/tape_stop')).toMatch(/type="checkbox" role="switch" id="effects-tape_stop-stop" data-param="stop"/);
+    expect(html('effects/stutter')).toMatch(/type="checkbox" role="switch" id="effects-stutter-active" data-param="active"/);
+    expect(html('modulators/step_gate')).toContain('data-event="restart"');
+    expect(html('modulators/step_gate')).not.toContain('data-auto');
+    expect(html('modulators/envelope')).toContain('data-auto');
   });
 
   // Requested 2026-12-05: every compressor curve says what it shows.

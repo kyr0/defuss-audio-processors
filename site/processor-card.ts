@@ -6,6 +6,7 @@
  * card builds its paths and the switches behave the same on every card. VERIFIED: e2e/docs.ts runs every processor
  * card offline and live in Chromium and fails when one stays silent. */
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
+import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
 import { encodeWav, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { bindModes, liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
 import { Card, rmsDb, shadcn } from './card.ts';
@@ -19,10 +20,36 @@ const db = (v: number) => 20 * Math.log10(Math.max(1e-6, Math.abs(v)));
 const SVF_TYPES = ['lowpass', 'highpass', 'bandpass', 'notch', 'allpass', 'peaking', 'lowshelf', 'highshelf'];
 const eqQ = (r: number) => 0.5 + 15.5 * r ** 3;
 
-/** Offline event patterns for the modules that wait for events: a note every `every` seconds. */
+/** Stereo pairs side by side in one node, the first node on channels 0 and 1, the next on 2 and 3: the input and the
+ * key of a keyed card, for one ring bridge, so the two stay aligned to the frame. A mono node (the microphone) fills
+ * both channels of its pair. */
+function pairs(ctx: BaseAudioContext, nodes: AudioNode[]): AudioNode {
+  const merge = new ChannelMergerNode(ctx, { numberOfInputs: 2 * nodes.length });
+  nodes.forEach((node, k) => {
+    const stereo = new GainNode(ctx, { channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+    const split = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+    node.connect(stereo).connect(split);
+    split.connect(merge, 0, 2 * k);
+    split.connect(merge, 1, 2 * k + 1);
+  });
+  return merge;
+}
+
+/** Stereo channels of `n` frames from a recording: looped when shorter, cut when longer (a key beside the input). */
+const fit = (channels: readonly Float32Array[], n: number) =>
+  [0, 1].map((k) => { const c = channels[Math.min(k, channels.length - 1)]!; return Float32Array.from({ length: n }, (_, i) => c[i % c.length]!); });
+
+/** Offline event patterns for the modules that wait for events: a note every 1.2 s (0.3 s for trigger_random); the tape
+ * stop stops at 1 s and starts 1.5 s later, every 4 s; the stutter repeats from the groove's second beat (0.6 s at
+ * 100 BPM) for 1.8 s, every two bars. Live, their switches do it. */
 function pattern(name: string, seconds: number): ParamEvent[] {
   const events: ParamEvent[] = [];
   const at = (t: number, param: string, value: number) => events.push({ frame: Math.round(t * RATE), param, value });
+  if (name === 'tape_stop' || name === 'stutter') {
+    const [param, first, length, every] = name === 'tape_stop' ? ['stop', 1, 1.5, 4] as const : ['active', 0.6, 1.8, 4.8] as const;
+    for (let t = first; t + length < seconds; t += every) { at(t, param, 1); at(t + length, param, 0); }
+    return events;
+  }
   const melody = [60, 67, 64, 72, 65, 69, 62, 67];
   for (let k = 0, t = 0.05; t < seconds; k++, t += name === 'trigger_random' ? 0.3 : 1.2) {
     switch (name) {
@@ -76,12 +103,17 @@ export class ProcessorCard extends Card {
     };
     if (conditional.length) for (const input of el.querySelectorAll('[data-param]')) input.addEventListener('change', showConditional);
     showConditional();
-    // The chain pickers of the demos restart a running session with the new choice.
-    for (const select of el.querySelectorAll<HTMLSelectElement>('[data-chain], [data-shaper]'))
+    // The chain pickers of the demos and the key picker restart a running session with the new choice.
+    for (const select of el.querySelectorAll<HTMLSelectElement>('[data-chain], [data-shaper], [data-card-key]'))
       select.addEventListener('change', () => { if (this.session) void this.toggle(this.session.mode as 'live' | 'offline', true); });
   }
 
   private bands: (() => void) | null = null;
+
+  /** The key of a keyed or follower card: the recording its key picker names. */
+  private key(): RecordingName {
+    return (this.el.querySelector<HTMLSelectElement>('[data-card-key]')?.value ?? 'groove') as RecordingName;
+  }
 
   private value(input: HTMLInputElement | HTMLSelectElement): number {
     return input instanceof HTMLInputElement && input.type === 'checkbox' ? Number(input.checked) : Number(input.value);
@@ -239,9 +271,14 @@ export class ProcessorCard extends Card {
     // The input: the card's recording or the microphone.
     if (inputs > 0 || kind === 'modulator' || kind === 'meter') src = await source(g, this.input());
     if (src) stops.push(() => src!.stop());
+    // A keyed card's module hears the input and its key; a follower hears only the key and gains the input.
+    const key = kind === 'keyed' || kind === 'follower' ? await source(g, this.key()) : null;
+    if (key) stops.push(() => key.stop());
     const sample = spec.name === 'sample_source' && this.input() !== 'mic' ? await recording(this.input() as RecordingName) : undefined;
     const bridge = inputs > 0 ? await graphInput(ctx, { channels: inputs, frames: 16384 }) : null;
-    if (bridge && src) src.node.connect(bridge.node);
+    if (bridge && kind === 'keyed') pairs(ctx, [src!.node, key!.node]).connect(bridge.node);
+    else if (bridge && key) key.node.connect(bridge.node);
+    else if (bridge && src) src.node.connect(bridge.node);
     const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: bridge?.rings, frames: 16384, sample });
     this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
     stops.push(() => { this.control = null; });
@@ -262,7 +299,7 @@ export class ProcessorCard extends Card {
       }
     };
     switch (kind) {
-      case 'effect': case 'generator': {
+      case 'effect': case 'keyed': case 'generator': {
         tick = screen;
         this.screenLabel.textContent = 'live · spectrum and waveform of the output';
         if (!src || !bridge) route = await routeLive(g, this.el, { dry: null, wet: live.output });
@@ -294,7 +331,7 @@ export class ProcessorCard extends Card {
         this.screenLabel.textContent = 'live · the band you pick, after the crossover';
         break;
       }
-      case 'modulator': {
+      case 'modulator': case 'follower': {
         const out = await graphOutput(ctx, { rings: live.output });
         const vca = new GainNode(ctx, { gain: 0 });
         src!.node.connect(vca);
@@ -309,7 +346,7 @@ export class ProcessorCard extends Card {
           if (history.length > 600) history.shift();
           series(this.canvas, [history], 0, 1, null, ['output']);
         };
-        this.screenLabel.textContent = 'live · the modulator output (0 to 1), which is the input\'s gain';
+        this.screenLabel.textContent = kind === 'follower' ? `live · the follower on the ${this.key()} (0 to 1): the input's gain` : 'live · the modulator output (0 to 1), which is the input\'s gain';
         break;
       }
       case 'pitch': {
@@ -388,6 +425,12 @@ export class ProcessorCard extends Card {
         stat('truePeak', `${lufs(v[4]!)} dBTP`);
         stat('maxMomentary', `${lufs(v[5]!)} LUFS`);
         break;
+      case 'analysis/correlation_meter':
+        shadcn().tacho.value(t('correlation')!, v[0]!);
+        stat('correlation', v[0]!.toFixed(2));
+        stat('balance', `${v[1]!.toFixed(1)} dB`);
+        stat('sideMid', `${v[2]!.toFixed(1)} dB`);
+        break;
       case 'analysis/yin': {
         const tuner = t('tuner')!;
         shadcn().tacho.tune(tuner, v[1]! >= 0.5 && v[0]! > 0 ? v[0]! : null);
@@ -407,23 +450,32 @@ export class ProcessorCard extends Card {
     const inputs = spec.inputs ?? 2, name = this.input();
     const dry = this.generates() ? null : (await this.channels(g)).slice(0, 2);
     const seconds = dry ? dry[0]!.length / RATE : 8;
+    // The key of a keyed or follower card, looped or cut to the input's length.
+    const key = kind === 'keyed' || kind === 'follower' ? fit((await recording(this.key())).channels, dry![0]!.length) : null;
     let input: Float32Array[] | undefined;
-    if (inputs === 1) input = [mono(dry!)];
+    if (kind === 'keyed') input = [...dry!, ...key!];
+    else if (kind === 'follower') input = key!;
+    else if (inputs === 1) input = [mono(dry!)];
     else if (inputs > 0) input = dry!.slice(0, inputs);
     const sample = spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
-    const tail = /reverb|plate|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : 0;
+    // A module with latency needs a tail of at least that latency (README, Offline rendering).
+    const latency = spec.name === 'pitch_shifter' ? pitchShifterLatency(RATE) : 0;
+    const tail = /reverb|plate|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : latency / RATE;
     const t0 = performance.now();
-    const out = await processor.render({
+    let out = await processor.render({
       sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
       events: pattern(spec.name, seconds), sample, tail,
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
+    // The pitch shifter's output comes `latency` frames late; dropping them lines it up with the input, so the on/off
+    // switch and the match compare the same moment.
+    if (latency) out = out.map((c) => c.subarray(latency));
     let play: Float32Array[] = out, draw: () => void, label = 'offline · the rendered output';
     switch (kind) {
-      case 'modulator': {
+      case 'modulator': case 'follower': {
         const mod = out[0]!;
         play = dry!.map((c) => c.map((v, i) => v * mod[i]!));
-        label = 'offline · the modulator output, which is the input\'s gain';
+        label = kind === 'follower' ? `offline · the follower on the ${this.key()}: the input's gain` : 'offline · the modulator output, which is the input\'s gain';
         draw = () => series(this.canvas, [mod], 0, 1, this.position(play), ['output']);
         break;
       }
@@ -439,10 +491,13 @@ export class ProcessorCard extends Card {
       case 'meter': {
         play = dry!;
         const rows = out;
+        const correlation = this.path === 'analysis/correlation_meter';
         const lines = this.path === 'analysis/yin'
           ? [rows[0]!.map((f, i) => (rows[1]![i]! >= 0.5 && f > 0 ? hzNote(f) : NaN))]
-          : this.path === 'utilities/peak_meter' ? [rows[0]!.map(db), rows[1]!.map(db)] : [rows[0]!, rows[1]!, rows[2]!];
-        const [lo, hi, names] = this.path === 'analysis/yin' ? [40, 90, ['pitch (MIDI)']] : this.path === 'utilities/peak_meter' ? [-60, 3, ['peak L', 'peak R']] : [-60, 0, ['momentary', 'short-term', 'integrated']];
+          : this.path === 'utilities/peak_meter' ? [rows[0]!.map(db), rows[1]!.map(db)]
+            : correlation ? [rows[0]!, rows[1]!.map((x) => x / 60), rows[2]!.map((x) => x / 60)] : [rows[0]!, rows[1]!, rows[2]!];
+        const [lo, hi, names] = this.path === 'analysis/yin' ? [40, 90, ['pitch (MIDI)']] : this.path === 'utilities/peak_meter' ? [-60, 3, ['peak L', 'peak R']]
+          : correlation ? [-1, 1, ['correlation', 'balance / 60 dB', 'side over mid / 60 dB']] : [-60, 0, ['momentary', 'short-term', 'integrated']];
         label = 'offline · the readings over the whole recording';
         draw = () => {
           const p = this.position(play);

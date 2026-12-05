@@ -1,0 +1,18 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const exciter = defineProcessor({
+  name: "exciter",
+  wasm: new URL("../../wasm/effects/exciter.wasm", import.meta.url),
+  params: [
+    { name: "frequency", default: 3e3, min: 1e3, max: 16e3, unit: "Hz" },
+    { name: "drive", default: 12, min: 0, max: 24, unit: "dB" },
+    { name: "even", default: 0.3, min: 0, max: 1 },
+    { name: "amount", default: 0.25, min: 0, max: 1 }
+  ]
+});
+const { spec, load, render, live } = exciter;
+
+export { exciter, live, load, render, spec };

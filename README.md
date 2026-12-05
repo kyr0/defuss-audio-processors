@@ -1,16 +1,16 @@
 # defuss-audio-processors
 
-Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 41 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix; the other ten are this library's own and leave mixing, feedback and dry/wet balance to your own glue code. The package also holds three tools that are not processors: an FFT, a sample-rate converter and a tap detector that turns taps on a table into kick events. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
+Single-purpose audio processors written in C and compiled to WebAssembly. Each processor does one job: a filter filters, a reverb makes a tail, a pitch detector measures. Of the 56 processors, 31 are ported from the synthesizer Vital and keep the controls their Vital processor has, such as the delay's feedback and wet mix. The other 25 are this library's own. Of these, the sidechain compressor, exciter, frequency shifter, vocoder and pitch shifter have a dry/wet control; the rest leave mixing, feedback and dry/wet balance to your own glue code. The package also holds eight tools that are not processors: an FFT, a sample-rate converter, a tap detector that turns taps on a table into kick events, Spotify's Basic Pitch note model, a chord ranker, a sung-note accumulator, a key detector and a tempo detector. Every processor has an offline export that renders arrays in browsers, Node and Bun, and a live export that runs it in an AudioWorklet whose audio and control move through [ringbuf.js](https://github.com/padenot/ringbuf.js) rings.
 
 ## Try every module in the browser
 
-`docs/` is a static page with one card per export: the 41 processors and the 6 tools. Each card runs its module live, in an AudioWorklet between rings while its knobs send control events, or offline, rendering the selected recording and playing the result; its status line reports how fast the render ran. The input is one of four recordings in `docs/audio/`, synthesized by `scripts/docs-audio.ts`: an electric piano playing C, Am, F and G, drums and bass at 100 BPM and a sung melody, mixed through this package's chorus, plate and limiter and set to -16 LUFS by its loudness meter, and dry plucks with silence between them. The delays, reverbs and the gate start on the plucks and the analyzers on the page's input, each with its own input picker; the analyzers also take the microphone, live or as a 5 s take that Render analyses. Live, a microphone feeds the analyzers without being played back, so speakers cannot feed it back. Every card that plays a module has an on/off switch that crossfades to the input without clicking, and the cards with an input a "match loudness" switch, on by default, that plays the module at the input's loudness through `utilities/loudness_match`; the bottom bar shows the live chain's processing delay in ms.
+`docs/` is a static page with one card per export: the 56 processors and the 8 tools. Each card runs its module live, in an AudioWorklet between rings while its knobs send control events, or offline, rendering the selected recording and playing the result; its status line reports how fast the render ran. The input is one of four recordings in `docs/audio/`, synthesized by `scripts/docs-audio.ts`: an electric piano playing C, Am, F and G, drums and bass at 100 BPM and a sung melody, mixed through this package's chorus, plate and limiter and set to -16 LUFS by its loudness meter, and dry plucks with silence between them. The delays, reverbs and the gate start on the plucks, the key card on the keys and the tempo card on the groove, the other analyzers on the page's input, each with its own input picker; the sidechain compressor, the vocoder and the envelope follower have a second picker for their key input, the groove that ducks the keys or the voice that speaks through them; the analyzers also take the microphone, live or as a 5 s take that Render analyses. Live, a microphone feeds the analyzers without being played back, so speakers cannot feed it back. Every card that plays a module has an on/off switch that crossfades to the input without clicking, and the cards with an input a "match loudness" switch, on by default, that plays the module at the input's loudness through `utilities/loudness_match`; the bottom bar shows the live chain's processing delay in ms.
 
-`make docs` rebuilds the site and `make start` serves it at http://127.0.0.1:8484/ (`DOCS_PORT` in `.env` picks another port; `make stop` ends it, `make log` shows its requests). Any static file server works as well, and GitHub Pages publishes it from the `docs/` folder of the branch. The host needs to send no COOP or COEP header: `docs/coi.js` is a service worker that adds both, because live mode needs `SharedArrayBuffer`. VERIFIED: `make e2e` serves `docs/` without those headers to Chromium 151, which runs every card offline and live with sound at the output and requests nothing from another origin; the chord card names C, Am, F and G on the keys recording, the sung-notes card finds the melody's nine notes, and the tap card finds at least 16 taps in the groove.
+`make docs` rebuilds the site and `make start` serves it at http://127.0.0.1:8484/ (`DOCS_PORT` in `.env` picks another port; `make stop` ends it, `make log` shows its requests). Any static file server works as well, and GitHub Pages publishes it from the `docs/` folder of the branch. The host needs to send no COOP or COEP header: `docs/coi.js` is a service worker that adds both, because live mode needs `SharedArrayBuffer`. VERIFIED: `make e2e` serves `docs/` without those headers to Chromium 151, which runs every card offline and live with sound at the output and requests nothing from another origin; the chord card names C, Am, F and G on the keys recording, the key card names C major on it, the sung-notes card finds the melody's nine notes, the tap card finds at least 16 taps in the groove, the tempo card reads it at 100 BPM within 1 BPM, and the sidechain compressor ducks the keys on the groove's hits.
 
 ## Processors
 
-Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; the FFT's path exports `create` and `fft`, the resampler's `resample`, `create` and `resampler`, and the tap detector's `detectTaps`, `TapDetector` and the calibration and rhythm functions of [Tap detection](#tap-detection). "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
+Modules are grouped by what they do. Each processor's import path exports it under the name in the table, plus `spec`, `load`, `render` and `live`; pitch_shifter's also exports `pitchShifterLatency(sampleRate)`. The tools' paths export the functions in the table: the FFT's `create` and `fft`, the resampler's `resample`, `create` and `resampler`, and the tap detector's `detectTaps`, `TapDetector` and the calibration and rhythm functions of [Tap detection](#tap-detection). "One per input" means one output channel per input channel, as many as you pass; a generator takes no input and makes the stated outputs. Each group's `c/<group>/ARCH.md` explains its modules, and each header `c/<group>/<module>.h` documents one module, its Vital source and its measurements.
 
 ### Filters ([c/filters/ARCH.md](c/filters/ARCH.md))
 
@@ -50,6 +50,18 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/effects/chorus` | `chorus` | Vital's chorus: up to four voice pairs of modulated delays | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/flanger` | `flanger` | Vital's flanger: a short feedback delay swept by a triangle LFO | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/equalizer` | `equalizer` | Vital's 3-band EQ: low shelf or high pass, peak or notch, high shelf or low pass | one per input | Vital |
+| `defuss-audio-processors/effects/parametric_eq` | `parametricEq` | Eight-band parametric EQ: matched bells and shelves, Butterworth cuts to 48 dB per octave, notch and band pass, all as state-variable filters that sweep smoothly | one per input | this library, after M. Vicanek's matched designs |
+| `defuss-audio-processors/effects/dynamic_eq` | `dynamicEq` | One bell or shelf whose gain follows a bandpass detector above a threshold, cut or boost within a range; the library's de-esser | one per input | this library, SVF after Simper (Cytomic 2013), gain computer after Giannoulis, Massberg and Reiss (JAES 2012) |
+| `defuss-audio-processors/effects/sidechain_compressor` | `sidechainCompressor` | Compressor whose key input (or the audio itself) drives the gain: soft knee, key highpass, makeup and parallel mix, for ducking and pumping | 4 in: audio left, right, key left, right; 2 out | this library, after Giannoulis, Massberg and Reiss (JAES 2012) |
+| `defuss-audio-processors/effects/transient_shaper` | `transientShaper` | Raises or lowers attack and sustain independently of level, with differential envelopes, detection linked | one per input | this library, on the principle of SPL's Transient Designer |
+| `defuss-audio-processors/effects/clipper` | `clipper` | Clipper with a variable knee, antiderivative antialiasing and 1x to 8x IIR-halfband oversampling; an optional safety clamp holds the ceiling | one per input | this library, halfbands after L. de Soras' HIIR |
+| `defuss-audio-processors/effects/exciter` | `exciter` | Harmonic exciter: the band above a frequency through an antialiased odd/even saturator, added to the dry signal | one per input | this library |
+| `defuss-audio-processors/effects/stereo_imager` | `stereoImager` | Mid/side width from mono to double, optional mono low end (Linkwitz-Riley 24 dB/octave side highpass with the matching mid allpass), mid or side solo | 2 in, 2 out | this library |
+| `defuss-audio-processors/effects/frequency_shifter` | `frequencyShifter` | Frequency shifter (single sideband up or down, or ring modulation) with feedback and stereo spread | 2 in, 2 out | this library, after O. Niemitalo's allpass pair |
+| `defuss-audio-processors/effects/pitch_shifter` | `pitchShifter` | Phase-vocoder pitch shifter, ±24 semitones and cents, with onset phase reset and optional formant preservation; latency one FFT frame | one per input | this library, after Laroche and Dolson (WASPAA 1999) |
+| `defuss-audio-processors/effects/vocoder` | `vocoder` | Channel vocoder: 8 to 32 log-spaced fourth-order bands, an envelope follower per band, carrier flattening (the output follows the modulator), formant shift and unvoiced sibilance | 4 in (carrier L, R, modulator L, R), 2 out | this library, after Dudley (J. O. Smith III, SASP) |
+| `defuss-audio-processors/effects/tape_stop` | `tapeStop` | Tape stop and restart: the read head slows to a halt along a curve, spins back up to the original speed (never above), then crossfades onto the live input in 20 ms | one per input | this library |
+| `defuss-audio-processors/effects/stutter` | `stutter` | Beat repeat of a tempo-synced slice with gate length, decay per repeat and raised-cosine declick fades; inactive passes bit for bit | one per input | this library |
 
 ### Analysis ([c/analysis/ARCH.md](c/analysis/ARCH.md))
 
@@ -62,6 +74,9 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/analysis/chords` | `rankAudio`, `ChordGesture`, `rankNotes`, `learnProfile`, ... | Ranks up to five chord names for one strum, held chord or set of notes; not a processor | an API, see [Chord ranking](#chord-ranking) | defuss chord-ranking lab |
 | `defuss-audio-processors/analysis/sung_notes` | `SungNotes`, `sungNotes`, `combine` | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | an API, see [Sung notes](#sung-notes) | this library |
 | `defuss-audio-processors/analysis/loudness_meter` | `loudnessMeter` | EBU R 128 loudness meter: momentary, short-term and integrated loudness, loudness range, maximum true peak | 2 in; 7 out: the readings, each held for 100 ms | this library |
+| `defuss-audio-processors/analysis/correlation_meter` | `correlationMeter` | Stereo correlation (-1 to 1), balance and side-over-mid energy in dB, one-pole averaged | 2 in; 3 out: the readings, every sample | this library |
+| `defuss-audio-processors/analysis/key_detect` | `detectKey`, `KeyDetector`, `camelot`, `keyName`, `keyProfile` | Ranks the 24 major and minor keys of a recording, each with its Camelot code, from its chroma and Faraldo's EDM key profiles (or Krumhansl-Kessler, Temperley); not a processor | an API, see [Key detection](#key-detection) | this library; profiles from Faraldo et al. (ECIR 2016, AES 2017), Krumhansl and Kessler (1982), Temperley (2007) |
+| `defuss-audio-processors/analysis/tempo_detect` | `detectTempo`, `TempoDetector` | Tempo in BPM of a recording with a steady beat, the time of its first beat, a confidence and the runner-up tempi; not a processor | an API, see [Tempo detection](#tempo-detection) | this library |
 
 ### Modulators ([c/modulators/ARCH.md](c/modulators/ARCH.md))
 
@@ -71,6 +86,8 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/modulators/synth_lfo` | `synthLfo`, `customShape` | LFO with Vital's shapes or a drawn one, free, tempo-synced or keytracked | generator, 2 out | Vital |
 | `defuss-audio-processors/modulators/random_lfo` | `randomLfo` | Random LFO: perlin noise, sample and hold, half sine or Lorenz attractor | generator, 2 out | Vital |
 | `defuss-audio-processors/modulators/trigger_random` | `triggerRandom` | A random value per note-on | generator, 1 out | Vital |
+| `defuss-audio-processors/modulators/envelope_follower` | `envelopeFollower` | The level of a stereo input as a control in [0, 1], peak or RMS, mapped in dB, invertible for ducking | 2 in, 1 out | this library |
+| `defuss-audio-processors/modulators/step_gate` | `stepGate`, `stepPattern` | Trance gate: up to 32 step levels at a tempo division with swing, gate length, attack and release, depth and a right-channel step offset | generator, 2 out | this library |
 
 ### Producers ([c/producers/ARCH.md](c/producers/ARCH.md))
 
@@ -93,7 +110,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 
 Each processor's `spec.params` lists every parameter with its default, range and unit; the source is `src/<group>/<module>.ts`. The Wasm module clamps values to those ranges. trapezoidal_svf, onepole_filter, linkwitz_riley_filter and the plate also clamp their frequencies to 0.49 × the sample rate. Enumerated parameters take the index of their value name.
 
-A parameter event reaches the processor on its exact frame. This library's own processors and onepole_filter act on that sample; loudness_meter and loudness_match take it there, and their output shows it where their 100 ms step or 10 ms sub-block ends. The other ports from Vital apply it at the next 64-sample boundary counted from the stream start, because Vital applies a change once per `process()` call; envelope and legato_filter act on a trigger's own sample. [ARCH.md](ARCH.md#ports-from-vital) explains the rule and its exceptions.
+A parameter event reaches the processor on its exact frame. This library's own processors and onepole_filter act on that sample; loudness_meter and loudness_match take it there, and their output shows it where their 100 ms step or 10 ms sub-block ends; pitch_shifter takes `semitones`, `cents` and `formant` with its next FFT frame, one every 512 samples at 48 kHz. The other ports from Vital apply it at the next 64-sample boundary counted from the stream start, because Vital applies a change once per `process()` call; envelope and legato_filter act on a trigger's own sample. [ARCH.md](ARCH.md#ports-from-vital) explains the rule and its exceptions.
 
 ## Install
 
@@ -121,13 +138,15 @@ const [left, right] = await trapezoidalSvf.render({
 const wet = await plate.render({ sampleRate: 48000, input: [left], params: { decay: 2.5 }, tail: 3 });
 ```
 
+A processor with latency, the limiter (its lookahead) and pitch_shifter (`pitchShifterLatency(sampleRate)` frames, 2,047 at 48 kHz), needs a `tail` of at least that latency, or the end of the input stays inside it.
+
 Events on one frame apply in the order you list them, so a reset listed after a note-on of its frame cancels that note-on. A reset keeps the parameters. A reset clears all audio state, so silence after a reset gives exactly a fresh instance's output (`tests/runtime.test.ts` checks every processor). A port from Vital keeps the control state Vital's reset keeps: its 64-sample grid, parameter glides and LFO phases. `render` rejects an event whose frame is not a finite number and a reset event that also carries `param` or `value`.
 
 `ramp(param, from, to, startFrame, frames, step)` builds the events of a linear parameter ramp, one step every `step` frames (default 32). For streaming or custom loops, `createEngine(spec, await processor.load(), sampleRate, channels)` returns the `Engine` that `render` uses: fill `engine.inputs`, call `engine.process(frames)` with at most `engine.block` frames, read `engine.outputs`.
 
 ### Generators
 
-The modulators, sample_source, noise, legato_filter and portamento_slope are generators: they take no input, so `render` takes a number of `frames` instead. A trigger is a parameter event, such as a `gate` of 1 for a note-on and 0 for a note-off:
+Every modulator but envelope_follower, which reads a stereo input, is a generator, and so are sample_source, noise, legato_filter and portamento_slope: they take no input, so `render` takes a number of `frames` instead. A trigger is a parameter event, such as a `gate` of 1 for a note-on and 0 for a note-off:
 
 ```ts
 import { envelope } from 'defuss-audio-processors/modulators/envelope';
@@ -143,7 +162,7 @@ const [env] = await envelope.render({
 });
 ```
 
-envelope and legato_filter act on a trigger's own sample; synth_lfo, random_lfo, trigger_random, sample_source and portamento_slope act on a note-on at the next 64-sample boundary. noise has no trigger: a `seed` event restarts its sequence on that sample. `customShape(points)` from the synth_lfo entry point returns the events that draw a custom LFO shape. Live, a generator has no input rings and makes one render quantum per audio callback.
+envelope and legato_filter act on a trigger's own sample; synth_lfo, random_lfo, trigger_random, sample_source and portamento_slope act on a note-on at the next 64-sample boundary. noise has no trigger: a `seed` event restarts its sequence on that sample. step_gate acts on a `restart` event (value 1) on its own sample: step 1 starts there. `customShape(points)` from the synth_lfo entry point returns the events that draw a custom LFO shape, and `stepPattern(levels)` from step_gate's the events that set the pattern and step count. Live, a generator has no input rings and makes one render quantum per audio callback.
 
 ### Playing a recording
 
@@ -274,6 +293,37 @@ A note counts once its pitch has stayed within 40 cents of one semitone for 120 
 
 VERIFIED (`tests/analysis/sung_notes.test.ts`): synthetic bass, tenor and soprano phrases with vibrato, glides, scoops and breath noise at 22.05, 44.1 and 48 kHz give exactly their notes. VERIFIED (`scripts/sung-eval.mjs`, 2026-12-05): on the 58 stable 300 ms windows of the Cantoria vocal quartet's separately recorded parts, each part gives exactly the reference note (232 of 232), and the four parts combined give exactly the reference pitch-class set and bass in 58 of 58. VERIFIED (`make e2e`): Node and Chromium return the notes C4, E4 and G4 for a synthesized phrase, whole and in 128-frame blocks.
 
+### Key detection
+
+The key detector ranks the 24 major and minor keys of a whole recording, each with its Camelot code, the wheel DJs mix by. It sums the chord ranker's chroma over half-second segments and correlates it with key profiles rotated to each tonic; the default profile is Faraldo's EDM profile, measured on electronic dance music.
+
+```ts
+import { detectKey, KeyDetector } from 'defuss-audio-processors/analysis/key_detect';
+
+const { keys, chroma } = await detectKey(recording);          // { sampleRate, channels }
+keys[0];   // { key: 'C major', tonic: 0, mode: 'major', camelot: '8B', score: 0.77 }
+await detectKey(recording, { profile: 'krumhansl', chroma: 'nnls' });
+```
+
+`keys` holds all 24 keys, best first; `score` is the Pearson correlation of the recording's chroma with the key's profile (-1 to 1). `chroma` is the recording's pitch-class profile from C, its largest bin 1. Profiles: `edma` (default; Faraldo et al., EDM medians), `bgate` (Faraldo et al. 2017, non-diatonic degrees zeroed), `krumhansl` (Krumhansl and Kessler's probe-tone ratings), `temperley` (Kostka-Payne). Chroma: `fusion` (default), `nnls` or `peak`, the chord ranker's three front ends. Silence gives `keys: []`. `KeyDetector.open({ sampleRate, channels? })` takes blocks with `push()`; `result()` ranks the half-second segments complete so far, `finish()` adds the rest. `camelot(tonic, mode)` and `keyName(tonic, mode)` name a key.
+
+VERIFIED (`tests/analysis/key_detect.test.ts`): I-IV-V-I cadences of additive tones rank their key first in all 24 keys at 44.1 and 48 kHz with every profile and chroma; `docs/audio/keys.wav` (C, Am, F, G) reads C major with EDMA, BGATE and Krumhansl. The relative minor shares the major key's notes, so a progression such as Am F C G cannot be told from C Am F G by its chroma. VERIFIED (`make e2e`): Node and Chromium read the guitar take `input/c-major.wav` as C major (8B), whole and in 128-frame blocks. [c/analysis/ARCH.md](c/analysis/ARCH.md#key-detection) has the method and the measurements.
+
+### Tempo detection
+
+The tempo detector finds the beat rate of a recording with a steady beat, the time of its first beat and the tempi it compared.
+
+```ts
+import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tempo_detect';
+
+const { bpm, confidence, beatOffset, candidates } = await detectTempo(recording, { min: 60, max: 200, prior: 128 });
+const beats = (k: number) => beatOffset + (k * 60) / bpm;   // seconds of beat k
+```
+
+`bpm` is the beat rate between `min` and `max` (defaults 60 and 200; 30 to 300); `prior` (default 128) centers the one-octave tempo prior that, with pulse trains, picks between a tempo and its half or double. `beatOffset` is the time of the first beat in seconds, from -1/8 to 7/8 of a beat (a recording that starts on the beat may read a few ms negative). `confidence` (0 to 1) is the autocorrelation of the onset envelope one beat apart. `candidates` lists the tempi compared, best first, scores relative to the best. Silence, a constant or a recording shorter than two beats at `max` (about 0.6 s at the default 200 BPM) give `bpm: 0` and no candidates. `TempoDetector.open({ sampleRate, channels? })` takes blocks with `push()`; `result()` estimates from the audio so far, `envelope()` returns the onset and kick envelopes (100 frames per second), `finish()` adds the last frames. The tempo is one number for the whole recording: the detector does not follow a tempo that drifts.
+
+VERIFIED (`tests/analysis/tempo_detect.test.ts`): four-on-the-floor loops at 120, 128, 138 and 174 BPM read within 0.1 BPM with no octave error and the first beat within 15 ms; `docs/audio/groove.wav` reads 100 BPM within 0.1. VERIFIED (`make e2e`): Node and Chromium read a synthesized click track at 128 BPM from 0.25 s as 128.0005 BPM with its first beat at 0.2501 s, whole and in 128-frame blocks. [c/analysis/ARCH.md](c/analysis/ARCH.md#tempo-detection) has the method, the measurements and a known octave confusion.
+
 ### Comparing processed and dry signals
 
 An A/B comparison of a dry and a processed signal should judge the processing, not a difference in level. `loudnessMatch` takes the dry signal as its reference and the processed one as its signal, and outputs the processed signal at the dry one's loudness (ITU-R BS.1770-4, over the last `window` seconds), so switching between the two compares the processing, not the level:
@@ -362,7 +412,7 @@ static void strip_process(channel_strip *s, const float *in, float *out, uint32_
 }
 ```
 
-`wasm/abi.h` turns such a module into a Wasm processor that this package's `Engine` and worklet can drive; `wasm/effects/plate.c` shows a module with fixed I/O. `c/analysis/fft.h`, `c/analysis/yin.h` and the tap detector's `c/analysis/tap_spectrum.h` use the vendored PFFFT, so a build that includes them also compiles `c/pffft/pffft.c`.
+`wasm/abi.h` turns such a module into a Wasm processor that this package's `Engine` and worklet can drive; `wasm/effects/plate.c` shows a module with fixed I/O. `c/analysis/fft.h` calls the vendored PFFFT, and so does every core that includes it: `yin.h`, the tap detector's `tap_spectrum.h`, the chord ranker's `chord_spectral.h` (and through it `key_detect.h`), `basic_pitch.h`, `sung_notes.h`, `tempo_detect.h` and `c/effects/pitch_shifter.h`. A build that includes any of them also compiles `c/pffft/pffft.c`.
 
 ## Build from source
 
@@ -381,24 +431,39 @@ make oracle  # rebuild Vital's original modules natively and re-record tests/fix
 
 VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-04, while other jobs held the load average near 7, so absolute figures may read up to 20% high) rendered 20 s of stereo noise at 48 kHz through each processor in the table (mono for single-input ones, 20 s of output for generators), best of five, including the copies into and out of Wasm memory. Modules with SIMD paths run their channels, voices, internal lines, consecutive samples or true-peak phases in four lanes; each header records its interleaved A/B against the scalar build, which load does not skew, because the builds alternate round by round.
 
+VERIFIED: the rows of the fifteen processors of the EDM plan (correlation_meter, clipper, dynamic_eq, exciter, frequency_shifter, parametric_eq, pitch_shifter, sidechain_compressor, stereo_imager, stutter, tape_stop, transient_shaper, vocoder, envelope_follower and step_gate) come from `make bench` on the same machine on 2026-12-05 (Node 26.13.1 and Bun 1.4.3), while other jobs held the load average near 8, so they may read up to 20% high as well: in that run the older rows' processors measured a median 5% slower than in the table (from 15% faster to 16% slower). The modules whose defaults leave the input untouched run with settings from `scripts/bench.mjs`: parametric_eq with all eight bands on, stereo_imager at width 1.5 with mono below 120 Hz, stutter repeating, and tape_stop stopping every 5 s and starting 2 s later, so its ramps fill 80% of the render. dynamic_eq runs its defaults, under which the cut on noise mostly holds at the range, so its coefficients are reused; with a gain that moves on every sample it measured 14.3 ns per sample in Node and 10.7 in Bun in the A/B of its header.
+
 | Processor | ns per sample, Node | ns per sample, Bun | Times realtime, Node |
 |---|---|---|---|
+| analysis/correlation_meter (stereo in, 3 readings out) | 5.2 | 5.4 | 1,998 |
 | analysis/loudness_meter (stereo in, 7 readings out) | 6.9 | 8.4 | 1,518 |
 | analysis/yin (window 2,048, hop 10 ms, per input sample) | 12.5 | 13.3 | 1,669 |
 | effects/adaa_saturate, tanh | 9.3 | 8.7 | 1,122 |
 | effects/adaa_saturate, cubic | 5.0 | 5.3 | 2,095 |
 | effects/chorus | 21.8 | 21.6 | 477 |
+| effects/clipper (4x oversampling) | 17.0 | 16.7 | 612 |
 | effects/compressor | 23.6 | 26.8 | 442 |
 | effects/delay | 4.9 | 5.0 | 2,125 |
 | effects/delay_line | 2.7 | 2.6 | 3,882 |
 | effects/distortion | 1.8 | 1.8 | 5,692 |
+| effects/dynamic_eq (defaults: on noise the cut holds at the range) | 5.0 | 4.9 | 2,077 |
 | effects/equalizer | 9.3 | 10.4 | 1,114 |
+| effects/exciter | 11.7 | 13.4 | 891 |
 | effects/flanger | 3.8 | 4.1 | 2,725 |
+| effects/frequency_shifter | 12.4 | 12.4 | 840 |
 | effects/gate | 2.8 | 2.9 | 3,697 |
 | effects/limiter (5 ms lookahead) | 5.6 | 5.9 | 1,850 |
+| effects/parametric_eq (eight bands on) | 14.2 | 13.9 | 731 |
 | effects/phaser | 25.6 | 25.5 | 407 |
+| effects/pitch_shifter (2,048-sample frames, hop 512) | 37.9 | 40.2 | 275 |
 | effects/plate (mono in, stereo out, per input sample) | 7.3 | 7.5 | 2,839 |
 | effects/reverb | 24.6 | 26.8 | 424 |
+| effects/sidechain_compressor (4 inputs, per input sample) | 2.8 | 3.1 | 1,848 |
+| effects/stereo_imager (width 1.5, mono below 120 Hz) | 2.4 | 2.5 | 4,350 |
+| effects/stutter (repeating) | 0.7 | 0.8 | 14,663 |
+| effects/tape_stop (stop and start ramps 80% of the time) | 5.9 | 5.7 | 1,770 |
+| effects/transient_shaper | 7.3 | 8.4 | 1,419 |
+| effects/vocoder (4 inputs, per input sample) | 10.6 | 10.7 | 490 |
 | filters/comb_filter | 3.7 | 3.6 | 2,822 |
 | filters/dc_filter | 3.0 | 3.2 | 3,510 |
 | filters/decimator | 4.8 | 4.8 | 2,152 |
@@ -416,7 +481,9 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-0
 | filters/trapezoidal_svf | 3.4 | 3.6 | 3,025 |
 | filters/upsampler | 0.8 | 0.9 | 12,996 |
 | modulators/envelope | 5.4 | 4.9 | 3,829 |
+| modulators/envelope_follower (stereo in, 1 out, per input sample) | 2.5 | 2.8 | 4,142 |
 | modulators/random_lfo | 2.0 | 2.0 | 10,648 |
+| modulators/step_gate (2 outputs, per frame) | 3.6 | 3.9 | 5,851 |
 | modulators/synth_lfo | 7.3 | 6.9 | 2,834 |
 | modulators/trigger_random | 0.8 | 0.9 | 26,726 |
 | producers/noise | 2.4 | 2.5 | 8,672 |
@@ -426,7 +493,7 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-0
 | utilities/peak_meter | 2.1 | 2.2 | 5,022 |
 | utilities/portamento_slope | 0.5 | 0.8 | 42,205 |
 
-VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 34 KB (legato_filter 1,045 B to yin 33,877 B, 2026-12-04).
+VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 58 KB (legato_filter 1,045 B to pitch_shifter 57,066 B, 2026-12-05); tape_stop and stutter hold 4,160 and 2,304 KiB for their buffers of 6.4 s and 6 s per channel.
 
 VERIFIED: `scripts/tapping-eval.mjs` on the same machine (2026-12-05, Node 26.13.1 and Bun 1.4.3, load average near 7) ran the tap detector over the 154 s of the evaluation's 16 takes at 24 kHz in 39 ms with Node (3,944 times realtime) and 42 ms with Bun, 7.4 and 6.9 times faster than defuss-drum-machine's original, which computes its FFT in Wasm and the rest in JavaScript. Its Wasm module is 53,287 bytes.
 
@@ -440,4 +507,4 @@ VERIFIED: one YIN analysis takes 1.4 to 1.6 µs (p50) for a 512-sample window an
 
 ## License
 
-GPL-3.0-or-later, because modules are ported from Vital's GPL-3.0-or-later sources (`vendor/vital/`, Copyright 2013-2019 Matt Tytel). The tap detector derives from defuss-drum-machine, which its author relicensed from AGPL-3.0-only to GPL-3.0-or-later for this port; its test recordings are CC0 (`tests/fixtures/analysis/tapping/RECORDINGS.md`). The bundled ringbuf.js is MPL-2.0 and the vendored PFFFT (`c/pffft/`, compiled into the analysis modules) is under the FFTPACK v5 license; see [THIRD_PARTY.txt](THIRD_PARTY.txt). This package is not affiliated with Vital Audio.
+GPL-3.0-or-later, because modules are ported from Vital's GPL-3.0-or-later sources (`vendor/vital/`, Copyright 2013-2019 Matt Tytel). The tap detector derives from defuss-drum-machine, which its author relicensed from AGPL-3.0-only to GPL-3.0-or-later for this port; its test recordings are CC0 (`tests/fixtures/analysis/tapping/RECORDINGS.md`). The bundled ringbuf.js is MPL-2.0 and the vendored PFFFT (`c/pffft/`, compiled into the analysis modules that transform and into `effects/pitch_shifter`) is under the FFTPACK v5 license; see [THIRD_PARTY.txt](THIRD_PARTY.txt). This package is not affiliated with Vital Audio.

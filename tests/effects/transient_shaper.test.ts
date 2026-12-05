@@ -1,0 +1,138 @@
+import { describe, expect, test } from 'bun:test';
+import { transientShaper } from '../../src/effects/transient_shaper.ts';
+import { noise, rms, same, sine, SR } from '../dsp.ts';
+import { coefficient, gainError } from '../lib/dynamics_reference.ts';
+
+const toDb = (g: number) => 20 * Math.log10(g);
+
+interface Settings { attack: number; sustain: number; speed: number; length: number; output: number }
+const DEFAULTS: Settings = { attack: 0, sustain: 0, speed: 0.02, length: 0.2, output: 0 };
+const WINDOW = Math.round(0.02 * SR);
+
+/** The shaper as c/effects/transient_shaper.h documents it, in double: the gain on every sample. */
+function reference(input: Float32Array[], s: Settings): Float64Array {
+  const speed = coefficient(s.speed, SR), length = coefficient(s.length, SR);
+  const level = Float64Array.from(input[0]!, (_, n) => Math.max(...input.map((c) => Math.abs(c[n]!))));
+  const db = (v: number) => 20 * Math.log10(Math.max(v, 1e-6));
+  const gains = new Float64Array(level.length);
+  let a = 0, r = 0;
+  for (let n = 0; n < level.length; n++) {
+    let e = 0;
+    for (let k = Math.max(0, n - WINDOW + 1); k <= n; k++) e = Math.max(e, level[k]!);
+    a = e > a ? e + speed * (a - e) : e;
+    r = e > r ? e : e + length * (r - e);
+    const g = s.attack * Math.min(24, db(e) - db(a)) + s.sustain * Math.min(24, db(r) - db(e));
+    gains[n] = 10 ** ((Math.min(24, Math.max(-24, g)) + s.output) / 20);
+  }
+  return gains;
+}
+
+/** A tone burst after `lead` seconds of silence, decaying with time constant `tau`. */
+function burst(length: number, hz: number, tau: number, lead = 0.1, gain = 0.8): Float32Array {
+  const start = Math.round(lead * SR);
+  return Float32Array.from({ length }, (_, i) =>
+    i < start ? 0 : gain * Math.exp(-(i - start) / (tau * SR)) * Math.sin((2 * Math.PI * hz * (i - start)) / SR));
+}
+
+const render = (input: Float32Array[], params: Partial<Settings>) =>
+  transientShaper.render({ sampleRate: SR, input, params: { ...params } });
+
+/** Seconds from the loudest 5 ms window until a window is 20 dB below it. */
+function fall20(x: Float32Array): number {
+  const w = 0.005 * SR, levels: number[] = [];
+  for (let at = 0; at + w <= x.length; at += w) levels.push(rms(x, at, at + w));
+  const peak = levels.indexOf(Math.max(...levels));
+  const end = levels.findIndex((v, i) => i > peak && v < levels[peak]! / 10);
+  return ((end - peak) * w) / SR;
+}
+
+describe('transient_shaper', () => {
+  // 8.3e-4 dB at most (measured): a slow follower that has just started rising is a small difference of two floats.
+  test('noise and decaying bursts follow a double-precision model of the header within 2e-3 dB', async () => {
+    const length = SR / 2;
+    const inputs = [[burst(length, 200, 0.1), burst(length, 3000, 0.03, 0.2, 0.3)],
+      [noise(length, 1, 0.5).map((v, i) => v * Math.exp(-i / (0.1 * SR))), noise(length, 2, 0.01)]];
+    const cases: Partial<Settings>[] = [{ attack: 1, sustain: 1 }, { attack: -1, sustain: -0.5, speed: 0.001, length: 2 },
+      { attack: 0.3, sustain: -1, speed: 0.1, length: 0.02, output: 6 }];
+    for (const input of inputs)
+      for (const c of cases) {
+        const g = reference(input, { ...DEFAULTS, ...c });
+        const out = await render(input, c);
+        out.forEach((y, ch) => expect({ ...c, ch, ok: gainError(y, input[ch]!, g) < 2e-3 }).toEqual({ ...c, ch, ok: true }));
+      }
+  });
+
+  test('attack, sustain and output 0 pass the input bit for bit', async () => {
+    const input = [noise(SR / 2, 1, 0.9), burst(SR / 2, 200, 0.1)];
+    for (const params of [{}, { speed: 0.001, length: 2 }]) {
+      const out = await render(input, params);
+      out.forEach((y, c) => expect(same(y, input[c]!)).toBe(true));
+    }
+  });
+
+  test('steady tones pass at unity gain: the window maximum does not ripple with the waveform', async () => {
+    for (const hz of [30, 50, 100, 1000, 5000])
+      for (const params of [{ attack: 1, sustain: 1 }, { attack: -1, sustain: -1 }]) {
+        const x = sine(SR / 2, hz, 0.5);
+        const [y] = await render([x, x], params);
+        let worst = 0;
+        for (let n = 0.2 * SR; n < x.length; n++) if (Math.abs(x[n]!) > 1e-3) worst = Math.max(worst, Math.abs(toDb(y![n]! / x[n]!)));
+        expect({ hz, ...params, ok: worst < 0.01 }).toEqual({ hz, ...params, ok: true });
+      }
+  });
+
+  test('attack raises or lowers the onset of a decaying burst and leaves its tail alone', async () => {
+    const x = burst(SR / 2, 200, 0.1), on = 0.1 * SR;
+    const first = (y: Float32Array) => toDb(rms(y, on, on + 0.01 * SR) / rms(x, on, on + 0.01 * SR));
+    const [up] = await render([x, x], { attack: 1 });
+    const [down] = await render([x, x], { attack: -1 });
+    expect(first(up!)).toBeGreaterThan(12); // +19.2 dB measured
+    expect(first(down!)).toBeLessThan(-10); // -13.1 dB measured
+    // Once the slow-attack follower has caught the falling envelope, the attack difference is 0 and the gain exactly 1.
+    const tail = on + 0.15 * SR;
+    expect(same(up!.subarray(tail), x.subarray(tail))).toBe(true);
+    expect(same(down!.subarray(tail), x.subarray(tail))).toBe(true);
+  });
+
+  test('sustain shortens or lengthens the decay', async () => {
+    const x = burst(SR, 200, 0.1);
+    const [short] = await render([x, x], { sustain: -1 });
+    const [long] = await render([x, x], { sustain: 1 });
+    expect(fall20(x)).toBeCloseTo(0.23, 1); // 0.1 s ln 10, in 5 ms steps
+    expect(fall20(short!)).toBeLessThan(0.15); // 0.135 s measured
+    expect(fall20(long!)).toBeGreaterThan(0.4); // 0.51 s measured
+  });
+
+  test('each difference is capped at 24 dB and the gain at +-24 dB, the output gain on top', async () => {
+    const x = burst(SR / 2, 200, 0.05, 0.1, 0.9);
+    for (const [params, bound] of [[{ attack: 1, sustain: 1, output: 3 }, 27], [{ attack: -1, sustain: -1, output: -3 }, -27],
+      [{ attack: 0.5 }, 12], [{ attack: -0.25 }, -6]] as const) {
+      const [y] = await render([x, x], params);
+      const gains = Array.from(y!, (v, n) => (Math.abs(x[n]!) > 1e-3 ? toDb(v / x[n]!) : NaN)).filter((v) => !Number.isNaN(v));
+      const extreme = bound > 0 ? Math.max(...gains) : Math.min(...gains);
+      expect(Math.abs(extreme - bound)).toBeLessThan(1e-3); // reached on the onset, never passed
+    }
+  });
+
+  test('detection is linked: a burst in one channel sets the gain of the other', async () => {
+    const x = burst(SR / 2, 200, 0.1), steady = sine(SR / 2, 1000, 0.05);
+    const [l, r] = await render([steady, x], { attack: 1 });
+    const g = reference([steady, x], { ...DEFAULTS, attack: 1 });
+    expect(gainError(l!, steady, g)).toBeLessThan(2e-3);
+    expect(gainError(r!, x, g)).toBeLessThan(2e-3);
+    expect(rms(l!, 0.1 * SR, 0.11 * SR)).toBeGreaterThan(2 * rms(steady, 0.1 * SR, 0.11 * SR));
+  });
+
+  test('a reset at frame n gives the same samples from n on as a fresh render of the rest', async () => {
+    const n = 5001;
+    const input = [burst(SR / 2, 200, 0.1, 0.05), noise(SR / 2, 2, 0.3)];
+    const params = { attack: 0.7, sustain: -0.6 };
+    const reset = await transientShaper.render({ sampleRate: SR, input, params, events: [{ frame: n, reset: true }] });
+    const plain = await transientShaper.render({ sampleRate: SR, input, params });
+    const fresh = await transientShaper.render({ sampleRate: SR, input: input.map((c) => c.subarray(n)), params });
+    reset.forEach((y, c) => {
+      expect(same(y.subarray(n), fresh[c]!)).toBe(true);
+      expect(same(plain[c]!.subarray(n), fresh[c]!)).toBe(false);
+    });
+  });
+});

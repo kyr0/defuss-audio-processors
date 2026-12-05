@@ -11,8 +11,8 @@ import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
-  | 'effect' | 'generator' | 'modulator' | 'pitch' | 'events' | 'meter' | 'split' | 'match'
-  | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler';
+  | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match'
+  | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo';
 
 export interface Card {
   group: string;
@@ -27,12 +27,12 @@ export interface Card {
 }
 
 export const GROUPS = [
-  { id: 'effects', title: 'Effects', blurb: 'Saturation, modulation, delays, dynamics and space.' },
+  { id: 'effects', title: 'Effects', blurb: 'Saturation, dynamics, EQ, modulation, stereo, pitch, delays, space and stutter.' },
   { id: 'filters', title: 'Filters', blurb: 'Filter models, crossovers and the resampling stages.' },
-  { id: 'modulators', title: 'Modulators', blurb: 'Envelopes and LFOs. Their output is the gain of the input here, so you hear them.' },
+  { id: 'modulators', title: 'Modulators', blurb: 'Envelopes, LFOs, a trance gate and an envelope follower. Their output is the gain of the input here, so you hear them.' },
   { id: 'producers', title: 'Producers', blurb: 'Sources: noise and a sample player that plays the selected input.' },
   { id: 'utilities', title: 'Utilities', blurb: 'Meters, loudness matching, glide and voice logic, resampling.' },
-  { id: 'analysis', title: 'Analysis', blurb: 'FFT, pitch, loudness, taps, notes and chords, in Wasm.' },
+  { id: 'analysis', title: 'Analysis', blurb: 'FFT, pitch, loudness, stereo correlation, taps, notes, chords, key and tempo, in Wasm.' },
 ] as const;
 
 const TOOLS: Record<string, { kind: Kind; symbol: string }> = {
@@ -42,15 +42,23 @@ const TOOLS: Record<string, { kind: Kind; symbol: string }> = {
   'analysis/basic_pitch': { kind: 'basic_pitch', symbol: 'noteActivations' },
   'analysis/sung_notes': { kind: 'sung_notes', symbol: 'SungNotes' },
   'utilities/resampler': { kind: 'resampler', symbol: 'resample' },
+  'analysis/key_detect': { kind: 'key', symbol: 'detectKey' },
+  'analysis/tempo_detect': { kind: 'tempo', symbol: 'detectTempo' },
 };
 
-/** Processors whose output is not audio, by name. */
+/** Processors whose output is not audio, or whose inputs are not one recording, by name. A keyed effect takes the
+ * card's input and a second recording, its key (KEY_INPUTS); a follower is a modulator whose own input is the key and
+ * whose output is the gain of the card's input. */
 const KINDS: Record<string, Kind> = {
-  envelope: 'modulator', synth_lfo: 'modulator', random_lfo: 'modulator', trigger_random: 'modulator',
+  envelope: 'modulator', synth_lfo: 'modulator', random_lfo: 'modulator', trigger_random: 'modulator', step_gate: 'modulator',
+  envelope_follower: 'follower', sidechain_compressor: 'keyed', vocoder: 'keyed',
   portamento_slope: 'pitch', legato_filter: 'events',
-  peak_meter: 'meter', loudness_meter: 'meter', yin: 'meter',
+  peak_meter: 'meter', loudness_meter: 'meter', yin: 'meter', correlation_meter: 'meter',
   linkwitz_riley_filter: 'split', loudness_match: 'match',
 };
+
+/** Modulators whose card plays an event pattern, offline and live (site/processor-card.ts, pattern()). */
+export const PATTERNED: ReadonlySet<string> = new Set(['envelope', 'synth_lfo', 'random_lfo', 'trigger_random', 'portamento_slope']);
 
 /** Parameters a card does not show: synth_lfo's custom shape is drawn by customShape events, not knobs. */
 const HIDDEN: Record<string, readonly string[]> = {
@@ -59,6 +67,8 @@ const HIDDEN: Record<string, readonly string[]> = {
   legato_filter: ['trigger'],
   // its card shows one knob per type instead, each in that type's unit (site/distortion-modes.ts)
   distortion: ['drive'],
+  // the default pattern has 16 steps; 16 more knobs would crowd the card, and stepPattern() sets them in code
+  step_gate: Array.from({ length: 16 }, (_, k) => `step${k + 17}`),
 };
 
 /** Parameters that are events, not settings: a button sends them. */
@@ -67,6 +77,7 @@ const EVENTS: Record<string, { label: string; value: number; hold?: boolean }[]>
   noteOn: [{ label: 'Note on', value: 1 }],
   kill: [{ label: 'Kill', value: 1 }],
   trigger: [{ label: 'Note on', value: 2 }, { label: 'Note off', value: 5 }],
+  restart: [{ label: 'Restart', value: 1 }],
 };
 
 /** Starting values that make a module audible on the example recordings; the knobs reset (double click) to the
@@ -79,20 +90,48 @@ const PRESETS: Record<string, Record<string, number>> = {
   trapezoidal_svf: { cutoff: 800, q: 2 }, equalizer: { lowGain: 6, bandGain: 6, highGain: 4 },
   envelope: { attack: 0.02, decay: 0.4, sustain: 0.4, release: 0.5 }, random_lfo: { sync: 0, frequency: 8 }, portamento_slope: { time: 0.3, notesHeld: 2, target: 67 },
   noise: { level: -24 },
+  // The EDM modules, with the settings their authors measured on these recordings (the units' handoffs, 2026-12-05).
+  sidechain_compressor: { threshold: -30, ratio: 10, attack: 0.002, release: 0.15 },
+  transient_shaper: { attack: 0.5, sustain: -0.5, output: -6 },
+  envelope_follower: { attack: 0.002, release: 0.15, low: -40, high: -6, invert: 1 },
+  dynamic_eq: { type: 2, frequency: 4000, q: 0.707, threshold: -40, ratio: 10, range: -18, attack: 0.001, release: 0.1, detectorFrequency: 8000, detectorQ: 1 },
+  parametric_eq: { b1Type: 4, b1Frequency: 80, b3Type: 1, b3Gain: -6, b3Q: 1.4, b6Type: 1, b6Gain: 8, b6Q: 2, b7Type: 3, b7Gain: 6 },
+  clipper: { drive: 12, knee: 0.3 },
+  exciter: { amount: 0.6, drive: 18, even: 0.5 },
+  stereo_imager: { width: 1.8, monoBelow: 150 },
+  frequency_shifter: { shift: 4, mix: 0.5, feedback: 0.6, spread: 1 },
+  tape_stop: { stopTime: 1, startTime: 0.5 },
+  stutter: { bpm: 100, division: 3 },
+  pitch_shifter: { semitones: 12 },
 };
 
-/** Whole-number parameters (voice counts, MIDI notes, seeds). */
 /** Parameters a module reads for one value of another only: the card shows their control while that value is set. */
 const WHEN: Record<string, Record<string, [string, number]>> = { noise: { density: ['color', 5] } };
 
+/** Whole-number parameters (voice counts, MIDI notes, seeds), by name in every module and by module where the name
+ * also stands for a fraction elsewhere (synth_lfo's stereo is a phase offset, step_gate's a step count). */
 const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits']);
+const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'] };
 
-/** Cards that start on another recording than the page's: time effects and the gate need short sounds with silence
- * between, which the dense page recordings lack. Each such card has its own input picker. VERIFIED: e2e/docs.ts
- * measures the gate's preset closing on the plucks (28% of the sounding 20 ms blocks, 2026-12-05). */
+/** Cards that start on a recording of their own, each with its own input picker: time effects and the gate need short
+ * sounds with silence between, which the dense page recordings lack; the drum effects and the tempo detector need a
+ * beat; the keyed cards hear the keys under their key. VERIFIED: e2e/docs.ts measures the gate's preset closing on the
+ * plucks (28% of the sounding 20 ms blocks, 2026-12-05). */
 const CARD_INPUTS: Record<string, string> = {
   'effects/delay': 'plucks', 'effects/delay_line': 'plucks', 'effects/gate': 'plucks', 'effects/reverb': 'plucks', 'effects/plate': 'plucks',
+  'effects/transient_shaper': 'groove', 'effects/clipper': 'groove', 'effects/dynamic_eq': 'groove', 'effects/tape_stop': 'groove', 'effects/stutter': 'groove',
+  'effects/sidechain_compressor': 'keys', 'effects/vocoder': 'keys', 'modulators/envelope_follower': 'keys', 'effects/pitch_shifter': 'voice',
+  'analysis/key_detect': 'keys', 'analysis/tempo_detect': 'groove',
 };
+/** The second recording of the keyed and follower cards, with its label: the sidechain compressor and the envelope
+ * follower duck the keys on the groove's hits, the vocoder makes the keys speak with the voice. */
+const KEY_INPUTS: Record<string, { label: string; recording: string }> = {
+  'effects/sidechain_compressor': { label: 'key', recording: 'groove' },
+  'effects/vocoder': { label: 'modulator', recording: 'voice' },
+  'modulators/envelope_follower': { label: 'key', recording: 'groove' },
+};
+/** The input picker's label where the card's input has a role of its own. */
+const INPUT_LABELS: Record<string, string> = { 'effects/vocoder': 'carrier' };
 export const RECORDING_TITLES: [string, string][] = [['keys', 'Keys'], ['groove', 'Groove'], ['voice', 'Voice'], ['plucks', 'Plucks']];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -142,8 +181,8 @@ export async function catalog(root: string, load: (path: string) => Promise<Reco
 }
 
 /** The knob attributes for a parameter: its scale and readout from its unit and range. */
-export function knobStyle(p: ParamSpec): { scale: string; format: string; unit: string; exponent?: number; step: string; origin?: number } {
-  const integer = INTEGER.has(p.name), step = integer ? '1' : 'any';
+export function knobStyle(p: ParamSpec, integer = INTEGER.has(p.name)): { scale: string; format: string; unit: string; exponent?: number; step: string; origin?: number } {
+  const step = integer ? '1' : 'any';
   const span = p.min > 0 && p.max / p.min >= 50;
   const origin = p.min < 0 && p.max > 0 ? 0 : undefined;
   switch (p.unit) {
@@ -165,8 +204,8 @@ export function knobStyle(p: ParamSpec): { scale: string; format: string; unit: 
 
 const label = (name: string) => name.replace(/([a-z])([A-Z0-9])/g, '$1 $2').toLowerCase();
 
-function knob(id: string, p: ParamSpec, size: string, extra = '', value = p.default): string {
-  const s = knobStyle(p), inputId = `${id}-${p.name}`;
+function knob(id: string, p: ParamSpec, size: string, extra = '', value = p.default, integer?: boolean): string {
+  const s = knobStyle(p, integer), inputId = `${id}-${p.name}`;
   const attrs = [
     `class="knob"`, size && `data-size="${size}"`, `data-scale="${s.scale}"`, `data-format="${s.format}"`,
     s.unit && `data-unit="${s.unit}"`, s.exponent && `data-exponent="${s.exponent}"`, s.origin !== undefined && `data-origin="${s.origin}"`,
@@ -200,7 +239,7 @@ export function controls(card: Card): { rack: string; events: string } {
       rack.push(`<div class="dap-field"><label class="label" for="${inputId}">seed</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="seed" min="${p.min}" max="${p.max}" step="1" value="${p.default}" /></div>`);
     } else {
       const when = WHEN[spec.name]?.[p.name];
-      rack.push(knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start));
+      rack.push(knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start, INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name)));
     }
   }
   // sample_source sizes its capacity to the sample it gets; the others show theirs.
@@ -209,7 +248,7 @@ export function controls(card: Card): { rack: string; events: string } {
     rack.push(knob(id, { name: c.name, default: c.default, min: 0, max: c.max, unit: 's' }, size, 'data-capacity title="Buffer size, fixed when a run starts"'));
   }
   // Live, these cards play Render's event pattern too, until this switch stops it (site/processor-card.ts).
-  if (events.length && (card.kind === 'modulator' || card.kind === 'pitch'))
+  if (events.length && PATTERNED.has(spec.name))
     events.push(`<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${id}-auto" data-auto checked /><label for="${id}-auto">play the pattern live</label></div>`);
   return { rack: rack.join(''), events: events.join('') };
 }
@@ -243,6 +282,10 @@ function extras(card: Card): string {
       return `<div class="dap-tachos">${tacho('tuner', '-', 'data-format="signed" data-ticks="25" data-minor="4" data-sweep="120"', 'min="-50" max="50" low="-5" high="5" optimum="0" value="0"', 'last note')}</div>`;
     case 'analysis/tapping':
       return `<div class="dap-tachos">${tacho('bpm', 'Tempo', 'data-format="number" data-unit="BPM" data-ticks="40" data-minor="3" data-sweep="240" data-rest="40"', 'min="40" max="240" value="40"', 'from the taps')}</div>`;
+    case 'analysis/tempo_detect':
+      return `<div class="dap-tachos">${tacho('bpm', 'Tempo', 'data-format="number" data-unit="BPM" data-decimals="1" data-ticks="40" data-minor="3" data-sweep="240" data-rest="40"', 'min="40" max="240" value="40"', 'of the whole recording')}</div>`;
+    case 'analysis/correlation_meter':
+      return `<div class="dap-tachos">${tacho('correlation', 'Correlation', 'data-format="signed" data-decimals="2" data-ticks="0.5" data-minor="4" data-sweep="120" data-rest="0"', 'min="-1" max="1" low="0" high="0.5" optimum="1" value="0"', 'left against right')}</div><dl class="dap-stats" data-stats><div><dt>Correlation</dt><dd data-stat="correlation">-</dd></div><div><dt>Balance</dt><dd data-stat="balance">-</dd></div><div><dt>Side over mid</dt><dd data-stat="sideMid">-</dd></div></dl>`;
     case 'filters/linkwitz_riley_filter':
       return `<div class="toggle-group" role="group" aria-label="Band to hear" data-type="single" data-variant="outline" data-size="sm" data-band-picker><button class="toggle" type="button" aria-pressed="false" value="low">Low band</button><button class="toggle" type="button" aria-pressed="true" value="both">Both</button><button class="toggle" type="button" aria-pressed="false" value="high">High band</button></div>`;
     case 'effects/distortion': {
@@ -272,20 +315,24 @@ function levelChange(card: Card): string {
 const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'utilities/peak_meter';
 
 /** A card's own input picker: on the cards of CARD_INPUTS (their recording first) and the analyzers (microphone too);
- * empty for the others, which play the page's input. */
+ * empty for the others, which play the page's input. The keyed and follower cards also get a picker for their key,
+ * recordings only, since both play at once. */
 function inputPicker(card: Card): string {
-  const preferred = CARD_INPUTS[card.path], analyzer = ANALYZERS(card);
+  const preferred = CARD_INPUTS[card.path], analyzer = ANALYZERS(card), key = KEY_INPUTS[card.path];
   if (!preferred && !analyzer) return '';
   const id = card.path.replace('/', '-');
   const options = [['', 'page input'], ...RECORDING_TITLES, ...(analyzer ? [['mic', 'Microphone']] : [])]
     .map(([v, t]) => `<option value="${v}"${v === (preferred ?? '') ? ' selected' : ''}>${t}</option>`).join('');
-  return `<div class="dap-field dap-card-input"><label class="label" for="${id}-input">input</label><select class="select" data-size="sm" id="${id}-input" data-card-input>${options}</select></div>`;
+  const picker = `<div class="dap-field dap-card-input"><label class="label" for="${id}-input">${INPUT_LABELS[card.path] ?? 'input'}</label><select class="select" data-size="sm" id="${id}-input" data-card-input>${options}</select></div>`;
+  if (!key) return picker;
+  const keys = RECORDING_TITLES.map(([v, t]) => `<option value="${v}"${v === key.recording ? ' selected' : ''}>${t}</option>`).join('');
+  return `${picker}<div class="dap-field dap-card-input"><label class="label" for="${id}-key">${key.label}</label><select class="select" data-size="sm" id="${id}-key" data-card-key>${keys}</select></div>`;
 }
 
 /** Cards that play a module's output get an on/off switch; those with an input also a loudness match against it
  * (site/routing.ts). Meters play their input, the legato and loudness_match cards their own A/B, tools no module. */
-const SWITCHED: readonly Kind[] = ['effect', 'generator', 'split', 'modulator', 'pitch'];
-const MATCHED: readonly Kind[] = ['effect', 'split', 'modulator'];
+const SWITCHED: readonly Kind[] = ['effect', 'keyed', 'generator', 'split', 'modulator', 'follower', 'pitch'];
+const MATCHED: readonly Kind[] = ['effect', 'keyed', 'split', 'modulator', 'follower'];
 
 /** The row under a card's screen: its input picker, if any, and its switches. */
 function routing(card: Card): string {
@@ -311,6 +358,10 @@ function toolControls(card: Card): string {
       `<div class="knob" data-size="sm" data-scale="linear" data-format="time" data-default="2.4"><input class="knob-input" type="range" id="${id}-window" data-option="window" min="0.6" max="4.8" step="0.2" value="2.4" /><label class="knob-label" for="${id}-window">window</label><output class="knob-value" for="${id}-window">2.4 s</output></div>`;
     case 'resampler': return select('rate', 'target rate', ['8000', '11025', '16000', '22050', '32000', '44100', '96000'].map((v) => [v, `${Number(v) / 1000} kHz`]), '11025') +
       select('quality', 'quality', [['high', 'high'], ['fast', 'fast']], 'high');
+    case 'key': return select('profile', 'profile', [['edma', 'EDMA (EDM)'], ['bgate', 'BGATE'], ['krumhansl', 'Krumhansl-Kessler'], ['temperley', 'Temperley']], 'edma') +
+      select('chroma', 'chroma', [['fusion', 'fusion'], ['nnls', 'NNLS'], ['peak', 'peak']], 'fusion');
+    case 'tempo': return select('range', 'range', [['60-200', '60 to 200 BPM'], ['70-140', '70 to 140 BPM'], ['85-175', '85 to 175 BPM']], '60-200') +
+      `<div class="knob" data-size="sm" data-scale="linear" data-format="number" data-unit="BPM" data-default="128"><input class="knob-input" type="range" id="${id}-prior" data-option="prior" min="60" max="200" step="1" value="128" /><label class="knob-label" for="${id}-prior">prior</label><output class="knob-value" for="${id}-prior">128 BPM</output></div>`;
     default: return '';
   }
 }

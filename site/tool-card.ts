@@ -1,13 +1,16 @@
 /** The analysis tools' cards. Offline, each tool reads the whole selected recording; live, the input reaches the main
  * thread through the package's graphInput rings, block by block as it plays, and the tool's streaming API takes the
  * blocks: the same calls an app makes with a microphone. VERIFIED: e2e/docs.ts runs each tool offline and live and
- * checks the chords of keys.wav (C, Am, F, G), the nine notes of voice.wav and at least 16 taps in groove.wav. */
+ * checks the chords of keys.wav (C, Am, F, G) and its key (C major, 8B), the nine notes of voice.wav, at least 16 taps
+ * in groove.wav and its tempo (100 BPM within 1). */
 import { graphInput } from 'defuss-audio-processors';
 import { FRAMES, HOP, LOWEST_MIDI, NOTES, noteActivations, SAMPLE_RATE, SAMPLES, sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes, type AudioRanking } from 'defuss-audio-processors/analysis/chords';
 import { create as createFFT, type FFT } from 'defuss-audio-processors/analysis/fft';
+import { detectKey, KeyDetector, type KeyChoice, type KeyProfile, type KeyResult, type ChromaEngine } from 'defuss-audio-processors/analysis/key_detect';
 import { SungNotes, sungNotes, type SungNote } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, estimatePulse, measureRoom, TapDetector, type RoomProfile, type Tap } from 'defuss-audio-processors/analysis/tapping';
+import { detectTempo, TempoDetector, type Tempo } from 'defuss-audio-processors/analysis/tempo_detect';
 import { create as createResampler, resample, type Quality } from 'defuss-audio-processors/utilities/resampler';
 import { mono, playing, RingReader, RATE, source, type Graph, type Input, type Session } from './audio.ts';
 import { Card, morph, shadcn } from './card.ts';
@@ -51,6 +54,23 @@ function bands(fft: FFT, frame: Float32Array, rate: number, bins: number, window
   return out;
 }
 
+/** A key ranking: the best key large with its Camelot code, the chroma as bars, the first five keys with score bars. */
+function keyView(r: KeyResult, segments: string): string {
+  const best = r.keys[0];
+  if (!best) return '<p>No key: silence.</p>';
+  const top = Math.max(...r.keys.slice(0, 5).map((k) => Math.abs(k.score)), 1e-9);
+  const row = (k: KeyChoice, i: number) => `<tr><td>${i + 1}</td><td><b>${esc(k.key)}</b></td><td>${k.camelot}</td><td>${k.score.toFixed(3)}</td><td><span class="dap-bar" style="width:${Math.max(4, (Math.abs(k.score) / top) * 100).toFixed(0)}px"></span></td></tr>`;
+  const chroma = r.chroma.map((v, i) => `<span class="badge" data-variant="outline" title="${v.toFixed(2)}">${NAMES[i]} <span class="dap-bar" style="width:${Math.max(2, v * 40).toFixed(0)}px"></span></span>`).join('');
+  return `<p data-key="${esc(best.key)}" data-camelot="${best.camelot}"><b>${esc(best.key)} · ${best.camelot}</b> (${segments})</p><div class="dap-pills">${chroma}</div><table><thead><tr><th>#</th><th>key</th><th>Camelot</th><th>score</th><th></th></tr></thead><tbody>${r.keys.slice(0, 5).map(row).join('')}</tbody></table>`;
+}
+
+/** A tempo estimate: BPM, confidence, first beat and the tempi compared. */
+function tempoView(t: Tempo): string {
+  if (!t.bpm) return '<p>No tempo: silence, a constant or less than two beats.</p>';
+  const rows = t.candidates.slice(0, 5).map((c, i) => `<tr><td>${i + 1}</td><td>${c.bpm.toFixed(2)}</td><td>${c.score.toFixed(2)}</td><td><span class="dap-bar" style="width:${Math.max(4, c.score * 100).toFixed(0)}px"></span></td></tr>`).join('');
+  return `<p data-bpm="${t.bpm.toFixed(3)}"><b>${t.bpm.toFixed(2)} BPM</b> · confidence ${t.confidence.toFixed(2)} · first beat at ${(t.beatOffset * 1000).toFixed(1)} ms</p><table><thead><tr><th>#</th><th>BPM</th><th>score</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 const hann = (n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n));
 
 /** One second and a fifth of quiet pink-ish noise at -60 dBFS: the room tone a tap profile needs, synthesized. */
@@ -85,6 +105,17 @@ export class ToolCard extends Card {
 
   private option(name: string): string {
     return this.el.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-option="${name}"]`)?.value ?? '';
+  }
+
+  /** The key detector's options from the card's selects. */
+  private keyOptions(): { profile: KeyProfile; chroma: ChromaEngine } {
+    return { profile: this.option('profile') as KeyProfile, chroma: this.option('chroma') as ChromaEngine };
+  }
+
+  /** The tempo detector's options: the range select and the prior knob. */
+  private tempoOptions(): { min: number; max: number; prior: number } {
+    const [min, max] = this.option('range').split('-').map(Number) as [number, number];
+    return { min, max, prior: Math.min(max, Math.max(min, Number(this.option('prior')))) };
   }
 
   private show(html: string): void {
@@ -175,6 +206,24 @@ export class ToolCard extends Card {
         };
         this.screenLabel.textContent = 'offline · the stable notes found';
         this.show(`<p>${result.notes.length} notes: ${result.notes.map((n) => noteName(n.midi)).join(' ')}. As one chord's notes, rankNotes reads:</p>${rankingTable(chord)}`);
+        this.say(`${duration.toFixed(1)} s analysed in ${ms.toFixed(1)} ms`);
+        break;
+      }
+      case 'key': {
+        const result = await detectKey({ sampleRate: RATE, channels }, this.keyOptions()), ms = performance.now() - t0;
+        this.show(keyView(result, `${duration.toFixed(1)} s`));
+        this.screenLabel.textContent = 'offline · the recording; the key of the whole of it below';
+        this.say(`${duration.toFixed(1)} s ranked in ${ms.toFixed(1)} ms`);
+        break;
+      }
+      case 'tempo': {
+        const tempo = await detectTempo({ sampleRate: RATE, channels }, this.tempoOptions()), ms = performance.now() - t0;
+        if (tempo.bpm) shadcn().tacho.value(this.el.querySelector('[data-tacho="bpm"]')!, tempo.bpm);
+        const marks: number[] = [];
+        if (tempo.bpm) for (let b = tempo.beatOffset; b < duration; b += 60 / tempo.bpm) if (b >= 0) marks.push(b / duration);
+        draw = () => waveform(this.canvas, channels, t(), marks);
+        this.show(tempoView(tempo));
+        this.screenLabel.textContent = 'offline · the beats found (marks)';
         this.say(`${duration.toFixed(1)} s analysed in ${ms.toFixed(1)} ms`);
         break;
       }
@@ -305,6 +354,53 @@ export class ToolCard extends Card {
         };
         stops.push(() => void acc.finish());
         this.screenLabel.textContent = 'live · stable notes of the last 8 s';
+        break;
+      }
+      case 'key': {
+        const detector = await KeyDetector.open({ sampleRate: RATE, ...this.keyOptions() });
+        let pushed = 0, shown = 0, spent = 0, open = true;
+        tick = () => {
+          const block = input.read();
+          if (block.length && open) { const t0 = performance.now(); detector.push(block); spent += performance.now() - t0; pushed += block.length; }
+          spectrum(this.canvas, g.analyser);
+          // The ranking moves only when a 0.53 s segment completes: read it every half second once one has.
+          if (open && pushed >= 0.6 * RATE && pushed - shown >= RATE / 2) {
+            shown = pushed;
+            this.show(keyView(detector.result(), `${(pushed / RATE).toFixed(1)} s so far`));
+            this.say(`Live: ${(pushed / RATE).toFixed(1)} s pushed, ${spent.toFixed(0)} ms in the detector`);
+          }
+        };
+        stops.push(() => { open = false; detector.finish(); });
+        this.screenLabel.textContent = 'live · the key of everything heard so far';
+        break;
+      }
+      case 'tempo': {
+        const detector = await TempoDetector.open({ sampleRate: RATE, ...this.tempoOptions() }), tacho = this.el.querySelector('[data-tacho="bpm"]')!;
+        let pushed = 0, shown = 0, drawn = 0, open = true, last = new Float32Array(0);
+        tick = () => {
+          const block = input.read();
+          if (block.length && open) { detector.push(block); pushed += block.length; }
+          // The onset envelope of the last 6 s, 100 frames per second. envelope() copies the whole store, which grows
+          // with the session, so it is read four times a second of audio, not on every animation frame.
+          if (open && pushed - drawn >= RATE / 4) {
+            drawn = pushed;
+            const onset = detector.envelope().onset;
+            last = onset.slice(Math.max(0, onset.length - 600));
+          }
+          let peak = 1e-9;
+          for (const v of last) peak = Math.max(peak, v);
+          series(this.canvas, [last.map((v) => v / peak)], 0, 1, null, ['onset envelope']);
+          // Fewer than two beats give no tempo: estimate every half second once 2 s have arrived.
+          if (open && pushed >= 2 * RATE && pushed - shown >= RATE / 2) {
+            shown = pushed;
+            const tempo = detector.result();
+            if (tempo.bpm) shadcn().tacho.value(tacho, tempo.bpm);
+            this.show(tempoView(tempo));
+            this.say(`Live: ${(pushed / RATE).toFixed(1)} s heard${tempo.bpm ? ` · ${tempo.bpm.toFixed(1)} BPM` : ''}`);
+          }
+        };
+        stops.push(() => { open = false; detector.finish(); });
+        this.screenLabel.textContent = 'live · the onset envelope of the last 6 s';
         break;
       }
       case 'resampler': {

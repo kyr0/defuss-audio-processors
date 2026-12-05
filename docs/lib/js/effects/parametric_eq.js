@@ -1,0 +1,22 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const FREQUENCIES = [50, 120, 300, 700, 1600, 3600, 8e3, 15e3];
+const PARAMETRIC_EQ_TYPES = ["off", "bell", "lowShelf", "highShelf", "lowCut", "highCut", "notch", "bandPass"];
+const band = (k, frequency) => [
+  { name: `b${k}Type`, default: 0, min: 0, max: 7, values: PARAMETRIC_EQ_TYPES },
+  { name: `b${k}Frequency`, default: frequency, min: 20, max: 2e4, unit: "Hz" },
+  { name: `b${k}Gain`, default: 0, min: -24, max: 24, unit: "dB" },
+  { name: `b${k}Q`, default: Math.SQRT1_2, min: 0.1, max: 18 },
+  { name: `b${k}Slope`, default: 1, min: 0, max: 3, values: ["12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct"] }
+];
+const parametricEq = defineProcessor({
+  name: "parametric_eq",
+  wasm: new URL("../../wasm/effects/parametric_eq.wasm", import.meta.url),
+  params: FREQUENCIES.flatMap((frequency, i) => band(i + 1, frequency))
+});
+const { spec, load, render, live } = parametricEq;
+
+export { PARAMETRIC_EQ_TYPES, live, load, parametricEq, render, spec };

@@ -1,15 +1,17 @@
 // Runs in Chromium: every processor of the package's exports live (AudioWorklet between rings) against its offline
 // render, a live sample_source whose recording is swapped mid-run, then a graph chain, an FFT round trip and the taps
-// of the example take, the notes of a sung phrase and the chord of a guitar take, each whole and streamed in render
-// quanta.
+// of the example take, the notes of a sung phrase, the chord and the key of a guitar take and the tempo of a click
+// track, each whole and streamed in render quanta.
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
 import { createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
 import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
+import { detectKey, KeyDetector } from 'defuss-audio-processors/analysis/key_detect';
+import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tempo_detect';
 import { SungNotes, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, TapDetector } from 'defuss-audio-processors/analysis/tapping';
-import { defaultEvent, processors, sungPhrase } from './modules.mjs';
+import { clickTrack, defaultEvent, processors, sungPhrase } from './modules.mjs';
 import { decodeWav } from './wav.mjs';
 
 const SR = 48000;
@@ -200,7 +202,15 @@ try {
     sine: Array.from(await sliceActivation(Float32Array.from({ length: 12128 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 22050)))),
     notes: rankNotes(sungMidi.notes.map((n) => n.midi), { bass: sungMidi.lowest }).choices.map((c) => c.chord),
   };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, tapping, sung, chords, sampleRate: context.sampleRate };
+  // The guitar take's key and a 128 BPM click track's tempo: one call, then 128-frame pushes.
+  const keyStream = await KeyDetector.open({ sampleRate: guitar.sampleRate });
+  for (let at = 0; at < guitar.channels[0].length; at += 128) keyStream.push(guitar.channels[0].subarray(at, at + 128));
+  const key = { best: (await detectKey(guitar)).keys[0], streamed: keyStream.finish().keys[0]?.key };
+  const clicks = clickTrack(128, 0.25, 10, 48000), tempoStream = await TempoDetector.open({ sampleRate: 48000 });
+  for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
+  const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
+  const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

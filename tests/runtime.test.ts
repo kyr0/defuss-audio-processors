@@ -13,6 +13,10 @@ import { envelope } from '../src/modulators/envelope.ts';
 import { gate } from '../src/effects/gate.ts';
 import { limiter } from '../src/effects/limiter.ts';
 import { loudnessMatch } from '../src/utilities/loudness_match.ts';
+import { sidechainCompressor } from '../src/effects/sidechain_compressor.ts';
+import { transientShaper } from '../src/effects/transient_shaper.ts';
+import { dynamicEq } from '../src/effects/dynamic_eq.ts';
+import { envelopeFollower } from '../src/modulators/envelope_follower.ts';
 import { impulse, noise, same, SR } from './dsp.ts';
 import { processors, wasmFiles } from './modules.ts';
 import { expectFixture, fixture, runCase } from './vital.ts';
@@ -173,7 +177,9 @@ describe('events and engine', () => {
   test('a reset event at frame n gives the same samples from n on as a fresh render of the rest', async () => {
     const n = 1000; // inside a 256-frame block, off the 64-sample grid
     const cases = [[trapezoidalSvf, { cutoff: 300, q: 4 }], [delayLine, { time: 0.01 }], [plate, { decay: 2 }],
-      [gate, { threshold: -20, release: 0.5 }], [limiter, { ceiling: -12 }], [loudnessMatch, { window: 0.05 }]] as const;
+      [gate, { threshold: -20, release: 0.5 }], [limiter, { ceiling: -12 }], [loudnessMatch, { window: 0.05 }],
+      [sidechainCompressor, { threshold: -30, release: 0.5 }], [transientShaper, { attack: 0.5, sustain: 0.5 }],
+      [dynamicEq, { release: 0.5 }], [envelopeFollower, { release: 0.5 }]] as const;
     for (const [p, params] of cases) {
       const x = Array.from({ length: p.spec.inputs ?? 1 }, (_, c) => noise(4096, 3 + c, 0.5));
       const reset = await p.render({ sampleRate: SR, input: x, params, events: [{ frame: n, reset: true }] });

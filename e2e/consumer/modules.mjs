@@ -28,6 +28,20 @@ export function sungPhrase(notes, sampleRate) {
   return out;
 }
 
+/** A click track for the tempo detector: a 60 Hz thump (40 ms decay) and a 2 kHz tick (5 ms decay) every 60 / bpm s
+ * from `first` s, `seconds` long at `sampleRate`. */
+export function clickTrack(bpm, first, seconds, sampleRate) {
+  const out = new Float32Array(Math.round(seconds * sampleRate)), length = Math.round(0.12 * sampleRate);
+  for (let t0 = first; t0 < seconds; t0 += 60 / bpm) {
+    const a = Math.round(t0 * sampleRate);
+    for (let i = 0; i < length && a + i < out.length; i++) {
+      const t = i / sampleRate;
+      out[a + i] += 0.6 * Math.sin(2 * Math.PI * 60 * t) * Math.exp(-t / 0.04) + 0.2 * Math.sin(2 * Math.PI * 2000 * t) * Math.exp(-t / 0.005);
+    }
+  }
+  return out;
+}
+
 /** A parameter event for modules without a chosen one: the last parameter moves to the middle of its range; null for a
  * module without parameters. */
 export function defaultEvent(spec) {

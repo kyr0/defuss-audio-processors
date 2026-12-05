@@ -1,7 +1,8 @@
 // e2e of the docs site: rebuilds it into tmp/ and fails when the committed docs/ differs (run `make docs`), then serves
 // docs/ as GitHub Pages does, without COOP or COEP headers, and drives it in Chromium: the service worker must isolate
-// the page, and every card must play sound offline and live; the tools must find the recordings' chords, notes and
-// taps; and the page must request nothing from another origin. Results go to output/e2e-docs.json.
+// the page, and every card must play sound offline and live; the tools must find the recordings' chords, key, notes,
+// taps and tempo; the sidechain compressor must duck the keys under the groove; and the page must request nothing from
+// another origin. Results go to output/e2e-docs.json.
 //
 //     bun e2e/docs.ts [--only=<path>,...] [--no-build]
 //
@@ -129,6 +130,35 @@ try {
     const label = (await page.textContent('#analysis-yin [data-tacho="tuner"] .tacho-label')) ?? '';
     checks.push(expect('YIN tuner on voice.wav', /^[A-G]/.test(label.trim()), label));
   }
+  // The key and tempo cards start on their own recordings (site/catalog.ts CARD_INPUTS): keys.wav is C Am F G, which
+  // tests/analysis/key_detect.test.ts reads as C major (8B); groove.wav is 100 BPM (scripts/docs-audio.ts).
+  if (!only || only.includes('analysis/key_detect')) {
+    await exercise('analysis/key_detect', 'offline');
+    const best = await page.$eval('#analysis-key_detect [data-result] [data-key]', (e) => `${e.getAttribute('data-key')} ${e.getAttribute('data-camelot')}`).catch(() => '');
+    checks.push(expect('key of keys.wav', best === 'C major 8B', best));
+  }
+  if (!only || only.includes('analysis/tempo_detect')) {
+    await exercise('analysis/tempo_detect', 'offline');
+    const bpm = await page.$eval('#analysis-tempo_detect [data-result] [data-bpm]', (e) => e.getAttribute('data-bpm') ?? '').catch(() => '');
+    checks.push(expect('tempo of groove.wav', Math.abs(Number(bpm) - 100) <= 1, bpm));
+  }
+  // Live, both tool cards show their estimate while the recording plays (review of 2026-12-05: the generic live run
+  // ends after 600 ms, before either card has a result). The key reads C major once a few segments are in; the tempo
+  // card estimates from 2 s of audio on and settles within 1 BPM of 100.
+  for (const [path, selector, attribute, good] of [
+    ['analysis/key_detect', '[data-key]', 'data-key', (v: string) => v === 'C major'],
+    ['analysis/tempo_detect', '[data-bpm]', 'data-bpm', (v: string) => Math.abs(Number(v) - 100) <= 1],
+  ] as const) {
+    if (only && !only.includes(path)) continue;
+    await exercise(path, 'live');
+    const id = `#${path.replace('/', '-')} [data-result] ${selector}`;
+    // Poll the card's result for up to 15 s.
+    let value = '';
+    for (const until = Date.now() + 15_000; Date.now() < until && !good(value); await page.waitForTimeout(250))
+      value = await page.$eval(id, (e, a) => e.getAttribute(a) ?? '', attribute).catch(() => '');
+    checks.push(expect(`live ${path} reads the ${path.endsWith('key_detect') ? 'key of keys.wav' : 'tempo of groove.wav'}`, good(value), value));
+    await stopAll();
+  }
   // The analyzers take the microphone: live from the stream, and Render records a take first (requested 2026-12-05).
   if (!only || only.includes('analysis/fft')) {
     await select('keys');
@@ -173,6 +203,31 @@ try {
       return closed / blocks;
     });
     checks.push(expect('the gate closes on the plucks', gated > 0.15, gated.toFixed(3)));
+  }
+  // The sidechain compressor ducks the keys on the groove's hits (its card's input and key, site/catalog.ts): with match
+  // loudness off the download is the module's own output, whose gain per 10 ms block against the keys swings by more
+  // than 10 dB and reaches below -10 dB. The preset measured -20.4, -14.5 and -0.4 dB at the 5th, 50th and 95th
+  // percentile on these recordings (the dynamics unit's handoff, 2026-12-05).
+  if (!only || only.includes('effects/sidechain_compressor')) {
+    await exercise('effects/sidechain_compressor', 'offline');
+    await page.click('#effects-sidechain_compressor label[for$="-match"]');
+    const gains = await page.evaluate(async () => {
+      const wav = async (url: string, float: boolean) => {
+        const v = new DataView(await (await fetch(url)).arrayBuffer()), n = (v.byteLength - 44) / (float ? 8 : 4);
+        return Float32Array.from({ length: n }, (_, i) => (float ? v.getFloat32(44 + 8 * i, true) : v.getInt16(44 + 4 * i, true) / 32768));
+      };
+      const x = await wav('./audio/keys.wav', false), y = await wav(document.querySelector<HTMLAnchorElement>('#effects-sidechain_compressor [data-action="download"]')!.href, true);
+      const db: number[] = [];
+      for (let a = 0; a + 480 <= x.length; a += 480) {
+        let ei = 0, eo = 0;
+        for (let i = a; i < a + 480; i++) { ei += x[i]! ** 2; eo += y[i]! ** 2; }
+        if (ei > 480e-6) db.push(10 * Math.log10((eo + 1e-20) / ei));
+      }
+      db.sort((p, q) => p - q);
+      return [0.05, 0.5, 0.95].map((q) => db[Math.floor(q * (db.length - 1))]!);
+    });
+    await page.click('#effects-sidechain_compressor label[for$="-match"]');
+    checks.push(expect('the sidechain compressor ducks the keys on the groove', gains[0]! < -10 && gains[2]! - gains[0]! > 10, gains.map((v) => v.toFixed(1)).join(' ')));
   }
   // A delay line's card plays the dry input beside the delayed one, so the echo is heard (requested 2026-12-05).
   if (!only || only.includes('effects/delay_line')) {

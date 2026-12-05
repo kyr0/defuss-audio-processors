@@ -1,6 +1,6 @@
 # Analysis
 
-The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin, loudness_meter and sung_notes are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)), chords from the defuss chord-ranking lab (see [Chord ranking](#chord-ranking)), and basic_pitch runs Spotify's Basic Pitch model (see [Basic Pitch](#basic-pitch)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
+The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin, loudness_meter, sung_notes, correlation_meter and the key and tempo detectors are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)), chords from the defuss chord-ranking lab (see [Chord ranking](#chord-ranking)), and basic_pitch runs Spotify's Basic Pitch model (see [Basic Pitch](#basic-pitch)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
 
 ## Modules
 
@@ -13,8 +13,11 @@ The analysis group holds modules that measure a signal instead of changing it: a
 | [chords](chord_decoder.h) | Ranks up to five chord names for one audio gesture or a set of notes; not a processor | the defuss chord-ranking lab (MIT), ported (`chord_spectral.h`, `chord_decoder.h`; notes, profile and pooling glue in `src/analysis/chords.ts`) | an API: `rankAudio`, `ChordGesture`, `rankNotes`, `learnProfile`, `rankWithProfile`, `rankActivations`, in a pool of Wasm instances |
 | [sung_notes](sung_notes.h) | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | this library, on yin.h (see [Sung notes](#sung-notes)) | an API: `SungNotes`, `sungNotes`, `combine`, in one Wasm instance per gesture stream |
 | [loudness_meter](loudness_meter.h) | Loudness meter in EBU Mode: momentary, short-term and integrated loudness, loudness range, maximum true peak | this library, after ITU-R BS.1770-4, EBU R 128 and EBU Tech 3341 and 3342 | 2 in; 7 out: the readings listed under [Loudness meter](#loudness-meter), each held for 100 ms |
+| [correlation_meter](correlation_meter.h) | Stereo correlation, balance and side over mid from one-pole averages | this library | 2 in; 3 out: correlation, balance and side over mid, every sample |
+| [key_detect](key_detect.h) | Ranks the 24 major and minor keys of a recording with their Camelot codes, from its chroma and rotated key profiles; not a processor | this library, on the chord ranker's front end; profiles from Faraldo et al., Krumhansl and Kessler, Temperley (see [Key detection](#key-detection)) | an API: `detectKey`, `KeyDetector`, `camelot`, `keyName`, `keyProfile`, in a pool of Wasm instances; a `KeyDetector` holds one until `finish()` |
+| [tempo_detect](tempo_detect.h) | Tempo in BPM of a recording with a steady beat, its first beat, a confidence and the runner-up tempi; not a processor | this library, after Böck, Krebs and Schedl (2012) and Tzanetakis and Percival (2013, 2014) (see [Tempo detection](#tempo-detection)) | an API: `detectTempo`, `TempoDetector`, in a pool of Wasm instances; a `TempoDetector` holds one until `finish()` |
 
-yin, tap_spectrum, chord_spectral and basic_pitch include fft.h, sung_notes includes yin.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
+yin, tap_spectrum, chord_spectral, basic_pitch and tempo_detect include fft.h, sung_notes includes yin.h, key_detect includes chord_spectral.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`; so does `effects/pitch_shifter`, which includes fft.h. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). correlation_meter needs only `c/dap.h`. Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
 
 VERIFIED by the named tests:
 
@@ -27,6 +30,9 @@ VERIFIED by the named tests:
 | chords | the lab's outputs on its C-major take for every engine, timing and palette (conversion bit for bit against a float32 replay of scipy, evidence within 1.5e-8, scores within 1.0e-8, equal orders); its Basic Pitch activations ranked through `rankActivations`, and `rankAudio` with Basic Pitch equal to the lab's six rankings; profile probabilities within 1.6e-9; the lab's `rank_notes` cases; silence statuses; any block split | `tests/analysis/chords.test.ts` |
 | sung_notes | synthetic sung phrases (E2 to A5) with vibrato, glides, scoops, breath noise and octave slips at 22.05, 44.1 and 48 kHz give exactly their notes and lowest note; each rule's removal fails its test; silence and noise give no notes; any block split gives the same notes | `tests/analysis/sung_notes.test.ts` |
 | loudness_meter | the EBU Tech 3341 and 3342 test signals that can be synthesized, within their tolerances; a double-precision BS.1770-4 reference that keeps every gating block; readings change on the last sample of each 100 ms step; a reset equals a fresh meter; stand-by freezes the integrated loudness | `tests/analysis/loudness_meter.test.ts` |
+| correlation_meter | dual mono reads exactly 1, 0 dB and -60 dB; inverted -1, 0 dB and +60 dB; independent noise within 0.05 of 0; a right channel switched on reads the exact step response within 1e-5 dB at 0.05, 0.6 and 3 s; noise with level steps and silence follows a double model within 1e-6 (correlation) and 1e-5 dB | `tests/analysis/correlation_meter.test.ts` |
+| key_detect | I-IV-V-I cadences of additive tones rank their key first in all 24 keys at 44.1 and 48 kHz with every profile and chroma; `docs/audio/keys.wav` reads C major with EDMA, BGATE and Krumhansl | `tests/analysis/key_detect.test.ts` |
+| tempo_detect | both envelopes equal a double-precision DFT of the header's equations, the onset envelope within 2e-3 relative to max(1, flux) and the kick envelope within 1e-4 relative to max(1, its sum); four-on-the-floor loops at 120, 128, 138 and 174 BPM, 30 s at 44.1 and 48 kHz, read within 0.1 BPM with the first beat within 15 ms; with the prior between a tempo and its half, the half scores 0.6 to 0.8 of the tempo; `docs/audio/groove.wav` reads within 0.1 BPM, its first beat within 15 ms of 0 | `tests/analysis/tempo_detect.test.ts` |
 
 ## Loudness meter
 
@@ -91,6 +97,45 @@ Tech 3341 section 2.3 asks a live meter to regate every stored block at each upd
 Each 100 ms step is split into 20 sub-blocks of 5 ms, whose K-weighted energies sit in a ring of 3 s; M and S are sums over the last 80 and 600 sub-blocks, so the maxima see windows that end every 5 ms. A 400 ms burst then misses its best-aligned window by at most 2.5 ms, which under-reads it by 10 log10(400 / 397.5) = 0.027 LU. Windows that end only every 100 ms could miss by 50 ms, an under-read of 10 log10(400 / 350) = 0.58 LU, beyond the ±0.1 LU of Tech 3341 cases 13 and 14. VERIFIED (`tests/analysis/loudness_meter.test.ts`): case 13 delayed by a further 2.5 ms, the worst offset for the 5 ms grid, still passes; loudness_meter.h records −23.02 LUFS. The window sums run incrementally and are recomputed from the ring at every step, so rounding cannot accumulate.
 
 The true-peak reading lags the input by the 6 samples of the Annex 2 interpolator ([c/lib/](../lib/ARCH.md#bs1770-helpers)): a step's reading covers the waveform up to 6 samples before the step's end.
+
+## Correlation meter
+
+correlation_meter keeps one-pole averages (time constant `time`, default 0.6 s) of L², R², M² and S² and reads three values on every sample:
+
+- the correlation (E[M²] − E[S²]) / sqrt(E[L²] E[R²]), which is E[LR] / sqrt(E[L²] E[R²]) because M² − S² = LR;
+- the balance 10 log10(E[L²] / E[R²]);
+- the side over mid 10 log10(E[S²] / E[M²]).
+
+Both dB readings are clamped to ±60 dB. Averaging S² directly instead of deriving it from three nearly equal averages keeps a quiet side under a loud mid accurate, and exactly equal channels read exactly 1 and −60 dB. The averages are double: a float one-pole with a 3 s constant stalls short of a steady input by up to 2^−25 / b. VERIFIED (correlation_meter.h): a float model misses the exact step response by 0.0031 dB at 3 s and 8 kHz. A channel below −100 dBFS mean square is silent: correlation 0; silence reads balance 0 and side over mid −60. The readings change every sample, unlike loudness_meter's 100 ms hold, so the time constant shows to the sample. The test checks are in the table above.
+
+## Key detection
+
+key_detect resamples the recording to 22,050 Hz with the chord ranker's converter and cuts it into segments of 16 frames of the chord ranker's spectral front end: 4,096-sample Hann frames every 512 samples, 0.53 s per segment, every frame of the 512-sample grid analyzed once. Each segment's unit-norm chroma, weighted by the segment's RMS, adds to the recording's chroma. That chroma is Pearson-correlated with the major and minor profile rotated to each of the 12 tonics (Gómez 2006, as Faraldo's edmkey and Essentia compute it).
+
+Why reuse the chord front end instead of writing an HPCP: one spectral path, already equal to the chord lab's bit for bit, serves chords and keys, and its 16-frame segments are about the 0.55 s slices it was tuned on. Why the fusion chroma by default: in a probe of 2026-12-05 on synthesized I-vi-IV-V, I-IV-V-I, I-V-vi-IV and i-iv-v-i progressions in 12 keys with 4 and 12 harmonics, the fusion ranked the key first in 96 of 96 with every profile, NNLS in 48 of 96 with Temperley's profiles and the peak chroma in 82 of 96 with EDMA. NNLS also reads `docs/audio/keys.wav` as F major, its F at 0.85 of its C.
+
+VERIFIED (`tests/analysis/key_detect.test.ts`): cadences in all 24 keys, every profile and chroma, 44.1 and 48 kHz, rank first. Measured in the same probe (48 kHz, fusion), not tested:
+
+- The second-ranked key is the parallel key for all 24 cadences with EDMA and BGATE; with Krumhansl the dominant for major and the parallel for minor; with Temperley the subdominant for major and the parallel for 11 of 12 minor.
+- The relative key is never second on cadences. It cannot be told apart when the chroma is the same: Am F C G has the chroma of C Am F G.
+- Detuning of −30 to +40 cents keeps 24 of 24 cadences; −40 cents keeps 22, ±50 cents 4 and 6, because the detector has no tuning correction, unlike Faraldo's.
+- 180 s at 44.1 kHz took 112 ms, `keys.wav` (11 s) about 10 ms after the first call (Bun, one run while other agents compiled).
+
+Temperley's profiles read `keys.wav` as F major, with C major second. The detector has no 200 Hz high-pass, unlike Faraldo's, and the chord front end's band starts at 57 Hz, so a bass below about A1 counts only by its harmonics. EDMA uses the thesis's two-decimal values (its Figure 6.5); the authors' edmkey code holds eight digits but has no license file, and its values divided by their maximum agree with the printed ones within 0.01. BGATE is the binary BGATE2 method; the AES 2017 paper's extra 'majmin' and 'other' labels are not ranked.
+
+## Tempo detection
+
+tempo_detect computes two envelopes at 100 frames per second from centered Hann frames whose length is the power of two nearest 46 ms (2,048 samples at 44.1 and 48 kHz): the logarithmic filtered spectral flux, log(1 + 1000 m) in bands of 12 per octave from 30 Hz to 16 kHz (Böck, Krebs and Schedl, ISMIR 2012), and a kick envelope, the linear flux of the bins below 150 Hz. The estimate:
+
+1. smooths the onset envelope with a 20 ms Gaussian, as Ellis (2007) does, and removes its 1 s running mean;
+2. takes the autocorrelation peaks under a one-octave log-Gaussian prior around 128 BPM (librosa's prior shape), adding each peak's double and half;
+3. refines each lag by the autocorrelation peaks at 2, 4, 8 and more times it;
+4. picks the candidate with the largest prior × periodicity × pulse-train score, the sum of the envelope at the pulses of the best phase divided by sqrt(pulse count), after Tzanetakis and Percival's pulse-train cross-correlation (ICASSP 2013, IEEE/ACM TASLP 2014);
+5. places the first beat by the kick envelope when it repeats at the beat, else by the onset envelope.
+
+Why sqrt(count): it makes half the true tempo score 1/sqrt(2) of it where a mean would tie, so the octave does not rest on the prior alone. Why the kick envelope places the beat: on four-on-the-floor loops the off-beat hats and bass raise the onset envelope more than the kick. With the phase taken from the onset envelope, all 16 test loops fail their first-beat check (a mutation run), and an earlier probe put their beat half a beat off.
+
+VERIFIED (`tests/analysis/tempo_detect.test.ts`): the checks in the table above. Measured in probes of 2026-12-05, not tested: the 30 s loops read within 0.003 BPM and their first beat within 6 ms; a 5 s loop at 128 BPM within 0.03 BPM; a 138 BPM loop at 8 to 192 kHz within 0.004; the groove 100.04 BPM; 300 s at 44.1 kHz in 128 ms. A 90 BPM loop whose eighth-note bass is as loud as the beat reads 180, since its onset envelope repeats every eighth. The kick rule, phase from the kick envelope when its periodicity at the beat is at least 0.5, is a design threshold, checked on the loops (0.77 to 0.98) and the groove (0.10, so the onset envelope placed its beat within 4 ms). The detector assumes a steady tempo and does not track one that drifts.
 
 ## Shared decisions
 

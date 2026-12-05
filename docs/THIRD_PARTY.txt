@@ -42,8 +42,8 @@ ringbuf.js 0.4.0 (bundled into dist/)
   Copyright Paul Adenot. Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
   Source: https://github.com/padenot/ringbuf.js (unmodified; npm package ringbuf.js@0.4.0)
 
-PFFFT 1.3.2 (vendored in c/pffft/, compiled into the analysis modules fft, yin, tapping, sung_notes, chords and
-basic_pitch in wasm/analysis/)
+PFFFT 1.3.2 (vendored in c/pffft/, compiled into the analysis modules fft, yin, tapping, sung_notes, chords,
+basic_pitch, key_detect and tempo_detect in wasm/analysis/ and into the effect pitch_shifter in wasm/effects/)
   Source: https://github.com/marton78/pffft, tag v1.3.2, commit 74d3570c5f291814454447888ae6bcc4d986b4e3
   Float transforms only; local changes are listed in c/pffft/UPSTREAM.txt. License (FFTPACK v5 terms):
 
@@ -84,6 +84,25 @@ basic_pitch in wasm/analysis/)
   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
   SOFTWARE.
 
+HIIR by Laurent de Soras (design procedure and polyphase structure ported into c/lib/halfband.h)
+  Source: http://ldesoras.free.fr/prod.html, mirror https://github.com/unevens/hiir (PolyphaseIir2Designer.h,
+  Upsampler2xFpuTpl.hpp, Downsampler2xFpuTpl.hpp, StageProcFpu.hpp). Do What The Fuck You Want To Public License,
+  Version 2 (WTFPL), Copyright (C) 2004 Sam Hocevar for the license text.
+
+Olli Niemitalo, 90 degree phase difference IIR allpass pair (c/effects/frequency_shifter.h)
+  Source: "90 degree phase difference IIR allpass pair", July 2003, http://yehar.com/blog/?p=368 (originally
+  yehar.com/ViewHome.pl?page=dsp/hilbert/), read from the copy at
+  https://www.mikrocontroller.net/attachment/33904/hilbert_Olli_Niemitalo.pdf on 2026-12-05. The eight section
+  coefficients are used as published (squared and rounded to float); the note states no license.
+
+c/analysis/key_detect.h key profiles (numeric data, no code):
+  EDMA and BGATE: Á. Faraldo, "Tonality Estimation in Electronic Dance Music", PhD thesis, Universitat Pompeu Fabra
+  2017, Figures 6.5 and 6.12 (thesis licensed CC BY-NC-SA 3.0; profiles of Faraldo, Gómez, Jordà, Herrera, ECIR 2016,
+  and Faraldo, Jordà, Herrera, AES Semantic Audio 2017).
+  Krumhansl-Kessler: C. L. Krumhansl and E. J. Kessler, Psychological Review 89(4), 1982.
+  Temperley Kostka-Payne: D. Temperley, "Music and Probability", MIT Press 2007; three-decimal values as in music21
+  (analysis/discrete.py, TemperleyKostkaPayne), BSD-3-Clause, Copyright Michael Scott Asato Cuthbert.
+
 Docs site (docs/, built by scripts/build-docs.ts; not in the npm package; each license text is copied to
 docs/vendor/licenses/)
   defuss-shadcn 0.10.2, MIT, Copyright 2026 Aron Homberg and 2026 Cody Lindley: its core and component files, unmodified, in
@@ -107,3 +126,14 @@ Algorithms implemented from publications (no code copied):
   V. Zavalishin, "The Art of VA Filter Design", 2018
   J. Parker, V. Zavalishin, E. Le Bivic, "Reducing the aliasing of nonlinear waveshaping using continuous-time convolution", DAFx 2016
   R. Bristow-Johnson, "Audio EQ Cookbook", W3C Note, 2021 (test reference)
+  D. Giannoulis, M. Massberg, J. D. Reiss, "Digital Dynamic Range Compressor Design - A Tutorial and Analysis", JAES 60(6), 2012
+  M. Vicanek, "Matched Second Order Digital Filters", 2016, and "Matched Two-Pole Digital Shelving Filters", 2025,
+    https://www.vicanek.de/articles/ (formulas implemented in c/lib/matched_biquad.h)
+  S. Bilbao, F. Esqueda, J. D. Parker, V. Valimaki, "Antiderivative antialiasing for memoryless nonlinearities", IEEE SPL 24(7), 2017
+  J. Laroche, M. Dolson, "New phase-vocoder techniques for pitch-shifting, harmonizing and other exotic effects", WASPAA 1999
+  J. O. Smith III, "Dudley's Channel Vocoder", Spectral Audio Signal Processing, W3K 2011
+  S. Böck, F. Krebs, M. Schedl, "Evaluating the online capabilities of onset detection methods", ISMIR 2012
+  G. Tzanetakis, G. Percival, "An effective, simple tempo estimation method based on self-similarity and regularity",
+    ICASSP 2013; streamlined in IEEE/ACM TASLP 22(12), 2014
+  D. Ellis, "Beat Tracking by Dynamic Programming", JNMR 36(1), 2007
+  E. Gómez, "Tonal description of polyphonic audio for music content processing", INFORMS J. on Computing 18(3), 2006

@@ -1,10 +1,10 @@
 # Effects
 
-The effects group holds modules that turn a signal into a processed sound through nonlinearity, time or dynamics: saturation and distortion, delays, reverbs, chorus, flanger and phaser, a three-band equalizer, a compressor, a limiter and a gate. Vital's effects come from `vendor/vital/src/synthesis/effects/`, and its chorus, flanger and equalizer from the composite modules in `vendor/vital/src/synthesis/modules/`. A module that only shapes a spectrum is a [filter](../filters/ARCH.md), even when an effect is built from it; the equalizer is the exception, which the plan places here with Vital's other composite modules (`plans/2026-12-04_20-17_effects-loudness-api.md`, Contracts). A module that measures is in [analysis](../analysis/ARCH.md), or, for Vital's peak_meter, in [utilities](../utilities/ARCH.md).
+The effects group holds modules that turn a signal into a processed sound through nonlinearity, time or dynamics: saturation, distortion, a clipper and an exciter; delays, reverbs, chorus, flanger and phaser; a three-band, a parametric and a dynamic equalizer; a compressor, a sidechain compressor, a transient shaper, a limiter and a gate; a stereo imager, a frequency shifter, a pitch shifter and a vocoder; a tape stop and a stutter. Vital's effects come from `vendor/vital/src/synthesis/effects/`, and its chorus, flanger and equalizer from the composite modules in `vendor/vital/src/synthesis/modules/`. A module that only shapes a spectrum is a [filter](../filters/ARCH.md), even when an effect is built from it; the equalizer is the exception, which the plan places here with Vital's other composite modules (`plans/2026-12-04_20-17_effects-loudness-api.md`, Contracts), and the parametric and dynamic equalizers join it (`plans/2026-12-05_20-50_edm-modules.md`, Contracts). A module that measures is in [analysis](../analysis/ARCH.md), or, for Vital's peak_meter, in [utilities](../utilities/ARCH.md).
 
 ## Modules
 
-The group holds thirteen modules. Eight are ports of Vital's effects, three of them (chorus, flanger, equalizer) from Vital's composite modules; adaa_saturate, delay_line, plate, limiter and gate are this library's own. Each header is the module's main documentation. Parameter names, ranges and defaults are in each spec, `src/effects/<module>.ts`.
+The group holds 25 modules. Eight are ports of Vital's effects, three of them (chorus, flanger, equalizer) from Vital's composite modules. The other 17 are this library's own: adaa_saturate, delay_line, plate, limiter and gate, and the twelve modules of the EDM plan (`plans/2026-12-05_20-50_edm-modules.md`), parametric_eq, dynamic_eq, sidechain_compressor, transient_shaper, clipper, exciter, stereo_imager, frequency_shifter, pitch_shifter, vocoder, tape_stop and stutter. Each header is the module's main documentation. Parameter names, ranges and defaults are in each spec, `src/effects/<module>.ts`.
 
 | Module | Job | Origin | Channels | Capacity |
 |---|---|---|---|---|
@@ -21,6 +21,18 @@ The group holds thirteen modules. Eight are ports of Vital's effects, three of t
 | [equalizer](equalizer.h) | Three bands of two SVF voices each: low shelf or high pass, peak or notch, high shelf or low pass | Vital `modules/equalizer_module.cpp` | one per input | none |
 | [limiter](limiter.h) | True-peak lookahead limiter: one gain for both channels keeps the output's true peak at or below a ceiling | this library, detection after ITU-R BS.1770-4 Annex 2 | 2 in, 2 out | `lookahead`, which is also its latency |
 | [gate](gate.h) | Noise gate with hysteresis, hold and a closed gain (`range`), detection linked across channels | this library, gain follower after Giannoulis, Massberg and Reiss (JAES 2012) | one out per input channel | none |
+| [parametric_eq](parametric_eq.h) | Eight bands, each off, a matched bell or shelf, a Butterworth cut of 12 to 48 dB per octave, a notch or a band pass, as TPT state-variable filters | this library, after M. Vicanek's matched designs (2016, 2025) | one out per input channel | none |
+| [dynamic_eq](dynamic_eq.h) | One bell or shelf whose gain a bandpass detector drives above a threshold; the de-esser | this library, SVF after Simper (Cytomic 2013) | one out per input channel | none |
+| [sidechain_compressor](sidechain_compressor.h) | Feed-forward compressor driven by a key (or the audio), soft knee, key highpass, makeup, mix | this library, after Giannoulis, Massberg and Reiss (JAES 2012) | 4 in (audio, key), 2 out | none |
+| [transient_shaper](transient_shaper.h) | Attack and sustain shaping by differential envelopes, detection linked | this library, principle of SPL's Transient Designer | one out per input channel | fixed (20 ms window, 7.5 KiB at 48 kHz) |
+| [clipper](clipper.h) | Clipper with a knee from hard to soft, first-order ADAA and 1x to 8x oversampling through polyphase IIR halfbands; optional safety clamp | this library, ADAA after Parker et al. (DAFx 2016) and Bilbao et al. (IEEE SPL 2017), halfbands after L. de Soras' HIIR | one out per input channel | none |
+| [exciter](exciter.h) | The band above a frequency through an antialiased odd/even saturator, highpassed again and added to the dry signal | this library | one out per input channel | none |
+| [stereo_imager](stereo_imager.h) | Mid/side width with an optional mono low end (Linkwitz-Riley side highpass, matching mid allpass) | this library, SVF after A. Simper (Cytomic 2013) | 2 in, 2 out | none |
+| [frequency_shifter](frequency_shifter.h) | Single-sideband frequency shifter or ring modulator with feedback and stereo spread | this library, allpass pair after O. Niemitalo (2003) | 2 in, 2 out | none |
+| [pitch_shifter](pitch_shifter.h) | Phase vocoder that moves each spectral peak with its region to r times its frequency, identity phase locking, onset phase reset, optional formant preservation | this library, after Laroche and Dolson (WASPAA 1999) | one out per input channel | none; latency n − 1 samples (2,047 at 44.1 and 48 kHz) |
+| [vocoder](vocoder.h) | Channel vocoder, 8 to 32 bands of two cascaded TPT SVF bandpasses, carrier flattening, four bands per SIMD vector | this library, after Dudley (J. O. Smith III, SASP) | 4 in (carrier, modulator), 2 out | none |
+| [tape_stop](tape_stop.h) | Read head slowed to rate 0, spun back up to rate 1 and crossfaded onto the live input, cubic Hermite read | this library | one out per input channel | fixed (power of two >= 6.4 s + 4 samples per channel) |
+| [stutter](stutter.h) | Beat repeat of the slice captured when `active` turns on, with gate, decay and raised-cosine fades | this library | one out per input channel | fixed (6 s per channel, the 1/2 note at 20 bpm) |
 
 The compressor and the phaser build on two filters, and the delay and the reverb on the delay memory and one-pole stage of [c/lib/](../lib/ARCH.md). Every Vital effect core but the phaser's also calls the fast approximations of `c/lib/futils.h`, which the diagram leaves out:
 
@@ -39,7 +51,7 @@ flowchart LR
   SVF["filters/svf_filter<br/>dap_digital_svf"] --> EQ["equalizer"]
 ```
 
-Of this library's own effects, the limiter calls the true-peak detector of `c/lib/true_peak.h`; adaa_saturate, delay_line, plate and gate need only `c/dap.h`.
+Of this library's own effects, the limiter calls the true-peak detector of `c/lib/true_peak.h`; sidechain_compressor, transient_shaper and dynamic_eq the dynamics toolkit of `c/lib/dynamics.h`; parametric_eq and exciter the matched designs and SVF sections of `c/lib/matched_biquad.h`, and exciter also adaa_saturate's fallback threshold; clipper the halfbands of `c/lib/halfband.h`; frequency_shifter the lanes of `c/lib/simd.h`; and pitch_shifter the FFT of [analysis/fft.h](../analysis/ARCH.md), which links PFFFT into its module. adaa_saturate, delay_line, plate, gate, stereo_imager, vocoder, tape_stop and stutter need only `c/dap.h`.
 
 ## Verification
 
@@ -62,6 +74,18 @@ VERIFIED by the test files named in the table:
 | equalizer | noise within 1e-6 (7.2e-7, libm), sweep (2.4e-7, libm), impulse within 1e-19 (1.7e-20, flush), a burst with a reset bit for bit | all six modes against the SVF prototype through the prewarped bilinear transform within 2e-5 of the complex response (2.3e-7 to 3.6e-6) | `tests/effects/equalizer.test.ts` |
 | limiter | none, not a port | on five signals at ceilings of −0.1, −1 and −6 dBTP, the output's true peak by the BS.1770-4 Annex 2 meter stays within 0.001 dB of the ceiling at 5 ms lookahead, 0.003 dB at 1 ms and 0.05 dB at 11 samples, and within 0.001 dB at 96 and 192 kHz; below the ceiling the output is the delayed input bit for bit; the latency; one gain for both channels; 1 − gain falls by e per `release` within 1% | `tests/effects/limiter.test.ts` |
 | gate | none, not a port | a burst opens the gate on its first sample and closes it `hold` + 1 samples after its last; the gain follows its time constants within 1e-6; sine and noise bursts under three settings follow a double-precision model of gate.h within 1e-5 of their peak; range 0 dB passes the input bit for bit | `tests/effects/gate.test.ts` |
+| parametric_eq | none, not a port | bands off and flat bells and shelves bit for bit; impulse responses within 2e-6 of the matched biquads computed in double; those within 0.1 dB of the analog prototypes up to 0.4 fs on the regions the header states, and never further off than the RBJ bell on 672 settings; cuts within 0.01 dB of the bilinear Butterworth | `tests/effects/parametric_eq.test.ts` |
+| dynamic_eq | none, not a port | below the threshold every type within 1e-4 dB of its analog prototype at the prewarped frequency; a steady tone at the band and detector frequency comes out with gain + dynamic gain within 7e-4 dB across levels, ratios, ranges and static gains; gain 0 with range 0 bit for bit | `tests/effects/dynamic_eq.test.ts` |
+| sidechain_compressor | none, not a port | static gain within 0.01 dB of the paper's curve from -60 to 0 dB for three settings, with makeup and mix; the reduction follows the attack and release constants within 0.02 dB; kicks on the key duck a steady tone by more than 10 dB and release it within 0.5 dB; ratio 1, mix 0 and a silent key bit for bit | `tests/effects/sidechain_compressor.test.ts` |
+| transient_shaper | none, not a port | attack and sustain 0 bit for bit; steady tones from 30 Hz to 5 kHz within 0.0005 dB of unity at attack and sustain ±1; on a decaying burst attack +1 raises the first 10 ms by 19.2 dB and leaves the tail bit for bit, sustain -1 shortens the 20 dB fall | `tests/effects/transient_shaper.test.ts` |
+| clipper | none, not a port | no sample above the ceiling at 1x and with safety on; 1x bit for bit below the knee; a double model of the header within 2e-5; a 5 kHz sine at +18 dB drive aliases at least 30 dB less than the 1x clipper with safety off (measured 34.6 to 91 dB); the linear-region gain and the DC group delays | `tests/effects/clipper.test.ts` |
+| exciter | none, not a port | amount 0 bit for bit; the added signal in the linear regime within 1e-3 dB of amount × HP² × (1 + z⁻¹)/2; a double model within 1e-5; added energy below frequency / 2 at least 30 dB under that above frequency | `tests/effects/exciter.test.ts` |
+| stereo_imager | none, not a port | width 1 without the crossover bit for bit; M ± w S in float bit for bit; side highpass within 0.05 dB of the squared Butterworth; mono sum equals the allpassed input within 1e-6; a double model of stereo_imager.h within 1e-6 | `tests/effects/stereo_imager.test.ts` |
+| frequency_shifter | none, not a port | other sideband <= -44.25 dB from 30 Hz to 23 kHz and within 0.1 dB of the pair's analytic phase error; level within 0.001 dB; mix 0 bit for bit; a double model within 1e-5; SIMD equals scalar bit for bit | `tests/effects/frequency_shifter.test.ts` |
+| pitch_shifter | none, not a port | sines shifted by -24 to +24 semitones and ±100 cents within 1 cent of their target and 0.1 dB of their level; triads by the ratio within 1 cent; 0 semitones equals the input delayed by n − 1 samples within -120 dB; mix 0 is the delayed input bit for bit; the onset reset keeps a pulse train's crest factor within 1 dB | `tests/effects/pitch_shifter.test.ts` |
+| vocoder | none, not a port | a double model within 2e-5 at flatten 0, 0.5 and 1; a carrier 20 dB quieter gives the same output within 0.2 dB at flatten 1; the 30 dB cap within 0.5 dB; the -3 dB crossings and the band selectivity at flatten 0 | `tests/effects/vocoder.test.ts` |
+| tape_stop | none, not a port | a double model within 1e-6 at curves -1, 0 and 1; silence exactly N samples after a stop; bit for bit from M + X samples after a start and not one sample earlier; the lag and the crossfade's skipped length within 0.05 samples; a sine's pitch never above 1.001 times the original during spin-ups | `tests/effects/tape_stop.test.ts` |
+| stutter | none, not a port | repeats bit for bit equal to the slice between their fades at L = 5,625, 8,000 and 288,000 samples; a double model within 1e-6; the second difference at the seams of a sine below the analytic bound | `tests/effects/stutter.test.ts` |
 
 ## Shared decisions
 
@@ -73,19 +97,21 @@ Vital allocates its reverb's predelay memory at a fixed 192,000 samples; the por
 
 The limiter's capacity, `lookahead`, sizes its delay memory too, but it bounds no time parameter: the limiter always delays by the whole lookahead, which is its latency, fixed for the instance's life (see [Limiter](#limiter)).
 
+Three of this library's own effects take no capacity and size their memory from the sample rate when the instance starts: tape_stop holds 6.4 s per channel, one full slowdown and spin-up at the longest times; stutter 6 s, the half note at 20 bpm; transient_shaper its 20 ms window. pitch_shifter has a latency without a capacity: its FFT size n is fixed by the sample rate, and it delays by n − 1 samples, which `pitchShifterLatency(sampleRate)` returns. Like the limiter's, its renders need a `tail` of at least that latency.
+
 ### Channels and the dry/wet mix
 
-delay, phaser and reverb are stereo in and stereo out, as in Vital, and their channels interact: ping-pong styles cross the channels, the phaser offsets the two LFO phases, and the reverb mixes all 16 lines. In distortion and the compressor Vital's channels are independent, so the module runs one core per input channel. The plate takes one channel and gives two. The limiter is stereo and the gate takes any number of channels; each computes one gain from all its channels and applies it to every channel, so the stereo image does not shift.
+delay, phaser and reverb are stereo in and stereo out, as in Vital, and their channels interact: ping-pong styles cross the channels, the phaser offsets the two LFO phases, and the reverb mixes all 16 lines. In distortion and the compressor Vital's channels are independent, so the module runs one core per input channel. The plate takes one channel and gives two. The limiter is stereo and the gate takes any number of channels; each computes one gain from all its channels and applies it to every channel, so the stereo image does not shift. sidechain_compressor, transient_shaper and dynamic_eq link their detection the same way. sidechain_compressor and vocoder take four inputs: the audio (the vocoder's carrier) as the first pair and the key (the vocoder's modulator) as the second. stereo_imager and frequency_shifter are stereo in and out.
 
-The Vital ports keep the mix control of their Vital processor: `wet` in delay and reverb (an equal-power crossfade), `mix` in the phaser (linear) and in the compressor. Vital's distortion module adds a filter and a dry/wet mix around `distortion.cpp`; neither is part of the port. This library's own effects leave mixing to glue code: plate gives the wet signal only, and delay_line, adaa_saturate, the limiter and the gate have no mix.
+The Vital ports keep the mix control of their Vital processor: `wet` in delay and reverb (an equal-power crossfade), `mix` in the phaser (linear) and in the compressor. Vital's distortion module adds a filter and a dry/wet mix around `distortion.cpp`; neither is part of the port. Most of this library's own effects leave mixing to glue code: plate gives the wet signal only, and delay_line, adaa_saturate, the limiter and the gate have no mix. Five have a dry/wet control: `mix` in sidechain_compressor, frequency_shifter, vocoder and pitch_shifter, and `amount` in the exciter, which adds its band to the dry signal.
 
 ### Control rate
 
-The ports apply parameter changes every 64 samples counted from the stream start, as the other Vital ports do, and ramp what Vital ramps across a `process()` call over those 64 samples, such as wet and dry in delay and reverb, the output gain and mix in the compressor, and the mix, depth and stereo offset in the phaser. Each header lists its ramps. The state after init is Vital's after construction. VERIFIED (compressor.h, `tests/effects/reverb.test.ts`): at the start of a stream the compressor is dry and ramps in over the first block, and the reverb's first 64 input samples never reach its network. This library's own effects act on the sample of a change (adaa_saturate, delay_line, plate, limiter, gate); delay_line glides a time change with a 50 ms one-pole.
+The ports apply parameter changes every 64 samples counted from the stream start, as the other Vital ports do, and ramp what Vital ramps across a `process()` call over those 64 samples, such as wet and dry in delay and reverb, the output gain and mix in the compressor, and the mix, depth and stereo offset in the phaser. Each header lists its ramps. The state after init is Vital's after construction. VERIFIED (compressor.h, `tests/effects/reverb.test.ts`): at the start of a stream the compressor is dry and ramps in over the first block, and the reverb's first 64 input samples never reach its network. This library's own effects act on the sample of a change; delay_line glides a time change with a 50 ms one-pole, and pitch_shifter takes `semitones`, `cents` and `formant` with its next FFT frame, every n/4 samples (512 at 48 kHz). VERIFIED (`tests/effects/pitch_shifter.test.ts`): a shift change applies from the next frame.
 
 ### Flushing
 
-Values written into a delay memory and every recursive filter or envelope state pass through `dap_flush` (root [ARCH.md](../../ARCH.md#subnormal-numbers)). Vital flushes none of them, so a port leaves Vital's output only in tails below 1e-20. In the compressor the lower thresholds lift such a tail, which is why its impulse case needs 1e-16. The limiter is the exception: its delay memory holds the raw input, which feeds nothing back, and its release sets 1 − gain to 0 once it falls below 1e-6 (limiter.h). The gate flushes the distance of its gain from the target.
+In the ports and in the effects that predate the EDM plan, values written into a delay memory and every recursive filter or envelope state pass through `dap_flush` (root [ARCH.md](../../ARCH.md#subnormal-numbers)). Vital flushes none of them, so a port leaves Vital's output only in tails below 1e-20. In the compressor the lower thresholds lift such a tail, which is why its impulse case needs 1e-16. The limiter is the exception: its delay memory holds the raw input, which feeds nothing back, and its release sets 1 − gain to 0 once it falls below 1e-6 (limiter.h). The gate flushes the distance of its gain from the target.
 
 ### Compressor band split
 
@@ -183,6 +209,120 @@ VERIFIED (`tests/effects/gate.test.ts`, as gate.h summarizes it):
 
 gate.h reports that swapping the attack and release coefficients, or closing one sample early, fails these tests.
 
+## Sidechain compressor, transient shaper and dynamic EQ
+
+The three share `c/lib/dynamics.h`: levels in dB with a −120 dB floor, the soft-knee gain computer and the smooth branching follower of Giannoulis, Massberg and Reiss (JAES 60(6), 2012), and a TPT state-variable filter for the detectors ([c/lib/](../lib/ARCH.md#dynamics-toolkit)).
+
+**Sidechain compressor.** The gain reduction of the paper's soft-knee gain computer is followed in dB after the gain computer, the placement Giannoulis, Massberg and Reiss recommend, so attack and release act on the gain itself. The detector reads the sample peak of the key after a Butterworth highpass that only the detector hears, linked by the maximum over the two key channels, so a duck starts on a kick's first loud sample. Ratio 1, mix 0 and a silent key pass the audio bit for bit. `source` internal makes the audio its own key. VERIFIED (`tests/effects/sidechain_compressor.test.ts`):
+
+- The static gain matches the paper's curve within 0.01 dB from −60 to 0 dB for three (threshold, ratio, knee) settings, and with makeup and mix.
+- The reduction follows the attack and release time constants within 0.02 dB.
+- 60 Hz kicks duck a steady 220 Hz tone by more than 10 dB 20 to 30 ms into each kick and release it within 0.5 dB before the next (release 0.1 s).
+- A 50 Hz key at −6 dB ducks by 13.2 dB with the key highpass at 20 Hz and by 0.19 dB at 150 Hz.
+
+**Transient shaper.** A 20 ms sliding window maximum is the fast follower; a slow-attack follower (`speed`) and a slow-release follower (`length`) follow it. The gain in dB is attack times their attack difference plus sustain times their sustain difference, each difference capped at 24 dB and the sum at ±24 dB. The window holds every crest of a tone above 25 Hz until the next arrives, so steady tones pass at unity where an exponential release would ripple at twice the tone's frequency. The cap per difference keeps the amounts proportional, because a difference from silence starts near 120 dB; without it an onset after silence hit the ±24 dB clamp at any attack above 0.2 (transient_shaper.h). An onset after silence still gets up to attack × 24 dB on its first samples, so the output can exceed full scale. VERIFIED (`tests/effects/transient_shaper.test.ts`): steady tones from 30 Hz to 5 kHz pass within 0.0005 dB of unity at attack and sustain ±1; on a 200 Hz burst decaying with 0.1 s, attack +1 raises its first 10 ms by 19.2 dB, attack −1 lowers them by 13.1 dB, and from 0.15 s on both pass it bit for bit; sustain −1 shortens its 20 dB fall from 0.235 s to 0.135 s, sustain +1 lengthens it to 0.51 s.
+
+**Dynamic EQ.** One linear trapezoidal SVF band (bell, low shelf, high shelf) recomputes its coefficients per sample from G = gain + dynamic gain. The dynamic gain is the reduction of a hard-knee gain computer on a bandpass detector with its own frequency and Q, followed in dB and limited to `range`: a negative range cuts above the threshold, a positive one boosts. A dynamic bell changes only the band it detects, where a split-band de-esser dulls everything above its crossover. `listen` outputs the detector band. VERIFIED (`tests/effects/dynamic_eq.test.ts`): below the threshold every type is within 1e-4 dB of its analog prototype at the prewarped frequency; a steady tone at the band and detector frequency comes out with the band gain gain + dynamic gain within 7e-4 dB across levels, ratios, ranges and static gains; gain 0 with range 0 passes bit for bit.
+
+## Parametric EQ, clipper and exciter
+
+**Parametric EQ.** Eight bands in series, each off, a bell, a shelf, a Butterworth cut (12 to 48 dB per octave), a notch or a band pass. Bells and shelves use M. Vicanek's matched second-order designs ("Matched Second Order Digital Filters", 2016; "Matched Two-Pole Digital Shelving Filters", 2025) instead of the bilinear RBJ cookbook, because a bilinear bell or shelf cramps toward Nyquist. Every band runs as a TPT state-variable filter whose g and k carry the poles and whose output mix carries the zeros (`c/lib/matched_biquad.h` derives the exact mapping), because a direct-form biquad zips when its coefficients move. Channels share coefficients and run four per f32x4 vector; the active sections run chunk by chunk, so no per-sample branch picks a type, and all bands off copies the input. Shelves ignore Q. VERIFIED (`tests/effects/parametric_eq.test.ts`):
+
+- Bands off and flat bells and shelves pass bit for bit.
+- The module's impulse responses are within 2e-6 of the matched biquads computed in double from the papers.
+- Those biquads are within 0.1 dB of the analog prototypes up to 0.4 fs on the stated regions: shelves to 5 kHz at any gain; bells with Q >= 0.707 to 1 kHz, Q >= 2 to 5 kHz and Q >= 5 to 11 kHz at ±12 dB. On 672 settings they are never further off than the RBJ bell.
+- Cuts are within 0.01 dB of the bilinear Butterworth.
+
+Outside those regions, wide bells near the top miss the analog bell by up to 2.8 dB at 48 kHz and 4.2 dB at 44.1 kHz, where the RBJ bell misses by up to 11.3 and 13.5 dB (measured once, parametric_eq.h; no test).
+
+**Clipper.** A curve linear to (1 − knee) × ceiling that bends on a cubic to the ceiling with zero slope and curvature. At 2x, 4x (the default) or 8x, HIIR-designed polyphase IIR halfbands (`c/lib/halfband.h`) wrap a first-order ADAA of that curve (Parker, Zavalishin and Le Bivic, DAFx 2016; Bilbao et al., IEEE SPL 2017). The ADAA mean is computed segment by segment from polynomial means of the clamped end points, so it needs no tolerance and runs in float on four lanes. At 1x the curve runs plain: first-order ADAA would average consecutive samples in the linear region too (−3 dB at fs/4), and the plan wants 1x bit for bit below the knee. Band-limiting a clipped wave rings above the clip level, so `safety`, off by default, clamps the decimated output to the ceiling; that re-clips the overshoot and costs much of the antialiasing. A true-peak limiter (effects/limiter) after the clipper holds a hard ceiling and keeps the output band-limited. VERIFIED (`tests/effects/clipper.test.ts`):
+
+- No sample exceeds the ceiling at 1x, nor with safety on at any oversampling; with safety off a peak exceeds it by at most 2.6 dB on a 5 kHz sine and 0.1 dB at 110 Hz.
+- At 1x the input passes bit for bit below the knee.
+- The module is within 2e-5 of a double-precision model of the header.
+- A 5 kHz sine at +18 dB drive aliases at least 30 dB less than the 1x clipper with safety off (measured 34.6 to 91 dB) and at least 5 dB less with safety on (measured 5.5 to 8.7 dB).
+- The linear-region gain is cos(pi f / (F fs)), and the DC group delay is 3.364, 4.481 and 4.944 samples at 2x, 4x and 8x.
+
+**Exciter.** A 12 dB per octave TPT highpass at `frequency`, a saturator with unity small-signal gain that blends tanh u with the biased tanh(u + 1/2) − tanh(1/2) (`even` adds even harmonics), first-order ADAA in double on it (reusing adaa_saturate.h's log cosh), the same highpass again, added to the dry signal by `amount`. Saturating only the highpassed band keeps bass out of the nonlinearity; the second highpass removes the biased curve's DC and the intermodulation products below the band. The ADAA average dulls the wet path by cos(pi f / fs), −1.25 dB at 8 kHz and −6 dB at 16 kHz at 48 kHz; the dry path is untouched. VERIFIED (`tests/effects/exciter.test.ts`): amount 0 bit for bit; in the linear regime the added signal is amount × HP² × (1 + z⁻¹)/2 within 1e-3 dB; the module within 1e-5 of a double model; added energy below frequency / 2 at least 30 dB under that above frequency (noise: 41.7, 37.3 and 31.1 dB at 1, 3 and 8 kHz; sines 42.6 to 50.7 dB).
+
+## Stereo imager and frequency shifter
+
+**Stereo imager.** It scales the side signal S = (L − R) / 2 against the mid M = (L + R) / 2 (width 0 to 2), the design that keeps the mono sum: L' + R' = 2M at every width, where Haas widening, the plausible alternative, combs when summed to mono. Its `monoBelow` crossover runs the side through a fourth-order Linkwitz-Riley highpass, two Butterworth state-variable stages (A. Simper's linear trapezoidal SVF), and the mid through the matching Linkwitz-Riley allpass, which for this order is the SVF's own second-order allpass x − 2 sqrt2 band, one stage. The two share their phase at every frequency, so the image above the crossover keeps its shape. The state-variable form rather than the direct-form biquads of `filters/linkwitz_riley_filter`, because those lose accuracy in float at low cutoffs and this crossover reaches 20 Hz. Switching the crossover on or off steps the output between the plain and the allpassed mid. VERIFIED (`tests/effects/stereo_imager.test.ts`): width 1 without the crossover passes the input bit for bit (an explicit copy, since M + S rounds); widths compute M ± w S in float bit for bit; a side-only sine falls as the squared Butterworth highpass within 0.05 dB (measured within 0.0001 dB, −6.02 dB at the crossover, 24 dB per octave far below it); the mono sum equals the allpassed input mono sum within 1e-6; the module follows a double model of the header within 1e-6 of the input peak.
+
+**Frequency shifter.** It forms the analytic signal I + jQ with O. Niemitalo's pair of four-section allpass chains (2003), one multiplication per section, and multiplies it by a quadrature oscillator: y = I cos − Q sin shifts up, a negative shift down, and ring mode outputs I cos. The four chains of both channels run in the lanes of one f32x4. An FIR Hilbert transformer would be linear phase but needs about 6,000 taps (Kaiser's estimate for 44 dB and a 20 Hz transition at 48 kHz) and half of that in latency; the allpass pair has none. The oscillator is a rotation in double, renormalized each sample. Feedback goes through a first-order highpass at fs / 4800 and a lowpass at 0.45 fs, because near 0 Hz and fs / 2 the two chains are in phase and I cos − Q sin gains up to sqrt2: a double model without that filter diverged at feedback 0.95 with a ±0.1 Hz shift (a probe of 2026-12-05). VERIFIED (`tests/effects/frequency_shifter.test.ts`): the float-rounded pair keeps 90 degrees within 0.7033 degrees from 22 Hz to 23,978 Hz at 48 kHz; sines from 30 Hz to 23 kHz shifted by ±25 to ±2000 Hz keep their level within 0.001 dB and the other sideband at most −44.25 dB (at 30 Hz), within 0.1 dB of tan(e / 2) for the pair's phase error e; mix 0 is bit for bit; the module follows a double model within 1e-5 with feedback up to 0.95; at feedback 0.95 the output peaked at 17.5 times the input over 10 s in the worst case tried (test bound 25); the SIMD build equals the scalar build bit for bit. Stability at feedback 0.95 is shown for the oscillator frozen at its worst angle, where the loop gain stays at or below 0.9557 on 200,001 frequencies, and by the simulations above; it is not proven for a turning oscillator (frequency_shifter.h).
+
+## Pitch shifter
+
+The pitch shifter is a phase vocoder that shifts in the frequency domain, after J. Laroche and M. Dolson, "New phase-vocoder techniques for pitch-shifting, harmonizing and other exotic effects" (IEEE WASPAA 1999). Its FFT has n = 2,048 points at 44.1 and 48 kHz, the nearest power of two to 43 ms at other rates, with periodic Hann analysis and synthesis windows, a hop of n/4 and zero-phase frames. Each frame:
+
+1. finds the peaks, bins above both neighbours on each side;
+2. cuts the spectrum into regions at the lowest bin between peaks;
+3. measures each peak's frequency from its phase advance over one hop;
+4. moves the whole region by (r − 1) times that frequency, with linear interpolation for the fractional bin;
+5. rotates the region by a phase that accumulates (r − 1) times the peak's phase advance, so its bins keep their phase relations (identity phase locking).
+
+This library adds a gain table that undoes the interpolation's mean loss (up to 0.86 dB at half a bin), a phase reset for regions that rise by more than 1.5 times in a frame whose spectral flux exceeds 0.4 of its magnitude sum, and formant preservation by a log envelope drawn between the peaks above the cepstrally smoothed mean. The alternatives lose: a two-tap delay-line shifter combs and flutters on chords, PSOLA handles one voice, and time-stretch plus resampling costs in proportion to the ratio and needs a resampler; the peak shifter costs the same at every ratio.
+
+VERIFIED (`tests/effects/pitch_shifter.test.ts`):
+
+- Sines shifted by −24 to +24 semitones and ±100 cents land within 1 cent of their target (measured within 0.001 cents), at their level within 0.1 dB, with envelope ripple under 1 dB and a residual under −40 dB (−52.6 dB at worst, the hop-rate sidebands of linear interpolation that the paper puts at −51 dB).
+- Triads move by the ratio within 1 cent; a C4 triad, whose partials lie 2.7 to 2.9 bins apart, loses up to 1.5 dB on its middle note.
+- A 100 Hz to 2 kHz sweep stays within 2 cents (measured 0.9).
+- At 0 semitones the output is the input delayed by n − 1 samples within −120 dB (measured −139.7 dB), not bit for bit: the vocoder runs at every ratio, because a bypass would switch paths with a step when an automated shift passes 0. Mix 0 is the delayed input bit for bit.
+- A pulse train after noise keeps its crest factor within 1 dB, 8 dB better than without the onset reset.
+- With formant on, a synthetic vowel's partials stay on its envelope within 2 dB rms.
+
+With formant on the level follows the envelope, because the shifted harmonics sample it at other places: on the docs voice recording +12 semitones measured −9.9 dB and −12 semitones +4.6 dB (a native probe of 2026-12-05, not a test). The onset threshold, a flux share of 0.4, comes from a numpy model of the frame analysis (pitch_shifter.h): steady white noise and a vibrato sine reached at most 0.25, 50% tremolo 0.20, a triad 0.04, and a frame after silence 1.0. A steady sound above 0.4 would get a phase reset and a small glitch.
+
+The latency is n − 1 samples, the first output sample that every frame covering an input sample has reached; `pitchShifterLatency(sampleRate)` returns it.
+
+## Tape stop, stutter and vocoder
+
+### Tape stop
+
+**Stop.** When `stop` turns on, the tape stop moves a read head over a circular buffer of the input, and the head's rate falls from 1 to 0 over `stopTime` as r = 1 − u^p, with p = 4^`curve`. The head's lag behind the newest sample is the running sum of 1 − r. The output is the head's cubic Hermite read times the rate, so the level follows the tape speed, as with a velocity-sensitive playback head. Without that gain, the head would come to rest on one sample: a DC value that steps to 0 when the stop completes.
+
+**Start.** When `stop` turns off, the head starts on the live input of that moment. Its rate rises as r = u^p, the mirror of the slowdown, so `curve` means the same inertia in both directions: curve 1 stays slow long and speeds up late, like a heavy platter. The rate never exceeds 1, so the pitch never rises above the original. When the rate reaches 1, the head is L = M p/(p+1) samples behind the input, M/2 at curve 0 (0.125 s by default). The output then crossfades from the head to the live input over 20 ms, equal-power, and from there on it is a bit-for-bit copy.
+
+The crossfade skips those L samples of material. A head that never runs faster than the tape has three ways to rejoin the input: jump to it, which this module does with the crossfade; keep L as latency; or overshoot the pitch to catch up, which the orchestrator ruled out. The crossfade lasts 20 ms because that spans a period of 50 Hz, so the bass crosses without a step, and stays below the roughly 30 ms in which two copies of a transient fuse. It is equal-power because the two sides are L apart and usually uncorrelated, so equal power holds the level where equal gain would dip 3 dB.
+
+**Interruptions.** A start during a slowdown rises from the current rate at the same pace, over M (1 − r0) samples, and keeps the head's place; the crossfade then skips the slowdown's lag plus the spin-up's. A stop during a spin-up slows down from the current rate. A stop during the crossfade waits for its end, at most 20 ms. With `startTime` 0 the crossfade begins at once, so the input fades in over 20 ms. A render with `stop` on from its first sample is silent, because a value before the first sample sets the state without a ramp.
+
+In play the module is a copy of the input with no latency. VERIFIED (`tests/effects/tape_stop.test.ts`):
+
+- A double-precision model matches within 1e-6 at curves −1, 0 and 1.
+- Silence starts exactly N samples after a stop.
+- The output is bit for bit from M + X samples after a start, and not one sample earlier.
+- With a linear-ramp input, the output reads back the lag within 0.05 samples, and the crossfade's skipped length L = M p/(p+1) within 0.05 samples.
+- During spin-ups, a sine's pitch never exceeds 1.001 times the original.
+
+### Stutter
+
+The stutter records the slice [n0, n0 + L) when `active` turns on at n0, while the slice plays through. It then repeats the slice every L samples until `active` turns off. L is the division at `bpm`, rounded to whole samples. Each repeat sounds for round(`gate` × L) samples, is `decay` dB quieter than the one before, and fades in and out over raised-cosine edges of `fade` seconds; the first pass is the live input, so it does not fade in. At gate 1 every seam therefore dips to 0 and leaves no step. The on and off switches crossfade over `fade`. Turning `active` on again during the off fade starts the new slice when that fade ends. VERIFIED (`tests/effects/stutter.test.ts`): repeats are bit-for-bit equal to the slice between their fades, at L = 5,625, 8,000 and 288,000 samples; a double-precision model matches within 1e-6; on a sine, the second difference at the seams stays below the analytic bound for a raised-cosine-windowed sine.
+
+### Vocoder
+
+The vocoder is Dudley's channel vocoder (J. O. Smith III, SASP), a filter bank rather than an FFT vocoder, so it has no block latency and its band envelopes are smooth. Its 8 to 32 band centers are log-spaced between `lowFrequency` and `highFrequency`. Each band is two cascaded TPT SVF bandpasses, and adjacent bands cross at −3 dB, with `q` scaling that Q. The modulator runs through bands shifted by −`formantShift` semitones, and a branching follower on |band| weights the carrier's bands. A highpass at `highFrequency` adds sibilance (`unvoiced`).
+
+**Flatten.** `flatten` (default 1) divides each carrier band by the largest of its own and its two neighbours' carrier envelopes. These are instant-attack followers, so the quotient never exceeds 1 and onsets cannot be amplified. The divisor is floored at 30 dB below the channel's strongest band, so silent bands and the noise floor are raised by 30 dB at most. The output then follows the modulator's level whatever the carrier's level and spectrum; flatten 0 is plain multiplication. The neighbour maximum replaces the plain "band / own envelope": a carrier partial lies in two or three overlapping bands, and one band away the fourth-order bandpass has turned the phase by about 155 degrees, so neighbours divided by their own envelopes come out at full level and cancel the partial. VERIFIED (vocoder.h, measured): the same 0.25 sine as carrier and modulator (modulator −15.1 dBFS) came out as follows.
+
+| Divisor | At a band center | At a band crossing |
+|---|---|---|
+| Own envelope | −18.2 dBFS | −30.7 dBFS |
+| Neighbour maximum | −14.0 dBFS | −19.8 dBFS |
+
+At flatten 1 a pure-tone carrier leaks: flattening lifts its skirt into the modulator's bands up to the 30 dB cap, so a modulator four bands away from a sine carrier drives it at full level. That is spectral flattening by design; band selectivity holds at flatten 0, where the test checks it.
+
+**Normalization.** The flattened path is scaled by κ/sqrt(G), where G = π/(4 Q ln ρ) is the bank's mean power gain, ρ the ratio between adjacent centers and κ = 1.78 a fitted constant; the plain path by 0.316/(σ_ref sqrt(Σ β_ana β_syn)), with β = sin(2 π f / fs)/(4Q) and σ_ref at −18 dBFS, matched to the flat path so that `flatten` changes timbre at about equal level. VERIFIED (measured, vocoder.h, 2026-12-05, defaults, `docs/audio/voice.wav` at −19.3 dBFS RMS as modulator):
+
+| Carrier | Output RMS | Peak | Output RMS at flatten 0 |
+|---|---|---|---|
+| keys | −22.4 dBFS | −3.3 dBFS | −22.0 dBFS |
+| plucks | −22.7 dBFS | −0.1 dBFS | −30.2 dBFS |
+| groove | −24.4 dBFS | −0.6 dBFS | −37.0 dBFS |
+
+At flatten 0 the output follows the carrier's level instead of the voice's. One constant cannot put both voice and noise near unity: κ keeps every docs carrier's peaks below 0 dBFS. VERIFIED (`tests/effects/vocoder.test.ts`): a double-precision model matches within 2e-5 at flatten 0, 0.5 and 1; a carrier 20 dB quieter gives the same output within 0.2 dB at flatten 1; the 30 dB cap is exact within 0.5 dB; on the docs voice over keys the output is within 3.5 dB of the voice's level with peaks below 0 dBFS, and flatten 0 and 0.5 within 1 dB of flatten 1; the −3 dB crossings and the flatten-0 band selectivity hold.
+
 ## Modules that relate
 
 - **adaa_saturate and distortion.** distortion keeps Vital's six memoryless curves, which alias as Vital's do: there is no oversampling and no antiderivative smoothing. adaa_saturate averages its curve between consecutive inputs, which costs half a sample of delay and some treble (at 48 kHz, -2.0 dB at 10 kHz for small signals, root [ARCH.md](../../ARCH.md#quality)) and cuts the aliases by 27 to 29 dB. The human chose on 2026-12-04 to keep this library's saturation next to Vital's distortion under a distinct name (`plans/2026-12-04_14-54_vital-port.md`).
@@ -191,6 +331,9 @@ gate.h reports that swapping the attack and release coefficients, or closing one
 - **compressor and linkwitz_riley_filter.** The compressor embeds three crossover cores and calls their per-sample split directly, without the filter module's 64-sample parameter step.
 - **phaser and phaser_filter.** The phaser runs phaser_filter in its clean mode per channel and feeds it a cutoff for every sample from its LFO.
 - **limiter and loudness_meter.** Both detect the true peak with `c/lib/true_peak.h`, so [loudness_meter](../analysis/ARCH.md#loudness-meter) reads a limited signal's maximum true peak at the ceiling, within the excess in the Annex 2 table above. The limiter's tests measure their output with that meter.
+- **equalizer, parametric_eq and dynamic_eq.** equalizer is Vital's three bands of digital SVF voices. parametric_eq has eight bands of matched designs that do not cramp toward Nyquist, with cuts to 48 dB per octave. dynamic_eq is one band whose gain follows a detector.
+- **compressor, sidechain_compressor and gate.** The compressor is Vital's three-band design with upward compression. sidechain_compressor is one band whose detector can hear a separate key, for ducking and pumping. Its follower is the smooth branching detector the gate uses, from the same paper.
+- **adaa_saturate, clipper, exciter and limiter.** adaa_saturate and the clipper both antialias with first-order ADAA; the clipper adds a knee, a ceiling and oversampling, and the exciter saturates only the band above its frequency. A limiter after the clipper holds a true-peak ceiling.
 
 ## Vital's behavior kept, and deviations
 

@@ -1,0 +1,180 @@
+/* Transient shaper: raises or lowers the attack and the sustain of every sound independently of its level, on the
+   principle of SPL's Transient Designer, differential envelopes. One output per input channel; the detection is
+   linked, so every channel gets the same gain, computed from the largest |x| of any channel on each sample.
+
+   Envelopes, all on the linear level:
+   - E, the fast follower: the maximum of the linked |x| over the last W = round(0.02 fs) samples (a sliding window
+     maximum by M. van Herk's and J. Gil and M. Werman's block method: the window is the previous block of W samples
+     from the current position on plus the current block so far, so E = max(suffix maximum, prefix maximum), and a
+     block's suffix maxima are computed once when it completes, about three comparisons per sample without a
+     data-dependent loop). It rises on the sample a peak arrives (attack 0) and falls W samples after
+     the peak (a hold of 20 ms, then release 0).
+   - A, the slow-attack follower: follows E with time constant `speed` while E is above it and drops to E at once
+     when E falls below it.
+   - R, the slow-release follower: rises to E at once and falls toward E with time constant `length`.
+   Both use the smooth branching follower of c/lib/dynamics.h, a = exp(-1 / (t fs)). With levels in dB (floor -120),
+   the attack difference is E - A >= 0, large while a sound starts and 0 once A has caught up; the sustain difference
+   is R - E >= 0, positive while a sound decays (and growing while it falls faster than R may), 0 on a steady sound.
+   Each difference is capped at 24 dB, and the gain is g = clamp(attack min(E - A, 24) + sustain min(R - E, 24), -24,
+   24) + output, in dB; y = x 10^(g / 20). The cap makes the amounts proportional: from silence E - A starts near
+   120 dB, so without it any attack above 0.2 would hit the 24 dB clamp on every onset after a pause, and attack 0.5
+   gives at most +12 dB with it.
+
+   Why the fast follower is a 20 ms window maximum: a follower with an exponential release dips between the crests of
+   a low tone, the more the longer the period, and both differences turn those dips into gain ripple, an amplitude
+   modulation at twice the tone's frequency; a release long enough to bridge a bass tone's period would no longer
+   follow a drum's decay. A window of 20 ms holds every crest until the next arrives for any tone above 25 Hz, so E
+   stays flat on a steady tone (up to the spread of its sampled crests), A and R settle on it, both differences go
+   to 0 and the tone passes at the output gain. The price: E reports a decay up to 20 ms late. Attack 0 and hold 20 ms are fixed because `speed` and
+   `length`, the slow followers' times, set the shape, and nothing rises faster than the sample peak. A and R follow
+   E, not |x|, so both differences compare against the same ripple-free level. There is no lookahead and no latency:
+   a transient's first sample already gets its gain.
+
+   Parameters: attack (-1 to 1, default 0: +1 adds the attack difference in dB to the onset, -1 subtracts it), sustain
+   (-1 to 1, default 0: +1 lengthens decays, -1 shortens them), speed (s, 0.001 to 0.1, default 0.02: A's attack
+   time, so how long an onset counts as attack), length (s, 0.02 to 2, default 0.2: R's release time), output (dB,
+   -24 to 24, default 0). Changes apply from the next sample. A reset empties the window and the followers, as after
+   init. The window takes 2 round(0.02 fs) + 1 floats of instance memory (7,684 bytes at 48 kHz).
+   VERIFIED (scripts/ab.mjs against the build with a monotonic deque, 2026-12-05, Apple M5 Max, load average 8 to 14,
+   12 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, attack 0.5, sustain -0.5, Node 26.13.1 /
+   Bun 1.4.3, identical output): 8.56 -> 7.48 / 9.34 -> 8.60 (x0.87 / x0.92). The deque's pops, a loop whose length
+   the noise decides, took 30% (a probe with E = |x|: x0.70); libm's log2f, three calls per sample, about 9%.
+
+   Neutral setting: attack 0, sustain 0 and output 0 make g exactly 0 dB and the gain exactly 1, so the input passes
+   bit for bit.
+
+   VERIFIED: tests/effects/transient_shaper.test.ts at 48 kHz: noise and decaying tone bursts under three settings
+   follow a double-precision model of this header within 2e-3 dB of gain (8.3e-4 dB at worst, measured, where a slow
+   follower has just started rising); attack, sustain and output 0 pass the input bit for bit; with attack and
+   sustain both +1 or both -1, steady sines at 30, 50, 100, 1000 and 5000 Hz pass at unity gain within 0.01 dB from
+   0.2 s on (4.6e-4 dB measured); on a 200 Hz burst decaying with a 0.1 s time constant, attack +1 raises the RMS of
+   its first 10 ms by more than 12 dB (19.2 dB measured) and attack -1 lowers it by more than 10 dB (13.1 dB), and
+   from 0.15 s after the onset on both pass the burst bit for bit; sustain -1 shortens its 20 dB fall from 0.235 s to
+   below 0.15 s (0.135 s measured) and sustain +1 lengthens it beyond 0.4 s (0.51 s); on a burst after silence the
+   gain reaches and never passes +-24 dB plus the output gain at attack and sustain +-1, +12 dB at attack 0.5 and
+   -6 dB at attack -0.25; a burst in one channel sets the gain of the other; a reset at frame n
+   gives a fresh instance's output from n on. A one-sample window (followers on |x|) fails the steady-tone and onset
+   tests, and swapping A's attack and release fails the model and onset tests (checked by mutation, 2026-12-05). */
+#ifndef DAP_TRANSIENT_SHAPER_H
+#define DAP_TRANSIENT_SHAPER_H
+
+#include "../lib/dynamics.h"
+
+enum {
+  DAP_TRANSIENT_SHAPER_ATTACK = 0,
+  DAP_TRANSIENT_SHAPER_SUSTAIN = 1,
+  DAP_TRANSIENT_SHAPER_SPEED = 2,
+  DAP_TRANSIENT_SHAPER_LENGTH = 3,
+  DAP_TRANSIENT_SHAPER_OUTPUT = 4,
+  DAP_TRANSIENT_SHAPER_PARAMS = 5
+};
+
+#define DAP_TRANSIENT_SHAPER_WINDOW 0.02 /* s */
+#define DAP_TRANSIENT_SHAPER_LIMIT 24.0f /* dB */
+
+typedef struct {
+  float sample_rate;
+  float attack, sustain, output;  /* amounts, output in dB */
+  float speed, length;            /* follower coefficients */
+  float *block;                   /* the levels of the current block of `window` samples ... */
+  float *suffix;                  /* ... and the previous block's suffix maxima, suffix[window] = 0 */
+  float prefix;                   /* the current block's maximum so far */
+  uint32_t window, pos;           /* pos: index of the next sample in its block */
+  dap_dyn_follower a, r;          /* followers A and R */
+} dap_transient_shaper;
+
+DAP_INLINE uint32_t dap_transient_shaper_window(float sample_rate) {
+  uint32_t w = (uint32_t)(DAP_TRANSIENT_SHAPER_WINDOW * (double)sample_rate + 0.5);
+  return w ? w : 1u;
+}
+
+/* Bytes of caller memory: one block of levels and one of suffix maxima, plus the suffix's terminating 0. */
+DAP_INLINE size_t dap_transient_shaper_bytes(float sample_rate) {
+  return (size_t)(2u * dap_transient_shaper_window(sample_rate) + 1u) * sizeof(float);
+}
+
+DAP_INLINE void dap_transient_shaper_set(dap_transient_shaper *t, uint32_t param, float value) {
+  switch (param) {
+    case DAP_TRANSIENT_SHAPER_ATTACK: t->attack = dap_clamp(value, -1.0f, 1.0f); break;
+    case DAP_TRANSIENT_SHAPER_SUSTAIN: t->sustain = dap_clamp(value, -1.0f, 1.0f); break;
+    case DAP_TRANSIENT_SHAPER_SPEED:
+      t->speed = dap_dyn_coefficient(dap_clamp(value, 0.001f, 0.1f), t->sample_rate);
+      break;
+    case DAP_TRANSIENT_SHAPER_LENGTH:
+      t->length = dap_dyn_coefficient(dap_clamp(value, 0.02f, 2.0f), t->sample_rate);
+      break;
+    case DAP_TRANSIENT_SHAPER_OUTPUT: t->output = dap_clamp(value, -24.0f, 24.0f); break;
+    default: break;
+  }
+}
+
+DAP_INLINE void dap_transient_shaper_reset(dap_transient_shaper *t) {
+  t->pos = 0;
+  t->prefix = 0.0f;
+  for (uint32_t k = 0; k <= t->window; k++) t->suffix[k] = 0.0f; /* levels are >= 0: an empty past reads 0 */
+  t->a.input = t->a.distance = t->r.input = t->r.distance = 0.0f;
+}
+
+/* `memory`: dap_transient_shaper_bytes(sample_rate) bytes, 4-byte aligned. */
+DAP_INLINE void dap_transient_shaper_init(dap_transient_shaper *t, float sample_rate, void *memory) {
+  t->sample_rate = sample_rate;
+  t->window = dap_transient_shaper_window(sample_rate);
+  t->block = (float *)memory;
+  t->suffix = t->block + t->window;
+  dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_ATTACK, 0.0f);
+  dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SUSTAIN, 0.0f);
+  dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SPEED, 0.02f);
+  dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_LENGTH, 0.2f);
+  dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_OUTPUT, 0.0f);
+  dap_transient_shaper_reset(t);
+}
+
+/* One sample: `level` is the linked |x|. Returns the gain in dB for this sample. */
+DAP_INLINE float dap_transient_shaper_tick(dap_transient_shaper *t, float level) {
+  /* The window [n - W + 1, n] is the previous block from pos + 1 on and the current block up to pos (van Herk,
+     Gil and Werman): its maximum is max(suffix[pos + 1], prefix), with no data-dependent loop. */
+  uint32_t pos = t->pos;
+  t->block[pos] = level;
+  float prefix = pos == 0 || level > t->prefix ? level : t->prefix;
+  float before = t->suffix[pos + 1];
+  float e = prefix > before ? prefix : before;
+  t->prefix = prefix;
+  if (++pos == t->window) { /* the block is complete: its suffix maxima serve the next block */
+    float m = 0.0f;
+    for (uint32_t k = t->window; k-- > 0;) {
+      m = t->block[k] > m ? t->block[k] : m;
+      t->suffix[k] = m;
+    }
+    pos = 0;
+  }
+  t->pos = pos;
+  float a = dap_dyn_follow(&t->a, e, t->speed, 0.0f);
+  float r = dap_dyn_follow(&t->r, e, 0.0f, t->length);
+  float level_db = dap_dyn_db(e);
+  float attack_diff = level_db - dap_dyn_db(a), sustain_diff = dap_dyn_db(r) - level_db; /* both >= 0 */
+  attack_diff = attack_diff < DAP_TRANSIENT_SHAPER_LIMIT ? attack_diff : DAP_TRANSIENT_SHAPER_LIMIT;
+  sustain_diff = sustain_diff < DAP_TRANSIENT_SHAPER_LIMIT ? sustain_diff : DAP_TRANSIENT_SHAPER_LIMIT;
+  float db = t->attack * attack_diff + t->sustain * sustain_diff;
+  db = db > -DAP_TRANSIENT_SHAPER_LIMIT ? (db < DAP_TRANSIENT_SHAPER_LIMIT ? db : DAP_TRANSIENT_SHAPER_LIMIT)
+                                        : -DAP_TRANSIENT_SHAPER_LIMIT;
+  return db + t->output;
+}
+
+/* in[c] and out[c] for c < channels; out may alias in. */
+DAP_INLINE void dap_transient_shaper_process(dap_transient_shaper *t, const float *const *in, float *const *out,
+                                             uint32_t channels, uint32_t frames) {
+  dap_transient_shaper st = *t;
+  for (uint32_t i = 0; i < frames; i++) {
+    float level = 0.0f;
+    for (uint32_t c = 0; c < channels; c++) {
+      float v = fabsf(in[c][i]);
+      level = v > level ? v : level; /* NaN counts as 0 */
+    }
+    level = level < DAP_DYN_CEILING ? level : DAP_DYN_CEILING;
+    float gain = dap_dyn_gain(dap_transient_shaper_tick(&st, level));
+    for (uint32_t c = 0; c < channels; c++) out[c][i] = in[c][i] * gain;
+  }
+  *t = st;
+}
+
+#endif

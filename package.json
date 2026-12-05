@@ -19,7 +19,13 @@
     "yin",
     "fft",
     "tapping",
-    "onset"
+    "onset",
+    "sidechain",
+    "vocoder",
+    "pitch-shift",
+    "key-detection",
+    "tempo-detection",
+    "edm"
   ],
   "exports": {
     ".": {
@@ -34,9 +40,17 @@
       "types": "./dist/analysis/chords.d.ts",
       "import": "./dist/analysis/chords.js"
     },
+    "./analysis/correlation_meter": {
+      "types": "./dist/analysis/correlation_meter.d.ts",
+      "import": "./dist/analysis/correlation_meter.js"
+    },
     "./analysis/fft": {
       "types": "./dist/analysis/fft.d.ts",
       "import": "./dist/analysis/fft.js"
+    },
+    "./analysis/key_detect": {
+      "types": "./dist/analysis/key_detect.d.ts",
+      "import": "./dist/analysis/key_detect.js"
     },
     "./analysis/loudness_meter": {
       "types": "./dist/analysis/loudness_meter.d.ts",
@@ -50,6 +64,10 @@
       "types": "./dist/analysis/tapping.d.ts",
       "import": "./dist/analysis/tapping.js"
     },
+    "./analysis/tempo_detect": {
+      "types": "./dist/analysis/tempo_detect.d.ts",
+      "import": "./dist/analysis/tempo_detect.js"
+    },
     "./analysis/yin": {
       "types": "./dist/analysis/yin.d.ts",
       "import": "./dist/analysis/yin.js"
@@ -61,6 +79,10 @@
     "./effects/chorus": {
       "types": "./dist/effects/chorus.d.ts",
       "import": "./dist/effects/chorus.js"
+    },
+    "./effects/clipper": {
+      "types": "./dist/effects/clipper.d.ts",
+      "import": "./dist/effects/clipper.js"
     },
     "./effects/compressor": {
       "types": "./dist/effects/compressor.d.ts",
@@ -78,13 +100,25 @@
       "types": "./dist/effects/distortion.d.ts",
       "import": "./dist/effects/distortion.js"
     },
+    "./effects/dynamic_eq": {
+      "types": "./dist/effects/dynamic_eq.d.ts",
+      "import": "./dist/effects/dynamic_eq.js"
+    },
     "./effects/equalizer": {
       "types": "./dist/effects/equalizer.d.ts",
       "import": "./dist/effects/equalizer.js"
     },
+    "./effects/exciter": {
+      "types": "./dist/effects/exciter.d.ts",
+      "import": "./dist/effects/exciter.js"
+    },
     "./effects/flanger": {
       "types": "./dist/effects/flanger.d.ts",
       "import": "./dist/effects/flanger.js"
+    },
+    "./effects/frequency_shifter": {
+      "types": "./dist/effects/frequency_shifter.d.ts",
+      "import": "./dist/effects/frequency_shifter.js"
     },
     "./effects/gate": {
       "types": "./dist/effects/gate.d.ts",
@@ -94,9 +128,17 @@
       "types": "./dist/effects/limiter.d.ts",
       "import": "./dist/effects/limiter.js"
     },
+    "./effects/parametric_eq": {
+      "types": "./dist/effects/parametric_eq.d.ts",
+      "import": "./dist/effects/parametric_eq.js"
+    },
     "./effects/phaser": {
       "types": "./dist/effects/phaser.d.ts",
       "import": "./dist/effects/phaser.js"
+    },
+    "./effects/pitch_shifter": {
+      "types": "./dist/effects/pitch_shifter.d.ts",
+      "import": "./dist/effects/pitch_shifter.js"
     },
     "./effects/plate": {
       "types": "./dist/effects/plate.d.ts",
@@ -105,6 +147,30 @@
     "./effects/reverb": {
       "types": "./dist/effects/reverb.d.ts",
       "import": "./dist/effects/reverb.js"
+    },
+    "./effects/sidechain_compressor": {
+      "types": "./dist/effects/sidechain_compressor.d.ts",
+      "import": "./dist/effects/sidechain_compressor.js"
+    },
+    "./effects/stereo_imager": {
+      "types": "./dist/effects/stereo_imager.d.ts",
+      "import": "./dist/effects/stereo_imager.js"
+    },
+    "./effects/stutter": {
+      "types": "./dist/effects/stutter.d.ts",
+      "import": "./dist/effects/stutter.js"
+    },
+    "./effects/tape_stop": {
+      "types": "./dist/effects/tape_stop.d.ts",
+      "import": "./dist/effects/tape_stop.js"
+    },
+    "./effects/transient_shaper": {
+      "types": "./dist/effects/transient_shaper.d.ts",
+      "import": "./dist/effects/transient_shaper.js"
+    },
+    "./effects/vocoder": {
+      "types": "./dist/effects/vocoder.d.ts",
+      "import": "./dist/effects/vocoder.js"
     },
     "./filters/comb_filter": {
       "types": "./dist/filters/comb_filter.d.ts",
@@ -174,9 +240,17 @@
       "types": "./dist/modulators/envelope.d.ts",
       "import": "./dist/modulators/envelope.js"
     },
+    "./modulators/envelope_follower": {
+      "types": "./dist/modulators/envelope_follower.d.ts",
+      "import": "./dist/modulators/envelope_follower.js"
+    },
     "./modulators/random_lfo": {
       "types": "./dist/modulators/random_lfo.d.ts",
       "import": "./dist/modulators/random_lfo.js"
+    },
+    "./modulators/step_gate": {
+      "types": "./dist/modulators/step_gate.d.ts",
+      "import": "./dist/modulators/step_gate.js"
     },
     "./modulators/synth_lfo": {
       "types": "./dist/modulators/synth_lfo.d.ts",

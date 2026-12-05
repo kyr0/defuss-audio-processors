@@ -1,0 +1,197 @@
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { frequencyShifter } from '../../src/effects/frequency_shifter.ts';
+import { createEngine } from '../../src/offline.ts';
+import { RESET } from '../../src/spec.ts';
+import { compileWasm } from '../cc.ts';
+import { noise, same, sine, SR } from '../dsp.ts';
+
+const f = Math.fround;
+// O. Niemitalo, "90 degree phase difference IIR allpass pair" (2003): the section parameters a; each section uses a^2.
+const QA = [0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737]; // then one sample of delay
+const IA = [0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278];
+const Q2 = QA.map((a) => f(a * a)), I2 = IA.map((a) => f(a * a)); // as the module rounds them
+
+type C = [number, number];
+const cmul = (a: C, b: C): C => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+const cdiv = (a: C, b: C): C => { const d = b[0] ** 2 + b[1] ** 2; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+/** Frequency response at w (rad/sample) of the chain of sections (c - z^-2) / (1 - c z^-2), times z^-delay. */
+function chainResponse(c: number[], w: number, delay: number): C {
+  let h: C = [Math.cos(delay * w), -Math.sin(delay * w)];
+  const z2: C = [Math.cos(2 * w), -Math.sin(2 * w)];
+  for (const k of c) h = cmul(h, cdiv([k - z2[0], -z2[1]], [1 - k * z2[0], -k * z2[1]]));
+  return h;
+}
+/** Phase of I over Q in degrees. */
+const phaseDifference = (w: number) => { const r = cdiv(chainResponse(I2, w, 0), chainResponse(Q2, w, 1)); return (Math.atan2(r[1], r[0]) * 180) / Math.PI; };
+
+interface Settings { shift: number; mode: number; mix: number; feedback: number; spread: number }
+const NEUTRAL: Settings = { shift: 0, mode: 0, mix: 1, feedback: 0, spread: 0 };
+
+/** The shifter of c/effects/frequency_shifter.h in double, both channels; `shifts` are shift events by frame. */
+function reference(input: Float32Array[], s: Settings, shifts: { frame: number; value: number }[] = []): Float64Array[] {
+  const fb = f(s.feedback), mix = f(s.mix), spread = f(s.spread);
+  const onePole = (hz: number) => { const g = Math.tan((Math.PI * hz) / SR); return g / (1 + g); };
+  const gh = onePole(SR / 4800), gl = onePole(0.45 * SR);
+  return input.map((x, ch) => {
+    const chain = (c: number[]) => {
+      const st = c.map(() => [0, 0, 0, 0]);
+      return (v: number) => {
+        c.forEach((k, j) => {
+          const [x1, x2, y1, y2] = st[j]!;
+          const y = k * (v + y2!) - x2!;
+          st[j] = [v, x1!, y, y1!];
+          v = y;
+        });
+        return v;
+      };
+    };
+    const qChain = chain(Q2), iChain = chain(I2);
+    const rate = (shift: number) => (2 * Math.PI * f(shift) * (ch === 0 ? 1 : 1 - 2 * spread)) / SR;
+    let q = 0, wet = 0, hp = 0, lp = 0, theta = 0, step = rate(s.shift), next = 0;
+    const y = new Float64Array(x.length);
+    for (let n = 0; n < x.length; n++) {
+      while (next < shifts.length && shifts[next]!.frame <= n) step = rate(shifts[next++]!.value);
+      let v = (wet - hp) * gh, low = v + hp;
+      hp = low + v;
+      v = (wet - low - lp) * gl;
+      low = v + lp;
+      lp = low + v;
+      const u = x[n]! + fb * low;
+      const qn = q;
+      q = qChain(u);
+      const i = iChain(u);
+      wet = s.mode === 1 ? i * Math.cos(theta) : i * Math.cos(theta) - qn * Math.sin(theta);
+      theta += step;
+      y[n] = x[n]! * (1 - mix) + wet * mix;
+    }
+    return y;
+  });
+}
+
+/** Amplitude of the `hz` component of x[from, from + n) through a 4-term Blackman-Harris window (sidelobes -92 dB). */
+function amplitude(x: ArrayLike<number>, hz: number, from: number, n: number): number {
+  let re = 0, im = 0, sum = 0;
+  for (let k = 0; k < n; k++) {
+    const t = (2 * Math.PI * k) / (n - 1);
+    const w = 0.35875 - 0.48829 * Math.cos(t) + 0.14128 * Math.cos(2 * t) - 0.01168 * Math.cos(3 * t);
+    const a = (2 * Math.PI * hz * (from + k)) / SR;
+    re += w * x[from + k]! * Math.cos(a);
+    im += w * x[from + k]! * Math.sin(a);
+    sum += w;
+  }
+  return (2 * Math.hypot(re, im)) / sum;
+}
+const db = (x: number) => 20 * Math.log10(x);
+const peak = (x: ArrayLike<number>) => { let m = 0; for (let i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i]!)); return m; };
+const maxError = (a: ArrayLike<number>, b: ArrayLike<number>) => { let e = 0; for (let i = 0; i < a.length; i++) e = Math.max(e, Math.abs(a[i]! - b[i]!)); return e; };
+
+describe('frequency_shifter', () => {
+  test("Niemitalo's pair, with its a^2 rounded to float, keeps 90 +- 0.71 degrees from 22 Hz to 23,978 Hz at 48 kHz", () => {
+    let worst = 0;
+    for (let hz = 22; hz <= 23978; hz += hz < 1000 ? 1 : 10) worst = Math.max(worst, Math.abs(phaseDifference((2 * Math.PI * hz) / SR) - 90));
+    expect(worst).toBeLessThan(0.71);
+    // The unwanted sideband of a phase error e is tan(e / 2) of the wanted one: -44.2 dB at 0.7 degrees.
+    expect(db(Math.tan((worst * Math.PI) / 360))).toBeLessThan(-44);
+    expect(Math.abs(phaseDifference((2 * Math.PI * 10) / SR) - 90)).toBeGreaterThan(5); // outside the band it fails
+  });
+
+  test('a sine moves by `shift` Hz, up or down, with the other sideband at least 40 dB down across the band', async () => {
+    const settle = SR / 2, n = SR;
+    let worst = -Infinity;
+    for (const [hz, shifts] of [[30, [25, -25]], [100, [40, -40]], [1000, [300, -300]], [5000, [2000, -2000]],
+      [12000, [1500, -700]], [21000, [2000, -2000]], [23000, [700, -300]]] as const)
+      for (const shift of shifts) {
+        const x = sine(settle + n, hz, 0.5);
+        const [y] = await frequencyShifter.render({ sampleRate: SR, input: [x, x], params: { shift } });
+        const wanted = amplitude(y!, hz + shift, settle, n), other = amplitude(y!, Math.abs(hz - shift), settle, n);
+        // A phase error e at the input frequency leaves the other sideband at tan(e / 2) of the wanted one.
+        const predicted = db(Math.tan((Math.abs(phaseDifference((2 * Math.PI * hz) / SR) - 90) * Math.PI) / 360));
+        expect({ hz, shift, gain: Math.abs(db(wanted / 0.5)) < 0.001 }).toEqual({ hz, shift, gain: true });
+        expect({ hz, shift, other: db(other / wanted) < -40 }).toEqual({ hz, shift, other: true });
+        if (predicted > -80) expect({ hz, shift, asPredicted: Math.abs(db(other / wanted) - predicted) < 0.1 }).toEqual({ hz, shift, asPredicted: true });
+        worst = Math.max(worst, db(other / wanted));
+      }
+    expect(worst).toBeCloseTo(-44.25, 1); // at 30 Hz, near the band's lower edge
+  });
+
+  test('ring mode gives both sidebands at half amplitude; spread moves the right channel by shift (1 - 2 spread)', async () => {
+    const settle = SR / 2, n = SR, hz = 1000, x = sine(settle + n, hz, 0.5);
+    const [ring] = await frequencyShifter.render({ sampleRate: SR, input: [x, x], params: { shift: 200, mode: 1 } });
+    for (const side of [800, 1200]) expect(Math.abs(db(amplitude(ring!, side, settle, n) / 0.25))).toBeLessThan(0.01);
+    for (const [spread, to] of [[0.5, 1000], [1, 800], [0.25, 1100]] as const) {
+      const [l, r] = await frequencyShifter.render({ sampleRate: SR, input: [x, x], params: { shift: 200, spread } });
+      expect(Math.abs(db(amplitude(l!, 1200, settle, n) / 0.5))).toBeLessThan(0.01);
+      expect(Math.abs(db(amplitude(r!, to, settle, n) / 0.5))).toBeLessThan(0.01);
+    }
+  });
+
+  test('mix 0 passes the input bit for bit, whatever the other settings', async () => {
+    const l = noise(SR / 4, 51, 0.5), r = noise(SR / 4, 52, 0.5);
+    const [yl, yr] = await frequencyShifter.render({ sampleRate: SR, input: [l, r], params: { mix: 0, shift: 300, feedback: 0.9, spread: 1 } });
+    expect(same(yl!, l) && same(yr!, r)).toBe(true);
+  });
+
+  test('the module follows the documented shifter, feedback, mix and spread included', async () => {
+    const l = noise(SR / 2, 61, 0.5), r = noise(SR / 2, 62, 0.5);
+    const cases: Settings[] = [
+      NEUTRAL,
+      { shift: 137.5, mode: 0, mix: 0.6, feedback: 0.7, spread: 0.3 },
+      { shift: -1200, mode: 0, mix: 1, feedback: 0.95, spread: 1 },
+      { shift: 55, mode: 1, mix: 0.5, feedback: 0.5, spread: 0 },
+    ];
+    const shifts = [{ frame: 9000, value: 400 }, { frame: 17001, value: -30 }];
+    for (const s of cases) {
+      const out = await frequencyShifter.render({
+        sampleRate: SR, input: [l, r], params: { ...s }, events: shifts.map((e) => ({ ...e, param: 'shift' })),
+      });
+      const ref = reference([l, r], s, shifts);
+      out.forEach((y, c) => expect({ s, c, ok: maxError(y, ref[c]!) < 1e-5 }).toEqual({ s, c, ok: true }));
+    }
+  });
+
+  test('feedback 0.95 stays bounded where the loop without its band limit diverges', async () => {
+    const length = 10 * SR;
+    const cases = [
+      { shift: -0.1, x: sine(length, 100, 0.5) },
+      { shift: 0.1, x: new Float32Array(length).fill(0.5) },
+      { shift: 0.01, x: Float32Array.from({ length }, (_, i) => (i % 2 ? 0.5 : -0.5)) },
+      { shift: 2000, x: noise(length, 71, 0.5) },
+    ];
+    for (const { shift, x } of cases) {
+      const out = await frequencyShifter.render({ sampleRate: SR, input: [x, x], params: { shift, feedback: 0.95 } });
+      const gain = Math.max(...out.map(peak)) / 0.5;
+      expect({ shift, bounded: gain < 25 }).toEqual({ shift, bounded: true });
+    }
+  });
+
+  test('the SIMD128 build equals the scalar build bit for bit, in random block splits with events and a reset', async () => {
+    const { wasm, stderr } = compileWasm('wasm/effects/frequency_shifter.c');
+    expect(stderr).toBe('');
+    const scalar = new WebAssembly.Module(readFileSync(wasm));
+    const simd = await frequencyShifter.load();
+    const { spec } = frequencyShifter;
+    const length = 20000, input = [noise(length, 81, 0.5), noise(length, 82, 0.5)];
+    for (const x of input) x.fill(0, 12000); // silence through the flush threshold
+    const events = [[100, 'shift', 333], [100, 'feedback', 0.9], [4000, 'spread', 0.7], [6000, 'mode', 1],
+      [8000, 'reset', 0], [8001, 'mode', 0], [9000, 'mix', 0.4]] as const;
+    const run = (module: WebAssembly.Module, seed: number) => {
+      const engine = createEngine(spec, module, SR, 2);
+      for (const [frame, name, value] of events)
+        engine.schedule(frame, name === 'reset' ? RESET : spec.params.findIndex((p) => p.name === name), value);
+      const out = engine.outputs.map(() => new Float32Array(length));
+      for (let at = 0, s = seed; at < length;) {
+        s = (s * 1103515245 + 12345) % 2 ** 31;
+        const n = Math.min(length - at, 1 + (s % engine.block));
+        engine.inputs.forEach((b, c) => b.set(input[c]!.subarray(at, at + n)));
+        engine.process(n);
+        engine.outputs.forEach((b, c) => out[c]!.set(b.subarray(0, n), at));
+        at += n;
+      }
+      return out;
+    };
+    const a = run(simd, 3), b = run(scalar, 11);
+    a.forEach((y, c) => expect(same(y, b[c]!)).toBe(true));
+    expect(peak(a[0]!.subarray(0, 12000))).toBeGreaterThan(0.1);
+  });
+});

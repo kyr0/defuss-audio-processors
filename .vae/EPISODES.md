@@ -171,3 +171,10 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T19:49:19Z s=b1183a63 FINDING site/processor-card.ts:live level tacho learn=none: the tacho now reads the module output through its own AnalyserNode before the match; a display detail without a mechanical recurrence check
 2026-12-05T19:49:19Z s=b1183a63 FINDING site/processor-card.ts:live result area learn=none: live() hides the result area for regular cards
 2026-12-05T19:49:19Z s=b1183a63 FINDING ARCH.md:Docs site mermaid + VERIFIED paragraph (B, P) learn=none: page text narrowed to the evidence
+2026-12-05T22:09:08Z s=4f09d0b7 FINDING src/effects/vocoder.ts:9 learn=none: documentation wording; no mechanical check for doc-to-code agreement
+2026-12-05T22:09:08Z s=4f09d0b7 FINDING src/analysis/tempo_detect.ts:31 learn=none: documentation wording
+2026-12-05T22:09:08Z s=4f09d0b7 FINDING README.md:7 L03 learn=none: prose; the docs e2e checks the cards themselves
+2026-12-05T22:09:08Z s=4f09d0b7 FINDING README.md:323 P07; src/analysis/tempo_detect.ts:27 learn=none: documentation precision
+2026-12-05T22:09:08Z s=4f09d0b7 FINDING c/analysis/ARCH.md:128,:35 B04 learn=none: documentation precision
+2026-12-05T22:09:08Z s=4f09d0b7 FINDING site/tool-card.ts:384 learn=none: cost over long sessions is not cheaply checkable in e2e
+2026-12-05T22:09:08Z s=4f09d0b7 FINDING c/lib/dynamics.h:dap_dyn_coefficient learn=none: an accuracy limit of float state, documented rather than changed

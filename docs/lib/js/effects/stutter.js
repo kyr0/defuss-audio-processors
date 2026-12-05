@@ -1,0 +1,26 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const stutter = defineProcessor({
+  name: "stutter",
+  wasm: new URL("../../wasm/effects/stutter.wasm", import.meta.url),
+  params: [
+    { name: "active", default: 0, min: 0, max: 1, values: ["off", "on"] },
+    { name: "bpm", default: 128, min: 20, max: 999, unit: "bpm" },
+    {
+      name: "division",
+      default: 3,
+      min: 0,
+      max: 8,
+      values: ["1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/8T", "1/16T", "1/32T"]
+    },
+    { name: "gate", default: 1, min: 0.1, max: 1 },
+    { name: "decay", default: 0, min: 0, max: 12, unit: "dB" },
+    { name: "fade", default: 2e-3, min: 5e-4, max: 0.02, unit: "s" }
+  ]
+});
+const { spec, load, render, live } = stutter;
+
+export { live, load, render, spec, stutter };

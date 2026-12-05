@@ -3,17 +3,20 @@
 // the profile defuss-drum-machine saved for it, and collects the notes of a synthesized sung phrase. VERIFIED: make e2e
 // runs it, ranks the chord of the CC BY guitar take input/c-major.wav, and fails on silent or non-finite output, a yin
 // track outside the sweep's range, an FFT round trip off by more than 1e-6, taps off the example's schedule, sung notes
-// other than the phrase's, chord lists other than the chord-ranking lab's for the take, or Basic Pitch missing a sine's
-// note.
+// other than the phrase's, chord lists other than the chord-ranking lab's for the take, Basic Pitch missing a sine's
+// note, a key other than C major for the take, a tempo off a synthesized 128 BPM click track, and the EDM effects'
+// stated properties (tape stop, stutter, sidechain, clipper ceiling, pitch shift).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
 import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
+import { detectKey, KeyDetector } from 'defuss-audio-processors/analysis/key_detect';
 import { combine, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, kickEvents, quantizeKicks, refineCountIn } from 'defuss-audio-processors/analysis/tapping';
+import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tempo_detect';
 import { resample } from 'defuss-audio-processors/utilities/resampler';
-import { processors, sungPhrase } from './modules.mjs';
+import { clickTrack, processors, sungPhrase } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
 const [wavPath, outDir] = process.argv.slice(2);
@@ -42,6 +45,21 @@ const chosen = {
   envelope: { params: { gate: 1, sustain: 0.5 }, events: [{ frame: sampleRate / 2, param: 'gate', value: 0 }] },
   trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
   sample_source: { sample: { sampleRate, channels }, params: { transpose: 7 } }, // plays the input recording a fifth up
+  // Four inputs, the audio (the vocoder's carrier) pair and then the key (modulator) pair: here the input is both, so
+  // the key compresses the audio; the input peaks near -4 dB, so -30 dB compresses.
+  sidechain_compressor: { input: [channels[0], channels[1], channels[0], channels[1]], params: { threshold: -30, ratio: 10 } },
+  vocoder: { input: [channels[0], channels[1], channels[0], channels[1]] },
+  // Defaults that pass the input unchanged, or nearly: settings that make each module act.
+  transient_shaper: { params: { attack: 0.5, sustain: -0.5 } },
+  parametric_eq: { params: { b1Type: 4, b1Frequency: 120, b4Type: 1, b4Gain: 9, b4Q: 2, b8Type: 5, b8Frequency: 8000 } },
+  clipper: { params: { drive: 12, ceiling: -6, safety: 1 } }, // safety on: no sample above the ceiling
+  stereo_imager: { params: { width: 1.5, monoBelow: 120 } },
+  frequency_shifter: { params: { shift: 100, feedback: 0.5 } },
+  // Stop at 0.1 s over 0.3 s, start at 0.6 s over 0.15 s, then the 20 ms crossfade onto the input.
+  tape_stop: { params: { stopTime: 0.3, startTime: 0.15 }, events: [{ frame: 4800, param: 'stop', value: 1 }, { frame: 28800, param: 'stop', value: 0 }] },
+  // On at 0.1 s; 1/16 at 120 bpm is 6,000 samples; off after four repeats.
+  stutter: { params: { bpm: 120, division: 3 }, events: [{ frame: 4800, param: 'active', value: 1 }, { frame: 28900, param: 'active', value: 0 }] },
+  pitch_shifter: { params: { semitones: 7, formant: 1 }, tail: 0.05 }, // a fifth up, formants kept; latency 2,047 frames
 };
 // The package does not export its package.json, so read it next to the resolved entry point (dist/index.js).
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('defuss-audio-processors')), 'utf8'));
@@ -84,6 +102,41 @@ const back = fft.inverse();
 const roundTrip = Math.max(...back.map((v, i) => Math.abs(v / 1024 - mono[0][i])));
 if (!(roundTrip < 1e-6) || !spectrum.every(Number.isFinite)) throw new Error(`fft: round trip off by ${roundTrip}`);
 report.fft = { size: fft.size, roundTrip };
+
+// The EDM effects' properties, as their headers state them (c/effects/<module>.h) and their tests check them.
+const [input0] = channels, n0 = input0.length;
+const tape = outputs.tape_stop[0];
+const tapeCopy = (a, b) => { for (let i = a; i < b; i++) if (!Object.is(tape[i], input0[i])) return i; return -1; };
+// Play copies the input; the stop ends in silence at 4,800 + 0.3 s; from M + X samples after the start (the 0.15 s
+// spin-up plus the 20 ms crossfade) the output is the input again, bit for bit.
+if (tapeCopy(0, 4800) >= 0 || tapeCopy(28800 + 7200 + 960, n0) >= 0 || !tape.subarray(4800 + 14400, 28800).every((v) => v === 0))
+  throw new Error(`tape_stop: first difference in play ${tapeCopy(0, 4800)}, after the restart ${tapeCopy(36960, n0)}`);
+// The slice from 0.1 s repeats every 6,000 samples, bit for bit between its 96-sample fades; after the off fade the
+// output is the input.
+const stut = outputs.stutter[0];
+for (let k = 96; k < 5904; k++) if (!Object.is(stut[4800 + 6000 + k], input0[4800 + k])) throw new Error(`stutter: repeat differs at ${k}`);
+for (let i = 28900 + 96; i < n0; i++) if (!Object.is(stut[i], input0[i])) throw new Error(`stutter: not the input at ${i} after the off fade`);
+// The input as its own key, compressed at -30 dB and ratio 10: the measured drop is about 20 dB.
+const rmsOf = (x) => Math.sqrt(x.reduce((e, v) => e + v * v, 0) / x.length);
+const duck = [0, 1].map((c) => 20 * Math.log10(rmsOf(outputs.sidechain_compressor[c].subarray(0, n0)) / rmsOf(channels[c])));
+if (!duck.every((d) => d < -10)) throw new Error(`sidechain_compressor: output only ${duck.map((d) => d.toFixed(1))} dB below the input`);
+// With safety on, no sample above the -6 dB ceiling (float rounding of the ceiling allowed).
+const clipPeak = Math.max(...outputs.clipper.map((c) => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+if (!(clipPeak <= 10 ** (-6 / 20) * (1 + 1e-6))) throw new Error(`clipper: peak ${clipPeak} above the -6 dB ceiling`);
+// The follower's output is a control in [0, 1].
+if (!outputs.envelope_follower[0].every((v) => v >= 0 && v <= 1)) throw new Error('envelope_follower: output outside [0, 1]');
+// A 440 Hz sine a fifth up peaks within one bin of 659.26 Hz (16,384-point FFT from 0.25 s, past the latency).
+const byName = Object.fromEntries(jobs.map(([p]) => [p.spec.name, p]));
+const a440 = Float32Array.from({ length: sampleRate }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));
+const [shifted] = await byName.pitch_shifter.render({ sampleRate, input: [a440], params: { semitones: 7 }, tail: 0.05 });
+const wide = await createFFT(16384);
+wide.time.set(shifted.subarray(sampleRate / 4, sampleRate / 4 + 16384));
+const bins = wide.forward();
+let loudest = 1;
+for (let k = 2; k < 8192; k++) if (bins[2 * k] ** 2 + bins[2 * k + 1] ** 2 > bins[2 * loudest] ** 2 + bins[2 * loudest + 1] ** 2) loudest = k;
+const fifth = (loudest * sampleRate) / 16384;
+if (!(Math.abs(fifth - 440 * 2 ** (7 / 12)) <= sampleRate / 16384)) throw new Error(`pitch_shifter: a fifth above 440 Hz peaks at ${fifth} Hz`);
+report.edm = { tapeStop: 'play and restart bit for bit, stop silent', stutter: 'repeats and the input after the off fade bit for bit', sidechainDb: duck.map((d) => +d.toFixed(1)), clipperPeak: +clipPeak.toFixed(6), pitchFifthHz: +fifth.toFixed(2) };
 
 // The resampler is a tool, not a processor: a round trip through 44.1 kHz must give back a band-limited input (997 Hz
 // and 15 kHz, inside the 19.8 kHz passband there; the e2e input's sweep reaches 20 kHz and would be cut, rightly).
@@ -137,6 +190,24 @@ chords.sine = Array.from(sine);
 const peak = chords.sine.indexOf(Math.max(...chords.sine)) + 21;
 if (peak !== 69) throw new Error(`basic pitch: a 440 Hz sine peaks on MIDI ${peak}`);
 report.chords = chords;
+
+// Key detection is a tool: the guitar take is a C major chord, which reads C major (8B), whole and in 128-frame blocks.
+const key = await detectKey(take), keyStream = await KeyDetector.open({ sampleRate: take.sampleRate });
+for (let i = 0; i < take.channels[0].length; i += 128) keyStream.push(take.channels[0].subarray(i, i + 128));
+const keyStreamed = keyStream.finish();
+if (key.keys[0]?.key !== 'C major' || key.keys[0].camelot !== '8B' || keyStreamed.keys[0]?.key !== 'C major')
+  throw new Error(`key: ${JSON.stringify(key.keys.slice(0, 3))}, streamed ${JSON.stringify(keyStreamed.keys.slice(0, 1))}`);
+report.key = { best: key.keys[0], streamed: keyStreamed.keys[0].key, chroma: key.chroma };
+
+// Tempo detection is a tool: the e2e inputs hold no steady beat, so a synthesized click track at 128 BPM from 0.25 s
+// reads 128 BPM within 0.1 and its first beat within 15 ms, whole and in 128-frame blocks.
+const clicks = clickTrack(128, 0.25, 10, 48000);
+const tempo = await detectTempo({ sampleRate: 48000, channels: [clicks] }), tempoStream = await TempoDetector.open({ sampleRate: 48000 });
+for (let i = 0; i < clicks.length; i += 128) tempoStream.push(clicks.subarray(i, i + 128));
+const tempoStreamed = tempoStream.finish();
+if (Math.abs(tempo.bpm - 128) > 0.1 || Math.abs(tempo.beatOffset - 0.25) > 0.015 || tempoStreamed.bpm !== tempo.bpm)
+  throw new Error(`tempo: ${JSON.stringify(tempo)}, streamed ${tempoStreamed.bpm}`);
+report.tempo = { bpm: tempo.bpm, beatOffset: tempo.beatOffset, confidence: tempo.confidence, streamed: tempoStreamed.bpm };
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

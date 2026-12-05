@@ -1,0 +1,27 @@
+// VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
+import { defineProcessor } from '../processor.ts';
+
+/** Sidechain compressor for ducking: inputs audio left, right and key left, right; out the audio, compressed by a
+ * gain that the key's level drives (`source` external), or the audio's own (`source` internal). The key passes a
+ * highpass at `keyHighpass` (Hz) on the detector path only; its peak, linked over both channels, goes through a
+ * soft-knee gain computer (`threshold` dB, `ratio`, `knee` dB) whose gain reduction follows the key with the time
+ * constants `attack` and `release` (s). `makeup` (dB) lifts the compressed part, `mix` blends it with the dry audio.
+ * No latency. */
+export const sidechainCompressor = defineProcessor({
+  name: 'sidechain_compressor',
+  wasm: new URL('../../wasm/effects/sidechain_compressor.wasm', import.meta.url),
+  inputs: 4,
+  outputs: 2,
+  params: [
+    { name: 'threshold', default: -24, min: -60, max: 0, unit: 'dB' },
+    { name: 'ratio', default: 4, min: 1, max: 100 },
+    { name: 'knee', default: 6, min: 0, max: 24, unit: 'dB' },
+    { name: 'attack', default: 0.002, min: 0, max: 0.5, unit: 's' },
+    { name: 'release', default: 0.15, min: 0, max: 2, unit: 's' },
+    { name: 'keyHighpass', default: 20, min: 20, max: 2000, unit: 'Hz' },
+    { name: 'source', default: 0, min: 0, max: 1, values: ['external', 'internal'] },
+    { name: 'makeup', default: 0, min: 0, max: 24, unit: 'dB' },
+    { name: 'mix', default: 1, min: 0, max: 1 },
+  ],
+});
+export const { spec, load, render, live } = sidechainCompressor;

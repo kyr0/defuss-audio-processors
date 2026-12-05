@@ -1,0 +1,24 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-BVcw92xz.js';
+
+const pitchShifter = defineProcessor({
+  name: "pitch_shifter",
+  wasm: new URL("../../wasm/effects/pitch_shifter.wasm", import.meta.url),
+  params: [
+    { name: "semitones", default: 0, min: -24, max: 24, unit: "st" },
+    { name: "cents", default: 0, min: -100, max: 100, unit: "cents" },
+    { name: "formant", default: 0, min: 0, max: 1, values: ["off", "on"] },
+    { name: "mix", default: 1, min: 0, max: 1 }
+  ]
+});
+const { spec, load, render, live } = pitchShifter;
+function pitchShifterLatency(sampleRate) {
+  const target = Math.fround(sampleRate) * (2048 / 48e3);
+  let n = 32;
+  while (n * Math.SQRT2 < target) n *= 2;
+  return n - 1;
+}
+
+export { live, load, pitchShifter, pitchShifterLatency, render, spec };

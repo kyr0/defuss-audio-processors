@@ -68,15 +68,16 @@ log: ## tail stdout and stderr logs (N=50 lines)
 # -fno-slp-vectorize: the SLP vectorizer packs the SVF's scalar recurrence into f32x4 and made it ~30% slower in V8.
 WASI_SDK := $(or $(WASI_SDK),$(shell mise where github:WebAssembly/wasi-sdk 2>/dev/null))
 CC_WASM  := $(WASI_SDK)/bin/clang
-# Modules are discovered: wasm/<group>/<name>.c wraps the core c/<group>/<name>.h. The analysis group links PFFFT.
+# Modules are discovered: wasm/<group>/<name>.c wraps the core c/<group>/<name>.h. The analysis group and
+# effects/pitch_shifter link PFFFT.
 # -DNDEBUG: the vendored PFFFT asserts, and an assert would import WASI's fd_write for its message.
 MODULES  := $(patsubst wasm/%.c,%,$(wildcard wasm/*/*.c))
 WASM_CFLAGS  := --target=wasm32-wasip1 -std=c11 -O3 -msimd128 -fno-slp-vectorize -DNDEBUG -Wall -Wextra -Werror
 WASM_LDFLAGS := -nostartfiles -Wl,--no-entry -Wl,--gc-sections -Wl,--strip-all -Wl,-z,stack-size=16384 -lm
 PFFFT := c/pffft/pffft.c
 PFFFT_DEPS := $(wildcard c/pffft/*.c c/pffft/*.h c/pffft/simd/*.h) c/analysis/fft.h
-$(filter wasm/analysis/%,$(MODULES:%=wasm/%.wasm)): EXTRA_SRC := $(PFFFT)
-$(filter wasm/analysis/%,$(MODULES:%=wasm/%.wasm)): $(PFFFT_DEPS)
+$(filter wasm/analysis/% wasm/effects/pitch_shifter.wasm,$(MODULES:%=wasm/%.wasm)): EXTRA_SRC := $(PFFFT)
+$(filter wasm/analysis/% wasm/effects/pitch_shifter.wasm,$(MODULES:%=wasm/%.wasm)): $(PFFFT_DEPS)
 
 wasm: $(MODULES:%=wasm/%.wasm) ## compile every C module to wasm/<group>/<name>.wasm
 # Every core header is a prerequisite of every module: a port includes other cores (c/lib/*, a crossover in the
