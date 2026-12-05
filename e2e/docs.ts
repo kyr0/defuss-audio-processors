@@ -40,7 +40,8 @@ const server = serveDocs(docs, 0);
 
 interface Run { card: string; mode: string; ok: boolean; status: string; peak: number; ms: number }
 const runs: Run[] = [];
-const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+// Chromium's fake capture device stands in for a microphone (a beep), and its permission prompt is answered yes.
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const problems: string[] = [];
@@ -60,11 +61,17 @@ try {
 
   const state = () => page.evaluate(() => (window as unknown as { __docs: { session: string | null; peak: number } }).__docs);
   const select = (input: string) => page.selectOption('#dap-source', input);
+  /** Presses Stop when a demo plays; the button is disabled while nothing does (requested 2026-12-05). */
+  const stopAll = async () => {
+    const stop = page.locator('[data-action="stop-all"]');
+    if (await stop.isEnabled()) await stop.click();
+    await page.waitForFunction(() => (window as { __docs?: { session: string | null } }).__docs?.session === null && (document.querySelector('[data-action="stop-all"]') as HTMLButtonElement).disabled);
+  };
 
   /** Clicks a card's button and waits for its session and for sound at the master; the status line says the rest. */
   async function exercise(path: string, mode: 'offline' | 'live', press?: string): Promise<Run> {
     const id = `#${path.replace('/', '-')}`, t0 = Date.now();
-    await page.click('[data-action="stop-all"]');
+    await stopAll();
     await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; });
     await page.locator(`${id} [data-action="${mode}"]`).scrollIntoViewIfNeeded();
     await page.click(`${id} [data-action="${mode}"]`);
@@ -82,11 +89,12 @@ try {
   }
 
   for (const card of cards) {
-    const press = card === 'modulators/envelope' ? 'gate' : card === 'modulators/trigger_random' || card === 'utilities/portamento_slope' ? 'noteOn' : undefined;
+    // No event button is pressed: live modulators play Render's event pattern on their own (requested 2026-12-05, the
+    // envelope and trigger_random were silent until Gate or Note on was pressed).
     await exercise(card, 'offline');
-    await exercise(card, 'live', press);
+    await exercise(card, 'live');
   }
-  await page.click('[data-action="stop-all"]');
+  await stopAll();
 
   // What the tools find on the recordings made for them.
   const result = (path: string) => page.textContent(`#${path.replace('/', '-')} [data-result]`).then((t) => t ?? '');
@@ -117,6 +125,95 @@ try {
     const label = (await page.textContent('#analysis-yin [data-tacho="tuner"] .tacho-label')) ?? '';
     checks.push(expect('YIN tuner on voice.wav', /^[A-G]/.test(label.trim()), label));
   }
+  // The analyzers take the microphone: live from the stream, and Render records a take first (requested 2026-12-05).
+  if (!only || only.includes('analysis/fft')) {
+    await select('keys');
+    await page.selectOption('#analysis-fft [data-card-input]', 'mic');
+    await stopAll();
+    await page.click('#analysis-fft [data-action="live"]');
+    const streamed = await page.waitForFunction(() => /Live: [1-9]\d* transforms/.test(document.querySelector('#analysis-fft [data-status]')?.textContent ?? ''), null, { timeout: 10_000 }).then(() => true, () => false);
+    checks.push(expect('fft live on the microphone', streamed, (await page.textContent('#analysis-fft [data-status]')) ?? ''));
+    await stopAll();
+    await page.click('#analysis-fft [data-action="offline"]');
+    const took = await page.waitForFunction(() => /^\d+ transforms/.test(document.querySelector('#analysis-fft [data-status]')?.textContent ?? ''), null, { timeout: 20_000 }).then(() => true, () => false);
+    checks.push(expect('fft renders a microphone take', took, (await page.textContent('#analysis-fft [data-status]')) ?? ''));
+    // A take that finishes after another card started does not replace that card's session (review finding,
+    // 2026-12-05: the superseded check counted starts per card).
+    await stopAll();
+    await page.click('#analysis-fft [data-action="offline"]');
+    await exercise('effects/chorus', 'live');
+    await page.waitForTimeout(5_500);
+    const kept = (await state()).session;
+    checks.push(expect('a late microphone take does not replace a newer session', kept === 'effects/chorus:live', String(kept)));
+    await stopAll();
+    await page.selectOption('#analysis-fft [data-card-input]', '');
+  }
+  // The gate audibly closes at its preset on its own input, the plucks: the user found no setting with an effect on the
+  // dense page recordings (2026-12-05). Share of sounding 20 ms blocks the render takes down by 20 dB or more.
+  if (!only || only.includes('effects/gate')) {
+    await exercise('effects/gate', 'offline');
+    const gated = await page.evaluate(async () => {
+      const wav = async (url: string, float: boolean) => {
+        const v = new DataView(await (await fetch(url)).arrayBuffer()), n = (v.byteLength - 44) / (float ? 8 : 4);
+        return Float32Array.from({ length: n }, (_, i) => (float ? v.getFloat32(44 + 8 * i, true) : v.getInt16(44 + 4 * i, true) / 32768));
+      };
+      const x = await wav('./audio/plucks.wav', false), y = await wav(document.querySelector<HTMLAnchorElement>('#effects-gate [data-action="download"]')!.href, true);
+      let closed = 0, blocks = 0;
+      for (let a = 0; a + 960 <= x.length; a += 960) {
+        let ei = 0, eo = 0;
+        for (let i = a; i < a + 960; i++) { ei += x[i]! ** 2; eo += y[i]! ** 2; }
+        if (ei < 960e-6) continue;
+        blocks++;
+        if (eo < ei / 100) closed++;
+      }
+      return closed / blocks;
+    });
+    checks.push(expect('the gate closes on the plucks', gated > 0.15, gated.toFixed(3)));
+  }
+  // A delay line's card plays the dry input beside the delayed one, so the echo is heard (requested 2026-12-05).
+  if (!only || only.includes('effects/delay_line')) {
+    await exercise('effects/delay_line', 'offline');
+    const label = (await page.textContent('#effects-delay_line [data-screen-label]')) ?? '';
+    checks.push(expect('the delay line plays dry plus delayed', label.includes('dry input plus'), label));
+  }
+  // loudness_match runs after a compressor with the dry input as its reference: the matched render is within 1 LU of
+  // the dry input while the compressed one is not (requested 2026-12-05).
+  if (!only || only.includes('utilities/loudness_match')) {
+    await select('keys');
+    await exercise('utilities/loudness_match', 'offline');
+    const text = await result('utilities/loudness_match');
+    const [dryL, procL, matchL] = [...text.matchAll(/(-?\d+\.\d) LUFS/g)].map((m) => Number(m[1]));
+    checks.push(expect('loudness_match brings the compressed input back to the dry loudness', Math.abs(matchL! - dryL!) <= 1 && Math.abs(procL! - dryL!) > 1, text));
+  }
+  // legato_filter drives a synth: legato on lets fewer note-ons through than off, so fewer envelope restarts are heard.
+  if (!only || only.includes('utilities/legato_filter')) {
+    await exercise('utilities/legato_filter', 'offline');
+    const off = await result('utilities/legato_filter');
+    await page.click('#utilities-legato_filter [data-param="legato"]');
+    const changed = await page.waitForFunction((before) => document.querySelector('#utilities-legato_filter [data-result]')?.textContent !== before, off, { timeout: 10_000 }).then(() => true, () => false);
+    const on = await result('utilities/legato_filter');
+    const out = (t: string) => Number(/(\d+) out/.exec(t)?.[1] ?? NaN);
+    checks.push(expect('legato on lets fewer note-ons through', changed && out(on) < out(off), `${off} | ${on}`));
+    await page.click('#utilities-legato_filter [data-param="legato"]');
+  }
+  // Every distortion type has its own knob and renders through Vital's section around the module (requested 2026-12-05).
+  if (!only || only.includes('effects/distortion')) {
+    for (const [type, name] of ['soft clip', 'hard clip', 'linear fold', 'sine fold', 'bit crush', 'down sample'].entries()) {
+      await page.selectOption('#effects-distortion [data-param="type"]', String(type));
+      const panel = await page.isVisible(`#effects-distortion [data-mode="${type}"]`);
+      await exercise('effects/distortion', 'offline');
+      const text = await result('effects/distortion');
+      checks.push(expect(`distortion ${name} has its own knob and renders`, panel && text.startsWith(name), text));
+    }
+    await page.selectOption('#effects-distortion [data-param="type"]', '0');
+  }
+  // The upsampler card shows its job, oversampling: a distortion at 48 kHz against the same between the upsampler and
+  // the decimator (asked 2026-12-05 why the card aliased: alone at one rate the module is a sample and hold).
+  if (!only || only.includes('filters/upsampler')) {
+    await exercise('filters/upsampler', 'offline');
+    const text = await result('filters/upsampler');
+    checks.push(expect('the upsampler card compares plain and oversampled distortion', text.includes('oversampled ×4'), text));
+  }
   // A new input restarts a live run on it instead of stopping it (a review finding, 2026-12-05).
   if (!only || only.includes('effects/chorus')) {
     await select('keys');
@@ -128,7 +225,7 @@ try {
     const status = (await page.textContent('#effects-chorus [data-status]')) ?? '';
     checks.push(expect('a new input restarts a live run', restarted && session === 'effects/chorus:live', `${session} ${status}`));
   }
-  await page.click('[data-action="stop-all"]');
+  await stopAll();
   failures.push(...problems);
   writeFileSync(join(root, 'output/e2e-docs.json'), JSON.stringify({ chromium: browser.version(), runs, checks, problems }, null, 2));
 } finally {

@@ -188,18 +188,27 @@ The human deferred `smooth_value`, `value_switch`, `line_map`, `synth_oscillator
 
 ## Docs site
 
-`docs/` is the package demonstrated on itself: one card per export, built from the same specs and doc comments the package ships, so a new module or parameter appears on the page without an edit to the page. `scripts/build-docs.ts` renders the cards to static HTML (`site/catalog.ts`), bundles the page's script (`site/*.ts`) and copies the package build, the defuss-shadcn files the page uses, self-hosted fonts and the three recordings of `scripts/docs-audio.ts` into `docs/`, which GitHub Pages serves as it is.
+`docs/` is the package demonstrated on itself: one card per export, built from the same specs and doc comments the package ships, so a new module or parameter appears on the page without an edit to the page. `scripts/build-docs.ts` renders the cards to static HTML (`site/catalog.ts`), bundles the page's script (`site/*.ts`) and copies the package build, the defuss-shadcn files the page uses, self-hosted fonts and the four recordings of `scripts/docs-audio.ts` into `docs/`, which GitHub Pages serves as it is.
 
 ```mermaid
 flowchart LR
   S["site/: catalog, cards, index.html, site.css"] --> B["scripts/build-docs.ts"]
   P["dist/ + wasm/ from bun run build"] --> B
-  A["scripts/docs-audio.ts: keys, groove, voice"] --> B
+  A["scripts/docs-audio.ts: keys, groove, voice, plucks"] --> B
   B --> D["docs/: index.html, app.js, lib/, vendor/, audio/"]
   D --> H["any static host, e.g. GitHub Pages"]
 ```
 
-A card's live run uses the package as an app would: the recording or the microphone feeds `graphInput` rings, the processor runs in its AudioWorklet between rings, `graphOutput` plays its output rings, and the knobs write the control ring. Offline, `render` takes the whole recording and the result plays from an AudioBuffer. A modulator's output in [0, 1] becomes the gain of the input, so an LFO or envelope is heard; a meter's readings move tachos while the input plays; the tools read the input on the main thread from `graphInput` rings through their streaming APIs.
+A card's live run uses the package as an app would: the recording or the microphone feeds `graphInput` rings, the processor runs in its AudioWorklet between rings, `graphOutput` plays its output rings, and the knobs write the control ring. Offline, `render` takes the whole recording and the result plays from an AudioBuffer. A modulator's output in [0, 1] becomes the gain of the input, so an LFO or envelope is heard, and live it plays the event pattern Render uses (gate or note-on), so it sounds without a button press; a meter's readings move tachos while the input plays; the tools read the input on the main thread from `graphInput` rings through their streaming APIs.
+
+Four cards build a chain around their module, because the module alone does not show what it is for (`site/demos.ts`):
+
+- `loudness_match` follows a compressor, saturator or distortion, with the dry input as its reference, and an A/B switches between dry, processed and processed at the dry loudness. VERIFIED: the e2e run measured dry -16.0, compressed -9.5 and matched -15.2 LUFS on the keys recording.
+- `legato_filter` drives a small synth whose envelope restarts on each note-on the filter lets through. VERIFIED: the e2e run counted 16 of 16 note-ons through with legato off and 4 of 16 with it on.
+- `distortion` sits in Vital's distortion section: an optional `svf_filter` before or after it, `dc_filter`, a dry/wet mix and an output level. Each type has its own knob in its own unit (dB, gain, bits, Hz), converted to the module's one `drive` (`site/distortion-modes.ts`; VERIFIED by `tests/site/distortion-modes.test.ts`). Live, the dry path waits as many frames as the ring chain holds, read from the bridges' counters, so the mix does not comb.
+- `upsampler` shows oversampling, its job in Vital: a hard clip or sine fold at 48 kHz against the same between the upsampler and the decimator at the card's oversampling factor F (2, 4 or 8). Alone at one rate the module keeps every F-th sample and holds it, which aliases; Vital's effects engine runs it only at the start of an oversampled chain that a decimator ends.
+
+The delays, reverbs and the gate start on the plucks recording, whose silences let a repeat, a tail or a closing gate be heard; the analyzers take the microphone, live or as a 5 s take for Render.
 
 ```mermaid
 flowchart LR
@@ -212,7 +221,8 @@ flowchart LR
 Why this design:
 
 - The page loads the package through an import map onto a copy of `dist/` and `wasm/` (`docs/lib/`) instead of bundling it into the page's script. The package finds its worklet and Wasm files relative to `import.meta.url`, which a bundle would move; the copy is the published artifact itself.
-- Each session (a live run, a played render, the dry input) gets its own AudioContext, closed when it ends. VERIFIED: the package's AudioWorklet processors (`src/worklet.ts`) return true from every `process()` call, so a live node runs until its context closes; closing the context frees the Wasm instances and rings a session started, where a shared context would keep every node a visitor ever started.
+- Each session (a live run or a played render) gets its own AudioContext, closed when it ends. VERIFIED: the package's AudioWorklet processors (`src/worklet.ts`) return true from every `process()` call, so a live node runs until its context closes; closing the context frees the Wasm instances and rings a session started, where a shared context would keep every node a visitor ever started.
+- Every session ends in an overload guard, a WaveShaperNode that passes levels up to -0.9 dBFS unchanged and bends louder ones toward full scale. The volume reaches +6 dB and a demo can add a signal to itself, so the master can pass full scale, where the output would clip hard. VERIFIED: the delay line card's dry plus delayed groove peaks at 1.04, and `tests/site/guard.test.ts` checks the curve. A limiter was the alternative; it would add latency and change levels below full scale, which the guard leaves alone.
 - GitHub Pages sets no headers, and `SharedArrayBuffer` needs a cross-origin-isolated page. `docs/coi.js` registers itself as a service worker that adds COOP and COEP to the page's own responses and reloads the page once. Every resource is same-origin, so `require-corp` blocks nothing.
 - DOM work uses `df$`, the defuss-query on defuss-morph build that defuss-shadcn's `core.js` already holds; defuss-dom-router's README advises reusing it over loading a second engine. Routes are hash URLs (`#/effects/reverb`), which a static host serves without a rewrite rule.
 - The cards are static HTML rather than rendered in the browser, so the shadcn knobs, envelopes and tachos enhance them on load like any page, and `tests/site/catalog.test.ts` checks that every export has a card with Live and Render and that every parameter a card shows has a control.

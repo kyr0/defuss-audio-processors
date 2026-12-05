@@ -3,11 +3,11 @@
  * AudioWorklet processors it started. VERIFIED: the package's processors (src/worklet.ts) return true from every
  * process() call, so a live node runs until its context closes; one shared context would keep every node a visitor
  * ever started. */
-import { RingBuffer } from 'defuss-audio-processors';
+import { graphInput, RingBuffer } from 'defuss-audio-processors';
 
 export const RATE = 48000;
-export type Input = 'keys' | 'groove' | 'voice' | 'mic';
-export const RECORDINGS = ['keys', 'groove', 'voice'] as const;
+export type Input = 'keys' | 'groove' | 'voice' | 'plucks' | 'mic';
+export const RECORDINGS = ['keys', 'groove', 'voice', 'plucks'] as const;
 export type RecordingName = (typeof RECORDINGS)[number];
 
 export interface Recording {
@@ -77,9 +77,21 @@ export const output = { volumeDb: -6 };
 
 export interface Graph {
   context: AudioContext;
-  /** Everything a session plays goes here: the volume, then the analyser the screens and the master meter read. */
+  /** Everything a session plays goes here: the volume, the overload guard, then the analyser the screens and the
+   * master meter read. */
   master: GainNode;
   analyser: AnalyserNode;
+}
+
+const GUARD_RANGE = 4, GUARD_KNEE = 0.9;
+/** The overload guard's curve over input/GUARD_RANGE in [-1, 1]: the identity up to GUARD_KNEE (-0.9 dBFS), then a
+ * tanh bend that approaches 1. The WaveShaperNode interpolates linearly between points, so the identity part stays
+ * exact. VERIFIED: tests/site/guard.test.ts checks the identity, the bound at full scale and that the curve rises. */
+export function guardCurve(points = 8193): Float32Array<ArrayBuffer> {
+  return Float32Array.from({ length: points }, (_, i) => {
+    const y = GUARD_RANGE * (-1 + (2 * i) / (points - 1)), a = Math.abs(y);
+    return a <= GUARD_KNEE ? y : Math.sign(y) * (GUARD_KNEE + (1 - GUARD_KNEE) * Math.tanh((a - GUARD_KNEE) / (1 - GUARD_KNEE)));
+  });
 }
 
 /** A context at the recordings' rate with the master chain. */
@@ -87,7 +99,13 @@ export async function graph(): Promise<Graph> {
   const context = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
   const master = new GainNode(context, { gain: 10 ** (output.volumeDb / 20) });
   const analyser = new AnalyserNode(context, { fftSize: 4096, smoothingTimeConstant: 0.6 });
-  master.connect(analyser).connect(context.destination);
+  // The volume reaches +6 dB and a demo can add a signal to itself, so the master can pass full scale; the guard bends
+  // overs instead of letting the output clip hard, and leaves lower levels alone, which a limiter would not. The shaper
+  // reads its curve over [-1, 1], so the input is scaled by 1 / GUARD_RANGE first and the curve scales back.
+  // VERIFIED: the delay line card's dry plus delayed groove at 33.1 ms peaks at 1.04 (probe, 2026-12-05).
+  const scale = new GainNode(context, { gain: 1 / GUARD_RANGE });
+  const guard = new WaveShaperNode(context, { curve: guardCurve(), oversample: 'none' });
+  master.connect(scale).connect(guard).connect(analyser).connect(context.destination);
   await context.resume();
   return { context, master, analyser };
 }
@@ -105,6 +123,27 @@ export async function source(g: Graph, input: Input): Promise<Source> {
     return { node, stop: () => stream.getTracks().forEach((t) => t.stop()) };
   }
   return playing(g, (await recording(input)).channels, true, RATE, false);
+}
+
+/** Records `seconds` of the microphone through graphInput rings, calling `tick` with the seconds left. */
+export async function take(g: Graph, seconds: number, tick: (left: number) => void): Promise<Float32Array[]> {
+  const mic = await source(g, 'mic');
+  const bridge = await graphInput(g.context, { channels: 1, frames: 65536 });
+  mic.node.connect(bridge.node);
+  const reader = new RingReader(bridge.rings), want = Math.round(seconds * RATE), out = new Float32Array(want);
+  let got = 0;
+  try {
+    while (got < want) {
+      await new Promise((r) => setTimeout(r, 50));
+      const block = reader.read()[0]!, n = Math.min(block.length, want - got);
+      out.set(block.subarray(0, n), got);
+      got += n;
+      tick((want - got) / RATE);
+    }
+  } finally {
+    mic.stop();
+  }
+  return [out, out.slice()];
 }
 
 /** Plays channels recorded at `rate`, looped or once, into the master unless `toMaster` is false. */
@@ -138,7 +177,7 @@ export class RingReader {
 
 export interface Session {
   card: string;
-  mode: 'live' | 'offline' | 'dry';
+  mode: 'live' | 'offline';
   graph: Graph;
   /** Called on every animation frame while the session runs. */
   tick?(): void;

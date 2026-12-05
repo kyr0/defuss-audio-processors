@@ -1,7 +1,7 @@
 /** What every card shares: its buttons, status line, screen, download link and the session it runs. A card runs at
  * most one session (live or offline); starting one ends whatever else plays on the page. VERIFIED: e2e/docs.ts starts
  * every card's two modes one after the other and checks each session takes over and sounds. */
-import { active, begin, end, graph, liveReady, output, type Graph, type Input, type Session } from './audio.ts';
+import { active, begin, end, graph, liveReady, output, recording, take, type Graph, type Input, type RecordingName, type Session } from './audio.ts';
 import { waveform } from './draw.ts';
 
 declare const df$: ShadcnGlobal;
@@ -21,6 +21,12 @@ export const morph = (el: Element, html: string) => df$.morph(el, html);
 
 /** The selected input, as the transport shows it. */
 export const selection = { input: 'keys' as Input };
+/** Session starts on the page: a start that finishes after a later one began, on any card, is dropped, so a slow render
+ * or a microphone take never takes over from what the visitor started since; a count per card missed starts on other
+ * cards. VERIFIED: e2e/docs.ts starts an fft microphone take, then chorus live, and chorus stays the session. */
+const starts = { count: 0 };
+/** Seconds of microphone an analyzer records for Render. */
+const TAKE_SECONDS = 5;
 
 export abstract class Card {
   readonly el: HTMLElement;
@@ -35,7 +41,6 @@ export abstract class Card {
   session: Session | null = null;
   private url: string | null = null;
   /** Bumped by every start, so a slow start that a newer one overtook ends itself. */
-  private generation = 0;
 
   constructor(el: HTMLElement) {
     this.el = el;
@@ -49,6 +54,32 @@ export abstract class Card {
     this.offlineButton = el.querySelector('[data-action="offline"]')!;
     this.liveButton.addEventListener('click', () => void this.toggle('live'));
     this.offlineButton.addEventListener('click', () => void this.toggle('offline'));
+    this.picker = el.querySelector<HTMLSelectElement>('[data-card-input]');
+    this.picker?.addEventListener('change', () => { if (this.session) void this.toggle(this.session.mode as 'live' | 'offline', true); });
+  }
+
+  private readonly picker: HTMLSelectElement | null;
+
+  /** The card's input: its own picker's choice, else the page's. */
+  input(): Input {
+    return (this.picker?.value || selection.input) as Input;
+  }
+
+  /** True when the card plays the page's input (no picker, or the picker on "page input"). */
+  followsPage(): boolean {
+    return !this.picker?.value;
+  }
+
+  /** True when the card can record a take from the microphone for Render (the analyzers). */
+  private takes(): boolean {
+    return !!this.picker?.querySelector('option[value="mic"]');
+  }
+
+  /** The input as channels for Render: the chosen recording, or a take recorded from the microphone now. */
+  protected async channels(g: Graph): Promise<Float32Array[]> {
+    const input = this.input();
+    if (input !== 'mic') return (await recording(input as RecordingName)).channels;
+    return take(g, TAKE_SECONDS, (left) => this.say(`Recording from the microphone… ${Math.ceil(left)} s`));
   }
 
   /** Starts a live session on `g` (the context is new and running). */
@@ -74,16 +105,17 @@ export abstract class Card {
   async toggle(mode: 'live' | 'offline', restart = false): Promise<void> {
     if (this.session?.mode === mode && mode === 'live' && !restart) return end(this.session);
     if (mode === 'live' && !liveReady()) return this.say('Live mode needs a cross-origin-isolated page; reload it once.', true);
-    if (mode === 'live' && selection.input === 'mic' && !navigator.mediaDevices) return this.say('No microphone access on this page.', true);
-    if (mode === 'offline' && selection.input === 'mic' && !this.generates()) return this.say('Offline mode renders a recording: pick Keys, Groove or Voice.', true);
-    const generation = ++this.generation;
+    const mic = this.input() === 'mic';
+    if (mic && !navigator.mediaDevices) return this.say('No microphone access on this page.', true);
+    if (mode === 'offline' && mic && !this.generates() && !this.takes()) return this.say('Render renders a recording: pick Keys, Groove, Voice or Plucks.', true);
+    const generation = ++starts.count;
     end();
     this.say(mode === 'live' ? 'Starting…' : 'Rendering…');
     let g: Graph | null = null;
     try {
       g = await graph();
       const parts = mode === 'live' ? await this.live(g) : await this.offline(g);
-      if (generation !== this.generation) throw new Error('superseded');
+      if (generation !== starts.count) throw new Error('superseded');
       const session: Session = { card: this.path, mode, graph: g, ...parts };
       this.session = session;
       begin(session);

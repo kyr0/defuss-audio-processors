@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>defuss-audio-processors: every module, live and offline</title>
-<meta name="description" content="Single-purpose audio processors in C compiled to WebAssembly. Try every one in the browser, live in an AudioWorklet or rendered offline, on three example recordings or your microphone." />
+<meta name="description" content="Single-purpose audio processors in C, ported to WebAssembly. Try every one in the browser, live in an AudioWorklet or rendered offline, on four example recordings or your microphone." />
 <meta name="color-scheme" content="dark light" />
 <script src="./coi.js"></script>
 <link rel="stylesheet" href="./vendor/fonts.css" />
@@ -16,7 +16,7 @@
 <div class="dap-page">
 <header class="mk-header">
   <div class="mk-header-inner">
-    <a class="mk-header-brand" href="#/" data-router-link aria-label="defuss-audio-processors, top of the page"><span class="dap-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="mk-header-name">defuss<b>audio</b></span></a>
+    <a class="mk-header-brand" href="#/" data-router-link aria-label="defuss-audio-processors, top of the page"><span class="dap-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="mk-header-name">defuss<b>audio processors</b></span></a>
     <nav class="mk-header-nav" aria-label="Module groups"><ul class="nav-menu-list"><!--INDEX--></ul></nav>
     <div class="mk-header-actions">
       <a class="btn" data-variant="ghost" data-size="sm" href="https://github.com/kyr0/defuss-audio-processors" rel="noopener" aria-label="Source on GitHub"><i data-lucide="code" aria-hidden="true"></i> Source</a>
@@ -32,7 +32,7 @@
       <h1 id="dap-title">Hear every
         <span class="text-rotate"><span><span>filter</span><span>reverb</span><span>compressor</span><span>LFO</span><span>pitch</span><span>chord</span></span></span><br />in your browser.</h1>
       <svg class="dap-wave" viewBox="0 0 540 28" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 14 C 47 -4, 92 32, 137 14 S 227 -4, 272 14 S 362 32, 407 14 S 497 -4, 538 14" /><path pathLength="1" d="M2 14 C 47 32, 92 -4, 137 14 S 227 32, 272 14 S 362 -4, 407 14 S 497 32, 538 14" /></svg>
-      <p class="dap-lede">Single-purpose audio processors in C, compiled to WebAssembly. Each card below runs one module two ways: <b>live</b>, in an AudioWorklet between lock-free rings while you turn its knobs, and <b>offline</b>, rendering the whole recording faster than it plays.</p>
+      <p class="dap-lede">Single-purpose audio processors in C, ported to WebAssembly and optimized for multicore top-speed. Each demo below runs one module two ways: <b>live</b>, in an AudioWorklet using lock-free audio ring buffers while you turn its knobs, and <b>offline</b>, rendering the whole recording faster than realtime.</p>
       <div class="dap-cta">
         <span class="dap-install"><code>bun add defuss-audio-processors</code><button class="btn" data-variant="ghost" data-size="sm" type="button" data-copy="bun add defuss-audio-processors" aria-label="Copy the install command"><i data-lucide="copy" aria-hidden="true"></i> <span data-copy-label aria-live="polite">Copy</span></button></span>
         <a class="btn" data-size="lg" href="#/effects/reverb" data-router-link>Try a module <i data-lucide="arrow-right" aria-hidden="true"></i></a>
@@ -42,13 +42,13 @@
   </section>
   <section class="dap-transport" aria-label="Input and output">
     <div class="dap-transport-inner">
+      <div class="dap-transport-side">
       <div class="dap-field"><label class="label" for="dap-source">Input</label>
-        <select class="select" data-size="sm" id="dap-source"><option value="keys" selected>Keys: electric piano, C Am F G</option><option value="groove">Groove: drums and bass, 100 BPM</option><option value="voice">Voice: a sung melody</option><option value="mic">Microphone (live only)</option></select></div>
-      <button class="btn" data-variant="outline" data-size="sm" type="button" data-action="dry" aria-pressed="false"><i data-lucide="play" aria-hidden="true"></i> <span>Play input</span></button>
+        <select class="select" data-size="sm" id="dap-source"><option value="keys" selected>Keys: electric piano, C Am F G</option><option value="groove">Groove: drums and bass, 100 BPM</option><option value="voice">Voice: a sung melody</option><option value="plucks">Plucks: short notes with silence between</option><option value="mic">Microphone (use headphones)</option></select></div>
       <div class="knob" data-size="sm" data-scale="decibel" data-format="signed" data-unit="dB" data-default="-6"><input class="knob-input" type="range" id="dap-volume" min="-60" max="6" step="any" value="-6" /><label class="knob-label" for="dap-volume">Volume</label><output class="knob-value" for="dap-volume">-6 dB</output></div>
-      <div class="tacho" data-size="sm" id="dap-master" data-format="number" data-unit="dBFS" data-decimals="1" data-ticks="10" data-rest="-60" data-sweep="90" data-needle="smooth"><span class="tacho-label">Out</span><meter class="tacho-meter" min="-60" max="3" low="-12" high="-1" optimum="-30" value="-60" aria-label="Output level">-60</meter><output class="tacho-value"></output></div>
-      <p class="dap-now" aria-live="polite"><span class="badge" data-variant="outline" data-isolation>checking live mode…</span> <span data-now>Nothing playing.</span></p>
-      <button class="btn" data-variant="destructive" data-size="sm" type="button" data-action="stop-all"><i data-lucide="square" aria-hidden="true"></i> Stop</button>
+      </div>
+      <div class="tacho" data-size="sm" id="dap-master" data-format="number" data-unit="dBFS" data-decimals="1" data-ticks="7" data-rest="-60" data-sweep="270" data-needle="smooth"><span class="tacho-label">Out</span><meter class="tacho-meter" min="-60" max="3" low="-12" high="-1" optimum="-30" value="-60" aria-label="Output level">-60</meter><output class="tacho-value"></output></div>
+      <button class="btn dap-stop" data-variant="destructive" data-size="sm" type="button" data-action="stop-all" disabled title="Stops the demo that plays"><i data-lucide="square" aria-hidden="true"></i> Stop</button>
     </div>
   </section>
   <!--SECTIONS-->

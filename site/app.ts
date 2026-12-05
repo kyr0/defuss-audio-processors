@@ -1,19 +1,19 @@
-/** The docs page's entry: wires every card, the transport (input, dry playback, volume, output meter), the light/dark
+/** The docs page's entry: wires every card, the transport (input, volume, output meter, stop), the light/dark
  * switch, and the routes. Routes are hash URLs (#/effects/reverb), so any static host serves every one: a route scrolls
  * to its section or card. VERIFIED: e2e/docs.ts opens the page from a header-less static server, waits for
  * __docs.ready, and drives every card through these listeners. */
 import { createRouter } from 'defuss-dom-router';
-import { ArrowRight, Copy, Cpu, Download, Code, Moon, Play, Radio, Square, Sun, Zap, createIcons } from 'lucide';
-import { active, begin, end, graph, liveReady, onSession, playing, recording, type Input, type RecordingName } from './audio.ts';
+import { ArrowRight, Copy, Cpu, Download, Code, Moon, Radio, Square, Sun, Zap, createIcons } from 'lucide';
+import { active, end, liveReady, onSession, type Input } from './audio.ts';
 import { query, selection, setVolume, shadcn, type Card } from './card.ts';
-import { resetPalette, spectrum } from './draw.ts';
+import { resetPalette } from './draw.ts';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
 
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
-createIcons({ icons: { ArrowRight, Copy, Cpu, Download, Code, Moon, Play, Radio, Square, Sun, Zap } });
+createIcons({ icons: { ArrowRight, Copy, Cpu, Download, Code, Moon, Radio, Square, Sun, Zap } });
 
 // Knob readouts for MIDI-note parameters: the frequency, as the knob's unit says nothing about Hz.
 shadcn().knob.format('note', (v) => {
@@ -27,32 +27,20 @@ const byPath = new Map(cards.map((c) => [c.path, c]));
 
 // The transport.
 const sourceSelect = document.querySelector<HTMLSelectElement>('#dap-source')!;
-const dryButton = document.querySelector<HTMLButtonElement>('[data-action="dry"]')!;
-const now = document.querySelector<HTMLElement>('[data-now]')!;
+const stopAll = document.querySelector<HTMLButtonElement>('[data-action="stop-all"]')!;
 const master = document.querySelector<HTMLElement>('#dap-master')!;
 sourceSelect.addEventListener('change', () => {
   selection.input = sourceSelect.value as Input;
   const s = active();
-  if (s && s.mode !== 'dry') void byPath.get(s.card)?.toggle(s.mode, true);
-  else if (s) end(s);
+  const card = s ? byPath.get(s.card) : undefined;
+  if (card?.followsPage()) void card.toggle(s!.mode as 'live' | 'offline', true);
 });
 document.querySelector('#dap-volume')!.closest('.knob')!.addEventListener('knob-change', (e) => setVolume((e as CustomEvent).detail.value));
-document.querySelector('[data-action="stop-all"]')!.addEventListener('click', () => end());
-dryButton.addEventListener('click', async () => {
-  if (active()?.mode === 'dry') return end();
-  if (selection.input === 'mic') return;
-  end();
-  const g = await graph(), r = await recording(selection.input as RecordingName), p = playing(g, r.channels, true);
-  const canvas = document.createElement('canvas');
-  begin({ card: '', mode: 'dry', graph: g, stop: () => p.stop(), tick: () => spectrum(canvas, g.analyser) });
-});
-
-// Sources connect to the master inside the sessions; the dry player connects here.
+// Stop ends whatever plays; it is disabled while nothing does.
+stopAll.addEventListener('click', () => end());
 onSession((s) => {
   for (const c of cards) c.sessionChanged(s);
-  dryButton.setAttribute('aria-pressed', String(s?.mode === 'dry'));
-  dryButton.querySelector('span')!.textContent = s?.mode === 'dry' ? 'Stop input' : 'Play input';
-  now.textContent = s ? (s.mode === 'dry' ? `Playing the input: ${selection.input}.` : `${s.card}: ${s.mode}.`) : 'Nothing playing.';
+  stopAll.disabled = !s;
   if (!s) shadcn().tacho.value(master, -60);
 });
 
@@ -77,11 +65,6 @@ const frame = () => {
   requestAnimationFrame(frame);
 };
 requestAnimationFrame(frame);
-
-// Live mode needs cross-origin isolation (coi.js arranges it on hosts without headers).
-const badge = document.querySelector<HTMLElement>('[data-isolation]')!;
-badge.dataset.state = liveReady() ? 'ready' : 'blocked';
-badge.textContent = liveReady() ? 'live ready' : 'live needs isolation';
 
 // Copy the install command.
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]'))

@@ -4,8 +4,9 @@
  * input's gain, a meter's readings move tachos while the input plays. VERIFIED: e2e/docs.ts runs every processor card
  * offline and live in Chromium and fails when one stays silent. */
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
-import { encodeWav, mono, playing, recording, RingReader, RATE, RECORDINGS, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
-import { Card, rmsDb, selection, shadcn } from './card.ts';
+import { encodeWav, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
+import { bindModes, liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
+import { Card, rmsDb, shadcn } from './card.ts';
 import { series, spectrum } from './draw.ts';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
@@ -26,7 +27,6 @@ function pattern(name: string, seconds: number): ParamEvent[] {
       case 'synth_lfo': if (k === 0) at(t, 'gate', 1); break;
       case 'random_lfo': case 'trigger_random': at(t, 'noteOn', 1); break;
       case 'portamento_slope': at(t, 'source', melody[(k + 7) % 8]!); at(t, 'target', melody[k % 8]!); at(t, 'noteOn', 1); break;
-      case 'legato_filter': at(t, 'trigger', 2); at(t + 0.3, 'trigger', 2); at(t + 0.7, 'trigger', 5); break;
     }
   }
   return events.sort((a, b) => a.frame - b.frame);
@@ -64,6 +64,10 @@ export class ProcessorCard extends Card {
     for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
       t.addEventListener('click', () => { for (const o of el.querySelectorAll('[data-band-picker] .toggle')) o.setAttribute('aria-pressed', String(o === t)); this.bands?.(); });
     this.syncEnvelope();
+    if (this.path === 'effects/distortion') bindModes(el);
+    // The chain pickers of the demos restart a running session with the new choice.
+    for (const select of el.querySelectorAll<HTMLSelectElement>('[data-chain], [data-shaper]'))
+      select.addEventListener('change', () => { if (this.session) void this.toggle(this.session.mode as 'live' | 'offline', true); });
   }
 
   private bands: (() => void) | null = null;
@@ -187,18 +191,21 @@ export class ProcessorCard extends Card {
   }
 
   protected override generates(): boolean {
-    return this.kind === 'generator' || this.kind === 'pitch';
+    return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events';
   }
 
-  private async inputChannels(name: RecordingName, inputs: number): Promise<Float32Array[]> {
-    const { channels } = await recording(name);
-    return inputs === 1 ? [mono(channels)] : channels.slice(0, inputs);
-  }
-
-  /** The other recording for loudness_match. */
-  private reference(): RecordingName {
-    const v = this.el.querySelector<HTMLSelectElement>('[data-reference]')?.value as RecordingName | undefined;
-    return v && RECORDINGS.includes(v) ? v : 'groove';
+  /** The card as a chain demo sees it (site/demos.ts). */
+  private host(processor: Processor): DemoHost {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const card = this;
+    return {
+      el: this.el, canvas: this.canvas, screenLabel: this.screenLabel, result: this.result, processor,
+      params: () => this.params(), input: () => this.input(), channels: (g) => this.channels(g),
+      say: (text, error) => this.say(text, error), offer: (c, r, e) => this.offer(c, r, e),
+      restart: () => { if (this.session) void this.toggle(this.session.mode as 'live' | 'offline', true); },
+      get control() { return card.control; },
+      set control(f) { card.control = f; },
+    };
   }
 
   private band(): string {
@@ -207,20 +214,17 @@ export class ProcessorCard extends Card {
 
   protected async live(g: Graph): Promise<Parts> {
     const processor = await this.module(), { spec } = processor, kind = this.kind, ctx = g.context;
+    if (kind === 'match') return liveMatch(this.host(processor), g);
+    if (kind === 'events') return liveLegato(this.host(processor), g);
+    if (spec.name === 'distortion') return liveDistortion(this.host(processor), g);
+    if (spec.name === 'upsampler') return liveOversampling(this.host(processor), g);
     const params = this.params(), inputs = spec.inputs ?? 2;
     const stops: (() => void)[] = [];
     let src: Source | null = null;
-    // The input: the selected recording or microphone, and for loudness_match the reference beside it.
-    if (kind === 'match') {
-      const reference = await source(g, this.reference()), signal = await source(g, selection.input);
-      const merge = new ChannelMergerNode(ctx, { numberOfInputs: 4 });
-      const split = (s: Source, at: number) => { const sp = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 }); s.node.connect(sp); sp.connect(merge, 0, at); sp.connect(merge, 1, at + 1); };
-      split(reference, 0);
-      split(signal, 2);
-      src = { node: merge, stop: () => { reference.stop(); signal.stop(); } };
-    } else if (inputs > 0 || kind === 'modulator' || kind === 'meter' || kind === 'events') src = await source(g, selection.input);
+    // The input: the card's recording or the microphone.
+    if (inputs > 0 || kind === 'modulator' || kind === 'meter') src = await source(g, this.input());
     if (src) stops.push(() => src!.stop());
-    const sample = spec.name === 'sample_source' && selection.input !== 'mic' ? await recording(selection.input as RecordingName) : undefined;
+    const sample = spec.name === 'sample_source' && this.input() !== 'mic' ? await recording(this.input() as RecordingName) : undefined;
     const bridge = inputs > 0 ? await graphInput(ctx, { channels: inputs, frames: 16384 }) : null;
     if (bridge && src) src.node.connect(bridge.node);
     const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: bridge?.rings, frames: 16384, sample });
@@ -241,11 +245,16 @@ export class ProcessorCard extends Card {
       }
     };
     switch (kind) {
-      case 'effect': case 'generator': case 'match': {
+      case 'effect': case 'generator': {
         const out = await graphOutput(ctx, { rings: live.output });
         out.node.connect(g.master);
         tick = screen;
         this.screenLabel.textContent = 'live · spectrum and waveform of the output';
+        // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
+        if (spec.name === 'delay_line' && src) {
+          src.node.connect(g.master);
+          this.screenLabel.textContent = 'live · the dry input plus the delay line\'s output';
+        }
         break;
       }
       case 'split': {
@@ -292,23 +301,8 @@ export class ProcessorCard extends Card {
         this.screenLabel.textContent = 'live · a triangle oscillator follows the glide; press Note on';
         break;
       }
-      case 'events': {
-        src!.node.connect(g.master);
-        readings = new RingReader(live.output);
-        const log: number[] = [];
-        tick = () => {
-          const r = readings!.read()[0]!;
-          for (const v of r) if (v !== 0) log.push(v);
-          while (log.length > 12) log.shift();
-          this.result.hidden = false;
-          this.result.textContent = log.length ? `Output events: ${log.map((v) => ['none', 'idle', 'on', 'hold', 'decay', 'off', 'kill'][v] ?? v).join(' · ')}` : 'Press Note on and Note off; with legato on, a second note-on before a note-off is dropped.';
-          spectrum(this.canvas, g.analyser);
-        };
-        this.screenLabel.textContent = 'live · event codes out';
-        break;
-      }
       case 'meter': {
-        src!.node.connect(g.master);
+        if (this.input() !== 'mic') src!.node.connect(g.master);
         readings = new RingReader(live.output);
         tick = () => {
           const r = readings!.read();
@@ -319,7 +313,25 @@ export class ProcessorCard extends Card {
         break;
       }
     }
-    this.say(`Live at ${ctx.sampleRate / 1000} kHz in an AudioWorklet · ${selection.input}`);
+    // Modulators that wait for gate or note-on events play Render's pattern live as well, so they are heard at once;
+    // the event buttons still work, and the switch stops the pattern (the envelope was silent until Gate was pressed).
+    // VERIFIED: e2e/docs.ts runs every modulator live without pressing a button and requires sound at the master.
+    const auto = kind === 'modulator' || kind === 'pitch' ? pattern(spec.name, 3600) : [];
+    const autoSwitch = this.el.querySelector<HTMLInputElement>('[data-auto]');
+    if (auto.length) {
+      const start = ctx.currentTime, inner = tick;
+      let next = 0;
+      const off = () => { if (!autoSwitch?.checked && spec.params.some((p) => p.name === 'gate')) live.control.set('gate', 0); };
+      autoSwitch?.addEventListener('change', off);
+      stops.push(() => autoSwitch?.removeEventListener('change', off));
+      tick = () => {
+        const frame = (ctx.currentTime - start) * RATE;
+        for (; next < auto.length && auto[next]!.frame <= frame; next++)
+          if (autoSwitch?.checked !== false) live.control.set(auto[next]!.param, auto[next]!.value);
+        inner?.();
+      };
+    }
+    this.say(`Live at ${ctx.sampleRate / 1000} kHz in an AudioWorklet · ${this.input()}`);
     return { tick, stop: () => stops.forEach((f) => f()) };
   }
 
@@ -357,18 +369,17 @@ export class ProcessorCard extends Card {
 
   protected async offline(g: Graph): Promise<Parts> {
     const processor = await this.module(), { spec } = processor, kind = this.kind;
-    const inputs = spec.inputs ?? 2, name = selection.input as RecordingName;
-    const dry = this.generates() ? null : await this.inputChannels(name, kind === 'match' ? 2 : Math.max(inputs, 2));
+    if (kind === 'match') return offlineMatch(this.host(processor), g);
+    if (kind === 'events') return offlineLegato(this.host(processor), g);
+    if (spec.name === 'distortion') return offlineDistortion(this.host(processor), g);
+    if (spec.name === 'upsampler') return offlineOversampling(this.host(processor), g);
+    const inputs = spec.inputs ?? 2, name = this.input();
+    const dry = this.generates() ? null : (await this.channels(g)).slice(0, 2);
     const seconds = dry ? dry[0]!.length / RATE : 8;
     let input: Float32Array[] | undefined;
-    if (kind === 'match') {
-      // The reference loops to the signal's length: the module takes four channels of one length.
-      const n = dry![0]!.length, loop = (c: Float32Array) => Float32Array.from({ length: n }, (_, i) => c[i % c.length]!);
-      input = [...(await this.inputChannels(this.reference(), 2)).map(loop), ...dry!];
-    }
-    else if (inputs === 1) input = [mono(dry!)];
+    if (inputs === 1) input = [mono(dry!)];
     else if (inputs > 0) input = dry!.slice(0, inputs);
-    const sample = spec.name === 'sample_source' ? await recording(name === ('mic' as RecordingName) ? 'keys' : name) : undefined;
+    const sample = spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
     const tail = /reverb|plate|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : 0;
     const t0 = performance.now();
     const out = await processor.render({
@@ -377,7 +388,6 @@ export class ProcessorCard extends Card {
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
     let play: Float32Array[] = out, draw: () => void, label = 'offline · the rendered output';
-    const marks: number[] = [];
     switch (kind) {
       case 'modulator': {
         const mod = out[0]!;
@@ -393,17 +403,6 @@ export class ProcessorCard extends Card {
         play = [tone, tone];
         label = 'offline · the glide in MIDI notes, played by a triangle wave';
         draw = () => series(this.canvas, [notes], 48, 84, this.position(play), ['MIDI note']);
-        break;
-      }
-      case 'events': {
-        const codes = out[0]!, counts: Record<number, number> = {};
-        for (const v of codes) if (v) counts[v] = (counts[v] ?? 0) + 1;
-        for (let i = 0; i < codes.length; i++) if (codes[i] === 2) marks.push(i / codes.length);
-        play = dry!;
-        this.result.hidden = false;
-        this.result.textContent = `Pattern: note-on, a second note-on 0.3 s later, note-off, every 1.2 s. Out: ${counts[2] ?? 0} note-ons, ${counts[5] ?? 0} note-offs.`;
-        label = 'offline · note-ons out (marks)';
-        draw = () => series(this.canvas, [codes], 0, 6, null, ['event code']);
         break;
       }
       case 'meter': {
@@ -428,6 +427,11 @@ export class ProcessorCard extends Card {
         break;
       }
       default:
+        // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
+        if (spec.name === 'delay_line' && dry) {
+          play = out.map((c, k) => c.map((v, i) => v + (dry[k]![i] ?? 0)));
+          label = 'offline · the dry input plus the delay line\'s output';
+        }
         draw = () => this.drawPlayback(play, started, duration);
     }
     const level = this.el.querySelector('[data-tacho="change"]');

@@ -9,8 +9,8 @@ import { create as createFFT, type FFT } from 'defuss-audio-processors/analysis/
 import { SungNotes, sungNotes, type SungNote } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, estimatePulse, measureRoom, TapDetector, type RoomProfile, type Tap } from 'defuss-audio-processors/analysis/tapping';
 import { create as createResampler, resample, type Quality } from 'defuss-audio-processors/utilities/resampler';
-import { mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session } from './audio.ts';
-import { Card, morph, selection, shadcn } from './card.ts';
+import { mono, playing, RingReader, RATE, source, type Graph, type Input, type Session } from './audio.ts';
+import { Card, morph, shadcn } from './card.ts';
 import { heatmap, notes as drawNotes, series, spectrum, waveform } from './draw.ts';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
@@ -18,16 +18,11 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 const noteName = (m: number) => `${NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
 
-/** The selected recording's channels, or a message for the microphone. */
-async function chosen(): Promise<Float32Array[]> {
-  if (selection.input === 'mic') throw new Error('Offline mode reads a recording: pick Keys, Groove or Voice.');
-  return (await recording(selection.input as RecordingName)).channels;
-}
-
-/** The live input on the main thread: the source plays to the master and fills mono rings the card reads. */
-async function liveInput(g: Graph, monitor = true): Promise<{ read(): Float32Array; stop(): void }> {
-  const src = await source(g, selection.input);
-  if (monitor) src.node.connect(g.master);
+/** The live input on the main thread: it fills mono rings the card reads, and a recording also plays to the master
+ * (the microphone does not: through speakers it would feed back). */
+async function liveInput(g: Graph, input: Input, monitor = true): Promise<{ read(): Float32Array; stop(): void }> {
+  const src = await source(g, input);
+  if (monitor && input !== 'mic') src.node.connect(g.master);
   const bridge = await graphInput(g.context, { channels: 1, frames: 65536 });
   src.node.connect(bridge.node);
   const reader = new RingReader(bridge.rings);
@@ -98,7 +93,7 @@ export class ToolCard extends Card {
   }
 
   protected async offline(g: Graph): Promise<Parts> {
-    const channels = await chosen(), x = mono(channels), duration = x.length / RATE;
+    const channels = await this.channels(g), x = mono(channels), duration = x.length / RATE;
     const player = this.kind === 'resampler' ? null : playing(g, channels, true);
     const t = () => (player ? ((g.context.currentTime - player.started) / duration) % 1 : 0);
     const t0 = performance.now();
@@ -197,7 +192,7 @@ export class ToolCard extends Card {
   }
 
   protected async live(g: Graph): Promise<Parts> {
-    const input = await liveInput(g, this.kind !== 'resampler'), stops = [() => input.stop()];
+    const input = await liveInput(g, this.input(), this.kind !== 'resampler'), stops = [() => input.stop()];
     let tick: () => void;
     switch (this.kind) {
       case 'fft': {

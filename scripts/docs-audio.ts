@@ -1,5 +1,6 @@
-// The three input recordings of the docs site (docs/audio/*.wav): keys (an FM electric piano playing C, Am, F, G),
-// groove (drums and bass at 100 BPM) and voice (a sung melody, formant synthesis). Synthesized here, then mixed
+// The four input recordings of the docs site (docs/audio/*.wav): keys (an FM electric piano playing C, Am, F, G),
+// groove (drums and bass at 100 BPM), voice (a sung melody, formant synthesis) and plucks (short dry notes with silence
+// between, for delays, reverbs and the gate). Synthesized here; the first three are mixed
 // through this package's chorus, plate and limiter and set to -16 LUFS by its loudness meter: the site's inputs are
 // made with the processors it demonstrates. Deterministic: seeded noise, no clock, no randomness from the platform.
 //
@@ -193,6 +194,46 @@ export function voice(): Float32Array[] {
   return [out, Float32Array.from(out)];
 }
 
+/** Short sounds with silence between, dry: plucked strings (Karplus-Strong) and a rim click, one about every second,
+ * so a delay's repeats, a reverb's tail and a gate's closing are heard on their own. */
+export function plucks(): Float32Array[] {
+  const mix = stereo(6.4), rnd = random(23);
+  const pluck = (midi: number, seconds: number) => {
+    const period = SR / midiHz(midi), n = Math.floor(period), frac = period - n;
+    const line = Float32Array.from({ length: n + 1 }, () => 2 * rnd() - 1);
+    // a softer pick: smooth the initial burst once
+    for (let i = 1; i < line.length; i++) line[i] = 0.5 * (line[i]! + line[i - 1]!);
+    const out = new Float32Array(Math.round(seconds * SR));
+    let at = 0;
+    for (let i = 0; i < out.length; i++) {
+      const a = line[at]!, b = line[(at + 1) % line.length]!;
+      out[i] = a;
+      // averaging with a fractional tap tunes the string; 0.985 sets a short decay: 0.985^330 is -43 dB per second at
+      // 330 Hz, before the averaging filter's own loss
+      line[at] = 0.985 * ((1 - frac) * 0.5 * (a + b) + frac * b);
+      at = (at + 1) % line.length;
+    }
+    for (let i = 0; i < out.length; i++) out[i]! *= Math.min(1, (out.length - i) / (0.02 * SR));
+    return out;
+  };
+  const click = () => {
+    const out = biquad(Float32Array.from({ length: Math.round(0.08 * SR) }, () => 2 * rnd() - 1), 'bandpass', 1900, 2.5);
+    for (let i = 0; i < out.length; i++) out[i] = 2.2 * out[i]! * Math.exp(-i / SR / 0.012) + 0.6 * Math.sin((TAU * 520 * i) / SR) * Math.exp(-i / SR / 0.02);
+    return out;
+  };
+  place(mix, pluck(64, 0.9), 0.1, 0.6, -0.2);
+  place(mix, pluck(71, 0.9), 1.1, 0.55, 0.2);
+  place(mix, click(), 2.1, 0.5);
+  place(mix, pluck(52, 1.2), 3.1, 0.65, -0.1);
+  place(mix, pluck(67, 0.5), 4.1, 0.55, 0.15);
+  place(mix, pluck(69, 0.9), 4.35, 0.55, 0.25);
+  // peak at -3 dBFS: no limiter, so the transients stay as they are
+  let peak = 0;
+  for (const c of mix) for (const v of c) peak = Math.max(peak, Math.abs(v));
+  const g = 10 ** (-3 / 20) / peak;
+  return mix.map((c) => c.map((v) => v * g));
+}
+
 /** Adds `wet` of a plate reverb of `decay` seconds (and the chorus, when asked) to `dry`. */
 async function space(dry: Float32Array[], decay: number, wet: number, withChorus = false): Promise<Float32Array[]> {
   const base = withChorus ? await chorus({ sampleRate: SR, input: dry, params: { wet: 0.35, frequency: 0.3, voices: 2, modDepth: 0.4 } }) : dry;
@@ -238,11 +279,12 @@ export function wav16(channels: Float32Array[], seed: number): Uint8Array {
   return new Uint8Array(out.buffer);
 }
 
-export async function recordings(): Promise<Record<'keys' | 'groove' | 'voice', Float32Array[]>> {
+export async function recordings(): Promise<Record<'keys' | 'groove' | 'voice' | 'plucks', Float32Array[]>> {
   return {
     keys: await master(await space(keys(), 2.4, 0.22, true)),
     groove: await master(await space(groove(), 0.8, 0.08)),
     voice: await master(await space(voice(), 2.2, 0.3)),
+    plucks: plucks(),
   };
 }
 

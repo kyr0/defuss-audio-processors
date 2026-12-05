@@ -10,6 +10,11 @@ const cards = await catalog(root, (path) => import(join(root, 'src', `${path}.ts
 const exports = Object.keys(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).exports).filter((k) => k !== '.' && k !== './worklet');
 
 describe('docs catalog', () => {
+  test('the distortion card has a panel with its own knob for each of the six types', () => {
+    const html = renderCard(cards.find((c) => c.path === 'effects/distortion')!);
+    expect([...html.matchAll(/data-mode="(\d)"/g)].map((m) => m[1])).toEqual(['0', '1', '2', '3', '4', '5']);
+  });
+
   test('one card per package export, each with Live and Render', () => {
     expect(cards.map((c) => `./${c.path}`).sort()).toEqual(exports.sort());
     for (const card of cards) {
@@ -23,7 +28,9 @@ describe('docs catalog', () => {
     for (const card of cards.filter((c) => c.processor)) {
       const { rack, events } = controls(card);
       const bound = new Set([...`${rack}${events}`.matchAll(/data-(?:param|event)="([^"]+)"/g)].map((m) => m[1]));
-      const hidden = card.processor!.spec.name === 'synth_lfo' ? /^custom/ : /^$/;
+      // set another way: synth_lfo's custom shape is not drawn, distortion's drive comes from one knob per type
+      // (tests/site/distortion-modes.test.ts), legato_filter's triggers from the melody its card plays
+      const hidden = { synth_lfo: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/ }[card.processor!.spec.name] ?? /^$/;
       for (const p of card.processor!.spec.params) if (!hidden.test(p.name)) expect(`${card.path}.${p.name}: ${bound.has(p.name)}`).toBe(`${card.path}.${p.name}: true`);
     }
   });

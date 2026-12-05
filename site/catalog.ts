@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParamSpec, Processor } from '../src/index.ts';
+import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
@@ -54,6 +55,10 @@ const KINDS: Record<string, Kind> = {
 /** Parameters a card does not show: synth_lfo's custom shape is drawn by customShape events, not knobs. */
 const HIDDEN: Record<string, readonly string[]> = {
   synth_lfo: ['customPoints', 'customIndex', 'customX', 'customY', 'customPower', 'customSmooth'],
+  // its card plays a melody that sends the triggers (site/demos.ts)
+  legato_filter: ['trigger'],
+  // its card shows one knob per type instead, each in that type's unit (site/distortion-modes.ts)
+  distortion: ['drive'],
 };
 
 /** Parameters that are events, not settings: a button sends them. */
@@ -67,17 +72,25 @@ const EVENTS: Record<string, { label: string; value: number; hold?: boolean }[]>
 /** Starting values that make a module audible on the example recordings; the knobs reset (double click) to the
  * spec's defaults. */
 const PRESETS: Record<string, Record<string, number>> = {
-  adaa_saturate: { drive: 18 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -30 },
+  adaa_saturate: { drive: 6 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -24, hysteresis: 3, hold: 0.01, release: 0.05 },
   reverb: { wet: 0.35, decay: 2.5 }, plate: { decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
   svf_filter: { cutoff: 800, resonance: 0.6 }, ladder_filter: { cutoff: 800, resonance: 0.6 }, sallen_key_filter: { cutoff: 800, resonance: 0.6 },
   dirty_filter: { cutoff: 800, resonance: 0.6 }, diode_filter: { cutoff: 800, resonance: 0.6 }, onepole_filter: { cutoff: 500 },
   trapezoidal_svf: { cutoff: 800, q: 2 }, equalizer: { lowGain: 6, bandGain: 6, highGain: 4 },
-  envelope: { attack: 0.02, decay: 0.4, sustain: 0.4, release: 0.5 }, portamento_slope: { time: 0.3, notesHeld: 2, target: 67 },
+  envelope: { attack: 0.02, decay: 0.4, sustain: 0.4, release: 0.5 }, random_lfo: { sync: 0, frequency: 8 }, portamento_slope: { time: 0.3, notesHeld: 2, target: 67 },
   noise: { level: -24 },
 };
 
 /** Whole-number parameters (voice counts, MIDI notes, seeds). */
-const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm']);
+const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits']);
+
+/** Cards that start on another recording than the page's: time effects and the gate need short sounds with silence
+ * between, which the dense page recordings lack. Each such card has its own input picker. VERIFIED: e2e/docs.ts
+ * measures the gate's preset closing on the plucks (28% of the sounding 20 ms blocks, 2026-12-05). */
+const CARD_INPUTS: Record<string, string> = {
+  'effects/delay': 'plucks', 'effects/delay_line': 'plucks', 'effects/gate': 'plucks', 'effects/reverb': 'plucks', 'effects/plate': 'plucks',
+};
+export const RECORDING_TITLES: [string, string][] = [['keys', 'Keys'], ['groove', 'Groove'], ['voice', 'Voice'], ['plucks', 'Plucks']];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -131,10 +144,14 @@ export function knobStyle(p: ParamSpec): { scale: string; format: string; unit: 
     case 'Hz': return { scale: span ? 'exponential' : 'linear', format: 'si', unit: 'Hz', step };
     case 'note': return { scale: 'linear', format: 'note', unit: '', step };
     case 's': return p.min > 0 && span ? { scale: 'exponential', format: 'time', unit: '', step } : { scale: 'power', exponent: 3, format: 'time', unit: '', step };
-    case 'dB': case 'dBTP': return { scale: 'linear', format: 'signed', unit: p.unit, step, origin };
+    // Levels and thresholds over 60 dB or more: the useful settings sit near 0 dB, so the turn is finer there.
+    case 'dB': case 'dBTP': return /^(threshold|range|ceiling|level)$/.test(p.name) && p.max - p.min >= 60
+      ? { scale: 'power', exponent: 0.5, format: 'signed', unit: p.unit, step }
+      : { scale: 'linear', format: 'signed', unit: p.unit, step, origin };
     case 'semitone': case 'semitones': case 'st': return { scale: 'linear', format: 'signed', unit: 'st', step, origin };
     case 'bpm': return { scale: 'exponential', format: 'number', unit: 'BPM', step };
     case 'ms': return { scale: 'linear', format: 'number', unit: 'ms', step };
+    case '×': return { scale: 'exponential', format: 'number', unit: '×', step };
   }
   if (p.min === 0 && p.max === 1) return { scale: 'linear', format: 'percent', unit: '', step };
   return { scale: span ? 'exponential' : 'linear', format: 'number', unit: '', step, origin };
@@ -182,6 +199,9 @@ export function controls(card: Card): { rack: string; events: string } {
     const c = spec.capacity;
     rack.push(knob(id, { name: c.name, default: c.default, min: 0, max: c.max, unit: 's' }, size, 'data-capacity title="Buffer size, fixed when a run starts"'));
   }
+  // Live, these cards play Render's event pattern too, until this switch stops it (site/processor-card.ts).
+  if (events.length && (card.kind === 'modulator' || card.kind === 'pitch'))
+    events.push(`<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${id}-auto" data-auto checked /><label for="${id}-auto">play the pattern live</label></div>`);
   return { rack: rack.join(''), events: events.join('') };
 }
 
@@ -199,9 +219,11 @@ function extras(card: Card): string {
     case 'effects/equalizer':
       return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Equalizer response"><script type="application/json" class="envelope-source">{"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":82,"Q":0.5},{"id":"band","label":"Band","type":"peaking","frequency":831,"gain":0,"Q":0.6},{"id":"high","label":"High","type":"highshelf","frequency":2637,"Q":0.5}]}</script></div>`;
     case 'effects/compressor':
-      return `<div class="dap-envelopes">${['low', 'band', 'high'].map((b) => `<div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-readonly data-range="60" aria-label="${b} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div>`).join('')}</div>`;
+      return `<div class="dap-dynamics">${['low', 'band', 'high'].map((b) => `<div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-readonly data-range="60" aria-label="${b} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div>`).join('')}${levelChange(card)}</div>`;
     case 'effects/limiter':
-      return `<div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-readonly data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div>`;
+      return `<div class="dap-dynamics"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-readonly data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div>${levelChange(card)}</div>`;
+    case 'effects/gate':
+      return levelChange(card);
     case 'utilities/peak_meter':
       return `<div class="dap-tachos">${vu('peakL', 'Peak L')}${vu('peakR', 'Peak R')}</div>`;
     case 'analysis/loudness_meter':
@@ -214,16 +236,38 @@ function extras(card: Card): string {
       return `<div class="dap-tachos">${tacho('bpm', 'Tempo', 'data-format="number" data-unit="BPM" data-ticks="40" data-minor="3" data-sweep="240" data-rest="40"', 'min="40" max="240" value="40"', 'from the taps')}</div>`;
     case 'filters/linkwitz_riley_filter':
       return `<div class="toggle-group" role="group" aria-label="Band to hear" data-type="single" data-variant="outline" data-size="sm" data-band-picker><button class="toggle" type="button" aria-pressed="false" value="low">Low band</button><button class="toggle" type="button" aria-pressed="true" value="both">Both</button><button class="toggle" type="button" aria-pressed="false" value="high">High band</button></div>`;
+    case 'effects/distortion': {
+      // One panel per type (shown while that type is selected), then Vital's filter and mix around the module.
+      const panels = MODES.map((m) => `<div class="dap-mode" data-mode="${m.type}"${m.type === 0 ? '' : ' hidden'}><p class="dap-mode-hint"><b>${m.name}</b> · ${esc(m.hint)}</p>${knob(id, m.amount, '', '', m.amount.default)}</div>`).join('');
+      const order = `<div class="dap-field"><label class="label" for="${id}-filterOrder">filter</label><select class="select" data-size="sm" id="${id}-filterOrder" data-param="filterOrder">${FILTER_ORDERS.map((o, i) => `<option value="${i}">${o}</option>`).join('')}</select></div>`;
+      return `<div class="dap-modes">${panels}</div><div class="dap-rack dap-around">${order}${AROUND.map((p) => knob(id, p, 'sm', '', p.default)).join('')}</div>`;
+    }
+    case 'filters/upsampler':
+      return `<div class="dap-rack"><div class="dap-field"><label class="label" for="${id}-shaper">distortion to oversample</label><select class="select" data-size="sm" id="${id}-shaper" data-shaper><option value="hard" selected>hard clip, +18 dB</option><option value="sine">sine fold, +18 dB</option></select></div><div class="toggle-group" role="group" aria-label="What to hear" data-type="single" data-variant="outline" data-size="sm" data-ab><button class="toggle" type="button" aria-pressed="false" value="plain">At 48 kHz</button><button class="toggle" type="button" aria-pressed="true" value="oversampled">Oversampled</button></div></div>`;
     case 'utilities/loudness_match':
-      return `<div class="dap-field"><label class="label" for="${id}-reference">reference</label><select class="select" data-size="sm" id="${id}-reference" data-reference><option value="keys">Keys</option><option value="groove" selected>Groove</option><option value="voice">Voice</option></select></div>`;
+      return `<div class="dap-rack"><div class="dap-field"><label class="label" for="${id}-chain">processor before the match</label><select class="select" data-size="sm" id="${id}-chain" data-chain><option value="effects/compressor" selected>compressor</option><option value="effects/adaa_saturate">saturator (adaa_saturate)</option><option value="effects/distortion">distortion</option></select></div><div class="toggle-group" role="group" aria-label="What to hear" data-type="single" data-variant="outline" data-size="sm" data-ab><button class="toggle" type="button" aria-pressed="false" value="dry">Dry</button><button class="toggle" type="button" aria-pressed="false" value="processed">Processed</button><button class="toggle" type="button" aria-pressed="true" value="matched">Processed, matched</button></div></div>`;
   }
   return '';
 }
 
-/** A level-change tacho for the dynamics processors: output level minus input level, live. */
+/** A level-change tacho for the dynamics processors: output level minus input level. */
 function levelChange(card: Card): string {
   if (!/^effects\/(gate|compressor|limiter)$/.test(card.path)) return '';
-  return `<div class="tacho" data-size="sm" data-tacho="change" data-format="signed" data-unit="dB" data-decimals="1" data-ticks="6" data-minor="1" data-sweep="120" data-rest="0"><span class="tacho-label">Level change</span><meter class="tacho-meter" min="-24" max="12" low="-12" high="3" optimum="0" value="0" aria-label="Level change"></meter><output class="tacho-value"></output><span class="tacho-caption">output minus input, live</span></div>`;
+  return `<div class="tacho" data-size="sm" data-tacho="change" data-format="signed" data-unit="dB" data-decimals="1" data-ticks="6" data-minor="1" data-sweep="120" data-rest="0"><span class="tacho-label">Level change</span><meter class="tacho-meter" min="-24" max="12" low="-12" high="3" optimum="0" value="0" aria-label="Level change"></meter><output class="tacho-value"></output><span class="tacho-caption">output minus input</span></div>`;
+}
+
+/** Cards that analyse what they hear also take the microphone, live and as a recorded take. */
+const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'utilities/peak_meter';
+
+/** A card's own input picker: on the cards of CARD_INPUTS (their recording first) and the analyzers (microphone too);
+ * empty for the others, which play the page's input. */
+function inputPicker(card: Card): string {
+  const preferred = CARD_INPUTS[card.path], analyzer = ANALYZERS(card);
+  if (!preferred && !analyzer) return '';
+  const id = card.path.replace('/', '-');
+  const options = [['', 'page input'], ...RECORDING_TITLES, ...(analyzer ? [['mic', 'Microphone']] : [])]
+    .map(([v, t]) => `<option value="${v}"${v === (preferred ?? '') ? ' selected' : ''}>${t}</option>`).join('');
+  return `<div class="dap-field dap-card-input"><label class="label" for="${id}-input">input</label><select class="select" data-size="sm" id="${id}-input" data-card-input>${options}</select></div>`;
 }
 
 /** Controls of the analysis tools, which have no spec. */
@@ -252,7 +296,7 @@ export function renderCard(card: Card): string {
   const importLine = `import { ${card.symbol} } from 'defuss-audio-processors/${card.path}';`;
   return `<article class="card dap-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}"${spec ? ` data-inputs="${spec.inputs ?? 2}" data-outputs="${spec.outputs ?? 2}"` : ''}>
 <div class="card-header dap-card-head"><div class="dap-card-title"><h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${esc(importLine)}</code></div>
-<div class="card-content dap-card-body"><div class="dap-screen"><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label" data-screen-label>idle · Live runs it in an AudioWorklet, Render renders the input</span></div>${extras(card)}${levelChange(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
+<div class="card-content dap-card-body"><div class="dap-screen"><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label" data-screen-label>idle · Live runs it in an AudioWorklet, Render renders the input</span></div>${inputPicker(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
 <div class="card-footer dap-card-foot"><button class="btn" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live</span></button><button class="btn" data-variant="outline" type="button" data-action="offline">${ICON('cpu')} <span>Render offline</span></button><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;
 }
