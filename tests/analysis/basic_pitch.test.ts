@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import {
-  basicPitch, FRAMES, HOP, NOTES, noteActivations, SAMPLES, sliceActivation, sliceOffset,
+  basicPitch, FRAMES, HOP, LOWEST_MIDI, NOTES, noteActivations, SAMPLE_RATE, SAMPLES, sliceActivation, sliceOffset,
 } from '../../src/analysis/basic_pitch.ts';
 
 /** onnxruntime 1.32.0's output StatefulPartitionedCall:1 of nmp.onnx on each case, one thread, recorded by
@@ -160,6 +160,16 @@ describe('basic_pitch', () => {
     const zeros = (v: Float32Array) => Array.from(v, (x, g) => (x === 0 ? g : -1)).filter((g) => g >= 0);
     expect(zeros(silence.pooled).length).toBe(82);
     expect(zeros(model.sliceActivation(silence.samples))).toEqual(zeros(silence.pooled));
+  });
+
+  test('note index g is MIDI 21 + g: the slice activation of a sine peaks at its note, 110 to 880 Hz', async () => {
+    // Measured 2026-12-05 at amplitude 0.5 over 0.55 s: peaks 0.457 (110 Hz) to 0.521 (440 and 880 Hz).
+    for (const [hz, midi] of [[110, 45], [220, 57], [440, 69], [880, 81]] as const) {
+      const sine = Float32Array.from({ length: 12128 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / SAMPLE_RATE));
+      const v = await sliceActivation(sine);
+      expect(LOWEST_MIDI + v.indexOf(Math.max(...v))).toBe(midi);
+      expect(Math.max(...v)).toBeGreaterThan(0.4);
+    }
   });
 
   test('input validation: type, empty, too long, wrong rate, non-finite samples', async () => {
