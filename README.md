@@ -52,6 +52,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/analysis/yin` | `yin` | YIN pitch detector | 1 in; 2 out: Hz and confidence | this library |
 | `defuss-audio-processors/analysis/fft` | `create`, `fft` | Real FFT of one size; not a processor | an API, see [FFT](#fft) | this library |
 | `defuss-audio-processors/analysis/tapping` | `detectTaps`, `TapDetector`, `measureRoom`, `learnTaps`, ... | Finds taps on a table in a microphone signal, with a tempo, a clock and kick events from them; not a processor | an API, see [Tap detection](#tap-detection) | defuss-drum-machine |
+| `defuss-audio-processors/analysis/sung_notes` | `SungNotes`, `sungNotes`, `combine` | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | an API, see [Sung notes](#sung-notes) | this library |
 | `defuss-audio-processors/analysis/loudness_meter` | `loudnessMeter` | EBU R 128 loudness meter: momentary, short-term and integrated loudness, loudness range, maximum true peak | 2 in; 7 out: the readings, each held for 100 ms | this library |
 
 ### Modulators ([c/modulators/ARCH.md](c/modulators/ARCH.md))
@@ -208,6 +209,26 @@ Each tap has its `frame` and `time` (the attack), `reportedFrame` (where the det
 
 VERIFIED (`tests/analysis/tapping.test.ts`, against the original's output recorded in `tests/fixtures/analysis/tapping/reference.json`): on the original's evaluation, 16 takes with 400 contacts built from CC0 recordings of real taps plus natural takes, finger rolls and background noise, the port reports the original's taps frame for frame and reproduces its results: 397 of 400 contacts with 3 extras, and 334 of 336 kicks on their sixteenth after a count-in. VERIFIED (`make e2e`): Node and Chromium find the ten taps of `input/tap-example.wav` with the original's saved profile at the same frames. [c/analysis/ARCH.md](c/analysis/ARCH.md#tap-detection) has the method, the evaluation and the measurements.
 
+### Sung notes
+
+The sung-note accumulator lets one singer spell a chord note by note: while the user holds a chord slot, it tracks the voice with YIN and collects the notes that stay stable, and on release it returns them with the lowest one. Vibrato, breaths, brief octave slips of the pitch tracker and glides faster than about 6.7 semitones per second do not add or split notes. The input is mono `Float32Array` PCM at 16 to 96 kHz.
+
+```ts
+import { combine, SungNotes, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
+
+export async function spellChord(sampleRate: number, blocks: Float32Array[], overdub: Float32Array) {
+  const singer = await SungNotes.open({ sampleRate }); // one gesture at a time; finish() starts the next
+  for (const block of blocks) singer.push(block); // singer.current() shows the notes so far
+  const { notes, lowest } = singer.finish(); // notes: [{ midi, start, end, cents, confidence, voiced }]
+  const parts = combine([{ notes, lowest }, await sungNotes(overdub, { sampleRate })]); // overdubbed parts
+  return { notes, lowest, parts };
+}
+```
+
+A note counts once its pitch has stayed within 40 cents of one semitone for 120 ms of voiced frames, judged on a 170 ms trimmed mean that cancels vibrato; a repeated note merges into the last one. The rules and their parameters (`fmin`, `fmax`, `threshold`, `voicing`, `floor`, `hop`, `smoothing`, `band`, `minDuration`, `tuning`) are in [c/analysis/ARCH.md](c/analysis/ARCH.md#sung-notes). `pushPitch(frequency, confidence)` takes frames from another pitch tracker instead of audio.
+
+VERIFIED (`tests/analysis/sung_notes.test.ts`): synthetic bass, tenor and soprano phrases with vibrato, glides, scoops and breath noise at 22.05, 44.1 and 48 kHz give exactly their notes. VERIFIED (`scripts/sung-eval.mjs`, 2026-12-05): on the 58 stable 300 ms windows of the Cantoria vocal quartet's separately recorded parts, each part gives exactly the reference note (232 of 232), and the four parts combined give exactly the reference pitch-class set and bass in 58 of 58. VERIFIED (`make e2e`): Node and Chromium return the notes C4, E4 and G4 for a synthesized phrase, whole and in 128-frame blocks.
+
 ### Comparing processed and dry signals
 
 An A/B comparison of a dry and a processed signal should judge the processing, not a difference in level. `loudnessMatch` takes the dry signal as its reference and the processed one as its signal, and outputs the processed signal at the dry one's loudness (ITU-R BS.1770-4, over the last `window` seconds), so switching between the two compares the processing, not the level:
@@ -361,6 +382,8 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-0
 VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memory for onepole_filter, trapezoidal_svf and adaa_saturate, 1,088 KiB for delay_line with 2 s capacity, 384 KiB for the plate with 0.5 s of predelay capacity and 128 KiB for yin with its default window. The processor Wasm files are 1 to 34 KB (legato_filter 1,045 B to yin 33,877 B, 2026-12-04).
 
 VERIFIED: `scripts/tapping-eval.mjs` on the same machine (2026-12-05, Node 26.13.1 and Bun 1.4.3, load average near 7) ran the tap detector over the 154 s of the evaluation's 16 takes at 24 kHz in 39 ms with Node (3,944 times realtime) and 42 ms with Bun, 7.4 and 6.9 times faster than defuss-drum-machine's original, which computes its FFT in Wasm and the rest in JavaScript. Its Wasm module is 53,287 bytes.
+
+VERIFIED: `scripts/sung-eval.mjs` on the same machine (2026-12-05, Node 26.13.1, while other jobs compiled) ran the sung-note accumulator over the 653 s of Cantoria's twelve single-voice stems at 44.1 kHz in 471 ms (about 1,400 times realtime). Its Wasm module is 39,828 bytes.
 
 VERIFIED: one YIN analysis takes 1.4 to 1.6 µs (p50) for a 512-sample window and 9.2 to 12.4 µs for 4,096 samples, with lags up to half the window (`make bench`, Node 26.13.1, 2026-12-04). [ARCH.md](ARCH.md#pitch-detection) has the full table against a direct SIMD loop.
 

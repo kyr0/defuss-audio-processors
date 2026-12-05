@@ -12,6 +12,22 @@ export async function processors(pkg, load) {
   return found.sort((a, b) => a.spec.name.localeCompare(b.spec.name));
 }
 
+/** A sung phrase for the sung-note accumulator: the MIDI notes in `notes`, 0.4 s each with 0.1 s of silence between
+ * them, as harmonic tones (eight harmonics at 1/h) at `sampleRate`, with a 10 ms fade at each end of a note. */
+export function sungPhrase(notes, sampleRate) {
+  const note = Math.round(0.4 * sampleRate), gap = Math.round(0.1 * sampleRate), fade = Math.round(0.01 * sampleRate);
+  const out = new Float32Array(notes.length * (note + gap) + gap);
+  notes.forEach((midi, k) => {
+    const f = 440 * 2 ** ((midi - 69) / 12), at = gap + k * (note + gap);
+    for (let i = 0; i < note; i++) {
+      let v = 0;
+      for (let h = 1; h <= 8; h++) v += Math.sin((2 * Math.PI * f * h * i) / sampleRate) / h;
+      out[at + i] = 0.2 * v * Math.min(1, i / fade, (note - 1 - i) / fade);
+    }
+  });
+  return out;
+}
+
 /** A parameter event for modules without a chosen one: the last parameter moves to the middle of its range; null for a
  * module without parameters. */
 export function defaultEvent(spec) {

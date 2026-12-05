@@ -1,11 +1,12 @@
 // Runs in Chromium: every processor of the package's exports live (AudioWorklet between rings) against its offline
 // render, a live sample_source whose recording is swapped mid-run, then a graph chain, an FFT round trip and the taps
-// of the example take, whole and streamed in render quanta.
+// of the example take and the notes of a sung phrase, each whole and streamed in render quanta.
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
 import { createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { SungNotes, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, TapDetector } from 'defuss-audio-processors/analysis/tapping';
-import { defaultEvent, processors } from './modules.mjs';
+import { defaultEvent, processors, sungPhrase } from './modules.mjs';
 import { decodeWav } from './wav.mjs';
 
 const SR = 48000;
@@ -179,7 +180,11 @@ try {
   for (let at = 0; at < take.length; at += 128) streamed.push(...detector.push(take.subarray(at, at + 128)));
   streamed.push(...detector.finish());
   const tapping = { frames: whole.map((t) => t.frame), streamed: streamed.map((t) => t.frame) };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, tapping, sampleRate: context.sampleRate };
+  // The sung phrase: one call, then 128-frame pushes.
+  const phrase = sungPhrase([60, 64, 67], 48000), singer = await SungNotes.open({ sampleRate: 48000 });
+  for (let at = 0; at < phrase.length; at += 128) singer.push(phrase.subarray(at, at + 128));
+  const sung = { notes: (await sungNotes(phrase, { sampleRate: 48000 })).notes.map((n) => n.midi), streamed: singer.finish().notes.map((n) => n.midi) };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, tapping, sung, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

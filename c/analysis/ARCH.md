@@ -1,6 +1,6 @@
 # Analysis
 
-The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin and loudness_meter are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
+The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin, loudness_meter and sung_notes are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
 
 ## Modules
 
@@ -9,9 +9,10 @@ The analysis group holds modules that measure a signal instead of changing it: a
 | [fft](fft.h) | Real FFT of one fixed size, forward and inverse, unscaled; not a processor | this library, over the vendored PFFFT 1.3.2 (`c/pffft/`) | an API: `create(size)` returns a transform with `time` and `spectrum` arrays in its own Wasm instance |
 | [yin](yin.h) | YIN pitch detector whose difference function comes from the FFT | this library, after de Cheveigné and Kawahara (JASA 2002) | 1 in; 2 out: frequency in Hz and confidence, held until the next analysis |
 | [tapping](tap_detector.h) | Finds taps on a table in a microphone signal and dates them to about 1 ms, after a calibration on room tone and example taps; not a processor | defuss-drum-machine's tapping module, ported (`tap_spectrum.h`, `tap_detector.h`, `tap_calibration.h`; rhythm in `src/analysis/tap_rhythm.ts`) | an API: `detectTaps`, `TapDetector`, the calibration and rhythm functions, in one Wasm instance per stream |
+| [sung_notes](sung_notes.h) | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | this library, on yin.h (see [Sung notes](#sung-notes)) | an API: `SungNotes`, `sungNotes`, `combine`, in one Wasm instance per gesture stream |
 | [loudness_meter](loudness_meter.h) | Loudness meter in EBU Mode: momentary, short-term and integrated loudness, loudness range, maximum true peak | this library, after ITU-R BS.1770-4, EBU R 128 and EBU Tech 3341 and 3342 | 2 in; 7 out: the readings listed under [Loudness meter](#loudness-meter), each held for 100 ms |
 
-yin and tap_spectrum include fft.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
+yin and tap_spectrum include fft.h, sung_notes includes yin.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
 
 VERIFIED by the named tests:
 
@@ -20,6 +21,7 @@ VERIFIED by the named tests:
 | fft | for sizes 32 to 4096, forward equals a double-precision DFT and inverse(forward(x)) equals size × x; sizes PFFFT cannot transform are rejected | `tests/analysis/fft.test.ts` |
 | yin | at windows of 512 to 4,096 samples, frequency and confidence agree with a double-precision YIN within 1e-5 at every analysis, for both the FFT and the direct difference function; tones and harmonic tones from 82 Hz to 1.76 kHz land within 2 cents; a silent window gives 0 Hz; outputs change only on every `hop`-th sample | `tests/analysis/yin.test.ts` |
 | tapping | on the original's evaluation and unit-test cases, the taps equal the original's frame for frame, with its profiles and result tables; band powers of sines, edge-bin splits and the time-domain features against references; profile checks and calibration errors; any block split gives the same taps | `tests/analysis/tapping.test.ts`, `tests/analysis/tap_rhythm.test.ts` |
+| sung_notes | synthetic sung phrases (E2 to A5) with vibrato, glides, scoops, breath noise and octave slips at 22.05, 44.1 and 48 kHz give exactly their notes and lowest note; each rule's removal fails its test; silence and noise give no notes; any block split gives the same notes | `tests/analysis/sung_notes.test.ts` |
 | loudness_meter | the EBU Tech 3341 and 3342 test signals that can be synthesized, within their tolerances; a double-precision BS.1770-4 reference that keeps every gating block; readings change on the last sample of each 100 ms step; a reset equals a fresh meter; stand-by freezes the integrated loudness | `tests/analysis/loudness_meter.test.ts` |
 
 ## Loudness meter
@@ -149,3 +151,41 @@ VERIFIED (`scripts/tapping-eval.mjs`, 2026-12-05, Apple M5 Max under a load aver
 VERIFIED (interleaved A/B builds on the same takes, Node and Bun, 2026-12-05): the FFT takes about 45% of the detector's time and the band sums, the power per bin included, about 23%. The original's per-bin scatter into one or two bands cost 14% more than contiguous per-band sums in the same order, which compute the same floats. The log10 of the dB levels, once per band per hop, costs about 5%. The band sums and the dB levels are the original's arithmetic, which the frame-for-frame equivalence needs. pow runs only when a candidate closes.
 
 VERIFIED (2026-12-05): `wasm/analysis/tapping.wasm` is 53,287 bytes and imports nothing. musl's table-driven pow accounts for 8.7 KB of it and cos for 2.8 KB; computing the window size by comparing squares instead of log2 and round saved 2.7 KB with the same size at every rate from 16 to 96 kHz. An instance holds 128 KiB of Wasm memory at 16 to 48 kHz and 192 KiB at 96 kHz.
+
+## Sung notes
+
+sung_notes lets one singer spell a chord: while the user holds a chord slot, it tracks the voice and returns the notes that stayed stable, with the lowest one, for the chord ranker. The chord-ranking study in `plans/defuss-chord-ranking` (its REPORT.md) describes this capture but has no implementation of it, so the rules are this library's own design (`plans/2026-12-05_01-40_chords.md`, decision 3). Each rule has a stated reason and a test that fails without it; `sung_notes.h` lists them.
+
+```mermaid
+flowchart LR
+  PCM["mono PCM, 16-96 kHz"] --> YIN["yin.h every 10 ms<br/>window of at least 40 ms and two periods of fmin"]
+  YIN --> V["voicing: confidence, level, range"]
+  V --> SM["170 ms span<br/>median, trimmed mean"]
+  SM --> LAB["frame counts for one semitone<br/>within 40 cents"]
+  LAB --> RUN["runs of one note<br/>120 ms to accept, repeats merge"]
+  RUN --> NOTES["notes: midi, start, end, cents, confidence"]
+```
+
+A frame is voiced when YIN's confidence reaches 0.6, the window's level reaches -60 dBFS and the frequency lies between `fmin` and `fmax`. The voiced pitches of a 170 ms span give a median and the mean of the pitches within 1.5 semitones of it. A boxcar mean over 0.17 s scales a 5 to 7 Hz vibrato by at most 0.17, and the trimming drops octave slips and the far side of a leap. A frame counts for a note when that mean lies within 40 cents of the semitone and most of the span agrees. Breaths and unvoiced frames end nothing, so a note interrupted by a breath stays one note. A run becomes a note after 120 ms of counted frames, and a run of the same note as the last accepted one merges into it. A glide slower than 6.7 semitones per second stops on notes. In the Cantoria windows of 1 and 2 s below, every note the accumulator added also appears in the reference pitch tracks.
+
+A note HMM over pitch candidates, as in Tony (Mauch et al., 2015), would decode the whole track with transition and emission probabilities to set. These rules run in constant memory and time per frame and decide a frame 80 ms after it, so `current()` can show the notes while the slot is held.
+
+`combine` joins separately recorded parts (overdubs) into one note set with the lowest note across parts. It does not align the parts in time: each part's times stay relative to its own recording.
+
+### Evaluation on sung parts
+
+`scripts/sung-eval.mjs` reads the Cantoria dataset (Cuesta and Gómez, Zenodo 10.5281/zenodo.5878677, CC BY-NC 4.0) from the gitignored `plans/defuss-chord-ranking/data`; no Cantoria audio is committed or shipped. It rebuilds the study's 327 windows of 300 ms, 58 of them stable in all four parts by agreement of the dataset's pYIN and CREPE tracks, and runs each separately recorded part through the accumulator.
+
+VERIFIED (`scripts/sung-eval.mjs`, 2026-12-05, Node 26.13.1 and Bun 1.4.3 alike):
+
+| Check | Result |
+|---|---|
+| Part-windows giving exactly the reference note | 232 of 232 |
+| Windows whose four parts give exactly the reference pitch-class set | 58 of 58 |
+| Windows whose lowest note is the reference bass | 58 of 58 |
+| 1 s windows with one stable reference note: that note, alone | 226 of 250 (the rest add notes the reference also shows) |
+| 2 s windows with one stable reference note: that note, alone | 65 of 99 (the rest add notes the reference also shows) |
+| Nearly unvoiced part-windows with no note returned | 416 of 483 |
+
+The 58 stable windows are the easy case: they were chosen where both reference trackers agree on one held note in every part. Cantoria is a choir with little vibrato; solo singers with wide vibrato, scoops or intonation drift past the 40-cent band were not measured. The YIN threshold was set to 0.1, YIN's own value, after the first Cantoria run showed no difference from 0.15; the other defaults were fixed before it. A voicing of 0.8 scored better on the 1 s windows (231 of 250) but was not adopted, because choosing it on the test set would overfit; that choice needs a separate development set.
+

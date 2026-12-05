@@ -6,6 +6,7 @@ import { render as renderSvf, spec } from 'defuss-audio-processors/filters/trape
 import { create, type FFT } from 'defuss-audio-processors/analysis/fft';
 import { yin } from 'defuss-audio-processors/analysis/yin';
 import { sampleSource } from 'defuss-audio-processors/producers/sample_source';
+import { combine, SungNotes, sungNotes, type CombinedResult, type SungResult } from 'defuss-audio-processors/analysis/sung_notes';
 import {
   detectTaps, kickEvents, learnTaps, measureRoom, quantizeKicks, refineCountIn, TapDetector, type Clock, type Kick, type Tap,
   type TapProfile,
@@ -54,4 +55,12 @@ export async function transcribe(room: Float32Array, examples: Float32Array[], t
 export async function stream(profile: TapProfile, blocks: Float32Array[]): Promise<Tap[]> {
   const detector = await TapDetector.open(profile);
   return [...blocks.flatMap((block) => detector.push(block)), ...detector.finish()];
+}
+
+// One singer spells a chord while the slot is held; overdubbed parts combine into one note set.
+export async function sing(sampleRate: number, blocks: Float32Array[], other: Float32Array): Promise<CombinedResult> {
+  const singer = await SungNotes.open({ sampleRate, band: 30 });
+  for (const block of blocks) singer.push(block);
+  const live: SungResult = singer.finish();
+  return combine([live, await sungNotes(other, { sampleRate })]);
 }

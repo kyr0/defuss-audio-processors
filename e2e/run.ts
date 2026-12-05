@@ -1,7 +1,7 @@
 // e2e: build and pack the library, install the tarball in a clean consumer, render input/e2e.wav offline in Node and
-// transcribe the taps of input/tap-example.wav, type-check a consumer against the declarations, then run every
+// transcribe the taps of input/tap-example.wav and the notes of a synthesized sung phrase, type-check a consumer against the declarations, then run every
 // processor live in Chromium against its offline render, play a graph → rings → processor → rings → graph chain,
-// round-trip the FFT and detect the example's taps in the page. Results go to output/.
+// round-trip the FFT and detect the example's taps and the phrase's notes in the page. Results go to output/.
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -80,12 +80,16 @@ try {
   // The page's taps, whole and streamed, must be the Node consumer's, frame for frame.
   const tapping = result.tapping as { frames: number[]; streamed: number[] } | undefined;
   const nodeFrames = JSON.stringify(offline.tapping.frames);
+  // The page's sung notes, whole and streamed, must be the Node consumer's.
+  const sung = result.sung as { notes: number[]; streamed: number[] } | undefined;
+  const nodeNotes = JSON.stringify(offline.sung.notes);
   const failures = [
     ...problems,
     ...((result.errors as string[]) ?? []),
     ...(runs.length === result.expectedRuns ? [] : [`expected ${result.expectedRuns} live runs, got ${runs.length}`]),
     ...(fft && fft.roundTrip < 1e-6 ? [] : [`fft round trip in Chromium: ${JSON.stringify(fft)}`]),
     ...(tapping && JSON.stringify(tapping.frames) === nodeFrames && JSON.stringify(tapping.streamed) === nodeFrames ? [] : [`taps in Chromium ${JSON.stringify(tapping)}, in Node ${nodeFrames}`]),
+    ...(sung && JSON.stringify(sung.notes) === nodeNotes && JSON.stringify(sung.streamed) === nodeNotes ? [] : [`sung notes in Chromium ${JSON.stringify(sung)}, in Node ${nodeNotes}`]),
     // A processor consumes exactly its input; a generator keeps running on the audio clock past the compared frames.
     ...runs.filter((r) => r.differing !== 0 || (r.generator ? r.position < r.frames : r.position !== r.frames)).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
@@ -93,7 +97,7 @@ try {
   if (failures.length) {
     console.error(failures.join('\n'));
     process.exitCode = 1;
-  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3), taps: tapping!.frames.length });
+  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3), taps: tapping!.frames.length, sungNotes: sung!.notes.join(' ') });
 } finally {
   await browser.close();
   server.stop(true);

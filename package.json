@@ -34,6 +34,10 @@
       "types": "./dist/analysis/loudness_meter.d.ts",
       "import": "./dist/analysis/loudness_meter.js"
     },
+    "./analysis/sung_notes": {
+      "types": "./dist/analysis/sung_notes.d.ts",
+      "import": "./dist/analysis/sung_notes.js"
+    },
     "./analysis/tapping": {
       "types": "./dist/analysis/tapping.d.ts",
       "import": "./dist/analysis/tapping.js"

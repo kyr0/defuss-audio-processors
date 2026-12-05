@@ -140,3 +140,13 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-04T23:57:13Z s=b1183a63 FINDING scripts/tapping-eval.mjs, scripts/tapping-reference.mjs learn=none: claims added
 2026-12-04T23:57:13Z s=b1183a63 FINDING src/analysis/tapping.ts learn=none: drop-in for defuss-drum-machine
 2026-12-04T23:57:13Z s=b1183a63 FINDING src/analysis/tap_rhythm.ts:estimatePulse learn=none: open: pulse thresholds
+2026-12-05T01:44:46Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:3 B01 learn=none: One-off invented detail in a plan header; no mechanical check distinguishes it.
+2026-12-05T01:44:46Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:13 B01 learn=none: Claim now carries its evidence; nothing recurring.
+2026-12-05T01:44:46Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:24 P06 learn=none: Epistemic labeling fix in this page only.
+2026-12-05T01:44:46Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:48 L01 learn=none: Claim corrected against rank.py; no recurrence mechanism.
+2026-12-05T01:44:46Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:54 P08 learn=none: Precision fix; the agent measuring the rate decision reads scipy's code directly.
+2026-12-05T02:19:12Z s=b1183a63 FINDING c/analysis/sung_notes.h:52 claim form learn=none: Brief already states the rule; a one-off in an agent's header.
+2026-12-05T02:19:12Z s=b1183a63 FINDING README.md:Sung notes B05 learn=none: Overgeneralization in my own draft; fixed against the header's VERIFIED claim.
+2026-12-05T02:19:12Z s=b1183a63 FINDING README.md:Measurements B01 learn=none: Attribution fix; no mechanical check.
+2026-12-05T02:19:12Z s=b1183a63 FINDING README.md:Sung notes A10 learn=none: Structure fix in this page.
+2026-12-05T02:19:28Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:109 learn=none: Milestone bookkeeping per the plan's own rule.

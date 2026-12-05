@@ -1,13 +1,15 @@
 // Renders input/e2e.wav through every processor with the installed package, as a Node user would, tracks the pitch
 // of its sweep with yin, round-trips a block through the FFT and transcribes the taps of input/tap-example.wav with
-// the profile defuss-drum-machine saved for it. VERIFIED: make e2e runs it and fails on silent or non-finite output, a
-// yin track outside the sweep's range, an FFT round trip off by more than 1e-6, or taps off the example's schedule.
+// the profile defuss-drum-machine saved for it, and collects the notes of a synthesized sung phrase. VERIFIED: make e2e
+// runs it and fails on silent or non-finite output, a yin track outside the sweep's range, an FFT round trip off by
+// more than 1e-6, taps off the example's schedule, or sung notes other than the phrase's.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { combine, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, kickEvents, quantizeKicks, refineCountIn } from 'defuss-audio-processors/analysis/tapping';
 import { resample } from 'defuss-audio-processors/utilities/resampler';
-import { processors } from './modules.mjs';
+import { processors, sungPhrase } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
 const [wavPath, outDir] = process.argv.slice(2);
@@ -106,6 +108,16 @@ const kicks = quantizeKicks(taps.slice(4), clock);
 const steps = kicks.map((k) => k.step);
 if (steps.join() !== '0,3,6,8,11,14' || Math.abs(clock.bpm - 120) > 0.5) throw new Error(`tapping: steps ${steps} at ${clock.bpm} BPM`);
 report.tapping = { taps: taps.length, frames: taps.map((t) => t.frame), maxErrorMs: +maxErrorMs.toFixed(2), bpm: +clock.bpm.toFixed(3), steps, events: kickEvents(kicks, 48000, clock.downbeat).length };
+
+// The sung-note accumulator is a tool: a C-E-G phrase gives those three notes, and combined with a sung C3 the
+// lowest note is the C3.
+const upper = await sungNotes(sungPhrase([60, 64, 67], 48000), { sampleRate: 48000 });
+const bass = await sungNotes(sungPhrase([48], 48000), { sampleRate: 48000 });
+const both = combine([upper, bass]);
+const sung = { notes: upper.notes.map((n) => n.midi), lowest: upper.lowest, combined: both.notes.map((n) => n.midi), combinedLowest: both.lowest };
+if (sung.notes.join() !== '60,64,67' || sung.lowest !== 60 || both.lowest !== 48 || sung.combined.length !== 4)
+  throw new Error(`sung notes: ${JSON.stringify(sung)}`);
+report.sung = sung;
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));
