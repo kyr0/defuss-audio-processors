@@ -154,3 +154,9 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T02:41:53Z s=b1183a63 FINDING README.md:Chord ranking B03 learn=none: Precision fix in my text.
 2026-12-05T02:41:53Z s=b1183a63 FINDING src/analysis/chords.ts:2 B02 learn=none: Scope of a claim restored to its source.
 2026-12-05T02:42:17Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:M1 learn=none: Milestone bookkeeping per the plan's rule.
+2026-12-05T02:54:17Z s=b1183a63 FINDING src/analysis/chords.ts:neural learn=none: Resource fix, single owner of the shared instance; covered by the chords and basic_pitch tests (37 pass).
+2026-12-05T02:54:17Z s=b1183a63 FINDING tests/analysis/chords.test.ts:380 learn=none: Test updated with the contract change.
+2026-12-05T02:54:17Z s=b1183a63 FINDING README.md:Measurements B01 learn=none: Attribution fix.
+2026-12-05T02:54:17Z s=b1183a63 FINDING c/analysis/ARCH.md:Basic Pitch B04 learn=none: Numbers restored to the measurements.
+2026-12-05T02:54:17Z s=b1183a63 FINDING plans/2026-12-05_01-40_chords.md:Integrate learn=none: Honest milestone state.
+2026-12-05T02:54:17Z s=b1183a63 FINDING scripts/basic-pitch-weights.py:header() learn=none: Generated files are edited through their generator; one-off.

@@ -84,8 +84,8 @@ try {
   // The page's sung notes, whole and streamed, must be the Node consumer's.
   const sung = result.sung as { notes: number[]; streamed: number[] } | undefined;
   const nodeNotes = JSON.stringify(offline.sung.notes);
-  // The page's chord lists, whole and streamed, must be the Node consumer's.
-  const chords = result.chords as { whole: string[]; streamed: string[]; notes: string[] } | undefined;
+  // The page's chord lists, whole and streamed, and Basic Pitch's sine activations must be the Node consumer's.
+  const chords = result.chords as { whole: string[]; fusion: string[]; streamed: string[]; notes: string[]; sine: number[] } | undefined;
   const nodeChords = JSON.stringify(offline.chords.whole), nodeNoteChords = JSON.stringify(offline.chords.notes);
   const failures = [
     ...problems,
@@ -94,7 +94,9 @@ try {
     ...(fft && fft.roundTrip < 1e-6 ? [] : [`fft round trip in Chromium: ${JSON.stringify(fft)}`]),
     ...(tapping && JSON.stringify(tapping.frames) === nodeFrames && JSON.stringify(tapping.streamed) === nodeFrames ? [] : [`taps in Chromium ${JSON.stringify(tapping)}, in Node ${nodeFrames}`]),
     ...(sung && JSON.stringify(sung.notes) === nodeNotes && JSON.stringify(sung.streamed) === nodeNotes ? [] : [`sung notes in Chromium ${JSON.stringify(sung)}, in Node ${nodeNotes}`]),
-    ...(chords && JSON.stringify(chords.whole) === nodeChords && JSON.stringify(chords.streamed) === nodeChords && JSON.stringify(chords.notes) === nodeNoteChords ? [] : [`chords in Chromium ${JSON.stringify(chords)}, in Node ${JSON.stringify(offline.chords)}`]),
+    ...(chords && JSON.stringify(chords.whole) === nodeChords && JSON.stringify(chords.streamed) === nodeChords && JSON.stringify(chords.notes) === nodeNoteChords &&
+      JSON.stringify(chords.fusion) === JSON.stringify(offline.chords.fusion) && JSON.stringify(chords.sine) === JSON.stringify(offline.chords.sine)
+      ? [] : [`chords in Chromium ${JSON.stringify(chords)}, in Node ${JSON.stringify(offline.chords)}`]),
     // A processor consumes exactly its input; a generator keeps running on the audio clock past the compared frames.
     ...runs.filter((r) => r.differing !== 0 || (r.generator ? r.position < r.frames : r.position !== r.frames)).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),

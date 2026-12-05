@@ -11,6 +11,7 @@
  * of its four corpora. */
 import type { Recording } from '../engine.ts';
 import { load as loadWasm } from '../offline.ts';
+import { basicPitch, type BasicPitch } from './basic_pitch.ts';
 
 export type { Recording };
 
@@ -34,17 +35,20 @@ export const QUALITIES = ['maj', 'min', '5', 'sus2', 'sus4', 'dim', 'aug', '7', 
   'maj6', 'min6', 'add9', 'madd9', '9', 'maj9', 'min9'] as const;
 const KEYS = 240;
 
-export type Engine = 'fusion' | 'nnls' | 'chroma';
+/** The spectral front ends of this module. */
+export type SpectralEngine = 'fusion' | 'nnls' | 'chroma';
+/** Every front end rankAudio takes: the spectral ones and Spotify's Basic Pitch note activations (analysis/basic_pitch). */
+export type Engine = SpectralEngine | 'basic-pitch';
 export type Palette = 24 | 240;
 /** Normalized pitch-class evidence: chroma and a register-weighted bass vector, 12 bins each from C. */
 export interface Evidence {
   chroma: number[];
   bass: number[];
 }
-export type Evidences = Record<Engine, Evidence>;
+export type Evidences = Record<SpectralEngine, Evidence>;
 export interface RankOptions {
-  /** Front end: peak chroma, NNLS note templates or their equal blend (the default here; the lab's default,
-   * Basic Pitch, ranks through rankActivations). */
+  /** Front end: Spotify's Basic Pitch note activations (the default, as in the lab: the best ranks it measured; its
+   * Wasm module loads on first use), or the spectral ones: peak chroma, NNLS note templates or their equal blend. */
   engine?: Engine;
   /** 24 major and minor triads or all 240 names (default). */
   palette?: Palette;
@@ -148,8 +152,8 @@ function checkPalette(palette: unknown): Palette {
 }
 
 function checkOptions(options: RankOptions): Required<RankOptions> {
-  const engine = options.engine ?? 'fusion';
-  if (!(engine in SLOT)) throw new RangeError(`Unknown engine ${String(engine)}; use fusion, nnls or chroma`);
+  const engine = options.engine ?? 'basic-pitch';
+  if (!(engine in SLOT) && engine !== 'basic-pitch') throw new RangeError(`Unknown engine ${String(engine)}; use basic-pitch, fusion, nnls or chroma`);
   return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first) };
 }
 
@@ -205,7 +209,7 @@ interface Exports {
 }
 
 const wasm = new URL('../../wasm/analysis/chords.wasm', import.meta.url);
-const SLOT: Record<Engine, number> = { chroma: 0, nnls: 1, fusion: 2 };
+const SLOT: Record<SpectralEngine, number> = { chroma: 0, nnls: 1, fusion: 2 };
 const FOLDED = 3, NOTES = 88;
 const SINGLE = 0, FIRST = 1, POOLED = 2;
 
@@ -415,10 +419,21 @@ function ranking(k: Kernel, slot: number, palette: Palette): AudioRanking {
   };
 }
 
-/** rank.py audio for the store's n samples. */
-function rankStored(k: Kernel, n: number, options: Required<RankOptions>): AudioRanking {
+/** The Basic Pitch instance of the engine "basic-pitch": analysis/basic_pitch's shared one, created on first use (a
+ * failed load is retried on the next call). Every ranking runs synchronously on it, so calls never interleave. */
+const neural = (engine: Engine) => (engine === 'basic-pitch' ? basicPitch.shared() : null);
+
+/** rank.py audio for the store's n samples. Basic Pitch (chords.py neural) reads each slice's samples from the store
+ * and returns its floored, frame-averaged note activations, which the module folds and pools like rankActivations. */
+function rankStored(k: Kernel, n: number, options: Required<RankOptions>, bp: BasicPitch | null): AudioRanking {
   if (k.silent(n)) return { status: 'silence', choices: [] };
   const [start, stop] = k.bounds(0, n);
+  if (options.engine === 'basic-pitch') {
+    if (!bp) throw new Error('Basic Pitch is not loaded');
+    const slices = k.slices(start, stop - start, options.first ? FIRST : POOLED), store = k.stored();
+    k.fold(slices.map((s) => ({ activation: bp.sliceActivation(store.subarray(start + s.start, start + s.start + s.length)), rms: s.rms })));
+    return ranking(k, FOLDED, options.palette);
+  }
   k.analyze(start, stop - start, options.first ? FIRST : POOLED);
   return ranking(k, SLOT[options.engine], options.palette);
 }
@@ -429,8 +444,8 @@ const argmax = (v: readonly number[]) => v.reduce((best, x, i) => (x > v[best]! 
  * (10 ms RMS blocks), pools five slices across the gesture (or the first 550 ms) and decodes. "silence" when the
  * recording is empty or peaks below 1e-7, "no_pitch_evidence" when the front end finds no pitch. */
 export async function rankAudio(recording: Recording, options: RankOptions = {}): Promise<AudioRanking> {
-  const opts = checkOptions(options), pcm = mono(recording);
-  return using((k) => rankStored(k, k.convert(pcm, recording.sampleRate), opts));
+  const opts = checkOptions(options), pcm = mono(recording), bp = await neural(opts.engine);
+  return using((k) => rankStored(k, k.convert(pcm, recording.sampleRate), opts, bp));
 }
 
 /** A gesture captured while a chord slot is held: push blocks as they arrive (converted to 22,050 Hz on the way),
@@ -440,11 +455,13 @@ export class ChordGesture {
   private kernel: Kernel | null;
   private readonly options: Required<RankOptions>;
   private readonly channels: number | null;
+  private readonly model: BasicPitch | null;
 
-  private constructor(kernel: Kernel, options: Required<RankOptions>, channels: number | null) {
+  private constructor(kernel: Kernel, options: Required<RankOptions>, channels: number | null, model: BasicPitch | null) {
     this.kernel = kernel;
     this.options = options;
     this.channels = channels;
+    this.model = model;
   }
 
   /** `sampleRate`: integer Hz, 8,000-192,000. `channels`: when given, push() takes that many channels per block and
@@ -454,7 +471,7 @@ export class ChordGesture {
     checkRate(options.sampleRate);
     const channels = options.channels ?? null;
     if (channels !== null && (!Number.isInteger(channels) || channels < 1)) throw new RangeError('channels must be a positive integer');
-    const k = await acquire();
+    const bp = await neural(opts.engine), k = await acquire();
     try {
       k.setRate(options.sampleRate);
       k.begin();
@@ -462,7 +479,7 @@ export class ChordGesture {
       idle.push(k);
       throw e;
     }
-    return new ChordGesture(k, opts, channels);
+    return new ChordGesture(k, opts, channels, bp);
   }
 
   /** Appends a block: a Float32Array for a mono gesture, or one Float32Array per channel. */
@@ -484,7 +501,7 @@ export class ChordGesture {
     if (!k) throw new Error('ChordGesture already finished');
     this.kernel = null;
     try {
-      return rankStored(k, k.end(), this.options);
+      return rankStored(k, k.end(), this.options, this.model);
     } finally {
       idle.push(k);
     }

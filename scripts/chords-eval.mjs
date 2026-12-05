@@ -2,12 +2,14 @@
 // The chord ranker's evaluation on the lab's four corpora, gesture by gesture against the lab's recorded results,
 // and the port's speed, in whatever runtime runs this file (reads src/ directly; needs wasm/: make wasm):
 //   node scripts/chords-eval.mjs [--lab=<plans/defuss-chord-ranking>] [--corpora=isolated,cantoria,guitarset,profile]
-//        [--resampler=port|fast|high] [--rounds=N] [--out=file.json]
+//        [--engines=spectral,neural] [--resampler=port|fast|high] [--rounds=N] [--out=file.json]
 //   bun scripts/chords-eval.mjs ...
 // Ports study.py (isolated, cantoria, guitarset, summarize, parse_harte, stable_note) and profile.py's fit from the
 // defuss chord-ranking lab, whose notice reads: Copyright (c) 2026 defuss chord-ranking contributors, MIT License.
 // It runs them over the lab's data/ (fetched by its fetch.py; read-only here) and compares each row with
-// results/*-rankings.jsonl (every field: rank, top five, support, bass) and each total with results/*.json. Floats of
+// results/*-rankings.jsonl (every field: rank, top five, support, bass) and each total with results/*.json, for the
+// spectral engines and for Basic Pitch (`neural`: src/analysis/basic_pitch.ts, isolated and Cantoria only, since the
+// lab leaves GuitarSet out of it: Basic Pitch was trained on GuitarSet). Floats of
 // the profile rows (mass5, labelled_probability, temperature, mean_top5_mass) are compared within a tolerance,
 // reported as the largest difference. The GuitarSet zips are read with `unzip -p`.
 // --resampler: `port` (the default) is this module's resample_poly; `fast` and `high` convert with
@@ -30,6 +32,7 @@ const args = process.argv.slice(2);
 const option = (name, fallback) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const lab = resolve(option('lab', join(root, 'plans/defuss-chord-ranking')));
 const corpora = option('corpora', 'isolated,cantoria,guitarset,profile').split(',').filter(Boolean);
+const engines = option('engines', 'spectral,neural').split(',').filter(Boolean);
 const resampler = option('resampler', 'port');
 const rounds = Number(option('rounds', 3));
 const out = option('out', undefined);
@@ -43,6 +46,12 @@ if (!existsSync(join(lab, 'data')) || !existsSync(join(lab, 'results'))) {
 if (!['port', 'fast', 'high'].includes(resampler)) throw new Error('--resampler is port, fast or high');
 
 const c = await import(pathToFileURL(join(root, 'src/analysis/chords.ts')).href);
+const model = await (await import(pathToFileURL(join(root, 'src/analysis/basic_pitch.ts')).href)).basicPitch.create();
+/** chords.py neural over analyze's slices of a gesture at 22,050 Hz, pooled like the lab. */
+async function neuralEvidence(gesture, pooled) {
+  const slices = await c.gestureSlices(gesture, { pooled });
+  return c.foldActivations(slices.map((s) => ({ activation: model.sliceActivation(gesture.subarray(s.start, s.start + s.length)), rms: s.rms })));
+}
 const { resample } = await import(pathToFileURL(join(root, 'src/utilities/resampler.ts')).href);
 const { NAMES, SLICE, chordName, pitchClass } = c;
 const SR = 22050;
@@ -148,14 +157,15 @@ function isolatedLabel(path) {
   return (label.endsWith('m') ? 12 : 0) + pitchClass(label.endsWith('m') ? label.slice(0, -1) : label);
 }
 
-async function* isolated(data) {
+async function* isolated(data, engine) {
   for (const path of files(join(data, 'isolated'))) {
     const signal = await toSignal(readWav(readFileSync(path)));
     const [start, stop] = await c.clipBounds(signal);
     const gesture = signal.subarray(start, stop), target = isolatedLabel(path);
     for (const timing of ['first', 'pooled']) {
-      const features = await c.analyze(gesture, { pooled: timing === 'pooled' });
-      for (const method of ['chroma', 'nnls', 'fusion'])
+      const pooled = timing === 'pooled';
+      const features = engine === 'neural' ? { 'basic-pitch': await neuralEvidence(gesture, pooled) } : await c.analyze(gesture, { pooled });
+      for (const method of Object.keys(features))
         for (const palette of [24, 240])
           yield { id: basename(path), reference: target === null ? 'noise' : chordName(target), method, timing, palette,
             ...(await rankResult(features[method], palette, target === null ? new Set() : new Set([target]))) };
@@ -203,7 +213,7 @@ function stableNote(pyin, crepe, times) {
 
 const csv = (path) => readFileSync(path, 'utf8').trim().split('\n').map((l) => l.split(',').map(Number));
 
-async function* cantoria(data) {
+async function* cantoria(data, engine) {
   const d = join(data, 'cantoria');
   for (const piece of ['HCB', 'RRC', 'VBP']) {
     const signal = await toSignal(readWav(readFileSync(join(d, 'Audio', `Cantoria_${piece}_Mix.wav`))));
@@ -224,8 +234,9 @@ async function* cantoria(data) {
       }
       const good = new Set(MASKS.flatMap((m, i) => (sameSet(m, pcs) ? [i] : [])));
       const clip = signal.subarray(pyRound(t * SR), pyRound((t + 0.3) * SR));
-      const ev = await c.spectral(clip);
-      for (const method of ['chroma', 'nnls', 'fusion'])
+      // The lab's neural(clip) is one slice, folded without pooling; one pooled slice of weight 1 folds the same.
+      const ev = engine === 'neural' ? { 'basic-pitch': await c.foldActivations([{ activation: model.sliceActivation(clip), rms: 1 }]) } : await c.spectral(clip);
+      for (const method of Object.keys(ev))
         yield { ...row, reference: [...pcs].sort((x, y) => x - y).map((n) => NAMES[n]), notes, timing: 'stable', method, palette: 240,
           ...(await rankResult(ev[method], 240, good, mod(Math.min(...notes), 12))) };
     }
@@ -312,10 +323,10 @@ const jsonl = (name) => readFileSync(join(lab, 'results', name), 'utf8').trim().
 
 const report = { runtime, resampler, lab, date: new Date().toISOString(), corpora: {} };
 
-async function study(name, generator) {
-  const t0 = performance.now(), rows = [];
-  for await (const row of generator(join(lab, 'data'))) rows.push(row);
-  const want = jsonl(`${name}-spectral-rankings.jsonl`), totals = JSON.parse(readFileSync(join(lab, 'results', `${name}-spectral.json`), 'utf8'));
+async function study(name, generator, engine) {
+  const t0 = performance.now(), rows = [], tag = `${name}-${engine}`;
+  for await (const row of generator(join(lab, 'data'), engine)) rows.push(row);
+  const want = jsonl(`${tag}-rankings.jsonl`), totals = JSON.parse(readFileSync(join(lab, 'results', `${tag}.json`), 'utf8'));
   const key = (r) => [r.id, r.method, r.timing, r.palette, r.label_type ?? ''].join('|');
   const mine = new Map(rows.map((r) => [key(r), r]));
   const differing = [];
@@ -332,9 +343,9 @@ async function study(name, generator) {
   for (const r of want) if (!('excluded' in r)) gestures.set(r.id, (gestures.get(r.id) ?? true) && !wrong.has(r));
   result.gestures = gestures.size;
   result.equal_gestures = [...gestures.values()].filter(Boolean).length;
-  report.corpora[name] = { ...result, differences: differing.slice(0, 50), summary };
-  log(`${name}: ${equal}/${want.length} rows equal, totals ${result.totals_equal ? 'equal' : 'DIFFER'}`, { gestures: `${result.equal_gestures}/${result.gestures}`, seconds: result.seconds.toFixed(1) });
-  for (const d of differing.slice(0, 10)) log(`${name} differs`, { want: JSON.stringify(d.want), got: JSON.stringify(d.got) });
+  report.corpora[tag] = { ...result, differences: differing.slice(0, 50), summary };
+  log(`${tag}: ${equal}/${want.length} rows equal, totals ${result.totals_equal ? 'equal' : 'DIFFER'}`, { gestures: `${result.equal_gestures}/${result.gestures}`, seconds: result.seconds.toFixed(1) });
+  for (const d of differing.slice(0, 10)) log(`${tag} differs`, { want: JSON.stringify(d.want), got: JSON.stringify(d.got) });
 }
 
 async function profile() {
@@ -390,26 +401,33 @@ async function speed() {
     const wav = readWav(readFileSync(p));
     return { wav, signal: { sampleRate: SR, channels: [await c.toAnalysisRate(wav)] } };
   }));
-  const time = async (input) => {
+  const time = async (input, engine = 'fusion') => {
     const ms = [];
     for (let r = 0; r <= rounds; r++)
       for (const take of takes) {
         const t = performance.now();
-        await c.rankAudio(input(take));
+        await c.rankAudio(input(take), { engine });
         if (r) ms.push(performance.now() - t);
       }
     ms.sort((a, b) => a - b);
     return { median_ms: ms[ms.length >> 1], p95_ms: ms[Math.floor(0.95 * ms.length)] };
   };
-  const analysis = await time((t) => t.signal), whole = await time((t) => t.wav);
-  report.speed = { gestures: takes.length, rounds, from_22050: analysis, from_file_rate: whole, wasm_bytes: readFileSync(join(root, 'wasm/analysis/chords.wasm')).length };
-  log('speed per gesture', { from_22050: `${analysis.median_ms.toFixed(2)}/${analysis.p95_ms.toFixed(2)} ms`, from_file: `${whole.median_ms.toFixed(2)}/${whole.p95_ms.toFixed(2)} ms`, runtime });
+  const analysis = await time((t) => t.signal), whole = await time((t) => t.wav), neural = await time((t) => t.wav, 'basic-pitch');
+  report.speed = { gestures: takes.length, rounds, from_22050: analysis, from_file_rate: whole, basic_pitch_from_file_rate: neural,
+    wasm_bytes: readFileSync(join(root, 'wasm/analysis/chords.wasm')).length, basic_pitch_wasm_bytes: readFileSync(join(root, 'wasm/analysis/basic_pitch.wasm')).length };
+  log('speed per gesture, fusion', { from_22050: `${analysis.median_ms.toFixed(2)}/${analysis.p95_ms.toFixed(2)} ms`, from_file: `${whole.median_ms.toFixed(2)}/${whole.p95_ms.toFixed(2)} ms`, runtime });
+  log('speed per gesture, basic-pitch', { from_file: `${neural.median_ms.toFixed(2)}/${neural.p95_ms.toFixed(2)} ms`, runtime });
 }
 
 log('chords-eval', { runtime, resampler, lab });
 for (const name of corpora) {
   if (name === 'profile') await profile();
-  else if (['isolated', 'cantoria', 'guitarset'].includes(name)) await study(name, { isolated, cantoria, guitarset }[name]);
+  else if (['isolated', 'cantoria', 'guitarset'].includes(name)) {
+    for (const engine of engines) {
+      if (engine === 'neural' && name === 'guitarset') continue; // Basic Pitch was trained on GuitarSet; the lab skips it
+      await study(name, { isolated, cantoria, guitarset }[name], engine);
+    }
+  }
   else throw new Error(`unknown corpus ${name}`);
 }
 if (rounds > 0) await speed();

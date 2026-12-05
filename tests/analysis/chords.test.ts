@@ -4,15 +4,14 @@ import { readFileSync } from 'node:fs';
 import {
   analyze, chordName, ChordGesture, clipBounds, fitTemperature, foldActivations, gestureSlices, internals, learnProfile,
   NAMES, order, pitchClass, profileProbabilities, QUALITIES, CHORDS, rankActivations, rankAudio, rankNotes,
-  rankWithProfile, scores, spectral, toAnalysisRate, type AudioRanking, type ChordProfile, type Evidence, type Recording,
+  rankWithProfile, scores, spectral, toAnalysisRate, type AudioRanking, type ChordProfile, type Evidence, type Recording, type SpectralEngine,
 } from '../../src/analysis/chords.ts';
 
 const fixtures = new URL('../fixtures/analysis/chords/', import.meta.url);
 /** The lab's outputs, recorded by scripts/chords-reference.py (provenance inside). */
 const ref = JSON.parse(readFileSync(new URL('reference.json', fixtures), 'utf8'));
 const fender = JSON.parse(readFileSync(new URL('fender-majmin.json', fixtures), 'utf8')) as ChordProfile;
-type Engine = 'chroma' | 'nnls' | 'fusion';
-const ENGINES: Engine[] = ['chroma', 'nnls', 'fusion'];
+const ENGINES: SpectralEngine[] = ['chroma', 'nnls', 'fusion'];
 
 /** The fixture's samples: mono PCM16 at 44.1 kHz, scaled by 1/32768 as scipy's wavfile and the lab do. */
 function wav(name: string): Float32Array {
@@ -145,6 +144,21 @@ describe('chords: the lab example (tests/fixtures/analysis/chords/reference.json
         .toEqual({ ...r, got: { palette: want.palette, bass: want.bass_hint, chords: want.choices.map((c: { chord: string }) => c.chord) } });
       expect(maxDiff(got.choices.map((c) => c.score), want.choices.map((c: { score: number }) => c.score))).toBeLessThan(5e-8);
     }
+  });
+
+  /** The whole engine: this module's slices through analysis/basic_pitch, whose activations differ from onnxruntime's by
+   * at most 3.3e-5 on these slices (tests/analysis/basic_pitch.test.ts), then the lab's fold. */
+  test('rankAudio with Basic Pitch equals rank.py --engine basic-pitch for both timings and palettes, and is the default', async () => {
+    const rows = ref.rank.filter((r: { engine: string }) => r.engine === 'basic-pitch');
+    expect(rows.length).toBe(6);
+    for (const r of rows) {
+      const got = (await rankAudio(cMajor, { engine: 'basic-pitch', palette: r.palette ?? undefined, first: r.first })) as AudioRanking & { choices: { chord: string; score: number }[] };
+      const want = r.output;
+      expect({ ...r, got: { palette: 'palette' in got && got.palette, bass: 'bass_hint' in got && got.bass_hint, chords: got.choices.map((c) => c.chord) } })
+        .toEqual({ ...r, got: { palette: want.palette, bass: want.bass_hint, chords: want.choices.map((c: { chord: string }) => c.chord) } });
+      expect(maxDiff(got.choices.map((c) => c.score), want.choices.map((c: { score: number }) => c.score))).toBeLessThan(1e-4);
+    }
+    expect(await rankAudio(cMajor)).toEqual(await rankAudio(cMajor, { engine: 'basic-pitch' }));
   });
 
   /** The hook adds no float32 stage: fold, weights and decoding are the lab's double arithmetic on its own inputs, so
@@ -377,7 +391,7 @@ describe('chords: profile fitting', () => {
     await expect(rankAudio({ sampleRate: 7999, channels: [new Float32Array(10)] })).rejects.toThrow('Sample rate');
     await expect(rankAudio({ sampleRate: 44100, channels: [] })).rejects.toThrow(TypeError);
     await expect(rankAudio({ sampleRate: 44100, channels: [new Float32Array(10), new Float32Array(9)] })).rejects.toThrow(TypeError);
-    await expect(rankAudio(rec, { engine: 'basic-pitch' as 'nnls' })).rejects.toThrow('Unknown engine');
+    await expect(rankAudio(rec, { engine: 'bogus' as 'nnls' })).rejects.toThrow('Unknown engine');
     await expect(rankAudio(rec, { palette: 12 as 24 })).rejects.toThrow('palette');
     await expect(rankAudio({ sampleRate: 22050, channels: [new Float32Array([0, NaN])] })).rejects.toThrow('finite');
     await expect(analyze(new Float32Array(0))).rejects.toThrow('Empty gesture');

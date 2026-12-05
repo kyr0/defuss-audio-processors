@@ -5,6 +5,7 @@
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
 import { createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
 import { SungNotes, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, TapDetector } from 'defuss-audio-processors/analysis/tapping';
@@ -186,14 +187,17 @@ try {
   const phrase = sungPhrase([60, 64, 67], 48000), singer = await SungNotes.open({ sampleRate: 48000 });
   for (let at = 0; at < phrase.length; at += 128) singer.push(phrase.subarray(at, at + 128));
   const sung = { notes: (await sungNotes(phrase, { sampleRate: 48000 })).notes.map((n) => n.midi), streamed: singer.finish().notes.map((n) => n.midi) };
-  // The guitar take's chord: one call, then 128-frame pushes into a gesture; the sung phrase ranked by name.
+  // The guitar take's chord (Basic Pitch by default, and fusion): one call, then 128-frame pushes into a gesture; the
+  // sung phrase ranked by name; Basic Pitch on the 440 Hz sine.
   const guitar = decodeWav(new Uint8Array(await (await fetch('./c-major.wav')).arrayBuffer()));
   const gesture = await ChordGesture.open({ sampleRate: guitar.sampleRate });
   for (let at = 0; at < guitar.channels[0].length; at += 128) gesture.push(guitar.channels[0].subarray(at, at + 128));
   const sungMidi = (await sungNotes(phrase, { sampleRate: 48000 }));
   const chords = {
     whole: (await rankAudio(guitar)).choices.map((c) => c.chord),
+    fusion: (await rankAudio(guitar, { engine: 'fusion' })).choices.map((c) => c.chord),
     streamed: gesture.finish().choices.map((c) => c.chord),
+    sine: Array.from(await sliceActivation(Float32Array.from({ length: 12128 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 22050)))),
     notes: rankNotes(sungMidi.notes.map((n) => n.midi), { bass: sungMidi.lowest }).choices.map((c) => c.chord),
   };
   window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, tapping, sung, chords, sampleRate: context.sampleRate };

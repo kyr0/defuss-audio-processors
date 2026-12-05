@@ -26,6 +26,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./analysis/basic_pitch": {
+      "types": "./dist/analysis/basic_pitch.d.ts",
+      "import": "./dist/analysis/basic_pitch.js"
+    },
     "./analysis/chords": {
       "types": "./dist/analysis/chords.d.ts",
       "import": "./dist/analysis/chords.js"

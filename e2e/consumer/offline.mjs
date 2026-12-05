@@ -3,10 +3,12 @@
 // the profile defuss-drum-machine saved for it, and collects the notes of a synthesized sung phrase. VERIFIED: make e2e
 // runs it, ranks the chord of the CC BY guitar take input/c-major.wav, and fails on silent or non-finite output, a yin
 // track outside the sweep's range, an FFT round trip off by more than 1e-6, taps off the example's schedule, sung notes
-// other than the phrase's, or chord lists other than the chord-ranking lab's for the take.
+// other than the phrase's, chord lists other than the chord-ranking lab's for the take, or Basic Pitch missing a sine's
+// note.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
+import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
 import { combine, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, kickEvents, quantizeKicks, refineCountIn } from 'defuss-audio-processors/analysis/tapping';
@@ -121,14 +123,19 @@ if (sung.notes.join() !== '60,64,67' || sung.lowest !== 60 || both.lowest !== 48
   throw new Error(`sung notes: ${JSON.stringify(sung)}`);
 report.sung = sung;
 
-// Chord ranking is a tool: the lab's fusion ranking of its C-major guitar take (severyn-k, Isolated Guitar Chords
-// Dataset, CC BY 4.0), and the sung phrase's notes ranked by name over their lowest note.
+// Chord ranking is a tool: the lab's rankings of its C-major guitar take (severyn-k, Isolated Guitar Chords Dataset,
+// CC BY 4.0) with Basic Pitch (the default engine) and with the spectral fusion, and the sung phrase's notes ranked by
+// name over their lowest note. Basic Pitch alone: a 0.55 s sine at 440 Hz peaks on MIDI 69.
 const take = decodeWav(readFileSync(join(dirname(wavPath), 'c-major.wav')));
-const ranked = await rankAudio(take);
+const ranked = await rankAudio(take), fused = await rankAudio(take, { engine: 'fusion' });
 const named = rankNotes(upper.notes.map((n) => n.midi), { bass: upper.lowest });
-const chords = { whole: ranked.choices.map((c) => c.chord), bassHint: ranked.bass_hint, notes: named.choices.map((c) => c.chord) };
-if (chords.whole.join() !== 'C:maj,C:maj7,C:5,C:add9,C:7' || chords.bassHint !== 'C' || chords.notes[0] !== 'C:maj')
+const chords = { whole: ranked.choices.map((c) => c.chord), fusion: fused.choices.map((c) => c.chord), bassHint: ranked.bass_hint, notes: named.choices.map((c) => c.chord) };
+if (chords.whole.join() !== 'C:maj,C:maj7,C:maj6,C:add9,C:7' || chords.fusion.join() !== 'C:maj,C:maj7,C:5,C:add9,C:7' || chords.bassHint !== 'C' || chords.notes[0] !== 'C:maj')
   throw new Error(`chords: ${JSON.stringify(chords)}`);
+const sine = await sliceActivation(Float32Array.from({ length: 12128 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 22050)));
+chords.sine = Array.from(sine);
+const peak = chords.sine.indexOf(Math.max(...chords.sine)) + 21;
+if (peak !== 69) throw new Error(`basic pitch: a 440 Hz sine peaks on MIDI ${peak}`);
 report.chords = chords;
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));

@@ -52,6 +52,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/analysis/yin` | `yin` | YIN pitch detector | 1 in; 2 out: Hz and confidence | this library |
 | `defuss-audio-processors/analysis/fft` | `create`, `fft` | Real FFT of one size; not a processor | an API, see [FFT](#fft) | this library |
 | `defuss-audio-processors/analysis/tapping` | `detectTaps`, `TapDetector`, `measureRoom`, `learnTaps`, ... | Finds taps on a table in a microphone signal, with a tempo, a clock and kick events from them; not a processor | an API, see [Tap detection](#tap-detection) | defuss-drum-machine |
+| `defuss-audio-processors/analysis/basic_pitch` | `noteActivations`, `sliceActivation`, `BasicPitch` | Spotify's Basic Pitch note model: activations of the 88 piano notes per 11.6 ms frame of a 2 s window; not a processor | an API, see [Note activations](#note-activations-basic-pitch) | Spotify Basic Pitch (Apache-2.0) |
 | `defuss-audio-processors/analysis/chords` | `rankAudio`, `ChordGesture`, `rankNotes`, `learnProfile`, ... | Ranks up to five chord names for one strum, held chord or set of notes; not a processor | an API, see [Chord ranking](#chord-ranking) | defuss chord-ranking lab |
 | `defuss-audio-processors/analysis/sung_notes` | `SungNotes`, `sungNotes`, `combine` | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | an API, see [Sung notes](#sung-notes) | this library |
 | `defuss-audio-processors/analysis/loudness_meter` | `loudnessMeter` | EBU R 128 loudness meter: momentary, short-term and integrated loudness, loudness range, maximum true peak | 2 in; 7 out: the readings, each held for 100 ms | this library |
@@ -227,9 +228,25 @@ export async function nameChord(take: { sampleRate: number; channels: Float32Arr
 }
 ```
 
-A ranking's `score` is a relative template similarity, not a probability; a gesture without signal returns `status: 'silence'`, one without pitch evidence `status: 'no_pitch_evidence'`. The `engine` option picks the evidence: `fusion` (the default), `nnls` (harmonic note templates fitted by nonnegative least squares) or `chroma` (spectral peaks). `first: true` ranks only the first 550 ms. `rankNotes` takes note names or MIDI numbers, so the notes of [Sung notes](#sung-notes) rank directly, with `bass`, `root` and `complete` (unplayed chord tones count against a chord) and `equally_scored_at_cutoff` for ties the five hide. `learnProfile({ templates, validation })` fits an instrument profile from labelled takes, and `rankWithProfile(profile, take)` then returns probabilities conditional on the 24 major and minor triads.
+A ranking's `score` is a relative template similarity, not a probability; a gesture without signal returns `status: 'silence'`, one without pitch evidence `status: 'no_pitch_evidence'`. The `engine` option picks the evidence: `basic-pitch` (the default, as in the lab: the note activations of [Basic Pitch](#note-activations-basic-pitch), whose module loads on first use), `fusion`, `nnls` (harmonic note templates fitted by nonnegative least squares) or `chroma` (spectral peaks). In the lab's study, Basic Pitch put the labelled chord first on 120 of 144 guitar takes and the exact sung pitch classes first on 58 of 58 quartet windows; fusion did on 96 and 27, in about a sixth of the time. `first: true` ranks only the first 550 ms. `rankNotes` takes note names or MIDI numbers, so the notes of [Sung notes](#sung-notes) rank directly, with `bass`, `root` and `complete` (unplayed chord tones count against a chord) and `equally_scored_at_cutoff` for ties the five hide. `learnProfile({ templates, validation })` fits an instrument profile from labelled takes, and `rankWithProfile(profile, take)` then returns probabilities conditional on the 24 major and minor triads.
 
-VERIFIED (`scripts/chords-eval.mjs`, 2026-12-05, Node 26.13.1): on the lab's four corpora the port returns the lab's recorded top five and rank for every gesture: 147 isolated guitar takes, 58 vocal-quartet windows and 2,160 GuitarSet accompaniment events, in every timing, engine, palette and label type the lab recorded (28,127 rows), and all 144 profile rankings; every total of the lab's study is reproduced. VERIFIED (`make e2e`): Node and Chromium rank the lab's C-major guitar take `input/c-major.wav` (severyn-k, CC BY 4.0) C:maj, C:maj7, C:5, C:add9, C:7, whole and pushed in 128-frame blocks. [c/analysis/ARCH.md](c/analysis/ARCH.md#chord-ranking) has the method, the lab's accuracy figures and the measurements.
+VERIFIED (`scripts/chords-eval.mjs`, 2026-12-05, Node 26.13.1): on the lab's four corpora the port returns the lab's recorded top five and rank for every gesture: 147 isolated guitar takes, 58 vocal-quartet windows and 2,160 GuitarSet accompaniment events, in every engine, timing, palette and label type the lab recorded (29,042 rows), and all 144 profile rankings; every total of the lab's study is reproduced, in Node 26.13.1 and Bun 1.4.3. VERIFIED (`make e2e`): Node and Chromium rank the lab's C-major guitar take `input/c-major.wav` (severyn-k, CC BY 4.0) C:maj, C:maj7, C:maj6, C:add9, C:7 with Basic Pitch, whole and pushed in 128-frame blocks, and C:maj, C:maj7, C:5, C:add9, C:7 with fusion. [c/analysis/ARCH.md](c/analysis/ARCH.md#chord-ranking) has the method, the lab's accuracy figures and the measurements.
+
+### Note activations (Basic Pitch)
+
+Basic Pitch is Spotify's lightweight polyphonic note model (Bittner et al., ICASSP 2022). This module runs its ONNX export in Wasm, without an ONNX runtime: for a window of up to 43,844 samples (2 s) at 22,050 Hz it returns the activation of each of the 88 piano notes (MIDI 21 to 108) in each of 172 frames, 256 samples apart. The chord ranker's default engine uses it; it also serves any polyphonic note evidence, such as a piano roll for transcription.
+
+```ts
+import { noteActivations, sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
+
+export async function loudestNote(slice: Float32Array /* 22,050 Hz, at most 43,844 samples */) {
+  const roll = await noteActivations(slice); // Float32Array(172 * 88): [frame * 88 + note], note 0 = MIDI 21
+  const mean = await sliceActivation(slice); // per note, the mean of max(activation - 0.1, 0) over the slice's frames
+  return { roll, midi: 21 + mean.indexOf(Math.max(...mean)) };
+}
+```
+
+Audio at other rates needs converting first; the chord ranker does that itself. `basicPitch.create()` gives a model in its own Wasm instance, for a worker. VERIFIED (`tests/analysis/basic_pitch.test.ts`, `scripts/basic-pitch-eval.mjs`, 2026-12-05): the activations equal onnxruntime 1.32.0's within 5.1e-4 on the test signals and within 7.5e-5 on all 793 slices of the chord lab's guitar and quartet corpora, where onnxruntime itself is no closer to a float64 evaluation of the graph; sines at 110, 220, 440 and 880 Hz peak on MIDI 45, 57, 69 and 81.
 
 ### Sung notes
 
@@ -406,6 +423,8 @@ VERIFIED: `make metrics`: a stereo instance at 48 kHz holds 64 KiB of Wasm memor
 VERIFIED: `scripts/tapping-eval.mjs` on the same machine (2026-12-05, Node 26.13.1 and Bun 1.4.3, load average near 7) ran the tap detector over the 154 s of the evaluation's 16 takes at 24 kHz in 39 ms with Node (3,944 times realtime) and 42 ms with Bun, 7.4 and 6.9 times faster than defuss-drum-machine's original, which computes its FFT in Wasm and the rest in JavaScript. Its Wasm module is 53,287 bytes.
 
 VERIFIED: `scripts/sung-eval.mjs` on the same machine (2026-12-05, Node 26.13.1, while other jobs compiled) ran the sung-note accumulator over the 653 s of Cantoria's twelve single-voice stems at 44.1 kHz in 471 ms (about 1,400 times realtime). Its Wasm module is 39,828 bytes.
+
+VERIFIED: `scripts/chords-eval.mjs` on the same machine (2026-12-05, load average 5 to 13) ranked the median gesture of the lab's 147 isolated guitar takes from their 44.1 kHz files in 1.93 ms with the spectral fusion and 12.0 ms with Basic Pitch in Node 26.13.1 (2.75 ms and 15.8 ms in Bun 1.4.3); from audio already at 22,050 Hz fusion took 1.22 ms; in an earlier back-to-back run the lab's numpy took 3.69 ms per gesture against the port's 1.08 ms. `scripts/basic-pitch-eval.mjs` timed one 2 s Basic Pitch window at 2.9 ms in Node, where onnxruntime 1.32.0 on one thread took 25 to 28 ms the same day (`scripts/basic-pitch-reference.py speed`). The modules are 62,977 bytes (chords) and 166,725 bytes (basic_pitch, of which 115,868 are weights).
 
 VERIFIED: one YIN analysis takes 1.4 to 1.6 µs (p50) for a 512-sample window and 9.2 to 12.4 µs for 4,096 samples, with lags up to half the window (`make bench`, Node 26.13.1, 2026-12-04). [ARCH.md](ARCH.md#pitch-detection) has the full table against a direct SIMD loop.
 

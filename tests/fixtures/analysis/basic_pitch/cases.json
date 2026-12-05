@@ -1,0 +1,181 @@
+{
+ "provenance": {
+  "command": "uv run --quiet scripts/basic-pitch-reference.py fixtures plans/defuss-chord-ranking",
+  "date": "2026-12-05T02:25:23Z",
+  "python": "3.12.15",
+  "numpy": "2.3.5",
+  "scipy": "1.17.0",
+  "onnxruntime": "1.32.0",
+  "threads": 1,
+  "machine": "arm64",
+  "sha256": {
+   "nmp.onnx": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+   "c-major.wav": "83f5e9c2c840bcda06353c8dfeb1bf2a5a61c038461668daaea48a1bab65e3b5",
+   "cases.f32": "fa5dbe89b26d5a090e6d36340034693ac16cb7395991be1305c7c733a5333abb"
+  },
+  "c-major": {
+   "gesture": [
+    25520,
+    130460
+   ],
+   "slice_starts": [
+    0,
+    23203,
+    46406,
+    69609,
+    92812
+   ],
+   "slice_width": 12128
+  }
+ },
+ "cases": [
+  {
+   "name": "c-major pooled slice 0",
+   "source": "c-major.wav",
+   "at": 25520,
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 0,
+   "output": 12128,
+   "activation": 27264,
+   "sha256": "fa803c2f79944be4c2e4fc4a3411c84df64ec225c5f57ee0aa130717cc309a9b"
+  },
+  {
+   "name": "c-major pooled slice 1",
+   "source": "c-major.wav",
+   "at": 48723,
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 27352,
+   "output": 39480,
+   "activation": 54616,
+   "sha256": "20ca1f16b8fae68d7d74cef7271aa3aea3d37656d3e8cf99cf61b26781ace8cb"
+  },
+  {
+   "name": "c-major pooled slice 2",
+   "source": "c-major.wav",
+   "at": 71926,
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 54704,
+   "output": 66832,
+   "activation": 81968,
+   "sha256": "ae946faea891bd9bbed3530090ca2a05d26b094480318db193321f9094129d4e"
+  },
+  {
+   "name": "c-major pooled slice 3",
+   "source": "c-major.wav",
+   "at": 95129,
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 82056,
+   "output": 94184,
+   "activation": 109320,
+   "sha256": "579dc21fde188ce3925fe97555480204521615b14d234e2c890ebbb2b3c5886c"
+  },
+  {
+   "name": "c-major pooled slice 4",
+   "source": "c-major.wav",
+   "at": 118332,
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 109408,
+   "output": 121536,
+   "activation": 136672,
+   "sha256": "7e00d6a20a56d57e87a06664801881825f1a7042f5a5ac36285a934df287fa24"
+  },
+  {
+   "name": "silence",
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 136760,
+   "output": 148888,
+   "activation": 164024,
+   "sha256": "717d0ec8c524ae8be3022d8eb857185a4d0cb02c13957d3d2461a99958ec551d"
+  },
+  {
+   "name": "sine 440 Hz, amplitude 0.5",
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 164112,
+   "output": 176240,
+   "activation": 191376,
+   "sha256": "5c24b6fa0d13b0e2a078ee4090227752ee51bdca4d2017a28150ce3dc27b1cb3"
+  },
+  {
+   "name": "white noise, uniform +-0.5, numpy seed 20261205",
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 191464,
+   "output": 203592,
+   "activation": 218728,
+   "sha256": "b2ce012a79edbaf4560e3881e31ee133ad32ddcef772f3a5d72bda62e70fb3e9"
+  },
+  {
+   "name": "full-scale square wave, 220.5 Hz, +-1",
+   "kind": "slice",
+   "length": 12128,
+   "offset": 15616,
+   "input": 218816,
+   "output": 230944,
+   "activation": 246080,
+   "sha256": "605f40e8ffaa179682b6e7a5dcd350a606e29967d3ab85dd8f9545f1f70e6401"
+  },
+  {
+   "name": "c-major full window (43,844 samples, no padding)",
+   "source": "c-major.wav",
+   "at": 25520,
+   "kind": "window",
+   "length": 43844,
+   "offset": 0,
+   "input": 246168,
+   "output": 290012,
+   "activation": 305148,
+   "sha256": "e5bded6e3f5f9c07f9e3941861d6227ae539c14484b11e9584046a65c72076f6"
+  },
+  {
+   "name": "c-major 0.30 s window (Cantoria length)",
+   "source": "c-major.wav",
+   "at": 29520,
+   "kind": "slice",
+   "length": 6615,
+   "offset": 18432,
+   "input": 305236,
+   "output": 311851,
+   "activation": 326987,
+   "sha256": "5520d55b25dd33c19ac3dab90abac1dd9f40947bf48ebe15cafd4a785ccf84a3"
+  },
+  {
+   "name": "c-major short slice, 2,000 samples",
+   "source": "c-major.wav",
+   "at": 29520,
+   "kind": "slice",
+   "length": 2000,
+   "offset": 20736,
+   "input": 327075,
+   "output": 329075,
+   "activation": 344211,
+   "sha256": "d208b603a30b52c73ad2d235a99849f58727c73b6c91c2b24269897c0662418a"
+  },
+  {
+   "name": "c-major one sample",
+   "source": "c-major.wav",
+   "at": 29520,
+   "kind": "slice",
+   "length": 1,
+   "offset": 21760,
+   "input": 344299,
+   "output": 344300,
+   "activation": 359436,
+   "sha256": "7413c2863ef3c07025a02c04cf4018cc7cad48c39b4644d3909680e464524061"
+  }
+ ]
+}

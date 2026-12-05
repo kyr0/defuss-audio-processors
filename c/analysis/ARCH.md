@@ -1,6 +1,6 @@
 # Analysis
 
-The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin, loudness_meter and sung_notes are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)), and chords from the defuss chord-ranking lab (see [Chord ranking](#chord-ranking)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
+The analysis group holds modules that measure a signal instead of changing it: a module here turns audio into numbers, such as a pitch and a confidence or a loudness in LUFS, or exposes a transform for glue code to use. fft, yin, loudness_meter and sung_notes are this library's own; tapping is ported from defuss-drum-machine, its author's tap-to-kick project (see [Tap detection](#tap-detection)), chords from the defuss chord-ranking lab (see [Chord ranking](#chord-ranking)), and basic_pitch runs Spotify's Basic Pitch model (see [Basic Pitch](#basic-pitch)). VERIFIED (`vendor/vital/src/synthesis/`, `plans/2026-12-04_14-54_vital-port.md`): Vital's synthesis code has no analysis folder, and its `FourierTransform` wraps IPP, JUCE or vDSP. Vital's level meter, peak_meter, also measures, but it lives in [utilities](../utilities/ARCH.md) because Vital keeps it in `utilities/`, and every Vital port stays in the group of its Vital folder.
 
 ## Modules
 
@@ -9,11 +9,12 @@ The analysis group holds modules that measure a signal instead of changing it: a
 | [fft](fft.h) | Real FFT of one fixed size, forward and inverse, unscaled; not a processor | this library, over the vendored PFFFT 1.3.2 (`c/pffft/`) | an API: `create(size)` returns a transform with `time` and `spectrum` arrays in its own Wasm instance |
 | [yin](yin.h) | YIN pitch detector whose difference function comes from the FFT | this library, after de Cheveigné and Kawahara (JASA 2002) | 1 in; 2 out: frequency in Hz and confidence, held until the next analysis |
 | [tapping](tap_detector.h) | Finds taps on a table in a microphone signal and dates them to about 1 ms, after a calibration on room tone and example taps; not a processor | defuss-drum-machine's tapping module, ported (`tap_spectrum.h`, `tap_detector.h`, `tap_calibration.h`; rhythm in `src/analysis/tap_rhythm.ts`) | an API: `detectTaps`, `TapDetector`, the calibration and rhythm functions, in one Wasm instance per stream |
+| [basic_pitch](basic_pitch.h) | Note activations of Spotify's Basic Pitch model: 88 notes by 172 frames of a 2 s window at 22,050 Hz; not a processor | Spotify Basic Pitch (Apache-2.0), its ONNX graph ported to C with the model's weights (`basic_pitch/`) | an API: `noteActivations`, `sliceActivation`, `BasicPitch`, one shared Wasm instance or one per `basicPitch.create()` |
 | [chords](chord_decoder.h) | Ranks up to five chord names for one audio gesture or a set of notes; not a processor | the defuss chord-ranking lab (MIT), ported (`chord_spectral.h`, `chord_decoder.h`; notes, profile and pooling glue in `src/analysis/chords.ts`) | an API: `rankAudio`, `ChordGesture`, `rankNotes`, `learnProfile`, `rankWithProfile`, `rankActivations`, in a pool of Wasm instances |
 | [sung_notes](sung_notes.h) | Collects the stable notes one singer sings while a chord slot is held, for chord spelling; not a processor | this library, on yin.h (see [Sung notes](#sung-notes)) | an API: `SungNotes`, `sungNotes`, `combine`, in one Wasm instance per gesture stream |
 | [loudness_meter](loudness_meter.h) | Loudness meter in EBU Mode: momentary, short-term and integrated loudness, loudness range, maximum true peak | this library, after ITU-R BS.1770-4, EBU R 128 and EBU Tech 3341 and 3342 | 2 in; 7 out: the readings listed under [Loudness meter](#loudness-meter), each held for 100 ms |
 
-yin, tap_spectrum and chord_spectral include fft.h, sung_notes includes yin.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
+yin, tap_spectrum, chord_spectral and basic_pitch include fft.h, sung_notes includes yin.h, and fft.h calls PFFFT. A build that includes any of them also compiles `c/pffft/pffft.c`. loudness_meter calls no FFT; it includes the K-weighting and true-peak helpers of [c/lib/](../lib/ARCH.md). Parameter names, ranges and defaults are in each spec, `src/analysis/<module>.ts`; the FFT's sizes are multiples of 32 whose other prime factors are 2, 3 and 5.
 
 VERIFIED by the named tests:
 
@@ -22,7 +23,8 @@ VERIFIED by the named tests:
 | fft | for sizes 32 to 4096, forward equals a double-precision DFT and inverse(forward(x)) equals size × x; sizes PFFFT cannot transform are rejected | `tests/analysis/fft.test.ts` |
 | yin | at windows of 512 to 4,096 samples, frequency and confidence agree with a double-precision YIN within 1e-5 at every analysis, for both the FFT and the direct difference function; tones and harmonic tones from 82 Hz to 1.76 kHz land within 2 cents; a silent window gives 0 Hz; outputs change only on every `hop`-th sample | `tests/analysis/yin.test.ts` |
 | tapping | on the original's evaluation and unit-test cases, the taps equal the original's frame for frame, with its profiles and result tables; band powers of sines, edge-bin splits and the time-domain features against references; profile checks and calibration errors; any block split gives the same taps | `tests/analysis/tapping.test.ts`, `tests/analysis/tap_rhythm.test.ts` |
-| chords | the lab's outputs on its C-major take for every engine, timing and palette (conversion bit for bit against a float32 replay of scipy, evidence within 1.5e-8, scores within 1.0e-8, equal orders); its Basic Pitch activations ranked through `rankActivations`; profile probabilities within 1.6e-9; the lab's `rank_notes` cases; silence statuses; any block split | `tests/analysis/chords.test.ts` |
+| basic_pitch | note activations against onnxruntime 1.32.0 within 1e-3 on a sine and a square wave and 1e-4 on slices of a guitar take (measured 5.1e-4, 9.8e-5, 3.3e-5); every exact rewrite alone, all and none against the plain graph; the slice path pools what the full roll gives, bit for bit; sines peak on their note; input errors | `tests/analysis/basic_pitch.test.ts` |
+| chords | the lab's outputs on its C-major take for every engine, timing and palette (conversion bit for bit against a float32 replay of scipy, evidence within 1.5e-8, scores within 1.0e-8, equal orders); its Basic Pitch activations ranked through `rankActivations`, and `rankAudio` with Basic Pitch equal to the lab's six rankings; profile probabilities within 1.6e-9; the lab's `rank_notes` cases; silence statuses; any block split | `tests/analysis/chords.test.ts` |
 | sung_notes | synthetic sung phrases (E2 to A5) with vibrato, glides, scoops, breath noise and octave slips at 22.05, 44.1 and 48 kHz give exactly their notes and lowest note; each rule's removal fails its test; silence and noise give no notes; any block split gives the same notes | `tests/analysis/sung_notes.test.ts` |
 | loudness_meter | the EBU Tech 3341 and 3342 test signals that can be synthesized, within their tolerances; a double-precision BS.1770-4 reference that keeps every gating block; readings change on the last sample of each 100 ms step; a reset equals a fresh meter; stand-by freezes the integrated loudness | `tests/analysis/loudness_meter.test.ts` |
 
@@ -209,7 +211,7 @@ flowchart LR
   DEC --> TOP["top five names"]
 ```
 
-The signal path, from the conversion to the decoder, is C (`chord_spectral.h`, `chord_decoder.h`, `wasm/analysis/chords.c`); the symbolic ranker, the profile maths (24 labels, a softmax temperature fitted with a port of scipy's bounded Brent search) and the pooling of instances stay TypeScript, because they work on at most 240 scores or 36-value vectors. `rankActivations` takes per-slice note activations from another front end, such as Basic Pitch, and applies the lab's fold, weights and decoder.
+The signal path, from the conversion to the decoder, is C (`chord_spectral.h`, `chord_decoder.h`, `wasm/analysis/chords.c`); the symbolic ranker, the profile maths (24 labels, a softmax temperature fitted with a port of scipy's bounded Brent search) and the pooling of instances stay TypeScript, because they work on at most 240 scores or 36-value vectors. The default engine, as in the lab, is Basic Pitch: `rankAudio` hands each slice's samples to [basic_pitch](#basic-pitch) and folds the returned note activations like the lab (`rankActivations` does the same for activations from elsewhere). The lab measured it ahead of the spectral engines on rank 1 (below); fusion takes about a sixth of the time and needs no 167 KB model.
 
 ### Equivalence with the lab
 
@@ -225,6 +227,10 @@ VERIFIED (`scripts/chords-eval.mjs`, 2026-12-05, Node 26.13.1 and Bun 1.4.3): ev
 | Cantoría vocal quartet, stable 300 ms windows and exclusions | 58 | 443 of 443 |
 | GuitarSet accompaniment events, chart and performed labels | 2,160 | 25,920 of 25,920 |
 | Fender profile, 144 test takes | 144 | 144 of 144 |
+| Isolated guitar chords with Basic Pitch | 147 | 588 of 588 |
+| Cantoría windows with Basic Pitch | 58 | 327 of 327 |
+
+The lab ran Basic Pitch on neither GuitarSet nor the profile, because Basic Pitch was trained on GuitarSet; neither does the port's evaluation.
 
 ### Accuracy (the lab's study, reproduced by the port)
 
@@ -239,10 +245,35 @@ The lab's results, which the port reproduces row for row (labelled chord within 
 | GuitarSet, lead-sheet chord, fusion | 646 of 2,160 | 1,412 of 2,160 |
 | GuitarSet, performed root and pitch classes, fusion | 815 of 2,160 | 1,458 of 2,160 |
 | Fender profile, 24 labels, conditional probabilities | 125 of 144 | 141 of 144 |
+| Isolated guitar, Basic Pitch, whole gesture | 120 of 144 | 142 of 144 |
+| Isolated guitar, Basic Pitch, 24 major and minor candidates | 142 of 144 | 143 of 144 |
+| Cantoría windows, exact pitch-class set, Basic Pitch | 58 of 58 | 58 of 58 |
 
-These measure one acoustic guitar, one player and one quartet; the lab's REPORT.md has the protocols and the limits. The lab's Basic Pitch front end ranked the labelled chord first on 120 of the 144 guitar takes and gave the exact pitch-class set first on all 58 quartet windows.
+These measure one acoustic guitar, one player and one quartet; the lab's REPORT.md has the protocols and the limits.
 
 ### Speed
 
+VERIFIED (`scripts/chords-eval.mjs`, 2026-12-05, load average 5 to 13): the median gesture of the isolated corpus, from its 44.1 kHz file, took 1.93 ms with fusion and 12.0 ms with Basic Pitch in Node 26.13.1, 2.75 ms and 15.8 ms in Bun 1.4.3.
+
 VERIFIED (`scripts/chords-eval.mjs` and the lab's timing in `scripts/chords-reference.py bench`, back to back on 2026-12-05 while other agents compiled, load average near 5.5): the median gesture of the isolated corpus took 1.08 ms in Node 26.13.1 and 1.56 ms in Bun 1.4.3 from 22,050 Hz, and 1.72 ms and 2.48 ms from the file's 44.1 kHz, against the lab's 3.69 ms and 4.76 ms in numpy. The Wasm module is 62,977 bytes; an instance holds about 1.3 MB after building its dictionary, which takes about 10 ms in Node, so one-shot calls share a pooled instance and a `ChordGesture` holds its own until `finish()`.
+
+## Basic Pitch
+
+basic_pitch runs Spotify's Basic Pitch (Bittner et al., ICASSP 2022), a polyphonic note model of 36,037 parameters, in Wasm: the chord ranker's default front end and a general source of note evidence. The chord-ranking lab calls the model's ONNX export, `nmp.onnx`, through onnxruntime; this module computes the same graph in C from the model's own float32 weights (`c/analysis/basic_pitch/weights.h`, generated by `scripts/basic-pitch-weights.py`, which checks the file's SHA-256 and the graph's structure). It computes only the note output; the onset head feeds nothing the notes read and is left out, weights included.
+
+```mermaid
+flowchart LR
+  IN["2 s window<br/>43,844 samples, 22,050 Hz"] --> CQT["CQT, nine octaves<br/>309 bins, 3 per semitone"]
+  CQT --> LOG["log magnitude<br/>normalized over the window"]
+  LOG --> HS["harmonic stack<br/>8 shifted copies"]
+  HS --> CON["contour head<br/>3x39 and 5x5 convolutions"]
+  CON --> NOTE["note head<br/>7x7 and 7x3 convolutions"]
+  NOTE --> OUT["172 frames x 88 notes"]
+```
+
+A port of the graph beats an ONNX interpreter here for two reasons. The graph is fixed, so its shapes, paddings and weights become constants. And exact rewrites need the graph's meaning: four of them (only the frames a slice needs, the kernels' nonzero bands, the eight harmonic channels merged into one kernel, that kernel's correlation by FFT) change only the order of float additions. Each is a runtime option, so the tests check every one against the plain graph inside one module. VERIFIED (`c/analysis/basic_pitch.h`, 2026-12-05): they differ from the plain graph by at most 7.5e-7 and make a 2 s window 10 to 14 times faster than the plain graph.
+
+VERIFIED (`scripts/basic-pitch-eval.mjs`, 2026-12-05, against onnxruntime 1.32.0 on one thread): the note activations differ by at most 7.5e-5 on the 735 slices of the lab's isolated guitar corpus and 8.9e-6 on its 58 quartet windows, with no change of any slice's loudest note. On test signals the difference reaches 5.1e-4 (a 440 Hz sine), where float32 rounding in near-silent CQT bins meets the log normalization; against a float64 evaluation of the graph the port is closer than onnxruntime on 12 of 13 test signals. Through the chord decoder, every ranking equals the lab's (see [Chord ranking](#chord-ranking)).
+
+VERIFIED (`scripts/basic-pitch-eval.mjs`, interleaved rounds in one process, 2026-12-05, load average 5 to 13): one 2 s window takes 2.0 to 2.9 ms in Node 26.13.1 and Bun 1.4.3, five slices of a gesture 10 to 16 ms; onnxruntime took 25 to 28 ms per window. Without Wasm SIMD the same code takes 2.6 to 3.6 times as long. The module is 166,725 bytes, 115,868 of them weights, and an instance uses 7.5 MB.
 

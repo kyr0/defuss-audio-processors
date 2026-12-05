@@ -11,6 +11,7 @@ import {
   ChordGesture, learnProfile, rankAudio, rankNotes, rankWithProfile, type AudioRanking, type ChordProfile, type LabelledTake,
   type NotesRanking,
 } from 'defuss-audio-processors/analysis/chords';
+import { BasicPitch, basicPitch, FRAMES, NOTES, noteActivations, sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import {
   detectTaps, kickEvents, learnTaps, measureRoom, quantizeKicks, refineCountIn, TapDetector, type Clock, type Kick, type Tap,
   type TapProfile,
@@ -78,4 +79,11 @@ export async function chord(take: Recording, blocks: Float32Array[], sung: SungR
   const named: NotesRanking = rankNotes(sung.notes.map((n) => n.midi), { bass: sung.lowest, complete: true });
   const profile: ChordProfile = { ...(await learnProfile(labelled)), instrument: 'ukulele' };
   return { whole, held, named, profiled: await rankWithProfile(profile, take) };
+}
+
+// Basic Pitch on its own: a whole 2 s window's roll, a slice's floored mean, and an instance for a worker.
+export async function notes(window: Float32Array, slice: Float32Array): Promise<{ roll: Float32Array; mean: Float32Array; model: BasicPitch }> {
+  const roll = await noteActivations(window);
+  if (roll.length !== FRAMES * NOTES) throw new Error('unexpected roll');
+  return { roll, mean: await sliceActivation(slice), model: await basicPitch.create() };
 }
