@@ -113,7 +113,7 @@ def record(lab, out):
 
     # Resampler on LCG noise at the rates the corpora hold besides 44.1 kHz.
     conversions = []
-    for seed, rate_in in ((1, 48000), (2, 16000), (3, 32000)):
+    for seed, rate_in in ((1, 48000), (2, 16000), (3, 32000), (5, 88200)):
         x = lcg_noise(seed, 4000)
         g = np.gcd(22050, rate_in)
         y, p = resample_poly(x, 22050 // g, rate_in // g), plain_resample(x, 22050, rate_in)
@@ -258,23 +258,46 @@ def record(lab, out):
 
 
 def bench(lab, rounds):
-    """Per-gesture time of the lab's spectral path (read, trim, analyze pooled) over its isolated corpus."""
+    """Per-gesture time of the lab's spectral ranking over its isolated corpus, as scripts/chords-eval.mjs times the
+    port's rankAudio: from the 22,050 Hz signal (silence test, trim, five slices with all three engines, fusion
+    scores and order) and from the file's float32 PCM (the same after resample_poly). Median and p95 ms after one
+    untimed round, one thread."""
     sys.path.insert(0, str(lab))
-    from chords import analyze, clip_bounds, read_audio, spectral
+    from math import gcd
+    from scipy.io import wavfile
+    from chords import SR, analyze, clip_bounds, order, read_audio, scores, spectral
     paths = sorted(p for p in (lab / "data/isolated").glob("*/*") if p.is_file())
-    signals = [read_audio(p) for p in paths]
-    times = []
-    for r in range(rounds + 1):
-        for s in signals:
-            t = time.perf_counter()
-            start, stop = clip_bounds(s)
-            analyze(s[start:stop], spectral)
-            if r:
-                times.append(time.perf_counter() - t)
-    times.sort()
-    print(json.dumps(dict(gestures=len(signals), rounds=rounds, median_ms=1e3 * times[len(times) // 2],
-                          p95_ms=1e3 * times[int(.95 * len(times))], numpy=np.__version__,
-                          platform=f"{platform.system()} {platform.machine()}")))
+    takes = []
+    for p in paths:
+        rate, data = wavfile.read(p)
+        pcm = (data.astype(np.float32) / float(-int(np.iinfo(data.dtype).min))) if data.dtype.kind == "i" else data.astype(np.float32)
+        takes.append((rate, pcm.mean(axis=1) if pcm.ndim == 2 else pcm, read_audio(p)))
+
+    def rank(signal):
+        if not len(signal) or np.max(np.abs(signal)) < 1e-7:
+            return None
+        start, stop = clip_bounds(signal)
+        ev = analyze(signal[start:stop], spectral)["fusion"]
+        return order(ev, 240)[:5], scores(ev)
+
+    def convert(rate, pcm):
+        g = gcd(rate, SR)
+        return pcm if rate == SR else resample_poly(pcm, SR // g, rate // g)
+
+    def timed(run):
+        ms = []
+        for r in range(rounds + 1):
+            for take in takes:
+                t = time.perf_counter()
+                run(take)
+                if r:
+                    ms.append(1e3 * (time.perf_counter() - t))
+        ms.sort()
+        return dict(median_ms=ms[len(ms) // 2], p95_ms=ms[int(.95 * len(ms))])
+
+    print(json.dumps(dict(gestures=len(takes), rounds=rounds, from_22050=timed(lambda t: rank(t[2])),
+                          from_file_rate=timed(lambda t: rank(convert(t[0], t[1]))), python=platform.python_version(),
+                          numpy=np.__version__, scipy=scipy.__version__, platform=f"{platform.system()} {platform.machine()}")))
 
 
 if __name__ == "__main__":

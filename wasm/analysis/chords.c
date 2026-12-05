@@ -98,6 +98,22 @@ DAP_EXPORT(chords_lipschitz) double chords_lipschitz(void) { return spectral.lip
 DAP_EXPORT(chords_mask) uint32_t chords_mask(uint32_t key) { return key < DAP_CHORD_KEYS ? decoder.mask[key] : 0; }
 DAP_EXPORT(chords_taps) uint32_t chords_taps(void) { return rate ? resampler.length : 0; }
 
+/* The index of the first sample of x[0..n) that is not finite, or n. The first pass ORs an integer test over all
+   samples, which the compiler vectorizes; only a span with a bad sample is searched. */
+static uint32_t finite(const float *x, uint32_t n) {
+  const uint32_t *bits = (const uint32_t *)x;
+  uint32_t bad = 0;
+  for (uint32_t i = 0; i < n; i++) bad |= (bits[i] & 0x7f800000u) == 0x7f800000u;
+  if (bad)
+    for (uint32_t i = 0; i < n; i++)
+      if ((bits[i] & 0x7f800000u) == 0x7f800000u) return i;
+  return n;
+}
+
+/* finite() over input[0..n) and over the store. */
+DAP_EXPORT(chords_finite) uint32_t chords_finite(uint32_t n) { return finite(input_buf, n > BLOCK ? BLOCK : n); }
+DAP_EXPORT(chords_store_finite) uint32_t chords_store_finite(void) { return finite(store, length); }
+
 /* Starts a stream at the current rate: an empty store and a fresh resampler. */
 DAP_EXPORT(chords_begin) void chords_begin(void) {
   if (!rate) return;
@@ -105,10 +121,12 @@ DAP_EXPORT(chords_begin) void chords_begin(void) {
   length = 0;
 }
 
-/* Converts input[0..n) and appends what it completes to the store. Returns DAP_OK or DAP_E_MEMORY. */
+/* Converts input[0..n) and appends what it completes to the store. Returns DAP_OK, DAP_E_ARGS for a non-finite
+   sample (nothing is fed) or DAP_E_MEMORY. */
 DAP_EXPORT(chords_push) int chords_push(uint32_t n) {
   if (!rate) return DAP_E_AGAIN;
   if (n > BLOCK) n = BLOCK;
+  if (finite(input_buf, n) != n) return DAP_E_ARGS;
   if (!reserve(length + dap_chord_resampler_room(&resampler, n))) return DAP_E_MEMORY;
   length += dap_chord_resampler_push(&resampler, input_buf, n, store + length);
   return DAP_OK;

@@ -11,7 +11,7 @@ The chord ranker's tests (`tests/analysis/chords.test.ts`) read these files. Not
 `reference.json` holds what the lab computes, run as it ships with numpy 2.3.5, scipy 1.17.0 and onnxruntime 1.32.0:
 
 - the resampled signal: its length, SHA-256, a 4,096-sample excerpt, and the same for a plain float32 replay of scipy's `resample_poly` arithmetic;
-- `resample_poly` on LCG noise from 48, 16 and 32 kHz;
+- `resample_poly` on LCG noise from 48, 16, 32 and 88.2 kHz;
 - the float32 gesture stages on LCG noise: bounds, slices, slice RMS and weights;
 - for both timings: slice starts, RMS, weights and every slice's evidence;
 - for each engine: the pooled evidence, all 240 scores and the full orders of both palettes;

@@ -297,6 +297,19 @@ describe('chords: ChordGesture', () => {
     }
   });
 
+  test('a block with a non-finite sample is refused whole, and the gesture goes on', async () => {
+    const pcm = cMajor.channels[0]!;
+    const g = await ChordGesture.open({ sampleRate: 44100 });
+    g.push(pcm.subarray(0, 50000));
+    const long = pcm.slice(50000, 90000), short = pcm.slice(50000, 50100);
+    long[39000] = NaN;
+    short[5] = Infinity;
+    expect(() => g.push(long)).toThrow('PCM must be finite');
+    expect(() => g.push(short)).toThrow('PCM must be finite');
+    g.push(pcm.subarray(50000));
+    expect(g.finish()).toEqual(await rankAudio(cMajor));
+  });
+
   test('channel blocks, concurrent gestures, and finished gestures refuse more audio', async () => {
     const pcm = cMajor.channels[0]!;
     const a = await ChordGesture.open({ sampleRate: 44100, channels: 2 }), b = await ChordGesture.open({ sampleRate: 44100 });

@@ -10,9 +10,13 @@
    window=('kaiser', 5.0)) with h = 10 max(up, down), designed in double, rounded to float32 and scaled by up, then
    upfirdn's polyphase sum in float32, tap by tap in ascending input order, without fused multiply-adds (Wasm has none).
    It runs as a stream: an output is computed once the inputs it spans have arrived, so any split of the input gives
-   the same samples. Why not the package's resampler (c/utilities/resampler.h, a Kaiser sinc with a passband to 0.8
-   fN): its passband differs from firwin's by up to 0.03 dB below 5.4 kHz, enough to reorder near-tied chords;
-   scripts/chords-eval.mjs measures both (see VERIFIED below).
+   the same samples. With Wasm SIMD, four outputs that share their taps (consecutive ones when up = 1, outputs up
+   apart otherwise) run in the four lanes, each in the scalar order.
+   Why not the package's resampler (c/utilities/resampler.h, a Kaiser-windowed sinc with its own passband): the plan's
+   rate contract chose by the lab's corpora, and only the port keeps every ranking. VERIFIED: scripts/chords-eval.mjs
+   (2026-12-05, Bun 1.4.3) with utilities/resampler changed 124 (fast) and 119 (high) of 25,920 GuitarSet rows, in 79
+   and 77 of 2,160 events, and one of 443 Cantoria rows, and moved four GuitarSet totals by one; with this port no row
+   differs. A port also keeps the lab's conversion lengths, ceil(n up / down).
    Gesture (chords.py clip_bounds, analyze): 10 ms blocks of 220 samples, block RMS in float32 as numpy computes it
    (pairwise sums), the gesture runs from the first to the last block above max(0.00015, 0.09 x the loudest block);
    up to five slices of min(12,128, length) samples (round(0.55 SR)) at round(linspace(0, length - width, 5)), unique;
@@ -21,29 +25,38 @@
    to 4,096 when shorter), an FFT of 8,192 points (PFFFT, c/analysis/fft.h, in float32), the mean magnitude per bin
    over the frames, bins 22-2,006 (57-5,400 Hz). Weighted spectrum: magnitude times (f / 250)^0.3 clipped to
    [0.7, 2], normalized.
-   NNLS: 54 harmonic atoms, MIDI 36-89, each the sum over harmonics h = 1..12 of h^-0.95 Gaussians at h f0 with width
-   hypot(0.65 SR / 4,096, 0.004 h f0) Hz, times the band weight, normalized; FISTA (Beck and Teboulle, SIAM J. Imaging
-   Sciences 2009) for min |D'a - w|^2 / 2 + 0.035 max(D w) sum(a), a >= 0, 52 iterations from zero, step 1 / L with L
-   the largest eigenvalue of the Gram matrix (cyclic Jacobi here, LAPACK's eigvalsh there); the activations fold to
-   pitch classes (chord_decoder.h). Smaragdis-style sparse templates follow Mauch and Dixon's NNLS chroma (ISMIR 2010).
+   NNLS: a dictionary D of 54 harmonic atoms, MIDI 36-89, each the sum over harmonics h = 1..12 of h^-0.95 Gaussians at
+   h f0 with width hypot(0.65 SR / 4,096, 0.004 h f0) Hz, times the band weight, normalized. FISTA (A. Beck and
+   M. Teboulle, SIAM J. Imaging Sciences 2(1), 2009) minimizes |D'a - w|^2 / 2 + 0.035 max(D w) sum(a) over a >= 0 for
+   the weighted spectrum w: 52 iterations from zero, step 1 / L with L the largest eigenvalue of the Gram matrix D D'
+   (cyclic Jacobi here, LAPACK's eigvalsh in the lab). The activations fold to pitch classes (chord_decoder.h), after
+   the NNLS chroma of M. Mauch and S. Dixon (ISMIR 2010).
    Peak chroma: bins equal to the maximum of their 7-bin neighbourhood (scipy's maximum_filter1d, whose reflected edge
    equals a truncated window for a maximum) and above zero add their weighted magnitude to the pitch class of their
    nearest MIDI note; peaks below 330 Hz also add weighted magnitude x 110 / f to the bass. Fusion: the equal blend.
 
    Why this design: one STFT feeds both the peak chroma, which is cheap but counts harmonics as notes, and the NNLS
    fit, which explains harmonics by their fundamentals; the lab measured each and their blend (REPORT.md). Arithmetic
-   is the prototype's in double except two stages: the FFT runs in float32 (PFFFT, 4x faster than a double FFT here,
-   relative error about 1e-7 of a frame's largest bin), and the time-domain stages that numpy runs in float32 (the
-   resampler, block and slice RMS, slice weights) are replayed in float32 in numpy's summation order, so their results
-   are numpy's bit for bit. A double FFT would only move the rare near-tie that the float32 one reorders; the measured
-   cases are in the VERIFIED lines.
+   is the lab's in double except two stages. The FFT runs in float32 (PFFFT, the package's SIMD FFT; numpy's is
+   float64). The time-domain stages that numpy runs in float32 (the conversion, block and slice RMS, slice weights)
+   are replayed in float32 in numpy's summation order, so they match numpy bit for bit. HYPOTHESIS: a float64 FFT
+   would move the evidence closer to the lab's (now within 1.5e-8) without changing a ranking; falsifier: a corpus
+   row that differs from the lab's, which none does.
 
    Units: input samples are full scale 1 at 22,050 Hz; frequencies in Hz; evidences unit-norm or zero.
    Memory: dap_chord_spectral_bytes() caller-owned (the dictionary, 54 x 1,985 doubles, 0.86 MB, and the FFT);
-   the resampler's taps and history dap_chord_resampler_bytes(rate).
-   VERIFIED: tests/analysis/chords.test.ts compares the resampled c-major.wav, its bounds, slice RMS and weights with
-   the prototype's float32 values bit for bit, the Lipschitz constant within 1e-12 relative, every slice's and the
-   pooled evidence within 1e-5 absolute, and the rankings for all engines, timings and palettes exactly. */
+   the resampler's design, taps and history dap_chord_resampler_bytes(rate, block).
+   VERIFIED: tests/analysis/chords.test.ts finds the conversion of c-major.wav (44.1 kHz) and of noise from 48, 16, 32
+   and 88.2 kHz equal to a plain float32 replay of resample_poly bit for bit, and within one float32 ulp of the lab's
+   scipy build, which fuses some multiply-adds on arm64; the bounds, slice starts, RMS and weights equal numpy's bit for
+   bit; the Lipschitz constant equals eigvalsh's within 2.4e-15 relative; every slice's and both timings' evidence
+   within 1.5e-8 and all 240 scores within 1.0e-8 of the lab's; the full orders of both palettes and every rank.py
+   ranking of c-major.wav equal. scripts/chords-eval.mjs (2026-12-05) found all 1,764 isolated, 443 Cantoria and
+   25,920 GuitarSet rows of the lab's results equal, and every total.
+   VERIFIED: interleaved A/B in one process (tmp builds, 2026-12-05, load average near 8): the SIMD lanes convert 6 s
+   from 44.1 kHz in 0.64 ms against 1.36 ms scalar (Node 26.13.1; Bun 1.4.3 0.65 against 1.41), from 48 kHz in
+   1.02 against 1.50 ms (Bun 1.29 against 1.56), with identical output; the two-atom f64x2 Gram product cut the
+   analysis of c-major.wav from 0.97 to 0.91 ms (Node; Bun 0.98 to 0.93), with identical evidence. */
 #ifndef DAP_CHORD_SPECTRAL_H
 #define DAP_CHORD_SPECTRAL_H
 
@@ -51,6 +64,9 @@
 #include "../dap.h"
 #include "chord_decoder.h"
 #include "fft.h"
+#ifdef __wasm_simd128__
+#include <wasm_simd128.h>
+#endif
 
 #pragma STDC FP_CONTRACT OFF
 
@@ -229,11 +245,25 @@ static void dap_chord_spectral_run(dap_chord_spectral *s, const float *x, uint32
   }
   double penalty = 0.035 * top, momentum = 1.0;
   for (uint32_t it = 0; it < DAP_CHORD_ITERATIONS; it++) {
+    double gy[DAP_CHORD_ATOMS];
+#ifdef __wasm_simd128__
+    /* (G y)[a] for two atoms per lane pair, each lane summing over j in order as the scalar loop does; the Gram
+       matrix is symmetric, so column j's entries a and a + 1 are adjacent in row j. */
+    for (uint32_t a = 0; a < DAP_CHORD_ATOMS; a += 2) {
+      v128_t acc = wasm_f64x2_splat(0.0);
+      for (uint32_t j = 0; j < DAP_CHORD_ATOMS; j++)
+        acc = wasm_f64x2_add(acc, wasm_f64x2_mul(wasm_v128_load(s->gram + j * DAP_CHORD_ATOMS + a), wasm_f64x2_splat(y[j])));
+      wasm_v128_store(gy + a, acc);
+    }
+#else
     for (uint32_t a = 0; a < DAP_CHORD_ATOMS; a++) {
       const double *g = s->gram + a * DAP_CHORD_ATOMS;
-      double gy = 0.0;
-      for (uint32_t j = 0; j < DAP_CHORD_ATOMS; j++) gy += g[j] * y[j];
-      double v = y[a] + (target[a] - gy - penalty) / s->lipschitz;
+      gy[a] = 0.0;
+      for (uint32_t j = 0; j < DAP_CHORD_ATOMS; j++) gy[a] += g[j] * y[j];
+    }
+#endif
+    for (uint32_t a = 0; a < DAP_CHORD_ATOMS; a++) {
+      double v = y[a] + (target[a] - gy[a] - penalty) / s->lipschitz;
       next[a] = v > 0.0 ? v : 0.0;
     }
     double following = 0.5 * (1.0 + sqrt(1.0 + 4.0 * (momentum * momentum)));
@@ -408,7 +438,7 @@ DAP_INLINE uint32_t dap_chord_resampler_taps(uint32_t rate) {
 DAP_INLINE size_t dap_chord_resampler_bytes(uint32_t rate, uint32_t block) {
   uint32_t g = dap_chord_gcd(rate, DAP_CHORD_RATE), up = DAP_CHORD_RATE / g, taps = dap_chord_resampler_taps(rate);
   size_t span = (taps - 1) / up + 2u;
-  return (size_t)taps * sizeof(double) + ((((size_t)taps + span + block) * sizeof(float) + 15u) & ~(size_t)15u);
+  return (size_t)taps * sizeof(double) + ((((size_t)taps + span + block + 4u) * sizeof(float) + 15u) & ~(size_t)15u);
 }
 
 /* Designs the conversion from `rate` in `memory` (dap_chord_resampler_bytes(rate, block), 16-byte aligned). */
@@ -474,6 +504,53 @@ static uint32_t dap_chord_resampler_push(dap_chord_resampler *r, const float *in
   memcpy(r->history + r->held, in, n * sizeof(float));
   r->held += n, r->received += n;
   uint32_t w = 0;
+#ifdef __wasm_simd128__
+  /* Decimation by an integer (up = 1: 44.1, 88.2, 176.4 kHz): four consecutive outputs whose spans lie inside the
+     received input share every tap, so their sums run in the four lanes, each in the scalar order and rounding (Wasm
+     SIMD has no fused multiply-add). For down = 2 the lanes' inputs, every second sample, come from two loads and a
+     shuffle; the second load may read up to one float past the received input, inside the history's 4-float slack,
+     into a lane that is discarded. */
+  if (r->up == 1) {
+    const int64_t last = (int64_t)r->length - 1, d = r->down;
+    for (;;) {
+      int64_t p = (int64_t)(r->remove + r->produced) * d - r->pre;
+      if (p - last < 0 || p + 3 * d >= (int64_t)r->received) break;
+      const float *x = r->history + (p - last - (int64_t)r->base);
+      v128_t acc = wasm_f32x4_splat(0.0f);
+      for (int64_t j = 0; j <= last; j++) {
+        v128_t xv;
+        if (d == 2)
+          xv = wasm_i32x4_shuffle(wasm_v128_load(x + j), wasm_v128_load(x + j + 4), 0, 2, 4, 6);
+        else
+          xv = wasm_f32x4_make(x[j], x[j + d], x[j + 2 * d], x[j + 3 * d]);
+        acc = wasm_f32x4_add(acc, wasm_f32x4_mul(xv, wasm_f32x4_splat(r->taps[last - j])));
+      }
+      wasm_v128_store(out + w, acc);
+      w += 4, r->produced += 4;
+    }
+  } else {
+    /* Any other ratio: outputs k, k + up, k + 2 up and k + 3 up have the same phase, so the same taps and count,
+       over inputs d = down samples apart. A batch takes 4 up outputs once all are inside the received input. */
+    const int64_t up = r->up, d = r->down, last = (int64_t)r->length - 1;
+    for (;;) {
+      int64_t k0 = (int64_t)r->produced, first = (int64_t)(r->remove + k0) * d - r->pre;
+      if (first - last < 0 || ((int64_t)r->remove + k0 + 4 * up - 1) * d - r->pre >= up * (int64_t)r->received) break;
+      for (int64_t k = 0; k < up; k++) {
+        int64_t p = first + k * d, lo = (p - last + up - 1) / up, count = p / up - lo + 1, tap = p - lo * up;
+        const float *x = r->history + (lo - (int64_t)r->base);
+        v128_t acc = wasm_f32x4_splat(0.0f);
+        for (int64_t j = 0; j < count; j++)
+          acc = wasm_f32x4_add(acc, wasm_f32x4_mul(wasm_f32x4_make(x[j], x[j + d], x[j + 2 * d], x[j + 3 * d]),
+                                                   wasm_f32x4_splat(r->taps[tap - j * up])));
+        out[w + k] = wasm_f32x4_extract_lane(acc, 0);
+        out[w + up + k] = wasm_f32x4_extract_lane(acc, 1);
+        out[w + 2 * up + k] = wasm_f32x4_extract_lane(acc, 2);
+        out[w + 3 * up + k] = wasm_f32x4_extract_lane(acc, 3);
+      }
+      w += 4u * (uint32_t)up, r->produced += 4u * (uint64_t)up;
+    }
+  }
+#endif
   for (;;) {
     int64_t p = (int64_t)(r->remove + r->produced) * r->down - r->pre;
     if (p / (int64_t)r->up >= (int64_t)r->received) break;

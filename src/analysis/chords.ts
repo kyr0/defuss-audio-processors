@@ -166,10 +166,6 @@ function mono(recording: Recording): Float32Array {
   return out;
 }
 
-function checkFinite(pcm: Float32Array): void {
-  for (let i = 0; i < pcm.length; i++) if (!Number.isFinite(pcm[i]!)) throw new RangeError('PCM must be finite');
-}
-
 interface Exports {
   memory: WebAssembly.Memory;
   chords_init(): number;
@@ -187,6 +183,8 @@ interface Exports {
   chords_lipschitz(): number;
   chords_mask(key: number): number;
   chords_taps(): number;
+  chords_finite(n: number): number;
+  chords_store_finite(): number;
   chords_begin(): void;
   chords_push(n: number): number;
   chords_end(): number;
@@ -242,15 +240,26 @@ class Kernel {
     this.ex.chords_begin();
   }
 
-  /** Feeds input-rate PCM through the resampler into the store. */
+  /** Feeds input-rate PCM through the resampler into the store. Rejects PCM with a non-finite sample before feeding
+   * any of it: a single block is checked by chords_push itself, a longer one block by block first. */
   feed(pcm: Float32Array): void {
-    checkFinite(pcm);
+    if (!(pcm instanceof Float32Array)) throw new TypeError('Expected Float32Array PCM');
     const block = this.ex.chords_block(), at = this.ex.chords_input() >> 2;
-    for (let i = 0; i < pcm.length; i += block) {
+    const copy = (i: number) => {
       const n = Math.min(block, pcm.length - i);
       this.views();
       this.f32.set(pcm.subarray(i, i + n), at);
-      if (this.ex.chords_push(n) !== 0) throw new Error('chords: out of memory');
+      return n;
+    };
+    if (pcm.length > block)
+      for (let i = 0; i < pcm.length; i += block) {
+        const n = copy(i);
+        if (this.ex.chords_finite(n) !== n) throw new RangeError('PCM must be finite');
+      }
+    for (let i = 0; i < pcm.length; i += block) {
+      const status = this.ex.chords_push(copy(i));
+      if (status === -2) throw new RangeError('PCM must be finite');
+      if (status !== 0) throw new Error('chords: out of memory');
     }
   }
 
@@ -272,12 +281,15 @@ class Kernel {
   /** Writes a signal at 22,050 Hz into the store. */
   write(signal: Float32Array): number {
     if (!(signal instanceof Float32Array)) throw new TypeError('Expected a Float32Array at 22050 Hz');
-    checkFinite(signal);
     this.setRate(SAMPLE_RATE);
     const ptr = this.ex.chords_reserve(signal.length);
     if (!ptr && signal.length) throw new Error('chords: out of memory');
     this.views();
     this.f32.set(signal, ptr >> 2);
+    if (this.ex.chords_store_finite() !== signal.length) {
+      this.ex.chords_reserve(0);
+      throw new RangeError('PCM must be finite');
+    }
     return signal.length;
   }
 
