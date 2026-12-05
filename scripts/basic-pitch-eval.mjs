@@ -17,7 +17,7 @@
 // slice) and on a pooled gesture (the five slices of the c-major fixture), the order rotating per round. --ab instead
 // times the given builds against each other, all rewrites on (an A/B of two versions of the source).
 // VERIFIED: runs on 2026-12-05 in Node 26.13.1 and Bun 1.4.3 printed the same equality figures, the ones
-// c/analysis/basic_pitch.h quotes, and speed ratios that agree between the runtimes within 0.1 (under load).
+// c/analysis/basic_pitch.h quotes, and per-variant speed ratios (to all rewrites) within 5% of each other, under load.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';

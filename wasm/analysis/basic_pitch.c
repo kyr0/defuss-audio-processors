@@ -26,7 +26,6 @@ DAP_EXPORT(basic_pitch_init) int basic_pitch_init(void) {
 
 DAP_EXPORT(basic_pitch_input) float *basic_pitch_input(void) { return bp.input; }
 DAP_EXPORT(basic_pitch_output) float *basic_pitch_output(void) { return output_buf; }
-DAP_EXPORT(basic_pitch_samples) uint32_t basic_pitch_samples(void) { return DAP_BP_SAMPLES; }
 
 /* The index of the first sample of input[0..n) that is not finite, or n. */
 DAP_EXPORT(basic_pitch_finite) uint32_t basic_pitch_finite(uint32_t n) {

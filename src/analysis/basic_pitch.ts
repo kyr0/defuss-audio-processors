@@ -80,8 +80,13 @@ export class BasicPitch {
 const load = () => loadWasm({ wasm });
 
 let shared: Promise<BasicPitch> | undefined;
-/** One instance for the one-shot functions: each call runs synchronously on it, so calls never interleave. */
-const instance = () => (shared ??= load().then((m) => new BasicPitch(m)));
+/** One instance for the one-shot functions: each call runs synchronously on it, so calls never interleave. A failed
+ * load or init is not kept, so the next call retries, as load() itself does. */
+const instance = () =>
+  (shared ??= load().then((m) => new BasicPitch(m)).catch((error: unknown) => {
+    shared = undefined;
+    throw error;
+  }));
 
 /** Note activations of one batch (see BasicPitch.noteActivations): Float32Array(172 * 88). */
 export async function noteActivations(samples: Float32Array, sampleRate = SAMPLE_RATE): Promise<Float32Array> {

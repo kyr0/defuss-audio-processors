@@ -66,8 +66,9 @@
    rounds before its sum, as in the scalar build.
 
    Equality with onnxruntime 1.32.0 (one thread, outputs recorded by scripts/basic-pitch-reference.py), max abs error
-   of the note activations. VERIFIED: per tests/analysis/basic_pitch.test.ts (2026-12-05), 5.1e-4 on a 440 Hz sine and
-   9.8e-5 on a full-scale square wave (bound 1e-3), at most 3.3e-5 on slices of the c-major recording (bound 1e-4).
+   of the note activations. VERIFIED: per the fixture rows of scripts/basic-pitch-eval.mjs (2026-12-05), 5.1e-4 on a
+   440 Hz sine and 9.8e-5 on a full-scale square wave, at most 3.3e-5 on slices of the c-major recording;
+   tests/analysis/basic_pitch.test.ts bounds them at 1e-3 and 1e-4.
    The cause is float32 rounding in CQT bins of near silence, whose relative error the log normalization amplifies;
    onnxruntime is no closer to the exact graph: against a float64 evaluation it is off by 4.6e-4 on the sine, the
    port by 2.6e-4, and the port is the closer one on 12 of the 13 fixtures. VERIFIED: per scripts/basic-pitch-eval.mjs
