@@ -184,6 +184,11 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-dynamics > .dap-curve { flex: 1 1 0; min-width: 0; margin: 0; display: grid; gap: 0.35rem; }
 .dap-curve figcaption { color: var(--muted-foreground); font-size: 0.75rem; line-height: 1.35; }
 .dap-curve figcaption b { color: var(--foreground); text-transform: capitalize; }
+.dap-card-body > .dap-curve { margin: 0; display: grid; gap: 0.35rem; }
+/* a view that draws the module's own response (site/response.ts) hides the browser's biquad curves under it */
+.envelope[data-measured] :is(.envelope-curve, .envelope-fill, .envelope-band-curve) { visibility: hidden; }
+.dap-response { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; }
+.dap-band-select { flex-wrap: wrap; }
 /* the row under a card's screen: its input picker and its on/off and match switches */
 .dap-routing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
 .dap-dynamics > .tacho { flex: 0 0 auto; --tacho-size: 8.5rem; }

@@ -187,3 +187,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T22:51:33Z s=4f09d0b7 FINDING 205ae32/f59f32e delta: c/effects/transient_shaper.h, c/effects/vocoder.h, site/tool-card.ts, tests/dsp.ts, e2e/docs.ts learn=none: no defect
 2026-12-05T23:11:12Z s=b1183a63 FINDING site/catalog.ts:controls (labels inside groups) learn=none: visual wording; checked by screenshot, not mechanically
 2026-12-05T23:11:12Z s=b1183a63 FINDING site/catalog.ts:COMPRESSOR_BANDS caption learn=none: pre-existing caption bug found while reviewing the screenshot; the catalog test counts captions, not their words
+2026-12-05T23:22:21Z s=b1183a63 FINDING tests/site/catalog.test.ts: grouping test learn=none: a test's own markup regex; the failure surfaced it at once
+2026-12-05T23:22:21Z s=b1183a63 FINDING plans/2026-12-05_22-48_card-ux.md: M2 scope learn=none: plan wording

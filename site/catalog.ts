@@ -246,7 +246,7 @@ export function controls(card: Card): { rack: string; events: string } {
   }
   // The controls in their groups (site/layouts.ts): a titled fieldset each, or the bare controls for one untitled group.
   const rack = groups(spec.name, [...control.keys()]).map((g) => g.title
-    ? `<fieldset class="dap-group"><legend>${esc(g.title)}</legend>${g.params.map((n) => control.get(n)).join('')}</fieldset>`
+    ? `<fieldset class="dap-group" data-group="${esc(g.title)}"><legend>${esc(g.title)}</legend>${g.params.map((n) => control.get(n)).join('')}</fieldset>`
     : g.params.map((n) => control.get(n)).join(''));
   // sample_source sizes its capacity to the sample it gets; the others show theirs.
   if (spec.capacity && spec.name !== 'sample_source') {
@@ -260,6 +260,9 @@ export function controls(card: Card): { rack: string; events: string } {
   return { rack: rack.join(''), events: events.join('') };
 }
 
+/** An envelope's parameters as its markup holds them. */
+const source = (params: object) => `<script type="application/json" class="envelope-source">${JSON.stringify(params)}</script>`;
+
 /** The visual parts of a card beyond its knobs: an envelope, tachos, the band picker, a reference picker. */
 function extras(card: Card): string {
   const id = card.path.replace('/', '-');
@@ -272,11 +275,21 @@ function extras(card: Card): string {
     case 'filters/trapezoidal_svf':
       return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Filter response"><script type="application/json" class="envelope-source">{"bands":[{"id":"f","type":"lowpass","frequency":1000,"Q":0}]}</script></div>`;
     case 'effects/equalizer':
-      return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Equalizer response"><script type="application/json" class="envelope-source">{"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":82,"Q":0.5},{"id":"band","label":"Band","type":"peaking","frequency":831,"gain":0,"Q":0.6},{"id":"high","label":"High","type":"highshelf","frequency":2637,"Q":0.5}]}</script></div>`;
+      return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Equalizer response"><script type="application/json" class="envelope-source">{"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":82,"Q":0.5},{"id":"band","label":"Band","type":"peaking","frequency":831,"gain":0,"Q":0.6},{"id":"high","label":"High","type":"highshelf","frequency":2637,"Q":0.5}]}</script></div>`;
     case 'effects/compressor':
-      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, title, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-readonly data-range="60" aria-label="${title} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${title} band</b> · ${range}: output level against input level, from the band's upper threshold, upper ratio and gain</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
+      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, title, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="${title} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${title} band</b> · ${range}: output level against input level; drag the upper threshold and ratio, the gain lifts the curve</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
     case 'effects/limiter':
-      return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-readonly data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div><figcaption>Output level against input level: unchanged below the ceiling, held at it above</figcaption></figure>${levelChange(card)}</div>`;
+      return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div><figcaption>Output level against input level: unchanged below the ceiling, held at it above; drag the ceiling</figcaption></figure>${levelChange(card)}</div>`;
+    case 'effects/sidechain_compressor':
+      return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="Compressor curve">${source({ threshold: -24, ratio: 4, knee: 6, makeup: 0, attack: 0.002, release: 0.15 })}</div><figcaption>Output level against the detector's level: drag the threshold (up and down sets the knee) and the ratio; makeup lifts the curve</figcaption></figure></div>`;
+    case 'effects/dynamic_eq':
+      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Dynamic EQ band">${source({ bands: [{ id: 'eq', label: 'Band', type: 'peaking', frequency: 1000, gain: 0, Q: 1 }] })}</div><figcaption>The band at its static gain (solid) and with its whole range applied (dashed), the most the dynamics change it; drag it for frequency and gain, the wheel sets Q</figcaption></figure>`;
+    case 'effects/parametric_eq':
+      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-measured-response aria-label="Equalizer response">${source({ bands: Array.from({ length: 8 }, (_, k) => ({ id: `b${k + 1}`, label: `Band ${k + 1}`, type: 'peaking', frequency: 100 * 2 ** k, gain: 0, Q: 0.7071, on: false })) })}</div><figcaption>The equalizer's own response, measured from an impulse; a handle per band: drag for frequency and gain, the wheel sets Q</figcaption></figure><div class="toggle-group dap-band-select" role="group" aria-label="Band to edit" data-type="single" data-variant="outline" data-size="sm" data-band-select>${Array.from({ length: 8 }, (_, k) => `<button class="toggle" type="button" aria-pressed="${k === 0}" value="${k + 1}">Band ${k + 1}</button>`).join('')}</div>`;
+    case 'effects/reverb':
+      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Reverb filters">${source({ bands: [
+        { id: 'preLow', label: 'Low cut', type: 'highpass', frequency: 20, Q: 0, slope: 12 }, { id: 'preHigh', label: 'High cut', type: 'lowpass', frequency: 16000, Q: 0, slope: 12 },
+        { id: 'low', label: 'Low damping', type: 'lowshelf', frequency: 20, gain: 0 }, { id: 'high', label: 'High damping', type: 'highshelf', frequency: 6000, gain: -1 }] })}</div><figcaption>The input filter (low and high cut) and the damping shelves, drawn as standard filters: their settings and shapes, not the reverb's response; drag them</figcaption></figure>`;
     case 'effects/gate':
       return levelChange(card);
     case 'utilities/peak_meter':

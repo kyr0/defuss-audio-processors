@@ -94,10 +94,22 @@ describe('docs catalog', () => {
       const params = new Set(card.processor!.spec.params.map((p) => p.name));
       for (const n of names) expect(`${card.path}.${n} ${params.has(n)}`).toBe(`${card.path}.${n} true`);
       const { rack } = controls(card), shown = [...rack.matchAll(/data-param="([^"]+)"/g)].map((m) => m[1]);
-      const outside = rack.replace(/<fieldset class="dap-group">[\s\S]*?<\/fieldset>/g, '');
+      const outside = rack.replace(/<fieldset class="dap-group"[^>]*>[\s\S]*?<\/fieldset>/g, '');
       expect(`${card.path}: ${[...outside.matchAll(/data-param="([^"]+)"/g)].map((m) => m[1]).join(',')}`).toBe(`${card.path}: `);
       expect(`${card.path}: ${rack.includes('<legend>More</legend>')} ${new Set(shown).size === shown.length}`).toBe(`${card.path}: false true`);
     }
+  });
+
+  // Requested 2026-12-05: the charts are the controls (plans/2026-12-05_22-48_card-ux.md, M2).
+  test('the dynamics and EQ cards edit their views; parametric_eq picks a band and draws its own response', () => {
+    const html = (path: string) => renderCard(cards.find((c) => c.path === path)!);
+    for (const path of ['effects/compressor', 'effects/limiter', 'effects/sidechain_compressor', 'effects/dynamic_eq', 'effects/parametric_eq', 'effects/reverb', 'effects/equalizer']) {
+      const h = html(path);
+      expect(`${path} ${h.includes('class="envelope"')} ${h.includes('data-readonly')}`).toBe(`${path} true false`);
+    }
+    const peq = html('effects/parametric_eq');
+    expect([...peq.matchAll(/data-band-select[\s\S]*?<\/div>/g)][0]![0].match(/class="toggle"/g)!.length).toBe(8);
+    for (const path of ['effects/parametric_eq', 'effects/equalizer']) expect(`${path} ${html(path).includes('data-measured-response')}`).toBe(`${path} true`);
   });
 
   test('the sections link every card by its route', () => {

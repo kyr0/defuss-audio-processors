@@ -266,6 +266,29 @@ try {
     await page.selectOption('#producers-noise [data-param="color"]', '0');
     await stopAll();
   }
+  // The interactive views (plans/2026-12-05_22-48_card-ux.md, M2): a handle moved by the keyboard moves its knob, the
+  // parametric EQ shows the moved band's controls and draws its own measured response under the handles.
+  if (!only || only.includes('effects/parametric_eq')) {
+    const card = '#effects-parametric_eq', knob = `${card} [data-param="b3Frequency"]`;
+    await page.locator(card).scrollIntoViewIfNeeded();
+    const drawn = await page.waitForSelector(`${card} .dap-response`, { state: 'attached', timeout: 10_000 }).then(() => true, () => false);
+    const before = Number(await page.inputValue(knob));
+    await page.focus(`${card} .envelope-handle[data-handle="b3"]`);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(200);
+    const after = Number(await page.inputValue(knob)), shown = await page.isVisible(`${card} fieldset[data-group="Band 3"]`);
+    checks.push(expect('the parametric EQ draws its measured response; a band handle moves its knob a semitone and shows its band', drawn && Math.abs(after / before - 2 ** (1 / 12)) < 0.01 && shown, `drawn ${drawn} ${before} -> ${after} Hz, band 3 shown ${shown}`));
+  }
+  if (!only || only.includes('effects/sidechain_compressor')) {
+    const card = '#effects-sidechain_compressor', knob = `${card} [data-param="threshold"]`;
+    await page.locator(card).scrollIntoViewIfNeeded();
+    const before = Number(await page.inputValue(knob));
+    await page.focus(`${card} .envelope-handle[data-handle="threshold"]`);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(200);
+    const after = Number(await page.inputValue(knob));
+    checks.push(expect('the sidechain compressor\'s threshold handle moves its knob', after > before, `${before} -> ${after} dB`));
+  }
   // The resampler card plays its conversion at the page's rate (reported 2026-12-05: aliasing and crackle). A buffer at
   // the target rate would be converted up by the browser's own interpolation, which lets images through, and live
   // chunks played as separate buffers would step at every edge. Measure: of 2 s of the output at 11.025 kHz (Nyquist
