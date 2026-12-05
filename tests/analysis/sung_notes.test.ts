@@ -23,7 +23,7 @@ function lcg(seed: number) {
 function sing(parts: Part[], rate: number, seed = 1): { audio: Float32Array; held: Held[] } {
   const seconds = parts.reduce((s, p) => s + ('seconds' in p ? p.seconds : 'breath' in p ? p.breath : p.silence), 0);
   const audio = new Float32Array(Math.round(seconds * rate)), held: Held[] = [], noise = lcg(seed);
-  let i = 0, phase = 0, pitch = 60, lowpass = 0;
+  let i = 0, phase = 0, lowpass = 0;
   const voice = (midi: number, gain: number) => {
     const f = 440 * 2 ** ((midi - 69) / 12);
     phase = (phase + (2 * Math.PI * f) / rate) % (2 * Math.PI);
@@ -44,17 +44,14 @@ function sing(parts: Part[], rate: number, seed = 1): { audio: Float32Array; hel
         audio[i] = env * voice(p.note + (p.cents ?? 0) / 100 + v, p.gain ?? 1);
       }
       held.push({ midi: p.note, start: t0, end: i / rate });
-      pitch = p.note;
     } else if ('glide' in p) {
       const [a, b] = p.glide;
       for (let j = 0; j < n; j++, i++) {
         const x = j / n, w = p.linear ? x : 0.5 - 0.5 * Math.cos(Math.PI * x);
         audio[i] = voice(a + (b - a) * w, 1);
       }
-      pitch = b;
     } else if ('slip' in p) {
       for (let j = 0; j < n; j++, i++) audio[i] = voice(p.slip + p.semitones, 1);
-      pitch = p.slip;
     } else if ('breath' in p) {
       // Breath: white noise through a one-pole lowpass at about 2 kHz, with a raised-cosine envelope.
       const g = p.gain ?? 0.05, k = Math.exp((-2 * Math.PI * 2000) / rate);
@@ -64,7 +61,6 @@ function sing(parts: Part[], rate: number, seed = 1): { audio: Float32Array; hel
       }
     } else i += n;
   }
-  void pitch;
   return { audio, held };
 }
 

@@ -263,9 +263,8 @@ DAP_INLINE uint32_t dap_sung_track_finish(dap_sung_track *t, double *out) {
 typedef struct {
   dap_yin yin;
   dap_sung_track track;
-  float p[DAP_SUNG_PARAMS]; /* clamped */
-  float floor;              /* mean square of the floor */
-  uint32_t due;             /* samples until the next analysis */
+  float floor;  /* mean square of the floor */
+  uint32_t due; /* samples until the next analysis */
 } dap_sung_notes;
 
 /* Window length for fmin at sample_rate: the power of two at or above 40 ms and two periods of fmin. */
@@ -284,7 +283,6 @@ DAP_INLINE int dap_sung_notes_init(dap_sung_notes *s, float sample_rate, float *
   dap_yin_set(&s->yin, DAP_YIN_FMAX, p[DAP_SUNG_FMAX]);
   dap_yin_set(&s->yin, DAP_YIN_THRESHOLD, p[DAP_SUNG_THRESHOLD]);
   dap_yin_set(&s->yin, DAP_YIN_HOP, p[DAP_SUNG_HOP]);
-  for (int i = 0; i < DAP_SUNG_PARAMS; i++) s->p[i] = p[i];
   s->floor = expf(0.2302585093f * p[DAP_SUNG_FLOOR]);
   s->due = n;
   dap_sung_track_init(&s->track, p, 0.5 * n / sample_rate, (double)s->yin.hop / sample_rate);
