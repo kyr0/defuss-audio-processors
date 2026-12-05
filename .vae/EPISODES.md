@@ -168,3 +168,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T16:11:08Z s=b1183a63 FINDING ARCH.md:207 P (precision) learn=none: A wording fix; vae.py prose passes.
 2026-12-05T16:11:08Z s=b1183a63 FINDING site/site.css:.mk-header, .dap-transport-inner learn=none: Headless Chromium does not show the flicker, so no check can reproduce it; the user confirms in a real browser.
 2026-12-05T16:24:03Z s=b1183a63 FINDING c/producers/ARCH.md:73 B (evidence) learn=none: A wording fix; vae.py prose passes.
+2026-12-05T19:49:19Z s=b1183a63 FINDING site/processor-card.ts:live level tacho learn=none: the tacho now reads the module output through its own AnalyserNode before the match; a display detail without a mechanical recurrence check
+2026-12-05T19:49:19Z s=b1183a63 FINDING site/processor-card.ts:live result area learn=none: live() hides the result area for regular cards
+2026-12-05T19:49:19Z s=b1183a63 FINDING ARCH.md:Docs site mermaid + VERIFIED paragraph (B, P) learn=none: page text narrowed to the evidence
