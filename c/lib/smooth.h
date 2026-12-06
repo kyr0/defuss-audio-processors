@@ -28,9 +28,23 @@
    them where they reproduce Vital. Why the domain is the caller's: a cutoff glides in octaves (or MIDI notes, as
    Vital's), so a sweep sounds even; a gain in dB; a mix linearly.
 
+   Two stages (dap_smooth2, its coefficient from dap_smooth_coefficient2): the same glide through two one-poles in
+   series, each with half the time constant, m = t + a (m - t), then v = m + a (v - m). The one-pole's slope jumps
+   from 0 to its largest, (t - v) / seconds, on the first sample of a jump: a corner in a gain, heard as a click when
+   the jump is large. The two-stage glide starts flat, its slope rises to 0.74 of that at half the time constant and
+   falls again (step response 1 - (1 + 2 x / T) e^(-2 x / T)): 59% of a jump in `seconds`, 99% in 3.3 times it, 99.9%
+   in 4.6 times it, against the one-pole's 63%, 4.6 and 6.9 times. VERIFIED (2026-12-06, the click survey of
+   plans/2026-12-06_22-30_clicks-everywhere.md): one-pole gains (clipper output, adaa_saturate output,
+   transient_shaper output) jumped across their range at the test sine's peak score 13 to 15 in tests/click.ts'
+   jumpScores, where 3 is smooth. Why opt-in: Vital's cutoff glide is a one-pole (DAP_SMOOTH_VITAL), and the modules
+   smoothed before keep the glide their tests model until each moves. Why a type of its own rather than a flag in
+   dap_smooth: the extra test a flag costs every one-pole at rest made frequency_shifter x1.11 slower in Bun
+   (scripts/ab.mjs, 2026-12-06).
+
    VERIFIED: tests/lib/smooth.test.ts compares the glide with t + (v0 - t) a^n in double precision, checks the snap,
    that a parameter set while fresh jumps, that a constant value comes back bit for bit for a million samples and that
-   the coefficient is exp(-1 / (seconds fs)) within 1e-7. */
+   the coefficient is exp(-1 / (seconds fs)) within 1e-7; for two stages, the cascade against a double model, the first
+   step (1 - a)^2 of a jump, the end of every glide, a target changed mid-glide, and the constant bit for bit. */
 #ifndef DAP_LIB_SMOOTH_H
 #define DAP_LIB_SMOOTH_H
 
@@ -76,6 +90,49 @@ DAP_INLINE float dap_smooth_next(dap_smooth *s) {
      falls below half a float spacing of t at |v - t| < ulp(t) / (2 (1 - a)), 1.1e-4 for t = 6 at a 10 ms time
      constant and 48 kHz, which a smaller snap never reached (caught by tests/lib/smooth.test.ts). */
   if (fabsf(v - s->target) <= s->snap || v == s->value || !(v == v)) v = s->target;
+  s->value = v;
+  return v;
+}
+
+/* The two-stage glide (see above): `mid` is the first stage, `value` the second. */
+typedef struct {
+  float value, mid, target, a, snap;
+  int fresh;
+} dap_smooth2;
+
+/* The per-stage coefficient of a two-stage glide over `seconds`: each stage has half the time constant. */
+DAP_INLINE float dap_smooth_coefficient2(float seconds, float sample_rate) {
+  return dap_smooth_coefficient(0.5f * seconds, sample_rate);
+}
+
+DAP_INLINE void dap_smooth2_init(dap_smooth2 *s, float value, float a, float snap) {
+  s->value = s->mid = s->target = value;
+  s->a = a;
+  s->snap = snap;
+  s->fresh = 1;
+}
+
+DAP_INLINE void dap_smooth2_set(dap_smooth2 *s, float target) {
+  s->target = target;
+  if (s->fresh) s->value = s->mid = target;
+}
+
+DAP_INLINE void dap_smooth2_reset(dap_smooth2 *s) {
+  s->value = s->mid = s->target;
+  s->fresh = 1;
+}
+
+DAP_INLINE int dap_smooth2_moving(const dap_smooth2 *s) { return s->value != s->target || s->mid != s->target; }
+
+DAP_INLINE float dap_smooth2_next(dap_smooth2 *s) {
+  s->fresh = 0;
+  if (s->value == s->target && s->mid == s->target) return s->value;
+  const float t = s->target, m = t + s->a * (s->mid - t);
+  float v = m + s->a * (s->value - m), mm = m;
+  /* Both stages end together: within the snap, stalled in float (as dap_smooth_next), or not a number. */
+  if ((fabsf(v - t) <= s->snap && fabsf(m - t) <= s->snap) || (v == s->value && m == s->mid) || !(v == v) || !(m == m))
+    v = mm = t;
+  s->mid = mm;
   s->value = v;
   return v;
 }

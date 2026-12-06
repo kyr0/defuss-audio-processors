@@ -97,8 +97,10 @@ describe('docs catalog', () => {
   });
 
   // Requested 2026-12-05: descriptions say what a module does; the footer credits where it comes from.
-  test('no card description names Vital\'s', () => {
-    for (const card of cards) expect(`${card.path}: ${card.description}`).not.toContain('Vital\'s');
+  // The page does not name the synthesizer the ports come from (requested 2026-12-05 and 2026-12-06).
+  test('no card description and not the page names Vital', () => {
+    for (const card of cards) expect(`${card.path}: ${card.description}`).not.toMatch(/vital/i);
+    expect(readFileSync(join(root, 'site/index.html'), 'utf8')).not.toMatch(/vital/i);
   });
 
   // Requested 2026-12-05: knobs grouped by meaning (plans/2026-12-05_22-48_card-ux.md, M1).

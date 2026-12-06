@@ -178,10 +178,13 @@ export function describe(file: string, marker?: string): string {
   const comments = [...text.slice(0, end < 0 ? undefined : end).matchAll(/\/\*\*([\s\S]*?)\*\//g)];
   const body = (marker && end >= 0 ? comments.at(-1) : comments[0])?.[1] ?? '';
   const flat = body.replace(/^\s*\* ?/gm, '').replace(/\s+/g, ' ').trim();
-  // The page names the modules' origin once, in the footer; descriptions say what a module does (requested
-  // 2026-12-05): "Vital's chorus" reads "Chorus", "with Vital's pass blend" reads "with the pass blend".
+  // Descriptions say what a module does, and the page does not name the synthesizer the ports come from (requested
+  // 2026-12-05 and 2026-12-06); THIRD_PARTY.txt credits its author. "Vital's chorus" reads "Chorus", "with Vital's pass
+  // blend" reads "with the pass blend", "Decimator ported from Vital: ..." reads "Decimator: ...", "a Vital voice-event
+  // code" reads "a voice-event code".
   const sentences = flat.split(/(?<=\.)\s+(?=[A-Z`(])/).filter((s) => !/^(VERIFIED|HYPOTHESIS|UNKNOWN)\b/.test(s))
-    .map((s) => s.replace(/^Vital's ("?)(\w)/, (_, q: string, c: string) => q + c.toUpperCase()).replace(/\bVital's /g, 'the '));
+    .map((s) => s.replace(/^Vital's ("?)(\w)/, (_, q: string, c: string) => q + c.toUpperCase()).replace(/\bVital's /g, 'the ')
+      .replace(/ ported from Vital\b/g, '').replace(/\bVital /g, ''));
   let out = '';
   for (const s of sentences) {
     if (out && out.length + s.length > 260) break;

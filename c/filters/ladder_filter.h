@@ -56,7 +56,7 @@
    (18.1 / 18.5 against 17.7 / 18.2 held at 1x): one table lookup per sample beside four saturating stages.
 
    The ladder at drive 18 (the anomaly of the plan's aliasing table: -3.2 / -4.3 dB at 1x). VERIFIED (2026-12-06,
-   tmp/probe/ladder_*.ts and vprobe.cpp of the q-filters worktree, Vital's LadderFilter linked from the oracle's
+   tmp/wt-archive/q-filters/probe/ladder_*.ts and vprobe.cpp (the q-filters worktree's scratch), Vital's LadderFilter linked from the oracle's
    objects): it is Vital's behaviour, not the port's: on the 999.76 Hz sine at drive 18, resonance 0 and 0.5, cutoffs 2
    to 18 kHz, the port equals Vital within 7.1e-27 (subnormal leftovers). The cause: the linearized ladder (the model of
    tests/filters/ladder_filter.test.ts) has a pole outside the unit circle, at Nyquist, once the cutoff passes 10 to 11

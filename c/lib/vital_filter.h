@@ -27,8 +27,8 @@
    reset clears all state); Vital's SmoothValue is a mono control that a voice's note-on does not reset.
    DAP_TEST_UNSMOOTHED_CUTOFF (test builds only) sets the time constant to 0, so the cutoff steps at the boundary as
    Vital's oracle feeds it, and the cores can be compared with the recordings.
-   VERIFIED (2026-12-06, a native probe linking the oracle's Vital objects, tmp/probe/vprobe.cpp of the q-filters
-   worktree): Vital's DigitalSvf, LadderFilter, SallenKeyFilter, DirtyFilter, DiodeFilter and PhaserFilter fed through
+   VERIFIED (2026-12-06, a native probe linking the oracle's Vital objects, tmp/wt-archive/q-filters/probe/vprobe.cpp,
+   the q-filters worktree's scratch): Vital's DigitalSvf, LadderFilter, SallenKeyFilter, DirtyFilter, DiodeFilter and PhaserFilter fed through
    a vital::SmoothValue, against the shipped modules at 1x, on noise with the cutoff note 60 -> 84 -> 48 at drive 0 and
    12: every module within 7.2e-6 of Vital's output (peaks 0.05 to 1.3), where Vital's unsmoothed models differ from
    the smoothed ones by 0.06 to 1.13.
@@ -51,7 +51,7 @@
    input unchanged, and a gain within 1e-4 dB to 21.6 kHz). One or two channels pass the halfbands with both paths in
    one vector (dap_oversampler_up2, down2), as the clipper does; per lane they compute what the four-lane path does.
    VERIFIED (2026-12-06, the ports' scalar cores compiled natively against Vital's models at the same oversampling,
-   tmp/probe/core2x.c and vprobe.cpp of the q-filters worktree, noise at the model's rate, cutoff 60 -> 84, drive
+   tmp/wt-archive/q-filters/probe/core2x.c and vprobe.cpp, noise at the model's rate, cutoff 60 -> 84, drive
    18 -> 6 and blend 0 -> 1.5 at base frames 1024, 2048 and 3072): at 1x, 2x and 4x every core within 1.3e-5 of
    Vital's output (peaks 0.04 to 1.3): the glides of a call span the same audio time, and the coefficients follow
    the oversampled rate. */
