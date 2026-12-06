@@ -202,3 +202,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T13:30:12Z s=b1183a63 FINDING README.md:7 learn=none: doc corrected from the source table
 2026-12-06T13:30:12Z s=b1183a63 FINDING site/site.css learn=none: dead CSS
 2026-12-06T13:30:12Z s=b1183a63 FINDING tests/producers/oscillator.test.ts learn=none: test harness corrections; the acceptance criteria are unchanged
+2026-12-06T13:56:48Z s=b1183a63 FINDING site/site.css:filled buttons, .dap-card-actions live pressed rule learn=none: a colour, not a requirement a test should pin; probed in the browser
+2026-12-06T13:56:48Z s=b1183a63 FINDING site/index.html, site/app.ts:data-scroll-modules learn=none: scroll target probed; e2e covers the routes it no longer uses
+2026-12-06T13:56:48Z s=b1183a63 FINDING site/catalog.ts:renderCard learn=none: layout request; e2e exercises every card's buttons

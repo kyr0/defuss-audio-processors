@@ -439,20 +439,23 @@ function toolControls(card: Card): string {
 
 const ICON = (name: string) => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 
-/** One card's HTML. */
+/** The line that imports a card's module. */
 const importLine = (card: Card) => `import { ${card.symbol} } from 'defuss-audio-processors/${card.path}';`;
 /** A card's badge: its channels in and out, or "tool". */
 const channels = (card: Card) => { const spec = card.processor?.spec; return spec ? `${spec.inputs ?? 'n'} → ${spec.outputs ?? 'n'} channels` : 'tool'; };
 
+/** One card's HTML: the header with name, channels and the demo buttons at its top right, Render offline before Live
+ * as in the browser's cards (requested 2026-12-06), then the screens, controls and footer. Card scripts find the
+ * buttons by data-action anywhere in the card, so their place is free. */
 export function renderCard(card: Card): string {
   const id = card.path.replace('/', '-');
   const spec = card.processor?.spec, io = channels(card);
   const { rack, events } = spec ? controls(card) : { rack: toolControls(card), events: '' };
 
   return `<article class="card dap-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}"${spec ? ` data-inputs="${spec.inputs ?? 2}" data-outputs="${spec.outputs ?? 2}"` : ''}>
-<div class="card-header dap-card-head"><div class="dap-card-title"><h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
+<div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title"><h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions"><button class="btn" data-variant="outline" data-size="sm" type="button" data-action="offline">${ICON('cpu')} <span>Render offline demo</span></button><button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
 <div class="card-content dap-card-body">${screens(card)}${routing(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
-<div class="card-footer dap-card-foot"><button class="btn" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button><button class="btn" data-variant="outline" type="button" data-action="offline">${ICON('cpu')} <span>Render offline demo</span></button><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
+<div class="card-footer dap-card-foot"><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;
 }
 

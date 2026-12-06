@@ -151,6 +151,12 @@ document.addEventListener('click', (e) => {
   if (a) clicked = { href: a.href, inBrowser: !!a.closest('#modules') };
 }, true);
 const modules = document.getElementById('modules')!;
+// The hero's Try a module scrolls down to the browser, whatever view it shows (requested 2026-12-06); its href is the
+// fallback without script, which the hash router would read as an unknown route.
+document.querySelector('[data-scroll-modules]')?.addEventListener('click', (e) => {
+  e.preventDefault();
+  modules.scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
 const router = createRouter({
   mode: 'hash',
   scroll: 'manual',

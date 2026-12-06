@@ -105,8 +105,10 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-wave path:last-child { stroke: var(--dap-magenta); animation-delay: 0.7s; filter: drop-shadow(0 0 6px var(--dap-magenta)); }
 @keyframes dap-draw { to { stroke-dashoffset: 0; } }
 .dap-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
-/* Dark mode writes "Try a module" in purple on the cyan button: 6.2:1 contrast against oklch(0.84 0.14 200). */
-:root.dark .dap-cta > a.btn { color: oklch(0.42 0.22 295); }
+/* The filled buttons (Try a module, See all, Demo, Live demo), requested 2026-12-06: white on dark purple in light mode,
+   purple on cyan in dark mode (6.2:1 contrast against oklch(0.84 0.14 200)). */
+:root .btn:not([data-variant], .dap-stop) { background-color: oklch(0.42 0.22 295); color: oklch(0.99 0 0); }
+:root.dark .btn:not([data-variant], .dap-stop) { background-color: var(--primary); color: oklch(0.42 0.22 295); }
 .dap-install { box-sizing: border-box; display: inline-flex; align-items: center; gap: 0.75rem; max-width: 100%; padding: 0.35rem 0.35rem 0.35rem 1rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); font-size: 0.9375rem; }
 .dap-install code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dap-install code::before { content: '$ '; color: var(--muted-foreground); }
@@ -279,7 +281,11 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-pills { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .dap-pills .badge[data-current] { background: var(--primary); color: var(--primary-foreground); }
 .dap-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.dap-card-foot [data-action='live'][aria-pressed='true'] { background: var(--dap-magenta); color: var(--background); }
+/* the demo buttons at the card's top right, as in the browser's cards (requested 2026-12-06): Render offline, then Live */
+.dap-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; }
+.dap-card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-inline-start: auto; }
+.dap-card-foot:not(:has(> :not([hidden]):not(:empty))) { display: none; }
+:root .dap-card-actions .btn[data-action='live'][aria-pressed='true'] { /* above the filled-button colours */ background: var(--dap-magenta); color: var(--background); }
 .dap-status { flex: 1 1 12rem; color: var(--muted-foreground); font-size: 0.8125rem; text-align: end; }
 .dap-status[data-error] { color: var(--destructive); }
 .dap-footer { margin-top: 5rem; padding: 2.5rem max(clamp(1rem, 4vw, 2.5rem), calc((100% - 84rem) / 2)); border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 0.875rem; }
