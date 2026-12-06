@@ -11,6 +11,8 @@
 // frequency and through parameter changes.
 import { describe, expect, test } from 'bun:test';
 import type { ParamEvent, Processor, ResetEvent } from '../../src/index.ts';
+import { createEngine } from '../../src/offline.ts';
+import { RESET } from '../../src/spec.ts';
 
 type Event = ParamEvent | ResetEvent;
 import { saw } from '../../src/producers/saw.ts';
@@ -218,4 +220,149 @@ describe('oscillators', () => {
       [sine, { polarity: 1 }, GAIN / 2], [square, { width: 0.3, polarity: 1 }, GAIN * 0.3],
     ] as const) expect(Math.abs((await mean(p, params)) - expected)).toBeLessThan(1e-6);
   });
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md: fix every click): a level or phase change glides
+// instead of jumping, two stages over 10 ms (c/lib/smooth.h, dap_smooth2), and the glides keep the output band-limited.
+// The click scores of sine and triangle are in tests/clicks.test.ts; the saw's and square's own jumps hide a click from
+// that score, so these tests check the glide itself, on all four waves.
+describe('oscillator glides', () => {
+  /** One step of dap_smooth2 in double: two one-poles in series, each with half of the 10 ms. */
+  const step2 = (s: { v: number; m: number; t: number }, a: number) => {
+    s.m = s.t + a * (s.m - s.t);
+    s.v = s.m + a * (s.v - s.m);
+  };
+  const wrap = (d: number) => (d > 0.5 ? d - 1 : d <= -0.5 ? d + 1 : d);
+  // each wave, its shape parameter, the shape as the module gets it (float32) and the positions of its jumps
+  const waves = [[sine, WAVES.sine, {}, 0, []], [saw, WAVES.saw, {}, 0, [0.5]], [square, WAVES.square, { width: 0.3 }, Math.fround(0.3), [0, 0.3]],
+    [triangle, WAVES.triangle, { symmetry: 0.3 }, Math.fround(0.3), []]] as const;
+
+  test('a level change glides in dB and a phase change glides the shorter way round, from 48 samples after its frame', async () => {
+    const rate = 48000, frames = 6000, a = Math.exp(-1 / (0.005 * rate)), hz = 440 * 2 ** ((57 - 69) / 12);
+    // level -6 to -34 dB; phase 0.1 to 0.8 (back 0.3 cycles), then to 0.05 (on 0.25, through 1 = 0)
+    const events = [{ frame: 1000, param: 'level', value: -34 }, { frame: 2500, param: 'phase', value: 0.8 }, { frame: 4000, param: 'phase', value: 0.05 }];
+    for (const [p, wave, shape, s, edges] of waves) {
+      const y = await run(p, rate, frames, { note: 57, level: -6, phase: 0.1, antialias: 0, ...shape }, events);
+      const db = { v: -6, m: -6, t: -6 }, u = { v: 0.1, m: 0.1, t: 0.1 };
+      let worst = 0, q = 0;
+      for (let n = 0; n < frames; n++, q = frac(q + hz / rate)) {
+        for (const e of events)
+          if (n === e.frame + LATENCY) {
+            if (e.param === 'level') db.t = e.value;
+            else u.t = u.v + wrap(e.value - frac(u.v));
+          }
+        if (n >= 1000 + LATENCY) step2(db, a);
+        if (n >= 2500 + LATENCY) step2(u, a);
+        const at = frac(q + frac(u.v));
+        if (edges.some((x) => Math.abs(wrap(at - x)) < 1e-5)) continue; // float and double may put it either side
+        worst = Math.max(worst, Math.abs(y[n]! - 10 ** (db.v / 20) * (wave as (q: number, s: number) => number)(at, s)));
+      }
+      // The module's glides run in float, this model in double: 1.3e-6 to 1.5e-6 apart (measured 2026-12-06).
+      expect(`${p.spec.name}: ${worst.toExponential(2)} ${worst < 1e-5}`).toEndWith('true');
+    }
+  });
+
+  test('a reset ends the glides: 48 samples after it the level and the phase offset are their targets', async () => {
+    const rate = 48000, frames = 3000, hz = 440, g = 10 ** (-30 / 20);
+    for (const [p, wave, shape, s] of waves) {
+      const y = await run(p, rate, frames, { level: -6, phase: 0.1, antialias: 0, ...shape }, [
+        { frame: 1000, param: 'level', value: -30 }, { frame: 1000, param: 'phase', value: 0.6 }, { frame: 1100, reset: true },
+      ]);
+      // the phase restarts at 0 and accumulates in double, as the module's does
+      let worst = 0, q = 0;
+      for (let n = 1100 + LATENCY; n < frames; n++, q = frac(q + hz / rate))
+        worst = Math.max(worst, Math.abs(y[n]! - g * (wave as (q: number, s: number) => number)(frac(q + Math.fround(0.6)), s)));
+      expect(`${p.spec.name}: ${worst < 1e-6}`).toEndWith('true');
+    }
+  });
+
+  // Regression (2026-12-06, found while writing the glides): the loop that runs while a glide moves kept computing
+  // edge times from positions after the glide ended, until the end of its process call, so a saw's samples after a
+  // phase glide depended on where the host split its process calls.
+  test('any split into process calls gives the same samples through level and phase glides and resets', async () => {
+    const events = [{ frame: 777, param: 'level', value: -40 }, { frame: 1500, param: 'phase', value: 0.7 }, { frame: 1600, reset: true as const },
+      { frame: 3001, param: 'level', value: -3 }, { frame: 9000, param: 'phase', value: 0.2 }];
+    for (const p of [saw, square, triangle]) {
+      const whole = await run(p, 48000, 20000, {}, events);
+      const engine = createEngine(p.spec, await p.load(), 48000, 1);
+      for (const e of events) engine.schedule(e.frame, 'reset' in e ? RESET : p.spec.params.findIndex((q) => q.name === e.param), e.value ?? 0);
+      const split = new Float32Array(20000);
+      for (let at = 0, seed = 7; at < 20000;) {
+        seed = (seed * 1103515245 + 12345) % 2 ** 31;
+        const n = Math.min(20000 - at, 1 + (seed % engine.block));
+        engine.process(n);
+        split.set(engine.outputs[0]!.subarray(0, n), at);
+        at += n;
+      }
+      expect({ wave: p.spec.name, differsAt: split.findIndex((v, n) => !Object.is(v, whole[n])) }).toEqual({ wave: p.spec.name, differsAt: -1 });
+    }
+  });
+
+  test('a level glide is the band-limited wave times its gain, as a VCA after the oscillator: within -140 dB below 20 kHz', async () => {
+    const rate = 48000, n = 1 << 14, from = 1024, g0 = 10 ** (-12 / 20);
+    for (const c of [CASES[0], CASES[1], CASES[3]])
+      for (const hz of [100, 1234.5, 4321.7]) {
+        const params = { note: note(hz), level: LEVEL, ...c.params };
+        const events = Array.from({ length: 8 }, (_, k) => ({ frame: from + 2000 * k, param: 'level', value: k % 2 ? -12 : -40 }));
+        const [glide, still, gain] = await Promise.all([run(c.p, rate, from + n, params, events), run(c.p, rate, from + n, params),
+          run(square, rate, from + n, { note: note(hz), level: LEVEL, antialias: 0 }, events)]); // |square| = the gain
+        const err = Float64Array.from({ length: n }, (_, i) => glide[from + i]! - (still[from + i]! * Math.abs(gain[from + i]!)) / g0);
+        const s = spectrum(err);
+        let sum = 0;
+        for (let k = Math.ceil((20 / rate) * n); k <= Math.floor((20000 / rate) * n); k++) sum += s[k]!;
+        const db = 10 * Math.log10(sum / ((g0 * c.amp(1)) ** 2 / 2)); // measured -151.6 to -154.0 dB on 2026-12-06
+        expect(`${c.name} ${hz} Hz: ${db.toFixed(1)} dB ${db < -140}`).toEndWith('true');
+      }
+  }, 60_000);
+
+  test('during phase glides every jump the wave passes, forward or backward, gets its band-limited step at its time', async () => {
+    // The residual of a band-limited step, r = H - step, H the integral of the 96-tap Kaiser (beta 14) sinc, computed
+    // here by Simpson's rule on a grid of 1/4096 sample. The edges and their times come from the positions of the
+    // same render with antialias off (a saw's value gives its position), so on - off must be the sum of the residuals.
+    const K = 96, half = 48, steps = 4096, grid = new Float64Array(K * steps + 1), i0beta = i0(14);
+    const kernel = (t: number) => { const u = t / half, w = 1 - u * u; return w <= 0 ? 0 : (t === 0 ? 1 : Math.sin(Math.PI * t) / (Math.PI * t)) * i0(14 * Math.sqrt(w)) / i0beta; };
+    for (let j = 0, dt = 1 / steps; j < K * steps; j++) { const t = -half + j * dt; grid[j + 1] = grid[j]! + (dt / 6) * (kernel(t) + 4 * kernel(t + dt / 2) + kernel(t + dt)); }
+    const area = grid[K * steps]!;
+    const r = (t: number) => { const x = (t + half) * steps, j = Math.floor(x), u = x - j; return (grid[j]! * (1 - u) + grid[j + 1]! * u) / area - (t >= 0 ? 1 : 0); };
+    const g = 10 ** (LEVEL / 20), frames = 12000;
+    let backward = 0;
+    // 1234.5 Hz runs forward through every glide; at 10 Hz a glide 0.4 cycles back runs the wave backward (phase 0.965:
+    // its position is 0.6 when the first glide starts, so it passes the saw's jump at 0.5 backward)
+    for (const [hz, phase, values] of [[1234.5, 0, [0.3, 0.9, 0.45]], [10, 0.965, [0.565, 0.965, 0.6]]] as const) {
+      const events = values.map((value, k) => ({ frame: 3000 * (k + 1), param: 'phase', value }));
+      const params = { note: note(hz), level: LEVEL, phase };
+      const position = Float64Array.from(await run(saw, 48000, frames, { ...params, antialias: 0 }, events), (y) => (y >= 0 ? y / (2 * g) : (y / g + 2) / 2));
+      for (const [p, shape, jumps] of [[saw, {}, [[0.5, -2]]], [square, { width: 0.3 }, [[0, 2], [0.3, -2]]]] as const) {
+        const [on, off] = await Promise.all([run(p, 48000, frames, { ...params, ...shape }, events), run(p, 48000, frames, { ...params, ...shape, antialias: 0 }, events)]);
+        const expected = new Float64Array(frames), tolerance = new Float64Array(frames).fill(1e-6);
+        for (let n = 1; n < frames; n++) {
+          const p0 = position[n - 1]!, step = wrap(position[n]! - p0);
+          for (const [at, jump] of jumps) {
+            const ahead = frac(at - p0), behind = frac(p0 - at);
+            let t0 = NaN, J = 0;
+            if (step > 0 && ahead > 0 && ahead <= step) {
+              t0 = n - 1 + ahead / step;
+              J = jump * g;
+            }
+            if (step < 0 && behind < -step) {
+              t0 = n - 1 + behind / -step;
+              J = -jump * g;
+              backward++;
+            }
+            if (Number.isNaN(t0)) continue;
+            // the positions read back from float samples are good to 1.2e-7 cycles: so is the edge's time, over |step|
+            for (let m = Math.max(0, Math.ceil(t0 - half)); m <= Math.min(frames - 1, Math.floor(t0 + half)); m++) {
+              expected[m]! += J * r(m - t0);
+              tolerance[m]! += (2 * g * 1.2e-7) / Math.abs(step);
+            }
+          }
+        }
+        let worst = 0;
+        for (let m = 100; m < frames - 100; m++) worst = Math.max(worst, Math.abs(on![m]! - off![m]! - expected[m]!) / tolerance[m]!);
+        // measured at most 0.21 of the tolerance on 2026-12-06; a missed or mis-signed step is off by the jump, 0.5
+        expect(`${p.spec.name} ${hz} Hz: ${worst.toFixed(3)} ${worst < 1}`).toEndWith('true');
+      }
+    }
+    expect(backward).toBeGreaterThan(0);
+  }, 60_000);
 });

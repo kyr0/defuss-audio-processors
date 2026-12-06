@@ -34,7 +34,7 @@
    12: every module within 7.2e-6 of Vital's output (peaks 0.05 to 1.3), where Vital's unsmoothed models differ from
    the smoothed ones by 0.06 to 1.13.
    The cutoff's slow turn. VERIFIED (2026-12-06, tests/click.ts' jumpScores at the defaults, 2x, and the probe
-   tmp/sweep.ts of the c-vfilt worktree): turned across its whole range over 100 ms at resonance 0.5, the cutoff scores
+   tmp/wt-archive/c-vfilt/sweep.ts): turned across its whole range over 100 ms at resonance 0.5, the cutoff scores
    4.18 (svf), 8.57 (ladder) and 3.22 (dirty) against the renders held at either end, its jump 1.19 to 1.26 against
    the turn. The jump and the turn peak alike (svf 1.42e-3 and 1.39e-3, ladder 9.6e-4 and 8.7e-4, dirty 7.6e-4 and
    6.9e-4), 900 to 1,600 samples in, where the gliding cutoff has just passed the 220 Hz test tone: the resonance lifts

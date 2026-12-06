@@ -52,7 +52,7 @@
    The turns of center, modDepth and phaseOffset stay at 5.4 to 6.7, their jumps below 2. At the defaults the right
    channel holds the 220 Hz test tone near a notch (0.14, the left 0.26), and each of the three moves the right
    channel's cutoff, so the notch leaves the tone, which rises to 0.6 to 0.8 whether the knob jumps or turns. VERIFIED
-   (2026-12-06, the probe tmp/sweep.ts of the c-vfilt worktree): jump and turn peak alike (center 7.4e-4 and 7.5e-4,
+   (2026-12-06, the probe tmp/wt-archive/c-vfilt/sweep.ts): jump and turn peak alike (center 7.4e-4 and 7.5e-4,
    modDepth 7.2e-4 and 7.5e-4, phaseOffset 7.7e-4 and 7.5e-4), their second differences 1.1 to 1.6 times a pure 220 Hz
    sine's at that level: no click, a notch sweep, loud either way, so tests/clicks.test.ts keeps them bounded.
    How this deviates from Vital during a change: Vital ramps mix, depth, offset, feedback and blend to the new value

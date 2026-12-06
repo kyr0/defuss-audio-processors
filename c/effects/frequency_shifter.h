@@ -55,7 +55,7 @@
    below 3 is smooth): applied on the event's sample, shift from 0 to -1000 Hz scored 12.35 / 1.00 and spread at shift
    1000 Hz 7.79 / 1.00; the mix's one-pole, whose slope is largest on a jump's first sample, 3.10 / 1.02 from 0 to 1.
    With the glides: shift 1.00 / 1.00, spread 1.00 / 1.00 (at shift 1000 Hz), mix 1.03 / 1.00, feedback 1.11 / 1.02;
-   with feedback 0.9 or in ring mode at most 1.10 (tmp/probe.ts of unit c-sat). Why a glide rather than a jump: the
+   with feedback 0.9 or in ring mode at most 1.10 (tmp/wt-archive/c-sat/probe.ts). Why a glide rather than a jump: the
    glide sweeps through the frequencies in between, but within 10 ms, where the ear hears the change of shift and not a
    sweep; a crossfade between two oscillators would not click either, but would comb while both sound.
    Earlier record: VERIFIED (clickScore of tests/click.ts, 2026-12-06): a jump from the default to 25% and 75% of the
@@ -93,7 +93,7 @@
    stereo, defaults, load average about 8): 13.37 -> 13.39 ns per sample in Node 26.13.1, 11.61 -> 11.88 in Bun
    1.4.3, identical output; with feedback gliding all the time (an event every 4,800 samples) 13.90 -> 13.28 and
    12.50 -> 12.35, within the noise.
-   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts:
    Object.is per sample through both builds' render()): the defaults; shift 300; shift -1200, mix 0.6, feedback 0.7,
    spread 0.3; ring mode at mix 0.25, feedback 0.95, shift 50; mix 0 with feedback 0.5 and shift 100; shift 2000 with
    spread 1; each at 44.1, 48 and 96 kHz on noise and sines with -0, a subnormal and a sample at +12 dBFS (18 renders).

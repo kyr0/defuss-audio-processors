@@ -3,7 +3,8 @@ import { defineProcessor } from '../processor.ts';
 
 /** DAHDSR envelope ported from Vital, a generator with one output in [0, 1]. A `gate` event of 1 is a note-on, 0 a
  * note-off, on its own sample; a `kill` event of 1 fades out in 50 ms. Times in seconds; the powers bend each stage
- * (0 linear). Times, sustain and powers apply every 64 samples. */
+ * (0 linear). Times, sustain and powers apply every 64 samples; unlike Vital, a `sustain` change glides over 10 ms
+ * (two stages) and a power change mid-stage fades the jump it makes over 10 ms, so neither clicks. */
 export const envelope = defineProcessor({
   name: 'envelope',
   wasm: new URL('../../wasm/modulators/envelope.wasm', import.meta.url),

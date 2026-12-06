@@ -13,8 +13,9 @@ import { processors } from './modules.ts';
 // parameter joins the test without a list to edit.
 //
 // The exceptions, each bounded by its [jump, turn] scores measured on 2026-12-06 (x1.05, so a change that makes it
-// worse fails): first the ones by design; then the open ones the click survey found, which the plan's units fix and
-// remove from this list.
+// worse fails), each by design and argued by measurement in its header. VERIFIED (2026-12-07, after the plan's six
+// units): every other continuous parameter scores below 3; the units found and fixed more clicks at settings this test
+// does not visit (their headers list them).
 const BOUNDS: Record<string, [number, number]> = {
   'chorus.voices': [64.92, 663.60], // integer count: a change re-voices the module
   'random_lfo.noteOn': [1.00, 929.82], // a trigger: each note draws a new value
@@ -23,6 +24,10 @@ const BOUNDS: Record<string, [number, number]> = {
   // the gate opens on the tone where the threshold passes its crest level: the attack's corner, as with a held
   // threshold (c/effects/gate.h)
   'gate.threshold': [1.11, 22.32],
+  // 0 is an instant attack: the turn reaches 0 at its last step and steps to 1, as the jump does (c/modulators/envelope.h)
+  'envelope.attack': [1.02, 1123.64],
+  // 0 ends the delay at once and starts the attack, the default 0.5 ms (with a 50 ms attack: 1.00 / 1.00)
+  'envelope.delay': [1.00, 46.89],
   // sweeps that are loud either way: the turn is high and the jump low, and jump and turn peak alike where the sweep
   // crosses the 220 Hz test tone (a resonant cutoff, a phaser notch, a formant into the hard tanh; at resonance 0 the
   // same turns score below 3: c/lib/vital_filter.h, c/filters/formant_filter.h, c/effects/phaser.h)
@@ -32,11 +37,6 @@ const BOUNDS: Record<string, [number, number]> = {
   // a slow depth turn passes through louder settings: held at depth 0.15 the right output's largest second difference
   // is 3.7 times the ends' (c/effects/chorus.h)
   'chorus.modDepth': [2.77, 4.82],
-  // open (plans/2026-12-06_22-30_clicks-everywhere.md)
-  'envelope.delay': [1.00, 46.89], 'envelope.attack': [1.02, 1123.64], 'envelope.sustain': [12.91, 1.09],
-  'sine.level': [15.38, 19.75], 'sine.phase': [77.50, 13.85],
-  'synth_lfo.smoothTime': [1.44, 769.03],
-  'triangle.phase': [11.36, 1.37],
 };
 
 const SKIP = /^(portamento_slope|legato_filter|trigger_random|peak_meter|tempo)$/;
@@ -62,6 +62,8 @@ describe('parameter jumps and turns (tests/click.ts, jumpScores)', () => {
         }
         const got = `${key}: jump ${jump.toFixed(2)} < ${limits[0]!.toFixed(2)} ${jump < limits[0]!}, turn ${turn.toFixed(2)} < ${limits[1]!.toFixed(2)} ${turn < limits[1]!}`;
         expect(got).toBe(got.replace(/false/g, 'true'));
+        // a bound that a fix made unnecessary would hide the next regression up to its old score: drop it
+        if (key in BOUNDS) expect(`${key} still needs its bound: ${jump >= 3 || turn >= 3}`).toBe(`${key} still needs its bound: true`);
       }
     }, 120_000);
 

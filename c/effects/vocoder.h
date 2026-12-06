@@ -99,7 +99,7 @@
    moves every band at once, which steps the output; recomputed per sample the bands sweep. Why two stages rather than
    a one-pole: the one-pole's slope is largest on a jump's first sample, a corner. Why bands, attack and release do
    not glide: bands is an integer, and attack and release change only how fast the envelope followers move; they score
-   1.00 on 220 Hz, 1 kHz and 4 kHz test tones at flatten 0 (tmp/probe-hz.ts of unit c-sat, 2026-12-07).
+   1.00 on 220 Hz, 1 kHz and 4 kHz test tones at flatten 0 (tmp/wt-archive/c-sat/probe-hz.ts, 2026-12-07).
    VERIFIED (clickScore of tests/click.ts, 2026-12-06; jumps from the default to 25% and 75% of the range, before and
    after the first, one-pole glides): gain 425.8 and 425.3 -> 2.08 and 0.30; lowFrequency 142.5 and 274.5 -> 1.10 and
    1.20; highFrequency 52.7 and 7.1 -> 0.74 and 1.01; q 47.7 and 210.6 -> 0.97 and 0.97; flatten 349.6 and 220.7 ->
@@ -117,8 +117,8 @@
    220 Hz, and are sweeps, not clicks: formantShift from -12 to +12 at flatten 0 turns 3.36 on a 1 kHz tone (jump
    0.61) and 3.43 back (0.49), whose largest second difference, 3.98e-2, lies below that of the render held at 0
    semitones, 4.50e-2 (at 4 kHz: 5.50e-1 against 5.67e-1 held at +3); highFrequency from 8 to 1 kHz on a 4 kHz tone
-   turns 4.39 (jump 0.46) as the top band and the unvoiced highpass cross the tone (tmp/sweep.ts of unit c-sat).
-   Cost (tmp/glide-cost.mjs of unit c-sat, scripts/ab.mjs's method, 2026-12-07, an event every 4,800 samples, so a
+   turns 4.39 (jump 0.46) as the top band and the unvoiced highpass cross the tone (tmp/wt-archive/c-sat/sweep.ts).
+   Cost (tmp/wt-archive/c-sat/glide-cost.mjs, scripts/ab.mjs's method, 2026-12-07, an event every 4,800 samples, so a
    glide runs most of the time; ns per sample and channel, Node 26.13.1 / Bun 1.4.3): formantShift between 0 and 4
    12.59 -> 67.83 / 12.85 -> 64.27 (x5.4 / x5.0); gain between 0 and 6 dB 13.01 -> 13.87 / 12.60 -> 13.87. Earlier, for
    the one-poles (2026-12-06): lowFrequency gliding 12.8 -> 111.6 and 12.1 -> 102.5 (x8.7, x8.4), 23.1 -> 203.4 at 32
@@ -164,7 +164,7 @@
    0.3 from 400 Hz to 3 kHz; 44.1 and 96 kHz; bands, formantShift, attack and release events. scripts/ab.mjs (20
    rounds, four inputs, defaults): 14.70 -> 14.69 ns per sample in Node 26.13.1, 12.57 -> 12.72 in Bun 1.4.3,
    identical output.
-   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts:
    Object.is per sample through both builds' render()): the defaults; 8 bands; 32 bands from 50 Hz to 16 kHz with q 2,
    formantShift -7, flatten 0, unvoiced 1, mix 0.7 and gain -6; 13 bands with formantShift 5, q 0.5, attack 0.001,
    release 0.2 and flatten 0.5; mix 0; gain 12 with mix 0.3 from 400 Hz to 3 kHz; each at 44.1, 48 and 96 kHz on

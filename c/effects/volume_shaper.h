@@ -77,7 +77,7 @@
    11th power (error below 1e-11; h is exactly 0 and 1 at the ends), and a power curve's exp(power t) is a product,
    one factor per sample, renewed with exp at each run of at most 256 samples. Smooth curves with a power call expm1
    per sample. The gain, computed in double and rounded to float, multiplies every channel.
-   VERIFIED (2026-12-06, interleaved runs of tmp/ab-shaper.mjs, scripts/ab.mjs's method; stereo; ns per sample, Node
+   VERIFIED (2026-12-06, interleaved runs of tmp/wt-archive/q-shaper/ab-shaper.mjs, scripts/ab.mjs's method; stereo; ns per sample, Node
    26.13.1 / Bun 1.4.3; other agents held the load average near 12, so absolute figures may read high): a first build
    that evaluated each sample with libm's expm1 for power curves ran the duck at 1.96 / 2.36 and the pump at 4.06 /
    3.91; runs per piece brought the duck to 0.99 / 1.13 and the pump to 0.75 / 0.86, and h in two branch-free loops
@@ -119,7 +119,7 @@
    1.02 / 1.00, position 0.89 / 0.93, phase 1.00 / 1.10 (was 1.00 / 1.76), every other parameter at most 1.08.
    Open (UNKNOWN whether a fix exists that keeps the jumps smooth): away from the survey's defaults a slow turn of
    phase still steps. The gate at 1/16 turned from phase 0 to 1 scores 11.52 (jump 0.09), the pump at phase 0.4 turned
-   to 0.775 6.38 (tmp/probe.ts, tmp/turnsteps.ts of unit c-sat). Each of the 100 events relocates the curve by 1% of
+   to 0.775 6.38 (tmp/wt-archive/c-sat/probe.ts and turnsteps.ts). Each of the 100 events relocates the curve by 1% of
    its cycle; the carry keeps the level continuous but not its slope, and in a steep curve the slope differs between
    the old and the new place. The same turn in 4,800 per-sample steps scores 1.49 and 0.78, so the excess is the
    stepping. A glided phase, the curve rebuilt and relocated on every sample while it moves, was tried and dropped:
@@ -127,7 +127,7 @@
    before already scored 7.77 there, a traversal of the whole curve in 100 ms. Position turns are not this case: a
    turn from 0 to 16 beats plays 64 cycles of the 1/16 gate in 100 ms and scores 10.15 in 100 steps and 12.24 per
    sample, loud however it moves.
-   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts:
    Object.is per sample through both builds' render()): the defaults; depth 0.5; depth 0; pump at phase 0.3; gate at
    1/16 with a 10 ms edge; rampUp at 90 bpm in 1/4T; rampDown at depth 0.7 and phase 0.9; each at 44.1, 48 and 96 kHz
    with 1, 2, 3 and 6 channels of noise and sines with -0, a subnormal and a sample at +12 dBFS (84 renders).

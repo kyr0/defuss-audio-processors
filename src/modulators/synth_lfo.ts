@@ -6,7 +6,8 @@ import { TEMPO_NOTES } from './tempo.ts';
 /** Shape LFO ported from Vital, a generator with two outputs (left, right) in [0, 1]. The rate is `frequency` in Hz,
  * a `tempo` note value at `bpm` (straight, dotted, triplet), or the frequency of MIDI `note` (`sync`). `mode` is
  * Vital's trigger behavior; `gate` events of 1 and 0 are note-on and note-off. `shape` picks a Vital default shape or
- * the custom one that `customShape` events draw. Changes apply every 64 samples. */
+ * the custom one that `customShape` events draw. Changes apply every 64 samples; unlike Vital, a `smoothTime` change
+ * glides over 10 ms (two stages), so turning the smoothing down or off does not step the output. */
 export const synthLfo = defineProcessor({
   name: 'synth_lfo',
   wasm: new URL('../../wasm/modulators/synth_lfo.wasm', import.meta.url),

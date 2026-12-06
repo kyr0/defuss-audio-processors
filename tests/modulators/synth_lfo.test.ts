@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { customShape, synthLfo } from '../../src/modulators/synth_lfo.ts';
+import { jumpScores } from '../click.ts';
 import { SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
@@ -15,13 +16,39 @@ describe('synth_lfo (Vital port)', () => {
   // note used here (powf agreed on it). The smooth shapes ease through sinf: musl's in Wasm against Apple's in the
   // oracle, measured 1.19e-7 (sin) and 5.96e-8 (custom), 1 ULP at the values involved.
   const tolerance: Record<string, number> = { sin: 2.5e-7, custom: 2.5e-7 };
-  for (const name of ['shapes', 'sin', 'custom', 'fade', 'envelope', 'sustain', 'loops', 'tempo', 'smooth', 'clock'])
+  for (const name of ['shapes', 'sin', 'custom', 'fade', 'envelope', 'sustain', 'loops', 'tempo', 'clock'])
     test(`${name}: equals Vital's output sample for sample`, async () => {
       const f = fixture('modulators/synth_lfo', name);
       const { frames, params, events } = f.json;
       const y = await synthLfo.render({ sampleRate: SR, frames, params: { ...RECORDED, ...params }, events });
       await expectFixture(y, f, tolerance[name] ?? 0);
     });
+
+  // Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md: fix every click). Vital switches its smoothing
+  // to the new time at once, and off below a half-life of 0.2 ms: turning smoothTime down from a long time stepped the
+  // output from the lagging smoothed value to the shape (a jump score of 769 for 16 s to 0). Here smoothTime glides,
+  // two stages over 10 ms stepped once per block, toward 0 for any time Vital treats as none.
+  test("smooth: Vital's output, except while smoothTime glides from 2 ms to none after 2048", async () => {
+    const f = fixture('modulators/synth_lfo', 'smooth');
+    const { frames, params, events } = f.json; // smoothTime 2 ms, then 0.5 and 0.9 ms at 2048 and 3072: both none
+    const y = await synthLfo.render({ sampleRate: SR, frames, params: { ...RECORDED, ...params }, events });
+    for (let c = 0; c < 2; c++) {
+      const vital = f.output[c]!, differs: number[] = [];
+      y[c]!.forEach((v, n) => Object.is(v, vital[n]) || differs.push(n));
+      // the glide reaches a time whose smoothing is below a float step of the output by 3741 (measured 2026-12-06)
+      expect([differs[0], differs.at(-1)! < 3776]).toEqual([2048, true]);
+    }
+  });
+
+  test('turning smoothTime down to 0 does not step the output: jump and turn scores below 3, from 1 to 100 Hz', async () => {
+    const q = synthLfo.spec.params.find((p) => p.name === 'smoothTime')!;
+    const rates: Record<string, number>[] = [{}, { sync: 0, frequency: 5 }, { sync: 0, frequency: 20 }, { sync: 0, frequency: 100 }];
+    for (const params of rates)
+      for (const [from, to] of [[q.max, 0], [q.default, 0], [0.16, 0], [0, 0.16]] as const) {
+        const s = await jumpScores(synthLfo, 'smoothTime', from, to, { asGain: true, params });
+        expect({ params, from, to, smooth: s.jump < 3 && s.turn < 3 }).toEqual({ params, from, to, smooth: true });
+      }
+  });
 
   test('a 100 Hz triangle follows its phase over one second; stereo offsets the channels by +-stereo/2', async () => {
     const [left, right] = await synthLfo.render({ sampleRate: SR, frames: SR, params: { ...RECORDED, frequency: 100, stereo: 0.5, gate: 1 } });

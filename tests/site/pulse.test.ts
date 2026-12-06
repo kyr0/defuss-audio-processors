@@ -24,7 +24,7 @@ describe('pulsed pattern', () => {
   test('the saw sounds at the level knob during each note and is silent between notes', async () => {
     const seconds = 2, knobs = { note: 57, level: -12 };
     const [y] = await saw.render({ sampleRate: RATE, frames: seconds * RATE, params: { ...knobs, level: -120 }, events: pulsed(knobs, seconds, RATE) });
-    const margin = 0.01 * RATE; // past the 48-sample event latency and the band-limited step
+    const margin = 0.04 * RATE; // past the 48-sample event latency and the 10 ms two-stage level glide (99% in 33 ms)
     for (let k = 0; k < seconds / STEP; k++) {
       const on = Math.round(k * STEP * RATE), off = Math.round((k * STEP + GATE) * RATE), next = Math.round((k + 1) * STEP * RATE);
       const sounding = rms(y!, on + margin, off), silent = rms(y!, off + margin, next);

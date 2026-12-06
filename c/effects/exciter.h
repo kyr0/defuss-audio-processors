@@ -119,10 +119,10 @@
    pushed into the curve, so the added signal's level steps, and a frequency step moves both highpasses at once. With
    the glides every case scores 1.00 to 1.08, also on 1 and 2.5 kHz test tones. Even and amount stay unglided:
    measured on 220 Hz and 5 kHz tones at the defaults and on 1, 1.5 and 2.5 kHz tones with the band at 1 kHz and drive
-   24 dB, they score at most 1.45 (even) and 1.43 (amount) (tmp/probe-hz.ts of unit c-sat, jumpScores with another
+   24 dB, they score at most 1.45 (even) and 1.43 (amount) (tmp/wt-archive/c-sat/probe-hz.ts, jumpScores with another
    test tone). Why drive in dB and frequency in octaves: a sweep then moves
    evenly in level and in pitch, as the library's other glides.
-   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts:
    Object.is per sample through both builds' render()): the defaults (2x); 1x; frequency 12 kHz, drive 0, even 0,
    amount 0.7; amount 0; drive 24, even 0.5, amount 1, frequency 1.5 kHz; 1x with drive 3 and frequency 8 kHz; tone
    5 kHz with listen; 1x with tone 4 kHz; each at 44.1, 48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines

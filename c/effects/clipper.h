@@ -145,7 +145,7 @@
    34.0 / 1.3, knee 41.9 / 5.0; output's one-pole, whose slope is largest on a jump's first sample, scored 13.0 / 1.1.
    With the glides: drive 1.00 / 1.00, ceiling 1.00 / 1.00, knee 1.04 / 1.03, output 1.11 / 1.06; with safety on at 4x
    at most 1.58 for the four, and at 1x with safety on, at 2x with knee 0.5, at 8x with drive 24 and at mix 0.5 with
-   output -6 dB at most 1.29 (tmp/probe.ts of unit c-sat, every case of the six). The ADAA keeps no state that a
+   output -6 dB at most 1.29 (tmp/wt-archive/c-sat/probe.ts, every case of the six). The ADAA keeps no state that a
    gliding curve invalidates: only the previous oversampled input, and each mean is of the frame's curve over the line
    from it. The safety stage follows a gliding ceiling through its required gain c / |z| per tick, so the limiter's
    gain moves along its box ramps (ceiling 1.11 to 1.58 with safety on). Why per frame and not per oversampled
@@ -156,7 +156,7 @@
    x1.07 / x1.04 (Node / Bun, scripts/ab.mjs, 10 rounds); instances per stage count, unrolled, added 43 KB to the module
    (88,102 -> 131,056 bytes); two instances with the stage count a variable add 12,886 bytes (100,988) and run only
    while drive, ceiling or knee moves.
-   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts:
    Object.is per sample through both builds' render()): the defaults; drive 12; drive 24, knee 0.4, ceiling -6; drive
    18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling -3 at 8x; safety on at 1x and at 4x with drive 12; mix 0.5,
    output -3, drive 12; delta with drive 6; safety, mix 0.5, output -3, drive 12, knee 0.3, ceiling -2; each at 44.1,

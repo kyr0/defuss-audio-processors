@@ -13,9 +13,10 @@
      440 * 2^((note + cents / 100 - 69) / 12) Hz, from 0.51 Hz (a slow modulation source) to 19.9 kHz, computed in
      double through exp, so note 69 at 0 cents is 440 Hz exactly. It is held at most 0.45 cycles per sample (20 kHz at
      44.1 kHz), inside the band the corrections keep.
-   - level, dBFS, -120 to 0, default -12: the peak of the bipolar wave, or the top of the unipolar one.
+   - level, dBFS, -120 to 0, default -12: the peak of the bipolar wave, or the top of the unipolar one. A change glides
+     (see Glides).
    - phase, 0 to 1 cycle, default 0: an offset added to the running phase, so the wave starts there and two
-     oscillators can run a set fraction of a cycle apart.
+     oscillators can run a set fraction of a cycle apart. A change glides the shorter way round the cycle.
    - polarity, 0 bipolar (-level to +level) or 1 unipolar (0 to level, (wave + 1) / 2), the range of the library's
      LFOs, for use as a gain or a modulation amount.
    - antialias, 0 off or 1 on (default 1): off, every sample is the exact wave at its phase, for tests that compare
@@ -45,12 +46,41 @@
    output: a ring holds the coming samples and the corrections added to them. The wave starts at frame 0 at its phase,
    as if it had always run (the first call computes the 48 samples before frame 0 too, so their corrections reach
    frames 0 on, and discards them); a parameter change or a reset takes effect 48 samples after its frame (1 ms at
-   48 kHz). Every change becomes a band-limited event at that sample: the output's value and slope just before and
-   just after it are compared, and the difference is corrected like a jump and a corner. So a note, cents, level,
-   phase, polarity, width, symmetry or direction change, and a reset (the phase restarts at the phase offset, a hard
-   sync), leave no aliasing step. A minimum-phase kernel (Brandt's minBLEP, ICMC 2001) would need no lookahead, but its
-   step overshoots on one side only, which puts a frequency-dependent DC error on the wave. Parameters set before the
-   first sample apply from frame 0.
+   48 kHz). Every other change becomes a band-limited event at that sample: the output's value and slope just before
+   and just after it are compared, and the difference is corrected like a jump and a corner. So a note, cents,
+   polarity, width, symmetry or direction change, and a reset (the phase restarts at the phase offset, a hard sync),
+   leave no aliasing step. A minimum-phase kernel (Brandt's minBLEP, ICMC 2001) would need no lookahead, but its step
+   overshoots on one side only, which puts a frequency-dependent DC error on the wave. Parameters set before the first
+   sample, and a level or phase set right after a reset (before the next process call), apply at once, from frame 0
+   or with the reset.
+
+   Glides. A band-limited step is still a step: a level or phase jump at the test sine's peak scored 15.4 and 77.5 in
+   tests/click.ts' jumpScores (3 is smooth), and a slow turn of either, a step at each of its 100 events, 19.8 and 13.9
+   (the click survey, 2026-12-06). So level and phase glide from the sample their change takes effect, by the
+   two-stage glide of c/lib/smooth.h (dap_smooth2, 10 ms, 99% in 33 ms), level in dB and phase in cycles, each a step
+   per computed sample; the note does not, since a pitch changes at once (portamento_slope glides it). The phase takes
+   the shorter way round, at most half a cycle, so a change of 0.99 cycles moves back 0.01 rather than racing through
+   the wave; the glide's speed adds to the frequency, at most 0.74 * 0.5 / 10 ms = 37 Hz, and below that the wave runs
+   backward for a while, its edges then passed from the other side (dap_osc_edges_moving). The level glide is a gain on
+   the output, as a VCA after a band-limited oscillator: the ring is computed at one level and each sample carries its
+   gain over that level to its output, so a correction is scaled by the gain at the sample it lands on. Scaling each
+   correction by the gain at its edge instead, the simpler choice, put the corrections' tails at the wrong level: it
+   aliased 75 to 87 dB below the fundamental through repeated 28 dB glides, where the VCA form stays within float
+   rounding (-152 to -154 dB). When a glide ends, its level becomes the ring's (the samples in flight are rescaled) and
+   the offset is the one set, so the oscillator again computes what it computes at rest. A reset ends both glides,
+   and the rest of a level glide becomes part of the reset's band-limited jump.
+   VERIFIED (tests/producers/oscillator.test.ts, 2026-12-06): with antialias off, all four waves follow a double model
+   of both glides (level in dB, phase the shorter way) within 1.5e-6, starting 48 samples after the change; after a
+   reset level and phase are their targets; a level glide equals the static band-limited wave times the glide's gain
+   within -151.6 to -154.0 dB below 20 kHz; during phase glides, forward and at 10 Hz backward, the output with
+   antialias on less that with it off is the sum of band-limited step residuals at the edges the positions pass
+   (within 0.21 of a tolerance set by reading positions back from float samples); any split into process calls gives
+   the same samples. jumpScores of level and phase: sine and triangle 1.00 to 1.07 jump and turn (bun
+   scripts/click-scores.ts); saw and square score near 1 as well, but their own jumps would hide a click there.
+   VERIFIED (2026-12-06, Object.is per sample against 3d87fea's build): defaults, every parameter held at six values,
+   and note, cents, polarity and reset events render bit for bit what 3d87fea renders, at 44.1 and 48 kHz: the loop
+   at rest is the one before, and the glides run in a loop of their own (dap_osc_process_moving) only in a call where
+   one moves or its gains wait in the ring.
 
    Tables: H, its derivative (the kernel) and q, at 256 points per sample (24,577 each, float), built once per module
    instance from the kernel by Simpson's rule (H) and the exact integral of H's cubic Hermite interpolant (q), using
@@ -68,6 +98,7 @@
 #define DAP_OSCILLATOR_H
 
 #include "../dap.h"
+#include "../lib/smooth.h"
 
 enum {
   DAP_OSC_NOTE = 0, DAP_OSC_CENTS = 1, DAP_OSC_LEVEL = 2, DAP_OSC_PHASE = 3, DAP_OSC_POLARITY = 4,
@@ -85,6 +116,9 @@ enum { DAP_OSC_SINE, DAP_OSC_SAW, DAP_OSC_TRIANGLE, DAP_OSC_SQUARE };
 #define DAP_OSC_RING 128u                                 /* >= K, a power of two */
 #define DAP_OSC_BETA 14.0
 #define DAP_OSC_MAX_INCREMENT 0.45
+#define DAP_OSC_DB (2.302585092994045684 / 20.0) /* ln(10) / 20: a gain is exp(dB * DAP_OSC_DB) */
+#define DAP_OSC_LEVEL_SNAP 1e-4f                 /* dB: the level glide takes its target this close */
+#define DAP_OSC_PHASE_SNAP 1e-6f                 /* cycles: and the phase offset glide */
 
 static float dap_osc_H[DAP_OSC_POINTS], dap_osc_dH[DAP_OSC_POINTS], dap_osc_q[DAP_OSC_POINTS];
 static uint32_t dap_osc_tabled;
@@ -134,18 +168,23 @@ static void dap_osc_tables(void) {
 /* What the output does with the wave: y = scale * wave + bias, and the wave's settings. */
 typedef struct {
   double increment, scale, bias, offset, shape;
-  uint32_t falling, antialias;
+  uint32_t falling, antialias, unipolar;
 } dap_osc_voice;
 
 typedef struct {
   uint32_t wave, primed, pending, restart;
-  double sample_rate, note, cents, level;
-  uint32_t unipolar;
+  double sample_rate, note, cents, level; /* level: the gain the ring is computed at */
+  uint32_t unipolar, gliding;              /* gliding: level_glide or phase_glide still moves */
+  uint32_t vca;                            /* output samples left whose gain may differ from 1 */
+  dap_smooth2 level_glide;                 /* the level in dB */
+  dap_smooth2 phase_glide;                 /* the phase offset in cycles, unwrapped along the shorter way round */
+  double offset;                           /* the phase offset as set, in [0, 1) */
   dap_osc_voice now, next; /* in effect at the lookahead sample, and as set */
   double phase;            /* the running phase (cycles) at the last computed sample */
   double at;               /* where in the wave that sample was: frac(phase + offset) */
   uint32_t ahead;          /* the index of the next sample to compute; the output is HALF behind */
   double ring[DAP_OSC_RING];
+  double gain[DAP_OSC_RING]; /* per sample of the ring: the level glide's gain over `level`, 1 at rest */
 } dap_osc;
 
 /* sin(2 pi p) for p in [0, 1): folded to [-1/4, 1/4] of a cycle, then Taylor to x^15. */
@@ -214,27 +253,54 @@ static void dap_osc_correct(dap_osc *o, double frac, double jump, double bend) {
   }
 }
 
+/* The wave's jumps (height jump[i]) and corners (slope change bend[i] per cycle) at positions at[i]; their count. */
+DAP_INLINE uint32_t dap_osc_edge_list(const dap_osc *o, double at[2], double jump[2], double bend[2]) {
+  const dap_osc_voice *v = &o->now;
+  switch (o->wave) {
+    case DAP_OSC_SAW: at[0] = 0.5, jump[0] = v->falling ? 2.0 : -2.0; return 1;
+    case DAP_OSC_SQUARE: at[0] = 0.0, jump[0] = 2.0, at[1] = v->shape, jump[1] = -2.0; return 2;
+    case DAP_OSC_TRIANGLE: {
+      double s = v->shape, e = 2.0 / (s * (1.0 - s));
+      at[0] = 0.5 * s, bend[0] = -e, at[1] = 1.0 - 0.5 * s, bend[1] = e;
+      return 2;
+    }
+    default: return 0;
+  }
+}
+
 /* The jumps and corners the wave passes from position `p0` in the wave (the last sample) to `p1` (the next): exactly
    those the two samples' values lie on either side of, since both come from these positions. */
 static void dap_osc_edges(dap_osc *o, double p0, double p1) {
   const dap_osc_voice *v = &o->now;
   double at[2] = {0, 0}, jump[2] = {0, 0}, bend[2] = {0, 0}; /* edges at position at[i] */
-  uint32_t count = 0;
-  switch (o->wave) {
-    case DAP_OSC_SAW: at[0] = 0.5, jump[0] = v->falling ? 2.0 : -2.0, count = 1; break;
-    case DAP_OSC_SQUARE: at[0] = 0.0, jump[0] = 2.0, at[1] = v->shape, jump[1] = -2.0, count = 2; break;
-    case DAP_OSC_TRIANGLE: {
-      double s = v->shape, e = 2.0 / (s * (1.0 - s));
-      at[0] = 0.5 * s, bend[0] = -e, at[1] = 1.0 - 0.5 * s, bend[1] = e, count = 2;
-      break;
-    }
-    default: return;
-  }
+  uint32_t count = dap_osc_edge_list(o, at, jump, bend);
   for (uint32_t i = 0; i < count; i++) {
     double a = at[i];
     if (p1 >= p0 ? !(a > p0 && a <= p1) : !(a > p0 || a <= p1)) continue;
     double d = a > p0 ? a - p0 : a + 1.0 - p0, f = d / v->increment;
     dap_osc_correct(o, f < 1.0 ? f : 1.0, v->scale * jump[i], v->scale * bend[i] * v->increment);
+  }
+}
+
+/* dap_osc_edges while the phase offset may glide: the position moved by `step` (signed, |step| < 1/2), the increment
+   plus the offset's change. While the offset glides backward faster than the wave runs (below 37 Hz) the wave runs
+   backward: an edge passed then comes with its jump negated, at its distance from p0 over |step|, and a corner's slope
+   change over |step| as well. */
+static void dap_osc_edges_moving(dap_osc *o, double p0, double p1, double step) {
+  const dap_osc_voice *v = &o->now;
+  double at[2] = {0, 0}, jump[2] = {0, 0}, bend[2] = {0, 0};
+  uint32_t count = dap_osc_edge_list(o, at, jump, bend);
+  for (uint32_t i = 0; i < count; i++) {
+    double a = at[i];
+    if (step > 0.0) {
+      if (p1 >= p0 ? !(a > p0 && a <= p1) : !(a > p0 || a <= p1)) continue;
+      double d = a > p0 ? a - p0 : a + 1.0 - p0, f = d / step;
+      dap_osc_correct(o, f < 1.0 ? f : 1.0, v->scale * jump[i], v->scale * bend[i] * step);
+    } else if (step < 0.0) {
+      if (p1 <= p0 ? !(a > p1 && a <= p0) : !(a > p1 || a <= p0)) continue;
+      double d = a <= p0 ? p0 - a : p0 + 1.0 - a, f = d / -step;
+      dap_osc_correct(o, f >= 1.0 ? 1.0 : f > 0.0 ? f : 1e-300, -v->scale * jump[i], -v->scale * bend[i] * step);
+    }
   }
 }
 
@@ -247,6 +313,51 @@ static void dap_osc_apply(dap_osc *o) {
   double y1 = dap_osc_value(o, &o->now, o->phase, &s1);
   if (o->now.antialias && (y1 != y0 || s1 != s0)) dap_osc_correct(o, 0.0, y1 - y0, s1 - s0);
   o->pending = 0, o->restart = 0;
+}
+
+/* The scale and bias of voice v at gain `level`. */
+DAP_INLINE void dap_osc_gain(dap_osc_voice *v, double level) {
+  v->scale = v->unipolar ? 0.5 * level : level;
+  v->bias = v->unipolar ? 0.5 * level : 0.0;
+}
+
+/* Makes `level` the gain the ring is computed at: the samples in flight (HALF computed, HALF ahead) are rescaled and
+   their output gains divided to match, and the voices take the new scale and bias. */
+static void dap_osc_rebase(dap_osc *o, double level) {
+  double k = level / o->level;
+  for (uint32_t j = 0; j < DAP_OSC_TAPS; j++) {
+    uint32_t n = (o->ahead - DAP_OSC_HALF + j) & (DAP_OSC_RING - 1u);
+    o->ring[n] *= k;
+    o->gain[n] = j < DAP_OSC_HALF ? o->gain[n] / k : 1.0; /* computed samples keep their gain; the rest have none yet */
+  }
+  o->level = level;
+  dap_osc_gain(&o->now, level);
+  dap_osc_gain(&o->next, level);
+  o->vca = DAP_OSC_TAPS;
+}
+
+/* One sample of the level and phase offset glides, at the sample being computed (see Glides above). Neither is a jump
+   the corrections need, since both glides are smooth. The level's gain over the ring's `level` waits in `gain` for
+   its sample's output. A glide that ends makes its level the ring's and leaves the offset as set, so the oscillator
+   then computes what a set at rest would have. */
+static void dap_osc_glide(dap_osc *o) {
+  if (dap_smooth2_moving(&o->level_glide)) {
+    double level = exp((double)dap_smooth2_next(&o->level_glide) * DAP_OSC_DB);
+    if (dap_smooth2_moving(&o->level_glide)) {
+      o->gain[o->ahead & (DAP_OSC_RING - 1u)] = level / o->level;
+      o->vca = DAP_OSC_TAPS;
+    } else dap_osc_rebase(o, level);
+  }
+  if (dap_smooth2_moving(&o->phase_glide)) {
+    double u = dap_smooth2_next(&o->phase_glide), offset = o->offset;
+    if (dap_smooth2_moving(&o->phase_glide)) offset = u - floor(u);
+    else { /* back to [0, 1): the glide ran along the shorter way, which may have crossed 0 */
+      dap_smooth2_init(&o->phase_glide, (float)o->offset, o->phase_glide.a, DAP_OSC_PHASE_SNAP);
+      o->phase_glide.fresh = 0;
+    }
+    o->now.offset = o->next.offset = offset;
+  }
+  o->gliding = dap_smooth2_moving(&o->level_glide) || dap_smooth2_moving(&o->phase_glide);
 }
 
 /* Computes the sample at `ahead`, whose running phase is `phase`, into the ring. */
@@ -265,12 +376,32 @@ DAP_INLINE void dap_osc_compute(dap_osc *o) {
   dap_osc_compute_at(o, phase >= 1.0 ? phase - 1.0 : phase);
 }
 
+/* dap_osc_compute while a glide may move: a step of the glides first. Once they have ended it computes exactly what
+   dap_osc_compute does, so where a process call switches between the two does not change a sample. */
+static void dap_osc_compute_moving(dap_osc *o) {
+  double phase = o->phase + o->now.increment;
+  phase = phase >= 1.0 ? phase - 1.0 : phase;
+  if (!o->gliding) {
+    dap_osc_compute_at(o, phase);
+    return;
+  }
+  double slope;
+  o->phase = phase;
+  dap_osc_glide(o);
+  double p1 = dap_osc_where(&o->now, phase), step = p1 - o->at;
+  if (o->now.antialias) dap_osc_edges_moving(o, o->at, p1, step > 0.5 ? step - 1.0 : step <= -0.5 ? step + 1.0 : step);
+  if (o->pending) dap_osc_apply(o);
+  o->at = dap_osc_where(&o->now, o->phase);
+  o->ring[o->ahead & (DAP_OSC_RING - 1u)] += dap_osc_value(o, &o->now, o->phase, &slope);
+  o->ahead++;
+}
+
 DAP_INLINE void dap_osc_voice_update(dap_osc *o) {
   dap_osc_voice *v = &o->next;
   double hz = 440.0 * exp((o->note + o->cents / 100.0 - 69.0) * (0.693147180559945309 / 12.0));
   v->increment = hz / o->sample_rate < DAP_OSC_MAX_INCREMENT ? hz / o->sample_rate : DAP_OSC_MAX_INCREMENT;
-  v->scale = o->unipolar ? 0.5 * o->level : o->level;
-  v->bias = o->unipolar ? 0.5 * o->level : 0.0;
+  v->unipolar = o->unipolar;
+  dap_osc_gain(v, o->level);
   if (o->primed) o->pending = 1;
   else o->now = o->next;
 }
@@ -279,10 +410,14 @@ DAP_INLINE void dap_osc_init(dap_osc *o, float sample_rate, uint32_t wave) {
   dap_osc_tables();
   o->wave = wave, o->primed = 0, o->pending = 0, o->restart = 0;
   o->sample_rate = sample_rate;
-  o->note = 69.0, o->cents = 0.0, o->level = exp(-12.0 * (2.302585092994045684 / 20.0)), o->unipolar = 0;
+  o->note = 69.0, o->cents = 0.0, o->level = exp(-12.0 * DAP_OSC_DB), o->unipolar = 0, o->gliding = 0, o->vca = 0;
+  const float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth2_init(&o->level_glide, -12.0f, a, DAP_OSC_LEVEL_SNAP);
+  dap_smooth2_init(&o->phase_glide, 0.0f, a, DAP_OSC_PHASE_SNAP);
+  o->offset = 0.0;
   o->next.offset = 0.0, o->next.shape = 0.5, o->next.falling = 0, o->next.antialias = 1;
   o->phase = 0.0, o->at = 0.0, o->ahead = 0;
-  for (uint32_t i = 0; i < DAP_OSC_RING; i++) o->ring[i] = 0.0;
+  for (uint32_t i = 0; i < DAP_OSC_RING; i++) o->ring[i] = 0.0, o->gain[i] = 1.0;
   dap_osc_voice_update(o);
 }
 
@@ -290,11 +425,30 @@ DAP_INLINE void dap_osc_set(dap_osc *o, uint32_t param, float value) {
   switch (param) {
     case DAP_OSC_NOTE: o->note = dap_clamp(value, -48.0f, 135.0f); break;
     case DAP_OSC_CENTS: o->cents = dap_clamp(value, -100.0f, 100.0f); break;
-    case DAP_OSC_LEVEL: o->level = exp((double)dap_clamp(value, -120.0f, 0.0f) * (2.302585092994045684 / 20.0)); break;
+    case DAP_OSC_LEVEL: {
+      float db = dap_clamp(value, -120.0f, 0.0f);
+      dap_smooth2_set(&o->level_glide, db);
+      if (!o->level_glide.fresh) {
+        o->gliding |= dap_smooth2_moving(&o->level_glide);
+        return;
+      }
+      o->level = exp((double)db * DAP_OSC_DB);
+      break;
+    }
     case DAP_OSC_PHASE: {
       double p = dap_clamp(value, 0.0f, 1.0f);
-      o->next.offset = p >= 1.0 ? 0.0 : p;
-      break;
+      o->offset = p >= 1.0 ? 0.0 : p;
+      if (o->phase_glide.fresh) {
+        dap_smooth2_set(&o->phase_glide, (float)o->offset);
+        o->next.offset = o->offset;
+        break;
+      }
+      /* the target nearest the glide's value, so the offset moves at most half a cycle */
+      double u = o->phase_glide.value, d = o->offset - (u - floor(u));
+      d = d > 0.5 ? d - 1.0 : d <= -0.5 ? d + 1.0 : d;
+      dap_smooth2_set(&o->phase_glide, (float)(u + d));
+      o->gliding |= dap_smooth2_moving(&o->phase_glide);
+      return;
     }
     case DAP_OSC_POLARITY: o->unipolar = value >= 0.5f; break;
     case DAP_OSC_ANTIALIAS: o->next.antialias = value >= 0.5f; break;
@@ -307,9 +461,19 @@ DAP_INLINE void dap_osc_set(dap_osc *o, uint32_t param, float value) {
   dap_osc_voice_update(o);
 }
 
-/* A hard sync: the phase restarts at the phase offset, HALF samples after the call (at frame 0 before the first). */
+/* A hard sync: the phase restarts at the phase offset, HALF samples after the call (at frame 0 before the first). The
+   level and phase glides end there too, and a level or phase set before the next sample applies at once. */
 DAP_INLINE void dap_osc_reset(dap_osc *o) {
-  if (o->primed) o->pending = 1, o->restart = 1;
+  if (!o->primed) return;
+  /* the glide's level at the last sample computed becomes the ring's; the apply then corrects the jump to the target */
+  if (dap_smooth2_moving(&o->level_glide)) dap_osc_rebase(o, exp((double)o->level_glide.value * DAP_OSC_DB));
+  dap_smooth2_reset(&o->level_glide);
+  o->level = exp((double)o->level_glide.target * DAP_OSC_DB);
+  dap_smooth2_init(&o->phase_glide, (float)o->offset, o->phase_glide.a, DAP_OSC_PHASE_SNAP);
+  o->next.offset = o->offset;
+  o->gliding = 0;
+  dap_osc_voice_update(o);
+  o->restart = 1;
 }
 
 /* The first call computes the HALF samples before frame 0 and the HALF after it; the earlier ones are dropped. The
@@ -329,14 +493,31 @@ static void dap_osc_prime(dap_osc *o) {
   }
 }
 
+/* dap_osc_process while a glide moves or a level glide's gains wait in the ring: each output sample times its gain.
+   A loop of its own, so the loop at rest stays what it was: with the glides' tests in it the oscillators ran x1.10 to
+   x1.37 slower at rest (scripts/ab.mjs, 2026-12-06). noinline keeps it out of the loop at rest in LLVM; the wasm-opt
+   that the wasi-sdk clang driver runs when it finds one on PATH inlines it anyway, as a branch of its own. */
+static __attribute__((noinline)) void dap_osc_process_moving(dap_osc *o, float *out, uint32_t frames) {
+  for (uint32_t i = 0; i < frames; i++) {
+    dap_osc_compute_moving(o);
+    uint32_t at = (o->ahead - 1u - DAP_OSC_HALF) & (DAP_OSC_RING - 1u);
+    out[i] = (float)(o->ring[at] * o->gain[at]);
+    o->ring[at] = 0.0, o->gain[at] = 1.0;
+    if (o->vca) o->vca--;
+  }
+}
+
 DAP_INLINE void dap_osc_process(dap_osc *o, float *out, uint32_t frames) {
   if (!o->primed) dap_osc_prime(o);
-  for (uint32_t i = 0; i < frames; i++) {
-    dap_osc_compute(o);
-    uint32_t at = (o->ahead - 1u - DAP_OSC_HALF) & (DAP_OSC_RING - 1u);
-    out[i] = (float)o->ring[at];
-    o->ring[at] = 0.0;
-  }
+  if (o->gliding || o->vca) dap_osc_process_moving(o, out, frames);
+  else
+    for (uint32_t i = 0; i < frames; i++) {
+      dap_osc_compute(o);
+      uint32_t at = (o->ahead - 1u - DAP_OSC_HALF) & (DAP_OSC_RING - 1u);
+      out[i] = (float)o->ring[at];
+      o->ring[at] = 0.0;
+    }
+  o->level_glide.fresh = o->phase_glide.fresh = 0; /* a level or phase set from now on glides */
 }
 
 #endif

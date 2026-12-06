@@ -55,7 +55,7 @@
    under a gliding drive: its state is the previous scaled input g[n-1] x[n-1] and F of it, so each quotient is the
    curve's mean over the line from g[n-1] x[n-1] to g[n] x[n], first-order ADAA of the signal that enters the curve;
    no term belongs to an old gain (a shape change, by contrast, recomputes F(x1), above).
-   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts:
    Object.is per sample through both builds' render()): the defaults; drive 18 with tanh and hard; drive 6, output -6;
    drive 12, mix 0.5; mix 0, drive 24, hard; drive -12, output +12, mix 0.3, cubic; drive 12 at 2x; drive 30, mix 0.4,
    output -3 at 4x; each at 44.1, 48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines with -0, a subnormal

@@ -113,7 +113,7 @@ flowchart LR
   R --> O["output, 48 samples behind the phase"]
 ```
 
-A residual begins 48 samples before its jump, so the core runs 48 samples ahead of its output. The wave starts at frame 0 at its phase, as if it had always run, and a parameter change or a reset takes effect 48 samples after its frame (1 ms at 48 kHz), a delay the human accepted on 2026-12-06. Every change becomes an event at that sample: the output's value and slope just before and after it are compared, and the differences are corrected like a jump and a corner, so a note sweep, a width or symmetry change and a hard sync (`reset`: the phase restarts at the offset) stay band-limited too. A minimum-phase kernel (minBLEP) needs no lookahead, but its one-sided step leaves a DC error that changes with the frequency. With `antialias` off, every sample is the exact wave at its phase, for tests against a formula and for modulation.
+A residual begins 48 samples before its jump, so the core runs 48 samples ahead of its output. The wave starts at frame 0 at its phase, as if it had always run, and a parameter change or a reset takes effect 48 samples after its frame (1 ms at 48 kHz), a delay the human accepted on 2026-12-06. Every other change becomes an event at that sample: the output's value and slope just before and after it are compared, and the differences are corrected like a jump and a corner, so a note sweep, a width or symmetry change and a hard sync (`reset`: the phase restarts at the offset) stay band-limited too. A level or phase change glides instead, from that sample, two stages over 10 ms (`c/lib/smooth.h`), the level in dB as a gain on the output (a VCA after the band-limited oscillator) and the phase the shorter way round, because a band-limited step is still a click: 15.4 and 77.5 in the click survey's jump score at the test sine's peak, where 3 is smooth. A minimum-phase kernel (minBLEP) needs no lookahead, but its one-sided step leaves a DC error that changes with the frequency. With `antialias` off, every sample is the exact wave at its phase, for tests against a formula and for modulation.
 
 VERIFIED (`tests/producers/oscillator.test.ts`, 2026-12-06), against the same oscillator at four times the sample rate decimated by a 150 dB lowpass, over 20 Hz to 20 kHz at 44.1 and 48 kHz:
 
@@ -121,6 +121,8 @@ VERIFIED (`tests/producers/oscillator.test.ts`, 2026-12-06), against the same os
 |---|---|---|
 | aliasing of saw, square (width 0.5, 0.1), triangle (symmetry 0.5, 0.1) at 100 Hz, 1, 3 and 5 kHz | below -100 dB re the fundamental | -124.7 to -153.2 dB |
 | a note, width or symmetry change every 64 samples, and a hard sync every 300 | below -90 dB | -142.0 to -148.8 dB |
+| level glides (-12 <-> -40 dB, 8 in 0.34 s) against the static wave times the glide's gain, below 20 kHz | the band-limited wave times a gain | -151.6 to -154.0 dB |
+| phase glides, forward at 1234.5 Hz and backward at 10 Hz: on minus off against band-limited step residuals at the edges passed | within the positions' float precision | 0.21 of it at most |
 | harmonics below 20 kHz against the Fourier series (100 Hz and 1 kHz) | within 0.1 dB | within 0.0001 dB |
 | sine spurs at 100 Hz, 997 Hz and 5 kHz, full scale | below -140 dBc | -153.5 dBc |
 | antialias off: note 69 is 440 Hz; cents, level, phase, polarity, shape | the formula within 1e-6 | passes |
