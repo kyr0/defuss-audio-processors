@@ -1,6 +1,6 @@
 # Producers
 
-The producers group holds generators of audio: modules with no audio input whose output is the sound itself. It holds two modules: sample_source, ported from `vendor/vital/src/synthesis/producers/`, plays a recording, and noise, this library's own, makes white, pink, brown, blue, violet or velvet noise. Generators of control signals are [modulators](../modulators/ARCH.md). Vital's oscillator, `synth_oscillator`, with its `spectral_morph`, belongs here but was deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
+The producers group holds generators of audio: modules with no audio input whose output is the sound itself. It holds six modules: sample_source, ported from `vendor/vital/src/synthesis/producers/`, plays a recording; noise, this library's own, makes white, pink, brown, blue, violet or velvet noise; and four oscillators of its own, sine, saw, triangle and square, single voices for test signals and as carriers or modulation sources, which share [oscillator.h](oscillator.h). Generators of control signals are [modulators](../modulators/ARCH.md). Vital's oscillator, `synth_oscillator`, with its `spectral_morph`, belongs here but was deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
 
 ## Modules
 
@@ -8,6 +8,10 @@ The producers group holds generators of audio: modules with no audio input whose
 |---|---|---|---|
 | [sample_source](sample_source.h) | Plays a mono or stereo recording at its own sample rate, transposed, once, looped or bouncing, from its start or a random position, panned and scaled | Vital `sample_source.cpp` (`Sample`, `SampleSource`) | generator, 2 out (left, right) |
 | [noise](noise.h) | White, pink, brown, blue, violet or velvet noise at a set RMS level, one independent, seeded stream per channel | this library: PCG32 (O'Neill 2014), Paul Kellet's pink filter, a leaky integrator, a differentiator, velvet noise (Karjalainen and Järveläinen 2007) | generator, 2 out (left, right) |
+| [sine](oscillator.h) | A sine at a MIDI note and cents, from a double phase and a polynomial | this library | generator, 1 out |
+| [saw](oscillator.h) | A rising or falling sawtooth, band-limited | this library: windowed-sinc BLEP | generator, 1 out |
+| [triangle](oscillator.h) | A triangle with symmetry, band-limited | this library: windowed-sinc BLAMP | generator, 1 out |
+| [square](oscillator.h) | A square or pulse with width, band-limited | this library: windowed-sinc BLEP | generator, 1 out |
 
 Parameter names, ranges and defaults are in each spec, `src/producers/<module>.ts`.
 
@@ -92,3 +96,36 @@ VERIFIED (`tests/producers/noise.test.ts`; the measured values are the ones nois
 - The RMS of 60 s at −12 dB measures −11.999, −12.001 and −12.025 dB for white, pink and brown; the test bounds are 0.01, 0.1 and 0.4 dB. The same draws at −120 and 0 dB differ by the factor 1e-6.
 - The two channels, and two seeds, are uncorrelated: |r| < 5 / √n at every lag from 0 to 1,000 samples over one second.
 - The same seed repeats its samples, a reset repeats them from the start, and a seed event restarts the sequence on its sample.
+
+## Oscillators
+
+sine, saw, triangle and square are one core, [oscillator.h](oscillator.h), behind four modules that differ in their wave and in whether their spec lists the shape (direction, symmetry or width). Each plays one voice, mono, at a MIDI note from -48 (0.51 Hz) to 135 (19.9 kHz) plus or minus 100 cents, at most 0.45 times the sample rate, with a level in dBFS, a phase offset and a bipolar or unipolar output, so the same module is a test tone, a carrier or a slow modulation source.
+
+They are clean by measurement, not by ear. The output is the exact wave filtered by a linear-phase lowpass, a Kaiser-windowed sinc of 96 samples whose band is flat to 0.4537 fs and stops 136 dB down from 0.5463 fs, so anything that folds back below 20 kHz at 44.1 kHz comes from the stop band. For waves of straight segments and jumps that filter is exact through corrections: each jump adds a band-limited step's residual (BLEP) and each corner a band-limited ramp's (BLAMP), both read from tables built when the module loads. Why this beats the plausible alternatives (`tmp/vae/research/2026-12-06_oscillators/report.md`): polyBLEPs are alias-free only by a masking model, and measured at 48 kHz they left a saw's aliases 26 to 60 dB down and lost 4 to 10 dB of the top harmonics; additive synthesis is exact but costs one partial per harmonic, 48,000 per sample at 0.5 Hz; per-octave wavetables lose treble or need many tables, and two per width and symmetry.
+
+```mermaid
+flowchart LR
+  P["phase (double), 48 samples ahead"] --> W["exact wave at each sample"]
+  P --> E["jumps and corners between samples,<br/>parameter changes and resets"]
+  E --> C["BLEP and BLAMP residuals<br/>(96-sample tables)"]
+  W --> R["ring of the coming 96 samples"]
+  C --> R
+  R --> O["output, 48 samples behind the phase"]
+```
+
+A residual begins 48 samples before its jump, so the core runs 48 samples ahead of its output. The wave starts at frame 0 at its phase, as if it had always run, and a parameter change or a reset takes effect 48 samples after its frame (1 ms at 48 kHz), a delay the human accepted on 2026-12-06. Every change becomes an event at that sample: the output's value and slope just before and after it are compared, and the differences are corrected like a jump and a corner, so a note sweep, a width or symmetry change and a hard sync (`reset`: the phase restarts at the offset) stay band-limited too. A minimum-phase kernel (minBLEP) needs no lookahead, but its one-sided step leaves a DC error that changes with the frequency. With `antialias` off, every sample is the exact wave at its phase, for tests against a formula and for modulation.
+
+VERIFIED (`tests/producers/oscillator.test.ts`, 2026-12-06), against the same oscillator at four times the sample rate decimated by a 150 dB lowpass, over 20 Hz to 20 kHz at 44.1 and 48 kHz:
+
+| Check | Criterion | Measured |
+|---|---|---|
+| aliasing of saw, square (width 0.5, 0.1), triangle (symmetry 0.5, 0.1) at 100 Hz, 1, 3 and 5 kHz | below -100 dB re the fundamental | -124.7 to -153.2 dB |
+| a note, width or symmetry change every 64 samples, and a hard sync every 300 | below -90 dB | -142.0 to -148.8 dB |
+| harmonics below 20 kHz against the Fourier series (100 Hz and 1 kHz) | within 0.1 dB | within 0.0001 dB |
+| sine spurs at 100 Hz, 997 Hz and 5 kHz, full scale | below -140 dBc | -153.5 dBc |
+| antialias off: note 69 is 440 Hz; cents, level, phase, polarity, shape | the formula within 1e-6 | passes |
+| a note change and a reset | take effect 48 samples after their frame | passes |
+| mean over whole cycles (unipolar, width 0.1 and 0.3, symmetry 0.1) | the wave's mean within 1e-6 | passes |
+
+The sine is a polynomial evaluated in double; its spurs measured the same -153.5 dBc at all three frequencies. The tables take 295 KB of the module's memory and are built once per module instance from the kernel (Simpson's rule for the step, the exact integral of its cubic interpolant for the ramp); a residual is read by cubic Hermite interpolation with the stored derivatives.
+

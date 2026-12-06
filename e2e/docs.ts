@@ -61,12 +61,14 @@ try {
   const cards = (await page.evaluate(() => (window as unknown as { __docs: { cards: string[] } }).__docs.cards)).filter((c) => !only || only.includes(c));
   log('page ready', { cards: cards.length, isolated: await page.evaluate(() => crossOriginIsolated) });
   // Match loudness is on by default on every card that has it (requested 2026-12-05).
-  const matchOff = await page.$$eval('input[data-match]', (els) => els.filter((e) => !(e as HTMLInputElement).checked).map((e) => e.id));
-  const matchCount = await page.$$eval('input[data-match]', (els) => els.length);
+  // (the cards wait in templates until their route shows them)
+  const [matchCount, matchOff] = await page.evaluate(() => {
+    const all = [...document.querySelectorAll<HTMLTemplateElement>('template[data-view]')].flatMap((t) => [...t.content.querySelectorAll<HTMLInputElement>('input[data-match]')]);
+    return [all.length, all.filter((e) => !e.checked).map((e) => e.id)] as const;
+  });
   if (!matchCount || matchOff.length) failures.push(`match loudness is not on by default: ${matchCount ? matchOff.join(', ') : 'no switch'}`);
 
   const state = () => page.evaluate(() => (window as unknown as { __docs: { session: string | null; peak: number } }).__docs);
-  const select = (input: string) => page.selectOption('#dap-source', input);
   /** Presses Stop when a demo plays; the button is disabled while nothing does (requested 2026-12-05). */
   const stopAll = async () => {
     const stop = page.locator('[data-action="stop-all"]');
@@ -75,8 +77,16 @@ try {
   };
 
   /** Clicks a card's button and waits for its session and for sound at the master; the status line says the rest. */
+  // Since 2026-12-06 the page shows one card at a time (site/app.ts): a card is opened through its route first.
+  const open = async (path: string) => {
+    const ready = `#${path.replace('/', '-')}[data-ready]`;
+    if (await page.$(ready)) return;
+    await page.evaluate((p) => { location.hash = `#/${p}`; }, path);
+    await page.waitForSelector(ready, { timeout: 10_000 });
+  };
   const blankViews: string[] = [];
   async function exercise(path: string, mode: 'offline' | 'live', press?: string): Promise<Run> {
+    await open(path);
     const id = `#${path.replace('/', '-')}`, t0 = Date.now();
     await stopAll();
     await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; });
@@ -120,27 +130,65 @@ try {
   const result = (path: string) => page.textContent(`#${path.replace('/', '-')} [data-result]`).then((t) => t ?? '');
   const expect = (what: string, ok: boolean, got: string) => { if (!ok) failures.push(`${what}: got ${got.slice(0, 200)}`); return { what, ok, got: got.slice(0, 300) }; };
   const checks = [];
+  // Requested 2026-12-06: the browser under the hero goes sections -> a section's modules -> one module and back, and
+  // the page holds at most one card.
+  if (!only) {
+    await page.evaluate(() => { location.hash = '#/'; });
+    await page.waitForFunction(() => document.querySelectorAll('.dap-section-card').length > 0);
+    const sections = await page.$$eval('.dap-section-card', (a) => a.length);
+    await page.click('.dap-see-all[href="#/producers"]');
+    await page.waitForSelector('.dap-module-link[href="#/producers/sine"]');
+    const modules = await page.$$eval('.dap-module-link', (a) => a.length);
+    await page.click('.dap-module-link[href="#/producers/sine"]');
+    await page.waitForSelector('#producers-sine[data-ready]');
+    const cardsShown = await page.$$eval('.dap-card', (c) => c.length);
+    await page.click('[data-back]');
+    await page.waitForSelector('.dap-module-link[href="#/producers/sine"]');
+    await page.click('[data-back]');
+    const home = await page.waitForSelector('.dap-see-all[href="#/producers"]', { timeout: 5_000 }).then(() => true, () => false);
+    // a section card's badge opens its module directly
+    await page.click('.dap-section-card a.badge[href="#/producers/saw"]');
+    const direct = await page.waitForSelector('#producers-saw[data-ready]', { timeout: 10_000 }).then(() => true, () => false);
+    checks.push(expect('a section badge opens its module', direct, await page.evaluate(() => location.hash)));
+    checks.push(expect('the browser goes sections, a section, a module and back, one card at a time', sections === 6 && modules >= 6 && cardsShown === 1 && home, `sections ${sections}, producers ${modules}, cards shown ${cardsShown}, back home ${home}`));
+  }
+  // Leaving a card drops its pending start (review finding 2026-12-06: a start that finished after the visitor left
+  // played for a card no longer shown). A microphone take is the start that stays pending longest, 5 s.
+  if (!only || only.includes('analysis/fft')) {
+    await open('analysis/fft');
+    await page.selectOption('#analysis-fft [data-card-input]', 'mic');
+    await page.click('#analysis-fft [data-action="offline"]');
+    await page.waitForTimeout(500);
+    await page.click('[data-back]');
+    await page.waitForTimeout(7_000);
+    const left = (await state()).session;
+    checks.push(expect('a microphone take pending when its card closes does not play', left === null, String(left)));
+  }
   checks.push(expect('every card with an input draws it on its before screen, and the stereo imager its stereo field, live and offline', blankViews.length === 0, blankViews.join(', ') || `${await page.$$eval('[data-before]', (b) => b.length)} cards`));
   if (!only || only.includes('analysis/chords')) {
-    await select('keys');
+    await open('analysis/chords');
+    await page.selectOption('#analysis-chords [data-card-input]', 'keys');
     await exercise('analysis/chords', 'offline');
     const pills = await page.$$eval('#analysis-chords [data-result] .dap-pills .badge', (b) => b.map((x) => x.textContent));
     checks.push(expect('chords of keys.wav', JSON.stringify(pills.slice(0, 4)) === JSON.stringify(['C:maj', 'A:min', 'F:maj', 'G:maj']), JSON.stringify(pills)));
   }
   if (!only || only.includes('analysis/sung_notes')) {
-    await select('voice');
+    await open('analysis/sung_notes');
+    await page.selectOption('#analysis-sung_notes [data-card-input]', 'voice');
     await exercise('analysis/sung_notes', 'offline');
     const text = await result('analysis/sung_notes');
     checks.push(expect('sung notes of voice.wav', text.includes('9 notes: E4 G4 A4 G4 E4 D4 C4 D4 E4'), text));
   }
   if (!only || only.includes('analysis/tapping')) {
-    await select('groove');
+    await open('analysis/tapping');
+    await page.selectOption('#analysis-tapping [data-card-input]', 'groove');
     await exercise('analysis/tapping', 'offline');
     const text = await result('analysis/tapping');
     checks.push(expect('taps of groove.wav', /^\d+ taps/.test(text) && Number(text.split(' ')[0]) >= 16, text));
   }
   if (!only || only.includes('analysis/yin')) {
-    await select('voice');
+    await open('analysis/yin');
+    await page.selectOption('#analysis-yin [data-card-input]', 'voice');
     await exercise('analysis/yin', 'live');
     await page.waitForTimeout(1500);
     const label = (await page.textContent('#analysis-yin [data-tacho="tuner"] .tacho-label')) ?? '';
@@ -149,11 +197,13 @@ try {
   // The key and tempo cards start on their own recordings (site/catalog.ts CARD_INPUTS): keys.wav is C Am F G, which
   // tests/analysis/key_detect.test.ts reads as C major (8B); groove.wav is 100 BPM (scripts/docs-audio.ts).
   if (!only || only.includes('analysis/key_detect')) {
+    await open('analysis/key_detect');
     await exercise('analysis/key_detect', 'offline');
     const best = await page.$eval('#analysis-key_detect [data-result] [data-key]', (e) => `${e.getAttribute('data-key')} ${e.getAttribute('data-camelot')}`).catch(() => '');
     checks.push(expect('key of keys.wav', best === 'C major 8B', best));
   }
   if (!only || only.includes('analysis/tempo_detect')) {
+    await open('analysis/tempo_detect');
     await exercise('analysis/tempo_detect', 'offline');
     const bpm = await page.$eval('#analysis-tempo_detect [data-result] [data-bpm]', (e) => e.getAttribute('data-bpm') ?? '').catch(() => '');
     checks.push(expect('tempo of groove.wav', Math.abs(Number(bpm) - 100) <= 1, bpm));
@@ -177,7 +227,7 @@ try {
   }
   // The analyzers take the microphone: live from the stream, and Render records a take first (requested 2026-12-05).
   if (!only || only.includes('analysis/fft')) {
-    await select('keys');
+    await open('analysis/fft');
     await page.selectOption('#analysis-fft [data-card-input]', 'mic');
     await stopAll();
     await page.click('#analysis-fft [data-action="live"]');
@@ -195,12 +245,12 @@ try {
     await page.waitForTimeout(5_500);
     const kept = (await state()).session;
     checks.push(expect('a late microphone take does not replace a newer session', kept === 'effects/chorus:live', String(kept)));
-    await stopAll();
-    await page.selectOption('#analysis-fft [data-card-input]', '');
+    await stopAll(); // the fft card is rebuilt with its default input when it opens again
   }
   // The gate audibly closes at its preset on its own input, the plucks: the user found no setting with an effect on the
   // dense page recordings (2026-12-05). Share of sounding 20 ms blocks the render takes down by 20 dB or more.
   if (!only || only.includes('effects/gate')) {
+    await open('effects/gate');
     await exercise('effects/gate', 'offline');
     const gated = await page.evaluate(async () => {
       const wav = async (url: string, float: boolean) => {
@@ -225,6 +275,7 @@ try {
   // than 10 dB and reaches below -10 dB. The preset measured -20.4, -14.5 and -0.4 dB at the 5th, 50th and 95th
   // percentile on these recordings (the dynamics unit's handoff, 2026-12-05).
   if (!only || only.includes('effects/sidechain_compressor')) {
+    await open('effects/sidechain_compressor');
     await exercise('effects/sidechain_compressor', 'offline');
     await page.click('#effects-sidechain_compressor label[for$="-match"]');
     const gains = await page.evaluate(async () => {
@@ -247,6 +298,7 @@ try {
   }
   // A delay line's card plays the dry input beside the delayed one, so the echo is heard (requested 2026-12-05).
   if (!only || only.includes('effects/delay_line')) {
+    await open('effects/delay_line');
     await exercise('effects/delay_line', 'offline');
     const label = (await page.textContent('#effects-delay_line [data-screen-label]')) ?? '';
     checks.push(expect('the delay line plays dry plus delayed', label.includes('dry input plus'), label));
@@ -254,7 +306,8 @@ try {
   // loudness_match runs after a compressor with the dry input as its reference: the matched render is within 1 LU of
   // the dry input while the compressed one is not (requested 2026-12-05).
   if (!only || only.includes('utilities/loudness_match')) {
-    await select('keys');
+    await open('utilities/loudness_match');
+    await page.selectOption('#utilities-loudness_match [data-card-input]', 'keys');
     await exercise('utilities/loudness_match', 'offline');
     const text = await result('utilities/loudness_match');
     const [dryL, procL, matchL] = [...text.matchAll(/(-?\d+\.\d) LUFS/g)].map((m) => Number(m[1]));
@@ -266,6 +319,7 @@ try {
   // at most 0.98 for the crossfade and up to 12.75 for a hard switch at the same moments (2026-12-05); on the keys
   // recording a chord onset near a switch alone reached 10.7, so the measure runs on the noise card.
   if (!only || only.includes('producers/noise')) {
+    await open('producers/noise');
     await stopAll();
     await page.selectOption('#producers-noise [data-param="color"]', '2');
     await exercise('producers/noise', 'live');
@@ -284,6 +338,7 @@ try {
   // The interactive views (plans/2026-12-05_22-48_card-ux.md, M2): a handle moved by the keyboard moves its knob, the
   // parametric EQ shows the moved band's controls and draws its own measured response under the handles.
   if (!only || only.includes('effects/parametric_eq')) {
+    await open('effects/parametric_eq');
     const card = '#effects-parametric_eq', knob = `${card} [data-param="b3Frequency"]`;
     await page.locator(card).scrollIntoViewIfNeeded();
     const drawn = await page.waitForSelector(`${card} .dap-response`, { state: 'attached', timeout: 10_000 }).then(() => true, () => false);
@@ -297,6 +352,7 @@ try {
   // The site's own views (plans/2026-12-05_22-48_card-ux.md, M3): each draws, and each control moves its knob.
   const viewCheck = async (path: string, what: string, run: (card: string) => Promise<[boolean, string]>) => {
     if (only && !only.includes(path)) return;
+    await open(path);
     const card = `#${path.replace('/', '-')}`;
     await page.locator(card).scrollIntoViewIfNeeded();
     const [ok, got] = await run(card);
@@ -359,9 +415,21 @@ try {
     }, `${card} canvas[data-shape]`, { timeout: 10_000 }).then(() => true, () => false);
     return [ok, 'pixels'];
   });
+  // Requested 2026-12-06: the crossover's band picker changes what a render plays (it re-renders with the band).
+  if (!only || only.includes('filters/linkwitz_riley_filter')) {
+    await open('filters/linkwitz_riley_filter');
+    const card = '#filters-linkwitz_riley_filter';
+    await exercise('filters/linkwitz_riley_filter', 'offline');
+    const before = await page.getAttribute(`${card} [data-action="download"]`, 'href');
+    await page.click(`${card} [data-band-picker] .toggle[value="high"]`);
+    const rendered = await page.waitForFunction(([s, h]) => document.querySelector(`${s} [data-action="download"]`)?.getAttribute('href') !== h, [card, before], { timeout: 10_000 }).then(() => true, () => false);
+    checks.push(expect('the crossover renders again with the band picked', rendered, `${before} ->`));
+    await stopAll();
+  }
   // The distortion card's filter (requested 2026-12-06) has the same view and handle as the Vital filters.
   for (const [path, what] of [['filters/ladder_filter', 'a Vital filter'], ['effects/distortion', 'the distortion\'s filter']] as const) {
     if (only && !only.includes(path)) continue;
+    await open(path);
     const card = `#${path.replace('/', '-')}`, knob = `${card} [data-param="cutoff"]`;
     await page.locator(card).scrollIntoViewIfNeeded();
     const drawn = await page.waitForSelector(`${card} .dap-response`, { state: 'attached', timeout: 10_000 }).then(() => true, () => false);
@@ -373,6 +441,7 @@ try {
     checks.push(expect(`${what} draws its measured response and its handle moves the cutoff a semitone`, drawn && Math.abs(after / before - 2 ** (1 / 12)) < 0.01, `drawn ${drawn} ${before} -> ${after} Hz`));
   }
   if (!only || only.includes('effects/sidechain_compressor')) {
+    await open('effects/sidechain_compressor');
     const card = '#effects-sidechain_compressor', knob = `${card} [data-param="threshold"]`;
     await page.locator(card).scrollIntoViewIfNeeded();
     const before = Number(await page.inputValue(knob));
@@ -387,7 +456,8 @@ try {
   // chunks played as separate buffers would step at every edge. Measure: of 2 s of the output at 11.025 kHz (Nyquist
   // frequency 5.5 kHz), the power above 6.5 kHz over the total.
   if (!only || only.includes('utilities/resampler')) {
-    await select('keys');
+    await open('utilities/resampler');
+    await page.selectOption('#utilities-resampler [data-card-input]', 'keys');
     await page.selectOption('#utilities-resampler [data-option="rate"]', '11025');
     for (const mode of ['offline', 'live'] as const) {
       await exercise('utilities/resampler', mode);
@@ -399,7 +469,8 @@ try {
     await stopAll();
   }
   if (!only || only.includes('effects/multiband_compressor')) {
-    await select('keys');
+    await open('effects/multiband_compressor');
+    await page.selectOption('#effects-multiband_compressor [data-card-input]', 'keys');
     // Live: the bar reads the chain's delay, and off plays the input.
     await exercise('effects/multiband_compressor', 'live');
     await page.waitForTimeout(1_000);
@@ -434,6 +505,7 @@ try {
   }
   // legato_filter drives a synth: legato on lets fewer note-ons through than off, so fewer envelope restarts are heard.
   if (!only || only.includes('utilities/legato_filter')) {
+    await open('utilities/legato_filter');
     await exercise('utilities/legato_filter', 'offline');
     const off = await result('utilities/legato_filter');
     await page.click('#utilities-legato_filter [data-param="legato"]');
@@ -445,6 +517,7 @@ try {
   }
   // Every distortion type has its own knob and renders through the distortion section around the module (requested 2026-12-05).
   if (!only || only.includes('effects/distortion')) {
+    await open('effects/distortion');
     for (const [type, name] of ['soft clip', 'hard clip', 'linear fold', 'sine fold', 'bit crush', 'down sample'].entries()) {
       await page.selectOption('#effects-distortion [data-param="type"]', String(type));
       const panel = await page.isVisible(`#effects-distortion [data-mode="${type}"]`);
@@ -457,12 +530,14 @@ try {
   // The upsampler card shows its job, oversampling: a distortion at 48 kHz against the same between the upsampler and
   // the decimator (asked 2026-12-05 why the card aliased: alone at one rate the module is a sample and hold).
   if (!only || only.includes('filters/upsampler')) {
+    await open('filters/upsampler');
     await exercise('filters/upsampler', 'offline');
     const text = await result('filters/upsampler');
     checks.push(expect('the upsampler card compares plain and oversampled distortion', text.includes('oversampled ×4'), text));
   }
   // noise knows six colors (requested 2026-12-05); velvet's density knob shows only while velvet is selected.
   if (!only || only.includes('producers/noise')) {
+    await open('producers/noise');
     const density = '#producers-noise [data-when]';
     const hiddenFirst = !(await page.isVisible(density));
     await page.selectOption('#producers-noise [data-param="color"]', '5');
@@ -471,11 +546,13 @@ try {
     checks.push(expect('velvet noise shows its density and sounds', hiddenFirst && shownForVelvet && run.ok, `${hiddenFirst} ${shownForVelvet} ${run.status}`));
     await page.selectOption('#producers-noise [data-param="color"]', '0');
   }
-  // A new input restarts a live run on it instead of stopping it (a review finding, 2026-12-05).
+  // A new input restarts a live run on it instead of stopping it (a review finding, 2026-12-05); since 2026-12-06 every
+  // card picks its own input.
   if (!only || only.includes('effects/chorus')) {
-    await select('keys');
+    await open('effects/chorus');
+    await page.selectOption('#effects-chorus [data-card-input]', 'keys');
     await exercise('effects/chorus', 'live');
-    await select('voice');
+    await page.selectOption('#effects-chorus [data-card-input]', 'voice');
     // The old run stays the session until the new one starts, so wait for the new run's status line.
     const restarted = await page.waitForFunction(() => document.querySelector('#effects-chorus [data-status]')?.textContent?.endsWith('· voice'), null, { timeout: 15_000 }).then(() => true, () => false);
     const session = (await state()).session ?? '';

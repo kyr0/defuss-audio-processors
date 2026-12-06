@@ -1,12 +1,13 @@
-/** The docs page's entry: wires every card, the transport (input, volume, output meter, the live chain's processing
- * delay, stop), the light/dark switch, and the routes. Routes are hash URLs (#/effects/reverb), so any static host
- * serves every one: a route scrolls to its section or card. VERIFIED: e2e/docs.ts opens the page from a header-less static server, waits for
+/** The docs page's entry: wires the module browser, the transport (volume, output meter, the live chain's processing
+ * delay, panic), the light/dark switch, and the routes. Routes are hash URLs (#/effects/reverb), so any static host
+ * serves every one: #/ shows the sections, #/<section> its modules, #/<section>/<module> the module's card, which is
+ * built then from its template, so the page holds one card's controls at a time. VERIFIED: e2e/docs.ts opens the page from a header-less static server, waits for
  * __docs.ready, and drives every card through these listeners. */
 import { createRouter } from 'defuss-dom-router';
-import { ArrowRight, Copy, Cpu, Download, Code, Moon, Radio, Square, Sun, Zap, createIcons } from 'lucide';
+import { ArrowLeft, ArrowRight, Copy, Cpu, Download, Code, Moon, Radio, Square, Sun, Zap, createIcons } from 'lucide';
 import { graphInput } from 'defuss-audio-processors';
-import { active, end, liveReady, onSession, RATE, RingReader, type Input } from './audio.ts';
-import { query, selection, setVolume, shadcn, type Card } from './card.ts';
+import { active, end, liveReady, onSession, RATE, RingReader } from './audio.ts';
+import { setVolume, shadcn, supersede, type Card } from './card.ts';
 import { resetPalette } from './draw.ts';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
@@ -14,7 +15,8 @@ import { ToolCard } from './tool-card.ts';
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
-createIcons({ icons: { ArrowRight, Copy, Cpu, Download, Code, Moon, Radio, Square, Sun, Zap } });
+const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, Code, Moon, Radio, Square, Sun, Zap } });
+icons();
 
 // Knob readouts for MIDI-note parameters: the frequency, as the knob's unit says nothing about Hz.
 shadcn().knob.format('note', (v) => {
@@ -22,26 +24,51 @@ shadcn().knob.format('note', (v) => {
   return f >= 1000 ? `${(f / 1000).toFixed(2)} kHz` : `${f.toFixed(f < 100 ? 1 : 0)} Hz`;
 });
 
-const cards: Card[] = [...document.querySelectorAll<HTMLElement>('.dap-card')].map((el) =>
-  el.dataset.inputs !== undefined ? new ProcessorCard(el) : new ToolCard(el));
-const byPath = new Map(cards.map((c) => [c.path, c]));
+// The module browser (site/catalog.ts, renderBrowser): one view at a time, each from its template.
+const browser = document.querySelector<HTMLElement>('[data-browser-view]')!;
+const browserTitle = document.querySelector<HTMLElement>('[data-browser-title]')!;
+const back = document.querySelector<HTMLAnchorElement>('[data-back]')!;
+const views = new Map([...document.querySelectorAll<HTMLTemplateElement>('template[data-view]')].map((t) => [t.dataset.view!, t]));
+const pageTitle = document.title;
+/** The card of the module shown, if one is. */
+let current: Card | null = null;
+let shown = 0;
+
+/** Shows the view of `key` ('' the sections, a section's id, or a module's path); leaving a module ends its demo and
+ * drops its pending render. `focus` moves the focus to the view's title, as the link clicked has left the page. */
+async function show(key: string, focus: boolean): Promise<void> {
+  const view = views.get(key) ?? views.get('')!, ticket = ++shown, s = active();
+  if (current) {
+    supersede();
+    if (s?.card === current.path) end(s);
+  }
+  current = null;
+  browser.replaceChildren(view.content.cloneNode(true));
+  browserTitle.textContent = view.dataset.title!;
+  back.hidden = !view.dataset.view;
+  back.href = `#/${view.dataset.back ?? ''}`;
+  icons();
+  if (focus) browserTitle.focus({ preventScroll: true });
+  const el = browser.querySelector<HTMLElement>('.dap-card');
+  document.title = el ? `${el.dataset.name} · ${pageTitle}` : pageTitle;
+  if (!el) return;
+  // the knobs, envelopes and tachos initialise markup as it enters the page; the card binds to them after
+  await new Promise((r) => requestAnimationFrame(r));
+  if (ticket !== shown) return;
+  current = el.dataset.inputs !== undefined ? new ProcessorCard(el) : new ToolCard(el);
+  current.sessionChanged(active());
+  el.setAttribute('data-ready', '');
+}
 
 // The transport.
-const sourceSelect = document.querySelector<HTMLSelectElement>('#dap-source')!;
 const stopAll = document.querySelector<HTMLButtonElement>('[data-action="stop-all"]')!;
 const master = document.querySelector<HTMLElement>('#dap-master')!;
 const delay = document.querySelector<HTMLElement>('#dap-delay span')!;
-sourceSelect.addEventListener('change', () => {
-  selection.input = sourceSelect.value as Input;
-  const s = active();
-  const card = s ? byPath.get(s.card) : undefined;
-  if (card?.followsPage()) void card.toggle(s!.mode as 'live' | 'offline', true);
-});
 document.querySelector('#dap-volume')!.closest('.knob')!.addEventListener('knob-change', (e) => setVolume((e as CustomEvent).detail.value));
 // Stop ends whatever plays; it is disabled while nothing does.
 stopAll.addEventListener('click', () => end());
 onSession((s) => {
-  for (const c of cards) c.sessionChanged(s);
+  current?.sessionChanged(s);
   stopAll.disabled = !s;
   if (!s) shadcn().tacho.value(master, -60);
 });
@@ -72,7 +99,7 @@ async function record(seconds: number): Promise<{ samples: number[]; switches: n
 
 /** What the page exposes for make e2e: its cards, readiness, the session, the loudest output sample since the last
  * reset of `peak`, and a recorder of the output. */
-const docs = { cards: cards.map((c) => c.path), ready: false, isolated: liveReady(), session: null as string | null, peak: 0, record };
+const docs = { cards: [...views.keys()].filter((k) => k.includes('/')), ready: false, isolated: liveReady(), session: null as string | null, peak: 0, record };
 (globalThis as { __docs?: typeof docs }).__docs = docs;
 
 // One animation loop: the playing session draws its card and the output meter follows the master.
@@ -115,6 +142,15 @@ mode.addEventListener('change', () => {
 });
 
 // Routes: #/ (top), #/<group> (a section), #/<group>/<module> (a card).
+let showing: Promise<void> = Promise.resolve(), started = false;
+// The link that started the navigation: the browser stays in view after its own links (Back, a section, a module),
+// the brand link goes to the top. A click that navigates nowhere is replaced by the next or cleared by a commit.
+let clicked: { href: string; inBrowser: boolean } | null = null;
+document.addEventListener('click', (e) => {
+  const a = (e.target as Element).closest?.<HTMLAnchorElement>('a[data-router-link]');
+  if (a) clicked = { href: a.href, inBrowser: !!a.closest('#modules') };
+}, true);
+const modules = document.getElementById('modules')!;
 const router = createRouter({
   mode: 'hash',
   scroll: 'manual',
@@ -122,25 +158,20 @@ const router = createRouter({
   prepare({ to }) {
     return {
       commit() {
-        const target = to.routeId === 'module' ? document.getElementById(`${to.params.group}-${to.params.name}`)
-          : to.routeId === 'group' ? document.getElementById(to.params.group!) : null;
-        if (!target) {
-          window.scrollTo({ top: 0 });
-          return;
-        }
-        target.scrollIntoView({ block: 'start' });
-        if (target.classList.contains('dap-card')) {
-          target.removeAttribute('data-focused');
-          void target.offsetWidth;
-          target.setAttribute('data-focused', '');
-          document.title = `${target.dataset.name} · defuss-audio-processors`;
-        }
+        const key = to.routeId === 'module' ? `${to.params.group}/${to.params.name}` : to.routeId === 'group' ? to.params.group! : '';
+        // the browser comes into view on a section or a module, and on its own Back; the brand link goes to the top
+        const inBrowser = clicked?.href === to.href && clicked.inBrowser;
+        clicked = null;
+        showing = show(key, inBrowser);
+        if (key !== '' || inBrowser) modules.scrollIntoView({ block: 'start' });
+        else if (started) window.scrollTo({ top: 0 });
       },
     };
   },
 });
 router.attachLinks(document);
 await router.start();
-for (const el of query('.dap-card')) el.setAttribute('data-ready', '');
+await showing;
+started = true;
 docs.ready = true;
-log('docs ready', { cards: cards.length, isolated: liveReady() });
+log('docs ready', { cards: docs.cards.length, isolated: liveReady() });

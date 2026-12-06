@@ -8,7 +8,8 @@
 // VERIFIED: two builds on one machine write identical bytes; make e2e rebuilds into tmp/ and fails when docs/ differs.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { catalog, renderSections } from '../site/catalog.ts';
+import { catalog, renderBrowser } from '../site/catalog.ts';
+import { highlighter } from '../site/highlight.ts';
 import { recordings, wav16 } from './docs-audio.ts';
 
 const root = resolve(import.meta.dir, '..');
@@ -91,9 +92,9 @@ writeFileSync(join(out, 'app.js'), await bundle.outputs[0]!.text());
 
 // The cards, rendered from the package's own specs and doc comments.
 const cards = await catalog(root, (path) => import(join(root, 'src', `${path}.ts`)));
-const { sections, index } = renderSections(cards);
+const { browser, index } = renderBrowser(cards);
 const processors = cards.filter((c) => c.processor).length, tools = cards.length - processors;
-const facts = `<li><b>${processors}</b> processors</li><li><b>${tools}</b> analysis tools</li><li><b>${cards.length * 2}</b> ways to hear them</li><li><b>v${pkg.version}</b> GPL-3.0</li>`;
+const facts = `<li><b>${processors}</b> audio processors</li><li><b>${tools}</b> analysis processors</li><li><b>${cards.length * 2}</b> live and offline demos</li><li><b>v${pkg.version}</b> GPL-3.0</li>`;
 const css = SHADCN_CSS.map((n) => `<link rel="stylesheet" href="./vendor/shadcn/${file(n, 'css')}" />`).join('\n');
 const js = SHADCN_JS.map((n) => `<script type="module" src="./vendor/shadcn/${file(n, 'js')}"></script>`).join('\n');
 const html = readFileSync(join(root, 'site/index.html'), 'utf8')
@@ -102,7 +103,8 @@ const html = readFileSync(join(root, 'site/index.html'), 'utf8')
   .replace('IMPORT_MAP', JSON.stringify({ imports }, null, 1))
   .replace('<!--INDEX-->', index)
   .replace('<!--FACTS-->', facts)
-  .replace('<!--SECTIONS-->', sections);
+  .replace('<!--INSTALL-->', (await highlighter())('bun add defuss-audio-processors', 'shellscript'))
+  .replace('<!--SECTIONS-->', browser);
 writeFileSync(join(out, 'index.html'), html);
 cpSync(join(root, 'site/site.css'), join(out, 'site.css'));
 cpSync(join(root, 'site/coi.js'), join(out, 'coi.js'));

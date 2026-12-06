@@ -72,6 +72,10 @@ const LAYOUTS: Record<string, [string, readonly string[]][]> = {
   synth_lfo: [['Rate', ['sync', 'frequency', 'tempo', 'bpm', 'note']], ['Shape', ['shape', 'smoothMode', 'smoothTime']],
     ['Phase', ['mode', 'phase', 'stereo', 'fade', 'delay']]],
   step_gate: [['Rhythm', ['bpm', 'division', 'steps', 'swing']], ['Shape', ['length', 'attack', 'release', 'depth', 'stereo']], ['Steps', steps(1, 16)]],
+  sine: [['Pitch', ['note', 'cents']], ['Wave', ['phase', 'polarity']], ['Output', ['level', 'antialias']]],
+  saw: [['Pitch', ['note', 'cents']], ['Wave', ['direction', 'phase', 'polarity']], ['Output', ['level', 'antialias']]],
+  triangle: [['Pitch', ['note', 'cents']], ['Wave', ['symmetry', 'phase', 'polarity']], ['Output', ['level', 'antialias']]],
+  square: [['Pitch', ['note', 'cents']], ['Wave', ['width', 'phase', 'polarity']], ['Output', ['level', 'antialias']]],
   sample_source: [['Pitch', ['transpose', 'tune']], ['Playback', ['loop', 'bounce', 'randomStart']], ['Output', ['level', 'pan']]],
   portamento_slope: [['Glide', ['source', 'target', 'time', 'slope']], ['Voices', ['scale', 'force', 'notesHeld']]],
 };

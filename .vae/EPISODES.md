@@ -196,3 +196,9 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T23:55:26Z s=b1183a63 FINDING e2e/docs.ts:293 learn=none: lint catches it
 2026-12-05T23:55:26Z s=b1183a63 FINDING tests/effects/compressor.test.ts + site/curves.ts learn=none: refactor
 2026-12-06T12:02:32Z s=b1183a63 FINDING site/stereo-field.ts (method) learn=none: recorded in ARCH.md and the module header; tests place mono, one-sided and out-of-phase signals
+2026-12-06T13:30:12Z s=b1183a63 FINDING site/app.ts:router commit learn=none: scroll position is a presentation detail the user did not specify; probed, not pinned by a test
+2026-12-06T13:30:12Z s=b1183a63 FINDING site/app.ts:show, site/catalog.ts:renderBrowser learn=none: accessibility fix; no requirement to pin
+2026-12-06T13:30:12Z s=b1183a63 FINDING c/producers/ARCH.md:Oscillators learn=none: prose gate B01 flags HYPOTHESIS in verified-only pages
+2026-12-06T13:30:12Z s=b1183a63 FINDING README.md:7 learn=none: doc corrected from the source table
+2026-12-06T13:30:12Z s=b1183a63 FINDING site/site.css learn=none: dead CSS
+2026-12-06T13:30:12Z s=b1183a63 FINDING tests/producers/oscillator.test.ts learn=none: test harness corrections; the acceptance criteria are unchanged

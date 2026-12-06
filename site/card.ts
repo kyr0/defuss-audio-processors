@@ -19,12 +19,14 @@ export const shadcn = () => df$.shadcn;
 export const query = (s: string | Element) => df$(s);
 export const morph = (el: Element, html: string) => df$.morph(el, html);
 
-/** The selected input, as the transport shows it. */
-export const selection = { input: 'keys' as Input };
 /** Session starts on the page: a start that finishes after a later one began, on any card, is dropped, so a slow render
  * or a microphone take never takes over from what the visitor started since; a count per card missed starts on other
  * cards. VERIFIED: e2e/docs.ts starts an fft microphone take, then chorus live, and chorus stays the session. */
 const starts = { count: 0 };
+/** Drops every start still pending: its card has left the page (site/app.ts shows one card at a time). */
+export function supersede(): void {
+  starts.count++;
+}
 /** Seconds of microphone an analyzer records for Render. */
 const TAKE_SECONDS = 5;
 
@@ -60,14 +62,9 @@ export abstract class Card {
 
   private readonly picker: HTMLSelectElement | null;
 
-  /** The card's input: its own picker's choice, else the page's. */
+  /** The card's input: its own picker's choice (the keys on a card without one, which hears no input). */
   input(): Input {
-    return (this.picker?.value || selection.input) as Input;
-  }
-
-  /** True when the card plays the page's input (no picker, or the picker on "page input"). */
-  followsPage(): boolean {
-    return !this.picker?.value;
+    return (this.picker?.value || 'keys') as Input;
   }
 
   /** True when the card can record a take from the microphone for Render (the analyzers). */
@@ -140,7 +137,7 @@ export abstract class Card {
     if (mine) this.el.dataset.active = mine.mode;
     else delete this.el.dataset.active;
     this.liveButton.setAttribute('aria-pressed', String(mine?.mode === 'live'));
-    this.liveButton.querySelector('span')!.textContent = mine?.mode === 'live' ? 'Stop live' : 'Live';
+    this.liveButton.querySelector('span')!.textContent = mine?.mode === 'live' ? 'Stop live demo' : 'Live demo';
   }
 
   /** Called once when the card's session ends. */

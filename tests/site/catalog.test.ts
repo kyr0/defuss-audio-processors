@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { catalog, controls, renderCard, renderSections } from '../../site/catalog.ts';
+import { catalog, controls, renderBrowser, renderCard } from '../../site/catalog.ts';
 import { grouped } from '../../site/layouts.ts';
 
 const root = join(import.meta.dir, '../..');
@@ -139,8 +139,32 @@ describe('docs catalog', () => {
     for (const path of ['modulators/synth_lfo', 'modulators/random_lfo']) expect(`${path} ${html(path).includes('data-shape')}`).toBe(`${path} true`);
   });
 
-  test('the sections link every card by its route', () => {
-    const { sections } = renderSections(cards);
-    for (const card of cards) expect(sections).toContain(`href="#/${card.path}"`);
+  // A module exported as `export const x: Processor = {` (sample_source) showed its first doc comment, a helper's
+  // ("Throws unless ..."), until describe() matched the export without its ` =` (2026-12-06).
+  test("each card describes its module from the export's own doc comment", () => {
+    expect(cards.find((c) => c.path === 'producers/sample_source')!.description).toStartWith('Sample player');
+  });
+
+  // Requested 2026-12-06: the sections as big links, a section as its modules' links, a module as its card, each
+  // view in a template until its route shows it.
+  test('the browser links every section and every module by its route, and holds each card in a template', () => {
+    const { browser } = renderBrowser(cards);
+    const views = [...browser.matchAll(/<template data-view="([^"]*)"/g)].map((m) => m[1]);
+    for (const card of cards) {
+      expect(browser).toContain(`href="#/${card.path}"`);
+      expect(views).toContain(card.path);
+    }
+    for (const g of new Set(cards.map((c) => c.group))) {
+      expect(browser).toContain(`href="#/${g}"`);
+      expect(views).toContain(g);
+    }
+    // each section card has a See all link, and its badges link their modules (requested 2026-12-06)
+    const home = browser.slice(0, browser.indexOf('<template'));
+    for (const g of new Set(cards.map((c) => c.group))) expect(home).toContain(`class="btn dap-see-all" data-size="sm" href="#/${g}"`);
+    for (const card of cards) expect(home).toContain(`<a class="badge" data-variant="secondary" href="#/${card.path}" data-router-link>`);
+    // each module link carries a Demo button (requested 2026-12-06)
+    expect(browser.match(/class="btn dap-demo"/g)!.length).toBe(cards.length);
+    // the page starts on the sections: no card's controls outside a template
+    expect(browser.replace(/<template[\s\S]*?<\/template>/g, '')).not.toContain('class="card dap-card"');
   });
 });

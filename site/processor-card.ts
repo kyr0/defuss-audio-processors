@@ -84,7 +84,8 @@ export class ProcessorCard extends Card {
     this.kind = el.dataset.kind!;
     for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-param]')) {
       const knob = input.closest('.knob');
-      const changed = () => this.changed(input.dataset.param!, this.value(input));
+      // a card's own control (data-site), such as the crossover's band levels, never reaches the module
+      const changed = () => (input.closest('[data-site]') ? this.bands?.() : this.changed(input.dataset.param!, this.value(input)));
       if (knob) knob.addEventListener('knob-change', changed);
       else input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', changed);
     }
@@ -199,7 +200,7 @@ export class ProcessorCard extends Card {
   params(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const input of this.el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-param]'))
-      if (!input.closest('[data-capacity]')) out[input.dataset.param!] = this.value(input);
+      if (!input.closest('[data-capacity], [data-site]')) out[input.dataset.param!] = this.value(input);
     return out;
   }
 
@@ -422,6 +423,14 @@ export class ProcessorCard extends Card {
     return this.el.querySelector('[data-band-picker] [aria-pressed="true"]')?.getAttribute('value') ?? 'both';
   }
 
+  /** The crossover card's gain for its output channel k (0 and 1 the low band, 2 and 3 the high band): 0 when the
+   * picker leaves the band out, else the band's level knob. */
+  private bandGain(k: number): number {
+    const b = this.band(), low = k < 2;
+    if (b !== 'both' && (b === 'low') !== low) return 0;
+    return 10 ** (Number(this.el.querySelector<HTMLInputElement>(`[data-param="${low ? 'lowLevel' : 'highLevel'}"]`)?.value ?? 0) / 20);
+  }
+
   protected async live(g: Graph): Promise<Parts> {
     const processor = await this.module(), { spec } = processor, kind = this.kind, ctx = g.context;
     if (kind === 'match') return liveMatch(this.host(processor), g);
@@ -466,7 +475,7 @@ export class ProcessorCard extends Card {
     switch (kind) {
       case 'effect': case 'keyed': case 'generator': {
         tick = screen;
-        this.screenLabel.textContent = 'live · spectrum and waveform of the output';
+        this.screenLabel.textContent = 'the output';
         if (!src || !bridge) route = await routeLive(g, this.el, { dry: null, wet: live.output });
         else if (spec.name === 'delay_line') {
           // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
@@ -489,7 +498,7 @@ export class ProcessorCard extends Card {
         out.node.connect(split);
         gains.forEach((gn, k) => { split.connect(gn, k); gn.connect(merge, 0, k % 2); });
         route = await routeLive(g, this.el, { dry: src!.node, wet: merge, held: () => bridge!.frames - out.frames });
-        this.bands = () => { const b = this.band(); gains.forEach((gn, k) => gn.gain.setTargetAtTime(b === 'both' || (b === 'low') === (k < 2) ? 1 : 0, ctx.currentTime, 0.01)); };
+        this.bands = () => gains.forEach((gn, k) => gn.gain.setTargetAtTime(this.bandGain(k), ctx.currentTime, 0.01));
         this.bands();
         stops.push(() => { this.bands = null; });
         tick = screen;
@@ -672,8 +681,13 @@ export class ProcessorCard extends Card {
         break;
       }
       case 'split': {
-        const b = this.band();
-        play = [0, 1].map((k) => out[k]!.map((v, i) => (b === 'high' ? 0 : v) + (b === 'low' ? 0 : out[k + 2]![i]!)));
+        const [low, high] = [this.bandGain(0), this.bandGain(2)];
+        play = [0, 1].map((k) => out[k]!.map((v, i) => low * v + high * out[k + 2]![i]!));
+        // a band or level change renders again (requested 2026-12-06: the picker did nothing while a render played)
+        this.bands = () => {
+          clearTimeout(this.rerender);
+          this.rerender = setTimeout(() => { if (this.session?.mode === 'offline') void this.toggle('offline'); }, 150) as unknown as number;
+        };
         draw = () => this.drawPlayback(heard(), started, duration);
         break;
       }

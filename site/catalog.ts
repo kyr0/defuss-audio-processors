@@ -37,7 +37,7 @@ export const GROUPS = [
   { id: 'effects', title: 'Effects', blurb: 'Saturation, dynamics, EQ, modulation, stereo, pitch, delays, space and stutter.' },
   { id: 'filters', title: 'Filters', blurb: 'Filter models, crossovers and the resampling stages.' },
   { id: 'modulators', title: 'Modulators', blurb: 'Envelopes, LFOs, a trance gate and an envelope follower. Their output is the gain of the input here, so you hear them.' },
-  { id: 'producers', title: 'Producers', blurb: 'Sources: noise and a sample player that plays the selected input.' },
+  { id: 'producers', title: 'Producers', blurb: 'Sources: noise, a sample player, and band-limited sine, saw, triangle and square oscillators.' },
   { id: 'utilities', title: 'Utilities', blurb: 'Meters, loudness matching, glide and voice logic, resampling.' },
   { id: 'analysis', title: 'Analysis', blurb: 'FFT, pitch, loudness, stereo correlation, taps, notes, chords, key and tempo, in Wasm.' },
 ] as const;
@@ -181,7 +181,7 @@ export async function catalog(root: string, load: (path: string) => Promise<Reco
     const [symbol, processor] = entry as [string, Processor];
     const { spec } = processor;
     const kind = KINDS[spec.name] ?? (spec.inputs === 0 ? 'generator' : 'effect');
-    cards.push({ group, name, path, symbol, kind, processor, description: describe(file, `export const ${symbol} =`) });
+    cards.push({ group, name, path, symbol, kind, processor, description: describe(file, `export const ${symbol}`) }); // also `export const x: Processor =`
   }
   const highlight = await highlighter();
   for (const card of cards) card.importHtml = highlight(importLine(card));
@@ -335,8 +335,11 @@ function extras(card: Card): string {
       return `<div class="dap-tachos">${tacho('bpm', 'Tempo', 'data-format="number" data-unit="BPM" data-decimals="1" data-ticks="40" data-minor="3" data-sweep="240" data-rest="40"', 'min="40" max="240" value="40"', 'of the whole recording')}</div>`;
     case 'analysis/correlation_meter':
       return `<div class="dap-tachos">${tacho('correlation', 'Correlation', 'data-format="signed" data-decimals="2" data-ticks="0.5" data-minor="4" data-sweep="120" data-rest="0"', 'min="-1" max="1" low="0" high="0.5" optimum="1" value="0"', 'left against right')}</div><dl class="dap-stats" data-stats><div><dt>Correlation</dt><dd data-stat="correlation">-</dd></div><div><dt>Balance</dt><dd data-stat="balance">-</dd></div><div><dt>Side over mid</dt><dd data-stat="sideMid">-</dd></div></dl>`;
-    case 'filters/linkwitz_riley_filter':
-      return `<div class="toggle-group" role="group" aria-label="Band to hear" data-type="single" data-variant="outline" data-size="sm" data-band-picker><button class="toggle" type="button" aria-pressed="false" value="low">Low band</button><button class="toggle" type="button" aria-pressed="true" value="both">Both</button><button class="toggle" type="button" aria-pressed="false" value="high">High band</button></div>`;
+    case 'filters/linkwitz_riley_filter': {
+      // The bands' levels belong to the card, not the module (data-site): with them, Both is a two-band EQ.
+      const level = (name: string, text: string) => knob(id, { name, default: 0, min: -24, max: 12, unit: 'dB' }, 'sm', 'data-site', 0, false, text);
+      return `<div class="dap-rack"><div class="toggle-group" role="group" aria-label="Band to hear" data-type="single" data-variant="outline" data-size="sm" data-band-picker><button class="toggle" type="button" aria-pressed="false" value="low">Low band</button><button class="toggle" type="button" aria-pressed="true" value="both">Both</button><button class="toggle" type="button" aria-pressed="false" value="high">High band</button></div>${level('lowLevel', 'low band level')}${level('highLevel', 'high band level')}</div><p class="dap-mode-hint">Both sums the bands back: an allpass that sounds like the input, the crossover's point. Pick one band to hear the split at the cutoff, or set the bands' levels to hear it as a two-band EQ.</p>`;
+    }
     case 'effects/distortion': {
       // One panel per type (shown while that type is selected), then Vital's filter and mix around the module.
       const curve = `<figure class="dap-curve dap-transfer-figure">${transferMarkup('Distortion transfer curve')}<figcaption>Output against input from -1.5 to 1.5, full scale marked: the type's curve at its drive, measured from held levels (before the filter and the mix)</figcaption></figure>`;
@@ -368,15 +371,18 @@ function levelChange(card: Card): string {
 /** Cards that analyse what they hear also take the microphone, live and as a recorded take. */
 const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'utilities/peak_meter';
 
-/** A card's own input picker: on the cards of CARD_INPUTS (their recording first) and the analyzers (microphone too);
- * empty for the others, which play the page's input. The keyed and follower cards also get a picker for their key,
- * recordings only, since both play at once. */
+/** Cards whose module or tool hears no input: generators, the portamento slope and the legato filter's synth. */
+const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events'];
+
+/** A card's own input picker (requested 2026-12-06: every card with an input has one, and the page none): its
+ * recording of CARD_INPUTS first, else the keys; the analyzers also take the microphone. The keyed and follower cards
+ * also get a picker for their key, recordings only, since both play at once. */
 function inputPicker(card: Card): string {
-  const preferred = CARD_INPUTS[card.path], analyzer = ANALYZERS(card), key = KEY_INPUTS[card.path];
-  if (!preferred && !analyzer) return '';
+  if (NO_INPUT.includes(card.kind)) return '';
+  const preferred = CARD_INPUTS[card.path] ?? 'keys', analyzer = ANALYZERS(card), key = KEY_INPUTS[card.path];
   const id = card.path.replace('/', '-');
-  const options = [['', 'page input'], ...RECORDING_TITLES, ...(analyzer ? [['mic', 'Microphone']] : [])]
-    .map(([v, t]) => `<option value="${v}"${v === (preferred ?? '') ? ' selected' : ''}>${t}</option>`).join('');
+  const options = [...RECORDING_TITLES, ...(analyzer ? [['mic', 'Microphone']] : [])]
+    .map(([v, t]) => `<option value="${v}"${v === preferred ? ' selected' : ''}>${t}</option>`).join('');
   const picker = `<div class="dap-field dap-card-input"><label class="label" for="${id}-input">${INPUT_LABELS[card.path] ?? 'Input'}:</label><select class="select" data-size="sm" id="${id}-input" data-card-input>${options}</select></div>`;
   if (!key) return picker;
   const keys = RECORDING_TITLES.map(([v, t]) => `<option value="${v}"${v === key.recording ? ' selected' : ''}>${t}</option>`).join('');
@@ -435,27 +441,60 @@ const ICON = (name: string) => `<i data-lucide="${name}" aria-hidden="true"></i>
 
 /** One card's HTML. */
 const importLine = (card: Card) => `import { ${card.symbol} } from 'defuss-audio-processors/${card.path}';`;
+/** A card's badge: its channels in and out, or "tool". */
+const channels = (card: Card) => { const spec = card.processor?.spec; return spec ? `${spec.inputs ?? 'n'} → ${spec.outputs ?? 'n'} channels` : 'tool'; };
 
 export function renderCard(card: Card): string {
   const id = card.path.replace('/', '-');
-  const spec = card.processor?.spec;
-  const io = spec ? `${spec.inputs ?? 'n'} → ${spec.outputs ?? 'n'}` : 'tool';
+  const spec = card.processor?.spec, io = channels(card);
   const { rack, events } = spec ? controls(card) : { rack: toolControls(card), events: '' };
 
   return `<article class="card dap-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}"${spec ? ` data-inputs="${spec.inputs ?? 2}" data-outputs="${spec.outputs ?? 2}"` : ''}>
 <div class="card-header dap-card-head"><div class="dap-card-title"><h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
 <div class="card-content dap-card-body">${screens(card)}${routing(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
-<div class="card-footer dap-card-foot"><button class="btn" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live</span></button><button class="btn" data-variant="outline" type="button" data-action="offline">${ICON('cpu')} <span>Render offline</span></button><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
+<div class="card-footer dap-card-foot"><button class="btn" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button><button class="btn" data-variant="outline" type="button" data-action="offline">${ICON('cpu')} <span>Render offline demo</span></button><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;
 }
 
 /** The sections of the page and the index links of the header. */
-export function renderSections(cards: Card[]): { sections: string; index: string } {
-  const sections = GROUPS.map((g) => {
-    const list = cards.filter((c) => c.group === g.id);
-    if (!list.length) return '';
-    return `<section class="dap-section" id="${g.id}" aria-labelledby="${g.id}-title"><header class="dap-section-head"><span class="dap-eyebrow">// ${g.id} · ${list.length}</span><h2 id="${g.id}-title">${g.title}</h2><p>${esc(g.blurb)}</p><nav class="dap-chips" aria-label="${g.title}">${list.map((c) => `<a class="badge" data-variant="secondary" href="#/${c.path}" data-router-link>${c.name}</a>`).join('')}</nav></header><div class="dap-grid">${list.map(renderCard).join('\n')}</div></section>`;
-  }).join('\n');
+/** The sections' pictures: line drawings in the theme's colours, 64 units square. */
+const SECTION_ICONS: Record<string, string> = {
+  // a sine and the same wave clipped
+  effects: '<path d="M4 32c6-20 14-20 20 0s14 20 20 0 14-20 16-8" class="dap-icon-a"/><path d="M4 40h6l4-14h12l4 14h12l4-14h12l2 8" class="dap-icon-b"/>',
+  // a lowpass response with its resonance, over a frequency axis
+  filters: '<path d="M6 54h52M6 10v44" class="dap-icon-axis"/><path d="M8 26h22c6 0 8-10 12-10s6 14 8 22 4 14 6 16" class="dap-icon-a"/><circle cx="42" cy="16" r="3" class="dap-icon-b"/>',
+  // an envelope's attack, decay, sustain and release over an LFO
+  modulators: '<path d="M6 52l10-38 10 16h14l12 22" class="dap-icon-a"/><path d="M6 40c5-8 9-8 13 0s8 8 13 0 8-8 13 0 8 8 13 0" class="dap-icon-b"/>',
+  // a saw and a square, the oscillators' waves
+  producers: '<path d="M6 28l14-14v14l14-14v14l14-14v14l10-10" class="dap-icon-a"/><path d="M6 50V38h12v12h12V38h12v12h12V38" class="dap-icon-b"/>',
+  // three faders
+  utilities: '<path d="M16 8v48M32 8v48M48 8v48" class="dap-icon-axis"/><rect x="10" y="34" width="12" height="7" rx="2" class="dap-icon-a"/><rect x="26" y="16" width="12" height="7" rx="2" class="dap-icon-b"/><rect x="42" y="40" width="12" height="7" rx="2" class="dap-icon-a"/>',
+  // a spectrum and its peak line
+  analysis: '<path d="M8 56V40M16 56V28M24 56V34M32 56V18M40 56V30M48 56V42M56 56V48" class="dap-icon-a"/><path d="M6 36l10-12 8 6 8-16 8 12 8 8 8 6" class="dap-icon-b"/>',
+};
+const sectionIcon = (id: string) => `<svg class="dap-section-icon" viewBox="0 0 64 64" aria-hidden="true">${SECTION_ICONS[id] ?? ''}</svg>`;
+
+/** A module's card in its section's list: name, channels, a Demo button top right (requested 2026-12-06), what it
+ * does and its import line, all one link; the button is a span, as a link holds no button. */
+function moduleLink(card: Card): string {
+  return `<a class="card dap-module-link" href="#/${card.path}" data-router-link><span class="dap-module-head"><span class="dap-card-title"><span class="card-title">${card.name}</span><span class="badge" data-variant="outline">${channels(card)}</span></span><span class="btn dap-demo" data-size="sm" aria-hidden="true">Demo ${ICON('arrow-right')}</span></span><span class="card-description">${esc(card.description)}</span><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></a>`;
+}
+
+/** The module browser under the hero (requested 2026-12-06): the sections as big links, a section as its modules'
+ * links, a module as its card. Every view but the first waits in a template, so the page holds the controls of the
+ * one card shown, not all of them; site/app.ts swaps the views on the routes #/, #/<section> and #/<section>/<module>. */
+export function renderBrowser(cards: Card[]): { browser: string; index: string } {
+  const groups = GROUPS.map((g) => ({ ...g, list: cards.filter((c) => c.group === g.id) })).filter((g) => g.list.length);
+  // A section card is one link through its See all button, which covers the card; its badges, links themselves, lie
+  // above that cover and open their module (requested 2026-12-06). A link inside a link is not valid HTML.
+  const home = `<div class="dap-sections">${groups.map((g) => `<div class="card dap-section-card">${sectionIcon(g.id)}<div class="dap-section-text"><div class="dap-section-top"><span class="dap-eyebrow">// ${g.id} · ${g.list.length}</span><a class="btn dap-see-all" data-size="sm" href="#/${g.id}" data-router-link aria-label="See all ${g.title}">See all ${ICON('arrow-right')}</a></div><span class="dap-section-title">${g.title}</span><span class="dap-section-blurb">${esc(g.blurb)}</span><nav class="dap-chips" aria-label="${g.title}">${g.list.map((c) => `<a class="badge" data-variant="secondary" href="#/${c.path}" data-router-link>${c.name}</a>`).join('')}</nav></div></div>`).join('')}</div>`;
+  const view = (key: string, title: string, back: string, html: string) => `<template data-view="${key}" data-title="${esc(title)}" data-back="${back}">${html}</template>`;
+  const templates = [
+    view('', 'Modules', '', home),
+    ...groups.map((g) => view(g.id, g.title, '', `<div class="dap-modules">${g.list.map(moduleLink).join('')}</div>`)),
+    ...cards.map((c) => view(c.path, c.name, c.group, renderCard(c))),
+  ].join('\n');
+  const browser = `<section class="dap-browser" id="modules" aria-labelledby="dap-browser-title"><header class="dap-browser-head"><a class="btn" data-variant="outline" data-size="sm" href="#/" data-router-link data-back hidden>${ICON('arrow-left')} Back</a><h2 id="dap-browser-title" data-browser-title tabindex="-1">Modules</h2></header><div class="dap-browser-view" data-browser-view>${home}</div>${templates}</section>`;
   const index = GROUPS.map((g) => `<li class="nav-menu-item"><a class="nav-menu-link" href="#/${g.id}" data-router-link>${g.title}</a></li>`).join('');
-  return { sections, index };
+  return { browser, index };
 }
