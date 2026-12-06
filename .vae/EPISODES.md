@@ -224,3 +224,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T18:50:06Z s=4f09d0b7 FINDING site/beats.ts:1-3, site/tempo.ts:8-9 learn=none: comment wording
 2026-12-06T18:58:27Z s=4f09d0b7 FINDING c/lib/smooth.h one-pole corner (reported by q-pitch and q-dynamics) learn=none: audibility of a C1 corner in a 10 ms glide is not established; falsifier: a listening or masking test at crest-phase jumps
 2026-12-06T19:07:55Z s=4f09d0b7 FINDING README.md/c/effects/ARCH.md learn=none: pages; the prose check passed
+2026-12-06T19:19:28Z s=4f09d0b7 FINDING c/effects/clipper.h P2b learn=none: a measured negative result recorded in the header; no code to test

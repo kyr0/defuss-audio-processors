@@ -13,7 +13,7 @@ static uint32_t chs;
 
 static int module_init(float sample_rate, uint32_t channels, float capacity) {
   (void)capacity;
-  void *memory = dap_alloc(dap_clipper_bytes(channels));
+  void *memory = dap_alloc(dap_clipper_bytes(channels, sample_rate));
   if (!memory) return DAP_E_MEMORY;
   chs = channels;
   dap_clipper_init(&clipper, sample_rate, channels, memory);

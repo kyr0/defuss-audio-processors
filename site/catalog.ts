@@ -113,7 +113,7 @@ const PRESETS: Record<string, Record<string, number>> = {
   parametric_eq: { b1Type: 4, b1Frequency: 80, b3Type: 1, b3Gain: -6, b3Q: 1.4, b6Type: 1, b6Gain: 8, b6Q: 2, b7Type: 3, b7Gain: 6 },
   clipper: { drive: 12, knee: 0.3 },
   // the voice from 1.5 kHz at full drive and amount: the keys hold -61 dBFS RMS above 3 kHz, too little to excite audibly;
-  // this raises the voice's content above 8 kHz by 5.8 dB (measured 2026-12-06, the user's choice)
+  // this raises the voice's content above 8 kHz by 6.2 dB at the 2x default (5.8 dB at 1x; measured 2026-12-06, the user's choice)
   exciter: { frequency: 1500, amount: 1, drive: 24, even: 0.5 },
   // wide highs over a narrow low-mid and a mono bass, the usual master imaging
   stereo_imager: { width: 1, monoBelow: 120, lowWidth: 0.5, highWidth: 1.6, lowCrossover: 250, highCrossover: 4000 },
@@ -140,7 +140,8 @@ const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'st
  * mode exists to show, so site/routing.ts pauses the match while one is selected (decided 2026-12-06,
  * plans/2026-12-06_17-57_sound-controls-speed.md: on the keys the imager's mid and side played 1.4 dB apart with the
  * match on). The control carries the values as data-solo. */
-const SOLO: Record<string, Record<string, readonly number[]>> = { stereo_imager: { output: [1, 2] }, dynamic_eq: { listen: [1] }, sidechain_eq: { listen: [1] } };
+const SOLO: Record<string, Record<string, readonly number[]>> = { stereo_imager: { output: [1, 2] }, dynamic_eq: { listen: [1] }, sidechain_eq: { listen: [1] },
+  clipper: { delta: [1] }, exciter: { listen: [1] } };
 
 /** Cards that start on a recording of their own, each with its own input picker: time effects and the gate need short
  * sounds with silence between, which the dense page recordings lack; the drum effects and the tempo detector need a

@@ -4,11 +4,13 @@ import { defineProcessor } from '../processor.ts';
 /** Clipper, one output per input channel: the input times `drive` (dB) through a curve that is linear up to (1 - knee)
  * x ceiling and bends on a cubic to exactly `ceiling` (dBFS) with zero slope; knee 0 clips hard. At oversampling 2x,
  * 4x (default) or 8x, IIR halfbands and antiderivative antialiasing keep the clipping's harmonics from folding back;
- * 1x runs the plain curve and passes everything below the knee bit for bit. With `safety` off (default) the
+ * 1x runs the plain curve and passes everything below the knee bit for bit. `mix` blends the clipped signal with the
+ * driven input taken through the same filters (parallel clipping), `delta` on outputs what the clipping removes (the
+ * driven input minus the mixed signal), and `output` (dB) scales the result. With `safety` off (default) the
  * oversampled output can overshoot the ceiling by the halfbands' ringing (measured up to +2.6 dB on a hot 5 kHz sine,
- * +0.07 dB at 110 Hz): follow it with the true-peak limiter (effects/limiter) where the ceiling must hold, or turn
- * `safety` on, which clamps every sample to the ceiling at the cost of part of the antialiasing. No integer latency:
- * the oversampled path delays by 3.4 to 4.9 samples of phase. */
+ * +0.07 dB at 110 Hz). `safety` on holds every output sample at or below the ceiling: at 2x and above with a smooth
+ * lookahead gain that keeps the antialiasing and adds 1 ms of latency (`clipperLatency`), at 1x with a clamp. Without
+ * the safety stage there is no integer latency: the oversampled path delays by 3.4 to 4.9 samples of phase. */
 export const clipper = defineProcessor({
   name: 'clipper',
   wasm: new URL('../../wasm/effects/clipper.wasm', import.meta.url),
@@ -18,6 +20,17 @@ export const clipper = defineProcessor({
     { name: 'knee', default: 0, min: 0, max: 1 },
     { name: 'oversampling', default: 2, min: 0, max: 3, values: ['1x', '2x', '4x', '8x'] },
     { name: 'safety', default: 0, min: 0, max: 1, values: ['off', 'on'] },
+    { name: 'output', default: 0, min: -24, max: 24, unit: 'dB' },
+    { name: 'mix', default: 1, min: 0, max: 1 },
+    { name: 'delta', default: 0, min: 0, max: 1, values: ['off', 'on'] },
   ],
 });
 export const { spec, load, render, live } = clipper;
+
+/** The clipper's latency in samples at `sampleRate` for the given parameters (the spec's defaults where left out): the
+ * safety stage's lookahead, round(0.001 x sampleRate) and at least 1, with `safety` on at 2x and above; 0 otherwise.
+ * As in c/effects/clipper.h. A render needs a `tail` of at least this many frames, or the end stays inside it. */
+export function clipperLatency(sampleRate: number, params: { safety?: number; oversampling?: number } = {}): number {
+  const safety = (params.safety ?? 0) >= 0.5, stages = Math.min(3, Math.max(0, Math.floor((params.oversampling ?? 2) + 0.5)));
+  return safety && stages > 0 ? Math.max(1, Math.floor(Math.fround(sampleRate) * 0.001 + 0.5)) : 0;
+}

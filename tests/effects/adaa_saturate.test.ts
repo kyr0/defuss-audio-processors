@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { adaaSaturate } from '../../src/effects/adaa_saturate.ts';
+import { clickScore } from '../click.ts';
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
+import { design, groupDelayDc, Oversampler, STAGES } from '../lib/halfband_reference.ts';
+import { aliasing as planAliasing, BINS } from './aliasing.ts';
 
 const curves: [string, (x: number) => number][] = [
   ['tanh', Math.tanh],
@@ -108,11 +111,110 @@ describe('saturate: output and mix', () => {
     }
   });
 
-  test('at mix 0 the curve keeps following the input: raising the mix continues without a step', async () => {
+  // Since 2026-12-06 the mix glides (10 ms one-pole, plan P1) instead of jumping; once the glide has reached 1 the
+  // output is the curve's alone again, bit for bit, because the curve kept following the input at mix 0.
+  test('at mix 0 the curve keeps following the input: raising the mix glides to the curve alone', async () => {
+    const long = noise(16000, 3, 0.8);
     const events = [{ frame: 0, param: 'mix', value: 0 }, { frame: 1001, param: 'mix', value: 1 }];
-    const [wet] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12 } });
-    const [y] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12 }, events });
-    expect(same(y!.subarray(0, 1001), x.subarray(0, 1001))).toBe(true);
-    expect(same(y!.subarray(1001), wet!.subarray(1001))).toBe(true);
+    const [wet] = await adaaSaturate.render({ sampleRate: SR, input: [long], params: { drive: 12 } });
+    const [y] = await adaaSaturate.render({ sampleRate: SR, input: [long], params: { drive: 12 }, events });
+    expect(same(y!.subarray(0, 1001), long.subarray(0, 1001))).toBe(true);
+    // the glide snaps to 1 within 1e-6 of it, after 14 time constants (6,631 samples at 48 kHz)
+    expect(same(y!.subarray(1001 + 7000), wet!.subarray(1001 + 7000))).toBe(true);
+    // half way: 1 - e^-1 of the way after 480 samples
+    const at = 1001 + 480, mix = (y![at]! - long[at]!) / (wet![at]! - long[at]!);
+    expect(mix).toBeCloseTo(1 - Math.exp(-481 / 480), 2);
+  });
+});
+
+/** The module above 1x as its header documents it, in double: the input up through HIIR's halfbands, the curve's ADAA
+ * mean on every oversampled sample (drive inside), back down; the dry path averages the oversampled input, (a + b) / 2,
+ * through its own decimator; out = mix * output * wet + (1 - mix) * dry. */
+function model(x: Float32Array, p: { shape: number; drive: number; output?: number; mix?: number; oversampling: number }): Float64Array {
+  const f = Math.fround, [, curve] = curves[p.shape]!, g = f(10 ** (p.drive / 20));
+  const F = [
+    (u: number) => Math.abs(u) + Math.log1p(Math.exp(-2 * Math.abs(u))) - Math.LN2,
+    (u: number) => (Math.abs(u) <= 1 ? 0.5 * u * u : Math.abs(u) - 0.5),
+    (u: number) => (Math.abs(u) <= 1 ? u * u * (0.75 - 0.125 * u * u) : Math.abs(u) - 0.375),
+  ][p.shape]!;
+  const os = new Oversampler(p.oversampling, f), dryOs = new Oversampler(p.oversampling, f);
+  const mix = f(p.mix ?? 1), o = f(10 ** ((p.output ?? 0) / 20)), y = new Float64Array(x.length);
+  let x1 = 0, prev = 0;
+  for (let i = 0; i < x.length; i++) {
+    const up = os.up(x[i]!);
+    const dry = dryOs.down(up.map((b, j) => ((j === 0 ? prev : up[j - 1]!) + b) / 2));
+    const wet = os.down(up.map((b) => {
+      const u = g * f(b), d = u - x1, m = Math.abs(d) > 1e-6 ? (F(u) - F(x1)) / d : curve((u + x1) / 2);
+      x1 = u;
+      return m;
+    }));
+    prev = up[up.length - 1]!;
+    y[i] = mix * o * wet + (1 - mix) * dry;
+  }
+  return y;
+}
+
+describe('saturate: oversampling', () => {
+  test('at 2x and 4x the module equals the documented model, computed in double', async () => {
+    const x = Float32Array.from(noise(5000, 8, 1), (v, i) => v * (0.1 + i / 2500));
+    const cases = [
+      { shape: 0, drive: 12, oversampling: 1 }, { shape: 1, drive: 18, oversampling: 2 }, { shape: 2, drive: 6, oversampling: 1, mix: 0.4, output: -6 },
+      { shape: 0, drive: 24, oversampling: 2, mix: 0.7, output: 3 }, { shape: 1, drive: 0, oversampling: 1, mix: 0 },
+    ];
+    for (const p of cases) {
+      const [y] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: p as Record<string, number> });
+      const want = model(x, p);
+      // measured 2026-12-06: at most 3.0e-6 (float halfbands against double ones)
+      expect({ ...p, error: maxDiff(y!, want) < 1e-5 }).toEqual({ ...p, error: true });
+    }
+  });
+
+  // Requested 2026-12-06 (plan P2c). The plan's figure at drive 18, 5 kHz / 1 kHz, measured 2026-12-06:
+  // tanh -23.4 / -89.8 (1x), -65.1 / -141.6 (2x), -84.2 / -141.0 (4x); hard -20.6 / -49.1, -49.3 / -72.5, -70.5 / -91.3;
+  // cubic -19.4 / -53.6, -53.4 / -86.4, -77.3 / -112.2.
+  test('oversampling cuts the aliasing at 5 kHz by at least 25 dB at 2x and 45 dB at 4x', async () => {
+    for (const shape of [0, 1, 2]) {
+      const base = await planAliasing(adaaSaturate, { drive: 18, shape }, BINS.k5);
+      const two = await planAliasing(adaaSaturate, { drive: 18, shape, oversampling: 1 }, BINS.k5);
+      const four = await planAliasing(adaaSaturate, { drive: 18, shape, oversampling: 2 }, BINS.k5);
+      expect({ shape, two: base - two >= 25, four: base - four >= 45 }).toEqual({ shape, two: true, four: true });
+    }
+  });
+
+  test('above 1x small signals pass the halfbands with the ADAA droop at the high rate and a fixed group delay', async () => {
+    const n = 8192, a = 1e-4, x = new Float32Array(n);
+    x[0] = a;
+    const delays = STAGES.map(([c, t]) => groupDelayDc(design(c, t)));
+    for (const oversampling of [1, 2]) {
+      const F = 2 ** oversampling;
+      for (const mix of [1, 0.5, 0]) {
+        const [y] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { oversampling, mix } });
+        // mix blends two copies of the same linear chain (tanh is linear to 3e-9 at 1e-4): no comb at any mix
+        for (let i = 0; i <= 45; i++) {
+          const hz = (i / 100) * SR, [re, im] = response(y!, hz);
+          const droop = 20 * Math.log10(Math.cos((Math.PI * hz) / (F * SR)));
+          expect(Math.abs(20 * Math.log10(Math.hypot(re, im) / a) - droop)).toBeLessThan(1e-3);
+        }
+        const phase = (hz: number) => Math.atan2(response(y!, hz)[1], response(y!, hz)[0]);
+        const measured = -(phase(20) - phase(10)) / ((2 * Math.PI * 10) / SR);
+        const stated = delays.slice(0, oversampling).reduce((s, d, i) => s + (2 * d - 1) / 2 ** (i + 1), 0) + 1 / (2 * F);
+        expect(measured).toBeCloseTo(stated, 2);
+        expect(Math.round(stated * 1000) / 1000).toBe([3.364, 4.481][oversampling - 1]!);
+      }
+    }
+  });
+
+  test('at 1x the new parameter changes nothing: oversampling 0 renders as the default', async () => {
+    const x = noise(3000, 6, 0.9);
+    const [a] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12, shape: 2, mix: 0.6 } });
+    const [b] = await adaaSaturate.render({ sampleRate: SR, input: [x], params: { drive: 12, shape: 2, mix: 0.6, oversampling: 0 } });
+    expect(same(a!, b!)).toBe(true);
+  });
+
+  test('output and mix glide: a jump from the default to 25% and 75% of the range scores a click below 3', async () => {
+    // Before 2026-12-06 they jumped: output 48.3, mix 13.8 (to 0.25) and 5.2 (to 0.75). Measured after: 0.29 to 1.01.
+    for (const oversampling of [0, 2])
+      for (const [param, value] of [['output', -12], ['output', 12], ['mix', 0.25], ['mix', 0.75]] as const)
+        expect({ oversampling, param, value, score: (await clickScore(adaaSaturate, param, value, { oversampling })) < 3 }).toEqual({ oversampling, param, value, score: true });
   });
 });

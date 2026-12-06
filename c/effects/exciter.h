@@ -1,4 +1,4 @@
-/* Harmonic exciter, one output per input channel: y = x + amount * HP(S(HP(x))). The input's top band, above
+/* Harmonic exciter, one output per input channel: y = x + amount * LP(HP(S(HP(x)))). The input's top band, above
    `frequency`, is saturated and the new harmonics, highpassed again, are added to the dry signal. The band enters the
    saturator at a set level whatever its own: divided by its RMS level, measured over 10 ms, and multiplied by it after.
 
@@ -27,7 +27,7 @@
    a -60 dBFS 4 kHz tone got its 3rd harmonic at -111.5 dB re the added fundamental, a -20 dBFS one at -31.8 dB.
    Divided by its level, every band meets the curve at drive 12 dB with an RMS of 1 and at 24 dB with 4, so drive is
    the amount of saturation and a quiet hi-hat gets the harmonics a loud one gets (both tones: 3rd harmonic -13.5 dB at
-   drive 18). The floor keeps silence and a recording's hiss below -80 dBFS out of the curve. The output stays scaled
+   drive 18 with the curve at 1x, -12.7 dB at 2x, where the high rate's average dulls 12 kHz less). The floor keeps silence and a recording's hiss below -80 dBFS out of the curve. The output stays scaled
    by the band's level: the exciter adds at most what the band holds, so a source with little top end gets little;
    a lower `frequency` reaches more of it. The level is a mean square over 10 ms, so it ripples by about 0.3% at
    twice a 3 kHz band and leads the curve by little more than an attack. It costs 15% (11.0 -> 12.7 ns per sample,
@@ -35,15 +35,52 @@
 
    Why this design: an exciter (a sidechain highpass, a harmonics generator, mixed back in) adds brightness that an EQ
    boost cannot, because it creates partials above the ones present. Saturating only the highpassed band keeps the bass
-   and mids out of the nonlinearity, so a loud kick drum does not modulate the hi-hat's harmonics. ADAA rather than
-   oversampling costs one antiderivative per sample and adds half a sample of delay to the wet path only; it also
-   low-passes the wet path by its average of consecutive samples, (1 + z^-1)/2, so the added signal falls by cos(pi f /
-   fs) (-1.25 dB at 8 kHz, -6 dB at 16 kHz at 48 kHz). The dry path is untouched.
+   and mids out of the nonlinearity, so a loud kick drum does not modulate the hi-hat's harmonics. ADAA costs one
+   antiderivative per sample and adds half a sample of delay to the wet path only; at 1x it also low-passes the wet path
+   by its average of consecutive samples, (1 + z^-1)/2, so the added signal falls by cos(pi f / fs) (-1.25 dB at 8 kHz,
+   -6 dB at 16 kHz at 48 kHz). The dry path is untouched.
+
+   Oversampling (plan P2d, 2026-12-06): with `oversampling` at 2x, the default, only the curve runs at twice the rate:
+   u = k h / L goes up through the polyphase IIR halfbands of c/lib/halfband.h (packed, both paths in one vector, for
+   one or two channels), the ADAA quotient of s runs on both oversampled samples, and the result comes down before it is
+   multiplied by L / k; the follower, both highpasses, the tone lowpass and the dry path stay at the base rate. At 1x
+   the module runs the code of 5c848f2 (bit for bit, below). Below the bend the wet path is the halfbands around the
+   high rate's average: cos(pi f / (2 fs)) (-0.30 dB at 8 kHz, -1.25 dB at 16 kHz at 48 kHz) and a DC group delay of
+   3.364 samples instead of 0.5. That lag moves where the added band and the dry add and where they partly cancel; the
+   two highpasses already turn the added band's phase, so 1x has such a cut too. Measured on the docs' voice (both
+   channels, frequency 1.5 kHz, even 0.5, amount 1; output over input energy, 2^19-point spectra; 1x -> 2x): drive 24
+   (the docs preset) -0.45 -> +0.08 dB from 1.5 to 4 kHz and 2.05 -> 1.87 dB from 4 to 8 kHz; drive 12 -1.36 -> +0.50
+   and 3.08 -> 2.72 dB; drive 0, where the added band is closest to a copy of the band, -1.89 -> +0.99 and 4.61 -> 3.40
+   dB. Through two cascaded RBJ 8 kHz highpasses (Q 1/sqrt 2), which reproduces 49b07fc's "+5.8 dB above 8 kHz" for the
+   preset, 5.82 -> 6.20 dB. The measured differences stay within 3 dB; at high drive the follower bounds the added band
+   (|s| L / k with |s| <= 1.43 at even 0.5: at drive 24, k = 3.96, its peaks stay under 0.36 of the band's RMS), so
+   its phase moves the sum less. Why not delay the dry to match: the dry path would no longer be the input, and amount
+   0 no longer the input bit for bit.
+   VERIFIED (2026-12-06, the plan's figure: bin-exact 5000.2 / 999.8 Hz sines at 0.5, 48 kHz, 65,536-point
+   Blackman-Harris after 16,384 frames, power outside 8 bins around each harmonic over the fundamental's), 1x -> 2x:
+   the docs preset -35.1 / -98.1 -> -69.8 / -141.6 dB; the defaults -59.9 / -148.3 -> -103.3 / -148.5 dB.
+   VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, 10 rounds of 1 s after 20 s of warm-up, median ns per
+   sample, stereo, Node 26.13.1 / Bun 1.4.3, load average about 9): the defaults, now 2x, 12.26 -> 30.09 / 13.64 ->
+   28.78 (x2.45 / x2.11): the antiderivative, which dominates, runs twice per sample; oversampling 1x 12.60 -> 12.36 /
+   13.55 -> 13.56 with identical output; tone 5 kHz at 2x 13.30 -> 31.63 / 14.00 -> 30.50; 1x with tone 5 kHz and
+   listen 12.51 -> 14.50 / 13.51 -> 15.67 (x1.16 / x1.16).
+
+   Listen and tone (plan section 3, 2026-12-06): `tone` lowpasses the added signal, after the second highpass, with a
+   12 dB per octave Butterworth TPT SVF at `tone` Hz (clamped to 0.49 fs); at 20,000 Hz, its default and top, there is
+   no lowpass, so the default is unchanged. `listen` on outputs amount x the added signal alone, what the exciter adds,
+   so the band and drive can be set by ear. All three glide (c/lib/smooth.h, 10 ms one-poles): the cutoff in octaves
+   (its coefficients per sample while it moves), the lowpass's share from 0 to 1 when tone leaves 20 kHz and back when
+   it returns (the lowpass starts from silence, at a share near 0), and the dry signal's gain from 1 to 0 for listen.
+   Why a share rather than a lowpass at 20 kHz: at 48 kHz that lowpass is -3 dB at 20 kHz, so switching it off at the
+   top would step the added treble; the share fades it out while the cutoff rises. While none of them glides and the
+   curve runs at 1x, the module runs the loop of 5c848f2.
 
    Parameters: frequency (Hz, 1000 to 16000, clamped to 0.49 fs, default 3000), drive (dB, 0 to 24, default 12: the
    band's RMS at the curve is drive - 12 dB),
-   even (0 to 1, default 0.3), amount (0 to 1, linear, default 0.25: the added signal's gain). A change applies from
-   the next sample; a drive or even change re-evaluates F at the stored input, so the next quotient stays valid. The
+   even (0 to 1, default 0.3), amount (0 to 1, linear, default 0.25: the added signal's gain), listen (0 off, 1 on,
+   default 0), tone (Hz, 1000 to 20000, default 20000: open), oversampling (0 1x, 1 2x, default 1). Frequency, drive,
+   even and amount apply from the next sample; listen and tone glide as above; an oversampling change clears the
+   halfbands. A drive or even change re-evaluates F at the stored input, so the next quotient stays valid. The
    wet chain runs at every setting, so raising amount from 0 starts from a running chain without a click; amount 0
    outputs the input itself, bit for bit. No latency on the dry path. Channels run in f32x4 lanes for the filters and
    in pairs of f64x2 lanes for the saturator; only the rare fallback near u = u1 calls libm's tanh, per lane.
@@ -51,27 +88,49 @@
    12 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo, defaults, Node 26.13.1 / Bun 1.4.3): 25.9 ->
    11.3 / 27.4 -> 12.7 (x0.44 / x0.46). Horner's scheme instead of Estrin's gave x0.69 / x0.74 (latency-bound), a
    second exp instead of the shared one x0.47 / x0.52.
+   VERIFIED (2026-12-06): at oversampling 1x, listen off and tone 20,000 Hz this build renders bit for bit what 5c848f2
+   renders (Object.is per sample, through both builds' render()): the defaults; the docs preset; frequency 12 kHz, drive
+   0, even 0, amount 0.7; amount 0; listen and tone set to their defaults; each at 44.1, 48 and 96 kHz with 1, 2, 3 and
+   6 channels of noise and sines with -0, a subnormal and a sample at +12 dBFS (60 renders). The default, 2x, renders
+   differently, by design.
    VERIFIED: per tests/effects/nonfinite.test.ts, one NaN and one infinite input sample leave the output finite again
    from the next process block on, at the clean render's level (fix of the 2026-12-05 review).
    VERIFIED: tests/effects/exciter.test.ts checks amount 0 bit for bit; a -140 dBFS sine (under the floor: the
-   saturator's linear regime) adding exactly amount x HP^2 x (1 + z^-1)/2 of itself within 1e-3 dB; the module against
-   a double-precision model of this header within 1e-5 of full scale on noise and sines; a -60 dBFS tone getting the
-   2nd and 3rd harmonics of a -20 dBFS one within 0.1 dB; and, at +24 dB drive, even 0.5, amount 1, the added energy
-   below frequency / 2 at least 30 dB under the added energy above frequency, for noise (frequency 1, 3 and 8 kHz:
-   42.5, 37.8 and 31.4 dB measured 2026-12-06) and for 5 kHz and 11 kHz sines (42.4 to 50.6 dB). */
+   saturator's linear regime) adding exactly amount x HP^2 x the curve's average of itself within 1e-3 dB, (1 + z^-1)/2
+   at 1x and the halfbands around the high rate's average at 2x; the module against a double-precision model of this
+   header within 1e-5 of full scale on noise and sines, at 1x and 2x, with listen and tone; a -60 dBFS tone getting the
+   2nd and 3rd harmonics of a -20 dBFS one within 0.1 dB; at +24 dB drive, even 0.5, amount 1, the added energy below
+   frequency / 2 at least 30 dB under the added energy above frequency, for noise (frequency 1, 3 and 8 kHz: 42.5, 37.8
+   and 31.4 dB at 1x, 42.9, 35.7 and 34.6 dB at 2x, measured 2026-12-06) and for 5 kHz and 11 kHz sines (42.4 to 50.6
+   dB at 1x, 37.0 to 64.9 dB at 2x); that 2x cuts the 5 kHz figure by at least 25 dB for the docs preset and the
+   defaults; that listen outputs the render minus its input (within 3.0e-8 measured) and silence at amount 0; that tone
+   at 4 kHz lowers the added energy above 8 kHz by more than 20 dB (22.3 dB measured); and that listen toggles and tone
+   jumps to 25% and 75% of its range score clicks below 3 (tests/click.ts: 0.15 to 1.00). */
 #ifndef DAP_EXCITER_H
 #define DAP_EXCITER_H
 
+#include "../lib/halfband.h"
 #include "../lib/matched_biquad.h"
+#include "../lib/smooth.h"
 #include "adaa_saturate.h"
 
-enum { DAP_EXCITER_FREQUENCY, DAP_EXCITER_DRIVE, DAP_EXCITER_EVEN, DAP_EXCITER_AMOUNT, DAP_EXCITER_PARAMS };
+enum {
+  DAP_EXCITER_FREQUENCY,
+  DAP_EXCITER_DRIVE,
+  DAP_EXCITER_EVEN,
+  DAP_EXCITER_AMOUNT,
+  DAP_EXCITER_LISTEN,
+  DAP_EXCITER_TONE,
+  DAP_EXCITER_OVERSAMPLING,
+  DAP_EXCITER_PARAMS
+};
 #define DAP_EXCITER_BIAS 0.5
 /* The level follower: its mean-square time constant, the floor it holds (-80 dBFS RMS), and the RMS the saturator sees
    at 0 dB drive (-12 dB): drive 12 dB puts the band's RMS at 1, where tanh bends clearly, drive 24 dB at 4. */
 #define DAP_EXCITER_FOLLOW_S 0.010
 #define DAP_EXCITER_FLOOR 1e-4
 #define DAP_EXCITER_REFERENCE 0.25
+#define DAP_EXCITER_OPEN 20000.0f /* tone at its top: no lowpass */
 
 /* Two double lanes (Wasm f64x2) for the antiderivative, and their bit patterns. */
 typedef double dap_exciter_d2 __attribute__((__vector_size__(16), __aligned__(16)));
@@ -79,15 +138,18 @@ typedef int64_t dap_exciter_l2 __attribute__((__vector_size__(16), __aligned__(1
 typedef float dap_exciter_f2 __attribute__((__vector_size__(8), __aligned__(8)));
 
 /* Per four channels: the two highpasses, the band's mean square and the ADAA memory (last scaled input and F of it),
-   lanes 0-1 and 2-3. */
+   lanes 0-1 and 2-3, the curve's oversampler and the tone lowpass. */
 typedef struct {
-  dap_svf4 hp1, hp2;
+  dap_svf4 hp1, hp2, lp;
   dap_exciter_d2 power[2], x1[2], f1[2];
+  dap_oversampler os;
 } dap_exciter_group;
 
 typedef struct {
-  float sample_rate, frequency, drive_db, even, amount;
-  dap_svf_coefs hp;
+  float sample_rate, frequency, drive_db, even, amount, tone;
+  dap_svf_coefs hp, lp;    /* lp: the tone lowpass at its target */
+  dap_smooth dry_s, tone_s, lp_s; /* the dry signal's gain (listen), the tone in octaves, the lowpass's share */
+  uint32_t listen, stages, lp_on;
   double scale, inv_scale, follow, odd, biased, tanh_b, logcosh_b; /* scale = drive gain x reference; odd = 1 - e, biased = e / c_b */
   uint32_t groups;
   dap_exciter_group *group;
@@ -182,6 +244,26 @@ DAP_INLINE void dap_exciter_set(dap_exciter *x, uint32_t param, float value) {
       dap_exciter_refresh(x);
       return;
     case DAP_EXCITER_AMOUNT: x->amount = dap_clamp(value, 0.0f, 1.0f); return;
+    case DAP_EXCITER_LISTEN:
+      x->listen = dap_clamp(value, 0.0f, 1.0f) >= 0.5f;
+      dap_smooth_set(&x->dry_s, x->listen ? 0.0f : 1.0f);
+      return;
+    case DAP_EXCITER_TONE: {
+      x->tone = dap_clamp(value, 1000.0f, DAP_EXCITER_OPEN);
+      float hz = dap_hz(x->tone, 1000.0f, DAP_EXCITER_OPEN, x->sample_rate);
+      dap_svf_lowpass(&x->lp, tan(DAP_PI * (double)hz / (double)x->sample_rate), 1.41421356237309504880);
+      dap_smooth_set(&x->tone_s, log2f(hz));
+      dap_smooth_set(&x->lp_s, x->tone < DAP_EXCITER_OPEN ? 1.0f : 0.0f);
+      return;
+    }
+    case DAP_EXCITER_OVERSAMPLING: {
+      uint32_t stages = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f);
+      if (stages != x->stages) { /* the filters of the old rate mean nothing at the new one */
+        x->stages = stages;
+        for (uint32_t g = 0; g < x->groups; g++) dap_oversampler_reset(&x->group[g].os);
+      }
+      return;
+    }
     default: return;
   }
 }
@@ -189,12 +271,17 @@ DAP_INLINE void dap_exciter_set(dap_exciter *x, uint32_t param, float value) {
 DAP_INLINE void dap_exciter_reset(dap_exciter *x) {
   for (uint32_t g = 0; g < x->groups; g++) {
     dap_exciter_group *p = &x->group[g];
-    p->hp1 = p->hp2 = (dap_svf4){ 0 };
+    p->hp1 = p->hp2 = p->lp = (dap_svf4){ 0 };
+    dap_oversampler_reset(&p->os);
     for (uint32_t half = 0; half < 2; half++) {
       p->power[half] = p->x1[half] = (dap_exciter_d2){ 0.0, 0.0 };
       p->f1[half] = dap_exciter_F2(x, p->x1[half]); /* 0 but for rounding in log cosh */
     }
   }
+  dap_smooth_reset(&x->dry_s);
+  dap_smooth_reset(&x->tone_s);
+  dap_smooth_reset(&x->lp_s);
+  x->lp_on = 0;
 }
 
 /* memory: dap_exciter_bytes(channels) bytes, 16-byte aligned. */
@@ -205,7 +292,17 @@ DAP_INLINE void dap_exciter_init(dap_exciter *x, float sample_rate, uint32_t cha
   x->tanh_b = tanh(DAP_EXCITER_BIAS);
   x->follow = 1.0 - exp(-1.0 / (DAP_EXCITER_FOLLOW_S * (double)sample_rate));
   x->logcosh_b = dap_exciter_logcosh((dap_exciter_d2){ DAP_EXCITER_BIAS, DAP_EXCITER_BIAS })[0];
-  for (uint32_t g = 0; g < x->groups; g++) x->group[g].x1[0] = x->group[g].x1[1] = (dap_exciter_d2){ 0.0, 0.0 };
+  for (uint32_t g = 0; g < x->groups; g++) {
+    x->group[g].x1[0] = x->group[g].x1[1] = (dap_exciter_d2){ 0.0, 0.0 };
+    dap_oversampler_init(&x->group[g].os, 1);
+  }
+  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth_init(&x->dry_s, 1.0f, a, 1e-6f);
+  dap_smooth_init(&x->tone_s, log2f(DAP_EXCITER_OPEN), a, 1e-4f);
+  dap_smooth_init(&x->lp_s, 0.0f, a, 1e-6f);
+  x->listen = 0;
+  x->stages = 1;
+  dap_exciter_set(x, DAP_EXCITER_TONE, DAP_EXCITER_OPEN);
   dap_exciter_set(x, DAP_EXCITER_FREQUENCY, 3000.0f);
   dap_exciter_set(x, DAP_EXCITER_DRIVE, 12.0f);
   dap_exciter_set(x, DAP_EXCITER_EVEN, 0.3f);
@@ -213,17 +310,20 @@ DAP_INLINE void dap_exciter_init(dap_exciter *x, float sample_rate, uint32_t cha
   dap_exciter_reset(x);
 }
 
-/* The saturated, antialiased wet signal of two lanes (`half` 0: lanes 0-1, 1: lanes 2-3) of h; `live` masks the lanes
-   that carry a channel, so an idle lane's constant input never takes the scalar fallback. The band enters the curve
-   divided by its RMS level L (at least the floor) and leaves it multiplied by L, so the curve sees the same level
-   whatever the band's: s(u) L / scale with u = scale h / L, which is h wherever s is linear. */
-DAP_INLINE dap_exciter_f2 dap_exciter_wet(const dap_exciter *x, dap_exciter_group *p, uint32_t half, dap_exciter_d2 hd,
-                                          dap_exciter_l2 live) {
+/* The band's RMS level L for two lanes (`half` 0: lanes 0-1, 1: lanes 2-3) of h, at least the floor; updates the
+   mean square. */
+DAP_INLINE dap_exciter_d2 dap_exciter_level(const dap_exciter *x, dap_exciter_group *p, uint32_t half, dap_exciter_d2 hd) {
   const dap_exciter_d2 floor2 = { DAP_EXCITER_FLOOR * DAP_EXCITER_FLOOR, DAP_EXCITER_FLOOR * DAP_EXCITER_FLOOR };
   dap_exciter_d2 power = p->power[half] + x->follow * (hd * hd - p->power[half]);
   p->power[half] = power;
-  dap_exciter_d2 level = __builtin_elementwise_sqrt(dap_exciter_select(power > floor2, power, floor2));
-  dap_exciter_d2 u = x->scale * hd / level, x1 = p->x1[half], d = u - x1, fu = dap_exciter_F2(x, u);
+  return __builtin_elementwise_sqrt(dap_exciter_select(power > floor2, power, floor2));
+}
+
+/* The ADAA quotient of s from the stored input to u, two lanes; `live` masks the lanes that carry a channel, so an idle
+   lane's constant input never takes the scalar fallback. */
+DAP_INLINE dap_exciter_d2 dap_exciter_adaa(const dap_exciter *x, dap_exciter_group *p, uint32_t half, dap_exciter_d2 u,
+                                           dap_exciter_l2 live) {
+  dap_exciter_d2 x1 = p->x1[half], d = u - x1, fu = dap_exciter_F2(x, u);
   dap_exciter_d2 s = (fu - p->f1[half]) / d;
   dap_exciter_d2 ad = (dap_exciter_d2)((dap_exciter_l2)d & 0x7fffffffffffffffLL);
   dap_exciter_l2 near = ~(ad > DAP_ADAA_SATURATE_EPS) & live; /* NaN takes the fallback, as in the scalar test */
@@ -232,12 +332,149 @@ DAP_INLINE dap_exciter_f2 dap_exciter_wet(const dap_exciter *x, dap_exciter_grou
       if (near[l]) s[l] = dap_exciter_s(x, 0.5 * (u[l] + x1[l]));
   p->x1[half] = u;
   p->f1[half] = fu;
+  return s;
+}
+
+/* The saturated, antialiased wet signal of two lanes of h at 1x. The band enters the curve divided by its RMS level L
+   (at least the floor) and leaves it multiplied by L, so the curve sees the same level whatever the band's:
+   s(u) L / scale with u = scale h / L, which is h wherever s is linear. */
+DAP_INLINE dap_exciter_f2 dap_exciter_wet(const dap_exciter *x, dap_exciter_group *p, uint32_t half, dap_exciter_d2 hd,
+                                          dap_exciter_l2 live) {
+  dap_exciter_d2 level = dap_exciter_level(x, p, half, hd);
+  dap_exciter_d2 s = dap_exciter_adaa(x, p, half, x->scale * hd / level, live);
   return __builtin_convertvector(s * (level * x->inv_scale), dap_exciter_f2);
+}
+
+/* The wet signal of a whole group at 2x: u = scale h / L as at 1x, up through the halfbands, s on both oversampled
+   samples through the ADAA, down, times L / scale. Only the curve runs at the high rate; the follower, the highpasses
+   and the dry path stay at the base rate. `packed`: one or two channels, both halfband paths in one vector. */
+DAP_INLINE dap_v4 dap_exciter_wet2(const dap_exciter *x, dap_exciter_group *p, dap_v4 h, uint32_t lanes,
+                                   dap_exciter_l2 live0, dap_exciter_l2 live1, uint32_t packed) {
+  dap_exciter_d2 l0 = dap_exciter_level(x, p, 0, __builtin_convertvector(__builtin_shufflevector(h, h, 0, 1), dap_exciter_d2));
+  dap_exciter_d2 l1 = { 1.0, 1.0 }, u1 = { 0.0, 0.0 };
+  dap_exciter_d2 u0 = x->scale * __builtin_convertvector(__builtin_shufflevector(h, h, 0, 1), dap_exciter_d2) / l0;
+  if (lanes > 2) {
+    dap_exciter_d2 h23 = __builtin_convertvector(__builtin_shufflevector(h, h, 2, 3), dap_exciter_d2);
+    l1 = dap_exciter_level(x, p, 1, h23);
+    u1 = x->scale * h23 / l1;
+  }
+  dap_v4 u = __builtin_shufflevector(__builtin_convertvector(u0, dap_exciter_f2), __builtin_convertvector(u1, dap_exciter_f2),
+                                     0, 1, 2, 3);
+  dap_v4 s;
+  if (packed) { /* pairs[0] = {earlier 0, earlier 1, later 0, later 1} */
+    dap_v4 pairs[1];
+    dap_oversampler_up2(&p->os, u, pairs, 1);
+    dap_exciter_d2 se = dap_exciter_adaa(x, p, 0, __builtin_convertvector(__builtin_shufflevector(pairs[0], pairs[0], 0, 1), dap_exciter_d2), live0);
+    dap_exciter_d2 sl = dap_exciter_adaa(x, p, 0, __builtin_convertvector(__builtin_shufflevector(pairs[0], pairs[0], 2, 3), dap_exciter_d2), live0);
+    pairs[0] = __builtin_shufflevector(__builtin_convertvector(se, dap_exciter_f2), __builtin_convertvector(sl, dap_exciter_f2), 0, 1, 2, 3);
+    s = dap_oversampler_down2(&p->os, pairs, 1);
+  } else {
+    dap_v4 buf[2];
+    dap_oversampler_up_n(&p->os, u, buf, 1);
+    for (uint32_t j = 0; j < 2; j++) {
+      dap_exciter_d2 s0 = dap_exciter_adaa(x, p, 0, __builtin_convertvector(__builtin_shufflevector(buf[j], buf[j], 0, 1), dap_exciter_d2), live0);
+      dap_exciter_d2 s1 = { 0.0, 0.0 };
+      if (lanes > 2)
+        s1 = dap_exciter_adaa(x, p, 1, __builtin_convertvector(__builtin_shufflevector(buf[j], buf[j], 2, 3), dap_exciter_d2), live1);
+      buf[j] = __builtin_shufflevector(__builtin_convertvector(s0, dap_exciter_f2), __builtin_convertvector(s1, dap_exciter_f2), 0, 1, 2, 3);
+    }
+    s = dap_oversampler_down_n(&p->os, buf, 1);
+  }
+  dap_exciter_d2 w0 = __builtin_convertvector(__builtin_shufflevector(s, s, 0, 1), dap_exciter_d2) * (l0 * x->inv_scale);
+  dap_exciter_d2 w1 = __builtin_convertvector(__builtin_shufflevector(s, s, 2, 3), dap_exciter_d2) * (l1 * x->inv_scale);
+  return __builtin_shufflevector(__builtin_convertvector(w0, dap_exciter_f2), __builtin_convertvector(w1, dap_exciter_f2), 0, 1, 2, 3);
+}
+
+/* A NaN or infinite input left in the ADAA state or the level would make every later output NaN: such a lane restarts
+   from 0. F2 of an unchanged lane is recomputed from the same value, so its bits stay. A mean square far under the
+   floor's (1e-8) is 0 to the output: it is set to 0 before silence decays it into subnormals (about 7 s at 48 kHz), as
+   the filters' states are flushed. */
+DAP_INLINE void dap_exciter_sanitize(dap_exciter *x, dap_exciter_group *p) {
+  for (uint32_t half = 0; half < 2; half++) {
+    for (uint32_t l = 0; l < 2; l++) if (p->power[half][l] < 1e-30) p->power[half][l] = 0.0;
+    dap_exciter_d2 a = p->x1[half], w = p->power[half];
+    if (a[0] - a[0] == 0.0 && a[1] - a[1] == 0.0 && w[0] - w[0] == 0.0 && w[1] - w[1] == 0.0) continue;
+    for (uint32_t l = 0; l < 2; l++)
+      if (!(a[l] - a[l] == 0.0) || !(w[l] - w[l] == 0.0)) a[l] = 0.0, w[l] = 0.0;
+    p->x1[half] = a;
+    p->power[half] = w;
+    p->f1[half] = dap_exciter_F2(x, a);
+  }
+}
+
+/* The general path: the curve at 2x, or listen or tone away from their defaults or gliding. Each group starts from the
+   same glides and advances them alike. */
+static inline __attribute__((noinline)) void dap_exciter_process_full(dap_exciter *x, const float *const *in,
+                                                                      float *const *out, uint32_t channels,
+                                                                      uint32_t frames) {
+  const float amount = x->amount;
+  const dap_svf_coefs hp = x->hp;
+  const uint32_t stages = x->stages;
+  const int listening = dap_smooth_moving(&x->dry_s) || x->dry_s.value != 1.0f;
+  const int toning = dap_smooth_moving(&x->lp_s) || x->lp_s.value != 0.0f;
+  const int gliding = dap_smooth_moving(&x->tone_s);
+  if (toning && !x->lp_on) /* the lowpass starts from silence, at the lp_s glide's first small share */
+    for (uint32_t g = 0; g < x->groups; g++) x->group[g].lp = (dap_svf4){ 0 };
+  x->lp_on = toning;
+  dap_smooth dry = x->dry_s, tone = x->tone_s, share = x->lp_s;
+  for (uint32_t grp = 0; grp < x->groups; grp++) {
+    dap_exciter_group *p = &x->group[grp];
+    uint32_t c0 = 4 * grp, lanes = channels - c0 < 4 ? channels - c0 : 4;
+    const dap_exciter_l2 live0 = { 0 < lanes ? -1 : 0, 1 < lanes ? -1 : 0 };
+    const dap_exciter_l2 live1 = { 2 < lanes ? -1 : 0, 3 < lanes ? -1 : 0 };
+    dap_svf4 hp1 = p->hp1, hp2 = p->hp2, lp = p->lp;
+    dap_svf_coefs lc = x->lp;
+    dry = x->dry_s, tone = x->tone_s, share = x->lp_s;
+    for (uint32_t i = 0; i < frames; i++) {
+      dap_v4 v = { 0.0f, 0.0f, 0.0f, 0.0f };
+      for (uint32_t l = 0; l < lanes; l++) v[l] = in[c0 + l][i];
+      dap_v4 h = dap_svf4_tick(&hp1, &hp, v), w;
+      if (stages) {
+        w = dap_exciter_wet2(x, p, h, lanes, live0, live1, lanes <= 2);
+      } else {
+        dap_exciter_d2 h01 = __builtin_convertvector(__builtin_shufflevector(h, h, 0, 1), dap_exciter_d2);
+        dap_exciter_f2 w0 = dap_exciter_wet(x, p, 0, h01, live0), w1 = { 0.0f, 0.0f };
+        if (lanes > 2)
+          w1 = dap_exciter_wet(x, p, 1, __builtin_convertvector(__builtin_shufflevector(h, h, 2, 3), dap_exciter_d2), live1);
+        w = __builtin_shufflevector(w0, w1, 0, 1, 2, 3);
+      }
+      dap_v4 added = dap_svf4_tick(&hp2, &hp, w);
+      if (toning) {
+        if (gliding) { /* the cutoff glides in octaves: its coefficients per sample while it moves */
+          double hz = exp2((double)dap_smooth_next(&tone));
+          dap_svf_lowpass(&lc, tan(DAP_PI * hz / (double)x->sample_rate), 1.41421356237309504880);
+        }
+        dap_v4 low = dap_svf4_tick(&lp, &lc, added);
+        added += dap_smooth_next(&share) * (low - added);
+      }
+      if (listening) v = dap_smooth_next(&dry) * v + amount * added;
+      else if (amount != 0.0f) v += amount * added;
+      for (uint32_t l = 0; l < lanes; l++) out[c0 + l][i] = v[l];
+    }
+    p->hp1.ic1 = dap_v4_flush(hp1.ic1);
+    p->hp1.ic2 = dap_v4_flush(hp1.ic2);
+    p->hp2.ic1 = dap_v4_flush(hp2.ic1);
+    p->hp2.ic2 = dap_v4_flush(hp2.ic2);
+    p->lp.ic1 = dap_v4_flush(lp.ic1);
+    p->lp.ic2 = dap_v4_flush(lp.ic2);
+    if (stages) dap_oversampler_flush(&p->os);
+    dap_exciter_sanitize(x, p);
+  }
+  x->dry_s = dry;
+  x->tone_s = tone;
+  x->lp_s = share;
 }
 
 /* in[c] and out[c] for c < channels (the count given to init); out may alias in. */
 DAP_INLINE void dap_exciter_process(dap_exciter *x, const float *const *in, float *const *out, uint32_t channels,
                                     uint32_t frames) {
+  if (frames) x->dry_s.fresh = x->tone_s.fresh = x->lp_s.fresh = 0; /* from the first sample on, a change glides */
+  if (x->stages || dap_smooth_moving(&x->dry_s) || x->dry_s.value != 1.0f || dap_smooth_moving(&x->lp_s) ||
+      x->lp_s.value != 0.0f) {
+    dap_exciter_process_full(x, in, out, channels, frames);
+    return;
+  }
+  /* 1x with listen off and the tone open: the loop of 5c848f2. */
   const float amount = x->amount;
   const dap_svf_coefs hp = x->hp;
   for (uint32_t grp = 0; grp < x->groups; grp++) {
@@ -262,20 +499,7 @@ DAP_INLINE void dap_exciter_process(dap_exciter *x, const float *const *in, floa
     p->hp1.ic2 = dap_v4_flush(hp1.ic2);
     p->hp2.ic1 = dap_v4_flush(hp2.ic1);
     p->hp2.ic2 = dap_v4_flush(hp2.ic2);
-    /* A NaN or infinite input left in the ADAA state or the level would make every later output NaN: such a lane
-       restarts from 0. F2 of an unchanged lane is recomputed from the same value, so its bits stay. A mean square far
-       under the floor's (1e-8) is 0 to the output: it is set to 0 before silence decays it into subnormals (about 7 s
-       at 48 kHz), as the filters' states are flushed above. */
-    for (uint32_t half = 0; half < 2; half++) {
-      for (uint32_t l = 0; l < 2; l++) if (p->power[half][l] < 1e-30) p->power[half][l] = 0.0;
-      dap_exciter_d2 a = p->x1[half], w = p->power[half];
-      if (a[0] - a[0] == 0.0 && a[1] - a[1] == 0.0 && w[0] - w[0] == 0.0 && w[1] - w[1] == 0.0) continue;
-      for (uint32_t l = 0; l < 2; l++)
-        if (!(a[l] - a[l] == 0.0) || !(w[l] - w[l] == 0.0)) a[l] = 0.0, w[l] = 0.0;
-      p->x1[half] = a;
-      p->power[half] = w;
-      p->f1[half] = dap_exciter_F2(x, a);
-    }
+    dap_exciter_sanitize(x, p);
   }
 }
 

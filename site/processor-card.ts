@@ -5,6 +5,7 @@
  * master through site/routing.ts, which owns the on/off and match loudness switches and the measured live delay, so a
  * card builds its paths and the switches behave the same on every card. VERIFIED: e2e/docs.ts runs every processor
  * card offline and live in Chromium and fails when one stays silent. */
+import { clipperLatency } from 'defuss-audio-processors/effects/clipper';
 import { bindCardTempo } from './tempo.ts';
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
@@ -668,7 +669,8 @@ export class ProcessorCard extends Card {
     const sample = spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
     // A module with latency needs a tail of at least that latency (README, Offline rendering).
     const latency = spec.name === 'pitch_shifter' ? pitchShifterLatency(RATE)
-      : spec.name === 'sidechain_compressor' ? Math.round((this.params().lookahead ?? 0) * RATE) : 0; // its lookahead delays the audio
+      : spec.name === 'sidechain_compressor' ? Math.round((this.params().lookahead ?? 0) * RATE) // its lookahead delays the audio
+      : spec.name === 'clipper' ? clipperLatency(RATE, this.params()) : 0; // safety on at 2x and above: 1 ms
     const tail = /reverb|plate|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : latency / RATE;
     const t0 = performance.now();
     let out = await processor.render({

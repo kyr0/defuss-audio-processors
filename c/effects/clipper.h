@@ -4,7 +4,7 @@
    k < |x| < k + w, with t = |x| - k, f(x) = sign(x) (k + t - t^2/w + t^3/(3 w^2)); f(x) = sign(x) c beyond. The cubic
    leaves the line with slope 1 and reaches the ceiling with slope 0 and curvature 0 (f' = (1 - t/w)^2 >= 0, so the
    curve rises monotonically to exactly c). knee 0 is a hard clip at c; knee 1 bends from the origin on and reaches c
-   at 3 c (+9.5 dB). The input is multiplied by the drive gain first; there is no output gain.
+   at 3 c (+9.5 dB). The input is multiplied by the drive gain first.
 
    Antialiasing. At oversampling 2x, 4x and 8x the driven input is upsampled through polyphase IIR halfbands
    (c/lib/halfband.h, L. de Soras' HIIR design: passband to 0.45 fs, about 98 dB stopband per stage), every oversampled
@@ -28,16 +28,67 @@
    the decimating halfbands, peaks overshoot the ceiling (author's probe at 48 kHz, 2026-12-05: +2.4 to +2.6 dB on a 5
    kHz sine driven 18 dB into a hard clip, +0.7 dB at 1 kHz, +0.07 dB at 110 Hz; less with a soft knee). With `safety`
    off, the default, the oversampled output stays band-limited, overshoot included: oversampling is there to cut
-   aliasing, so the ceiling is the clip level of the curve, not a bound on the output. Where every sample must stay
-   below a ceiling, follow the clipper with the true-peak limiter (effects/limiter), which also catches the overs
-   between samples, or turn `safety` on: the output is then clamped to [-c, c] after decimation, so no sample exceeds
-   the ceiling, but the clamp clips the overshoot again at the base rate and brings back much of the aliasing the
-   oversampling removed. A memoryless clipper cannot have both: the band-limited version of a clipped wave exceeds the
-   clip level. Measured aliasing (energy outside the harmonics relative to the fundamental, 48 kHz, +18 dB drive, hard
-   knee) at 1x / 2x / 4x / 8x: 5 kHz sine -14.7 / -49.3 / -69.4 / -80.6 dB with safety off, -14.7 / -23.4 / -22.6 /
-   -22.7 dB with it on; 1010 Hz -41.1 / -72.9 / -90.2 / -109.0 off, -41.1 / -45.2 / -44.8 / -44.7 on; 110 Hz -69.3 /
-   -91.0 / -91.0 / -90.8 off, -69.3 / -75.5 / -75.2 / -75.1 on (author's probe, 2026-12-05). At 1x the curve never
-   exceeds c and safety changes nothing.
+   aliasing, so the ceiling is the clip level of the curve, not a bound on the output. With `safety` on at 2x and above
+   a lookahead peak limiter follows the decimation and holds every output sample at or below c without clipping it
+   again. Up to 5c848f2 safety clamped the output to [-c, c] instead; the clamp clips the overshoot at the base rate and
+   brought back the aliasing the oversampling removed (5 kHz / 1 kHz at drive 18, 4x: -22.7 / -44.8 dB against -70.5 /
+   -91.3 dB without it).
+   The safety stage, per lane (each channel alone, as the curve: one channel's overshoot does not duck another), with L
+   = round(1 ms fs) samples (48 at 48 kHz, 44 at 44.1 kHz, at least 1): the required gain r[n] = c / |z[n]| where |z[n]|
+   > c, else 1; m[n], the minimum of r over the last L + 1 ticks (the sliding minimum of van Herk and Gil-Werman below);
+   the reduction 1 - m held for 0.5 s from its last deepest value, then released toward 0 by exp(-1 / (0.5 s fs)) per
+   sample; the released gain h[n] = 1 - reduction <= m[n], averaged over the last L + 1 ticks (a box, the attack: a dip
+   becomes linear ramps of L + 1 samples); the output y[n] = g[n] z[n - L], clamped to [-c, c]. Every h[j] with j in
+   [n - L, n] is at most r[n - L], because m[j] covers tick n - L, so g[n] <= r[n - L] and |y[n]| <= c: the box ramps
+   reach each required gain by the time its sample leaves the delay line. The clamp only removes the rounding of c /
+   |z| and of the average (without it the ceiling test fails, mutation check 2026-12-06). Below the ceiling every gain
+   is 1 exactly and the output is z delayed by L, bit for bit. The latency is L, with safety on at 2x and above only
+   (`clipperLatency` in src/effects/clipper.ts); at 1x the curve itself never exceeds c and safety clamps, without
+   latency, as before. A render needs `tail` >= L / fs.
+   Why the hold: the sample peaks of a band-limited clipped wave depend on where the samples fall on its ringing, so a
+   steady tone's peaks vary as its period drifts against the sample grid (measured per millisecond at drive 18, 4x:
+   5000.2 Hz by 0.05 dB in a pattern of about 80 ms, 999.8 Hz by 0.38 dB; its period of 48.012 samples drifts a
+   sample in 85 ms), and a gain that follows them modulates the tone. With a 50 ms
+   release and no hold the stage measured -54.5 / -38.0 dB (5 kHz / 1 kHz), worse than the clamp at 1 kHz; a release
+   of 1 s still -54.5 / -55.0. Holds of 0.1, 0.2 and 0.5 s (release 0.2 s) measured -69.0 / -48.4, -65.0 / -55.1 and
+   -70.4 / -91.3 dB (all at 4x). 0.5 s with a 0.5 s release spans those patterns, so a steady tone gets one constant gain; the
+   price is a gain that stays down for half a second after an overshoot, as a slow mastering limiter's does. A true-peak
+   detector (c/lib/true_peak.h, BS.1770-4 Annex 2, what effects/limiter uses) would not remove the variation: its
+   readings of the same tones vary by 0.05 dB (5 kHz) and 0.12 dB (1 kHz), and the requirement is on the samples.
+   Why not effects/limiter's code: its gain curve is this one (a sliding minimum, a release, a box), but it is fused with
+   its stereo true-peak detector into one gain for two channels, one scalar deque per instance; the clipper needs four
+   independent lanes per vector for any channel count. Sharing it needs a c/lib header both use, which means changing
+   effects/limiter (proposed, not done here).
+   Switching. Turning safety on while running starts the stage empty, keeps the output unchanged for L samples while the
+   delay line fills, then crossfades from the undelayed output to the stage's over 10 ms (DAP_SMOOTH_SECONDS) along a
+   smoothstep, 3u^2 - 2u^3, which leaves no corner at either end; turning it off fades back the same way and stops the
+   stage. The bound holds once the fade is complete. A fresh instance, a reset and an oversampling change set the stage
+   at once (with an empty delay line). Why a crossfade rather than a jump: the two outputs are 1 ms apart, so a jump
+   repeats or skips 1 ms of audio, a click.
+   Measured aliasing, the plan's figure (plans/2026-12-06_17-57_sound-controls-speed.md: bin-exact 5000.2 / 999.8 Hz
+   sines at 0.5, 48 kHz, 65,536-point Blackman-Harris after 16,384 frames, power outside 8 bins around each harmonic
+   over the fundamental's), 2026-12-06, drive 18, hard knee: safety off 1x -15.0 / -41.1, 2x -49.3 / -72.5, 4x -70.5 /
+   -91.3, 8x -80.8 / -108.5 dB; safety on (5c848f2, the clamp) 4x -22.7 / -44.8; safety on (this stage) 2x -49.3 /
+   -72.4, 4x -70.4 / -91.3, 8x -80.0 / -84.4 dB; knee 0.5 at 4x -82.2 / -118.1 off, -81.4 / -91.8 on; the docs preset
+   (drive 12, knee 0.3, 4x) -90.5 / -128.2 off, -82.7 / -99.3 on (5c848f2: -26.7 / -75.5). Where a figure on differs from
+   off, the sine's onset needed a deeper reduction than its steady part and the hold ends inside the window: after 3 s
+   of lead the docs preset measures -89.8 / -117.1 on and the 8x case -80.6 / -108.5.
+
+   Output, mix and delta. out = o (dry + mix (wet - dry)) with delta off and o ((dry - (dry + mix (wet - dry)))) with it
+   on, before the safety stage (or the clamp at 1x); wet is the clipped signal, dry the driven input taken through the
+   same oversampling chain without the curve: the upsampled samples (shared), averaged as the ADAA averages them below
+   the knee, (a + b) / 2, and decimated by a halfband chain of its own. Below the knee wet and dry are the same float
+   operations, so mix changes nothing there and delta at drive 0 is silence, bit for bit; at 1x dry is the driven input
+   itself. Why the dry path runs through the chain: the IIR halfbands delay by 3.1 to 4.9 samples with a phase that
+   varies with frequency, so a plain dry would comb against the clipped signal; why the dry is driven: parallel clipping
+   blends the clipped peaks with the unclipped ones at the same gain, so mix keeps the level of everything below the
+   knee, and delta hears exactly what the curve takes away. The dry decimator starts from the wet one's state when mix
+   or delta comes into use, equal below the knee, so it does not start from silence. Output scales the result before the
+   safety stage, so with safety on the ceiling holds at any output gain.
+   Smoothing (c/lib/smooth.h, 10 ms one-poles): output in dB (its gain from the glided dB per sample while it glides),
+   mix linearly, and delta as a 0-to-1 crossfade between the mixed and the delta signal, so a toggle does not jump.
+   While none of them is away from its default and the stage is off, the module runs the loops it ran before these
+   parameters; the full loops add the dry chain, the blend and the stage only where they are used.
 
    Why this design: oversampling alone still folds back every harmonic above the oversampled Nyquist, at full level for
    a hard clip; ADAA alone dulls the top octave at the base rate. Together at 4x, the default, the 5 kHz aliasing above
@@ -46,10 +97,23 @@
    input through an allpass-like chain whose DC group delay is 3.364 (2x), 4.481 (4x) and 4.944 (8x) samples (the
    halfbands' 3.114, 4.356, 4.881 of c/lib/halfband.h plus half an oversampled sample of ADAA).
 
+   Second-order ADAA (Bilbao et al. 2017, the mean of f against the hat on three consecutive inputs), measured and
+   dropped 2026-12-06. The plan's HYPOTHESIS was at least 10 dB less aliasing at 5 kHz at each factor. A float version
+   (each piece's integral against the hat from Taylor coefficients at the piece's midpoint, so nothing cancels), drive
+   18, hard knee: 2x -62.3 / -86.6, 4x -81.7 / -103.7, 8x -81.5 / -98.5 dB (5 kHz / 1 kHz), 13.0 and 11.2 dB less at
+   5 kHz at 2x and 4x, 0.7 dB at 8x (the decimators' floor near -81 dB), and float rounding at 1 kHz (a double model
+   gives -111.0 at 4x, -119.4 at 8x). But below the knee it filters by (1 + z^-1 + z^-2)/3 at the high rate: -5.9 dB at
+   20 kHz at 2x and -1.29 dB at 4x (first order: -2.0, -0.47), and a 3-tap compensation leaves 9.7 and 9.6 dB of the
+   gain. Cost (scripts/ab.mjs, stereo, drive 12, 10 rounds, Node 26.13.1 / Bun 1.4.3): 2x 7.90 -> 16.34 / 10.09 -> 17.05
+   ns (x2.07 / x1.69), 4x 18.64 -> 34.10 / 18.69 -> 33.40 (x1.83 / x1.79). The next factor buys more for that price: 4x
+   first order (18.6 ns, -70.5 dB, -0.47 dB at 20 kHz) against 2x second order (16.3 ns, -62.3 dB, -5.9 dB).
+
    Parameters: drive (dB, 0 to 24, default 0), ceiling (dBFS, -24 to 0, default 0), knee (0 to 1, default 0),
-   oversampling (0 to 3: 1x, 2x, 4x, 8x, default 2 = 4x), safety (0 off, 1 on, default 0). Enumerations round to the
-   nearest integer. A change applies from the next sample; an oversampling change clears the halfbands and the ADAA
-   memory (the filters of the old rate mean nothing at the new one), which a reset does too.
+   oversampling (0 to 3: 1x, 2x, 4x, 8x, default 2 = 4x), safety (0 off, 1 on, default 0), output (dB, -24 to +24,
+   default 0), mix (0 to 1, default 1), delta (0 off, 1 on, default 0). Enumerations round to the nearest integer and
+   safety and delta switch at 0.5. Drive, ceiling and knee apply from the next sample; output, mix and delta glide and
+   safety crossfades as above. An oversampling change clears the halfbands, the ADAA memory and the safety stage (the
+   filters of the old rate mean nothing at the new one), which a reset does too.
    Lanes. Channels run in the lanes of f32x4 vectors, four per vector. A group of one or two channels (mono, stereo,
    the last group of an odd count) packs instead: both paths of each halfband in one vector (dap_oversampler_up2 and
    down2 of c/lib/halfband.h) and two consecutive oversampled samples per ADAA, {previous, earlier} against {earlier,
@@ -60,24 +124,48 @@
    identical output): 2x 14.9 -> 7.8 / 16.9 -> 8.3 (x0.53 / x0.49), 4x 35.7 -> 17.9 / 36.8 -> 18.5 (x0.50 / x0.50),
    8x 63.6 -> 38.2 / 68.6 -> 42.7 (x0.60 / x0.62); mono at 4x 73.5 -> 33.3 in Node (x0.45). The unrolled loops alone
    gave x0.70 / x0.67 at 4x (12 rounds); one division per ADAA instead of four, x0.99 / x1.01, was dropped.
+   VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, 10 rounds of 1 s after 20 s of warm-up, median ns per
+   sample, stereo, 4x, drive 12 dB, Node 26.13.1 / Bun 1.4.3, load average about 9): the defaults 16.98 -> 16.76 /
+   17.21 -> 16.90 with identical output; safety on 17.01 -> 20.70 / 18.12 -> 23.04 (x1.22 / x1.27, against the clamp);
+   mix 0.5 16.74 -> 18.91 / 18.16 -> 21.19 (x1.13 / x1.17); safety, mix 0.5 and output -3 dB 16.42 -> 24.12 / 18.69 ->
+   28.35 (x1.47 / x1.52); safety on at 2x 8.10 -> 12.18 / 7.82 -> 13.38 (x1.50 / x1.71). The stage's box sum in float,
+   re-summed exactly once per block of L + 1 ticks, ran x0.90 of a double sum (Node, 21.23 against 23.52 ns).
+   VERIFIED (2026-12-06): with output 0 dB, mix 1 and delta off this build renders bit for bit what 5c848f2 renders
+   (Object.is per sample, through both builds' render()): the defaults; drive 12; drive 24, knee 0.4, ceiling -6;
+   drive 18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling -3 at 8x; safety on at 1x, drive 12; the three new
+   parameters set to their defaults; each at 44.1, 48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines with
+   -0, a subnormal and a sample at +12 dBFS (96 renders). Safety on at 2x and above renders differently, by design.
    VERIFIED: per tests/effects/nonfinite.test.ts, one NaN and one infinite input sample leave the output finite again
-   from the next process block on, at the clean render's level (fix of the 2026-12-05 review).
+   from the next process block on, at the clean render's level (fix of the 2026-12-05 review); tests/effects/
+   clipper.test.ts checks the same with the safety stage, mix and delta (the stage's delay line takes such a sample as
+   0).
    VERIFIED: tests/effects/clipper.test.ts checks that no output sample exceeds the ceiling at 1x and with safety on at
    every oversampling (hot 5 kHz and 110 Hz sines and noise, knees 0, 0.4 and 1, ceilings 0, -6 and -24 dBFS, +24 dB
-   drive); that with safety off the 2x, 4x and 8x outputs of a 0.5 sine at +18 dB drive into a hard clip at 0 dBFS (48
-   kHz) peak above the ceiling, by at most 2.6 dB at 5 kHz and 0.1 dB at 110 Hz; that oversampling 0 with drive 0 dB
-   passes a signal below the knee bit for bit, -0 included; that the module equals a double-precision model of this
-   header (the curve from its antiderivative, HIIR's halfbands, the clamp) within 2e-5 at every oversampling, safety on
-   and off; that the aliasing of a 5 kHz sine at +18 dB drive (knee 0 and 0.5, 44.1 and 48 kHz) is at least 30 dB below
-   the 1x clipper's at 2x, 4x and 8x with safety off and at least 5 dB below with it on; that below the knee the
-   oversampled path's gain is cos(pi f / (F fs)) within 1e-4 dB to 0.45 fs and its DC group delay the one stated; and
-   that six channels (a four-lane group and a packed pair) equal their mono renders bit for bit at every oversampling,
-   so the two layouts compute the same bits. Flipping the sign of the lower cubic piece of the ADAA mean fails
-   the model and aliasing tests (mutation check, 2026-12-05). */
+   drive), also with output +6 dB; that with safety off the 2x, 4x and 8x outputs of a 0.5 sine at +18 dB drive into a
+   hard clip at 0 dBFS (48 kHz) peak above the ceiling, by at most 2.6 dB at 5 kHz and 0.1 dB at 110 Hz; that
+   oversampling 0 with drive 0 dB passes a signal below the knee bit for bit, -0 included; that the module equals a
+   double-precision model of this header (the curve from its antiderivative, HIIR's halfbands, the dry path, mix, delta,
+   output, the clamp and the safety stage) within 2e-5 at every oversampling, safety on and off; that the aliasing of a
+   5 kHz sine at +18 dB drive (knee 0 and 0.5, 44.1 and 48 kHz) is at least 30 dB below the 1x clipper's at 2x, 4x and
+   8x with safety off and at least 5 dB below with it on; that the plan's figure with safety on stays within 6 dB of
+   safety off at 5 kHz and below -70 dB at 1 kHz (drive 18 at 2x, 4x, 8x, knee 0.5, and the docs preset after 3 s);
+   that with safety on below the ceiling the output is the safety-off output delayed by `clipperLatency` (44, 48, 96
+   samples at 44.1, 48, 96 kHz), bit for bit; that switching safety on and off mid-signal leaves the output unchanged
+   while the stage fills, holds the ceiling after the fade, returns to the plain output bit for bit after fading out,
+   and keeps the largest second difference of a 220 Hz sine within 1.5 times the steady one across both crossfades;
+   that output and mix (to 25% and 75% of their ranges), safety and delta score clicks below 3 (tests/click.ts);
+   that delta at drive 0 is exact silence and otherwise the mix-0 render minus the mix-1 render; that mix 0 keeps the
+   driven level (within 0.01 dB), mix 0.5 is the mean of mix 0 and 1, and below the knee mix changes no bit; that output
+   +6 dB scales by 10^(6/20); that below the knee the oversampled path's gain is cos(pi f / (F fs)) within 1e-4 dB to
+   0.45 fs and its DC group delay the one stated; and that six channels (a four-lane group and a packed pair) equal
+   their mono renders bit for bit at every oversampling, so the two layouts compute the same bits. Flipping the sign
+   of the lower cubic piece of the ADAA mean fails the model and aliasing tests (mutation check, 2026-12-05); reading the
+   stage's delay line one sample early fails the model and latency tests (2026-12-06). */
 #ifndef DAP_CLIPPER_H
 #define DAP_CLIPPER_H
 
 #include "../lib/halfband.h"
+#include "../lib/smooth.h"
 
 enum {
   DAP_CLIPPER_DRIVE,
@@ -85,24 +173,66 @@ enum {
   DAP_CLIPPER_KNEE,
   DAP_CLIPPER_OVERSAMPLING,
   DAP_CLIPPER_SAFETY,
+  DAP_CLIPPER_OUTPUT,
+  DAP_CLIPPER_MIX,
+  DAP_CLIPPER_DELTA,
   DAP_CLIPPER_PARAMS
 };
 
-/* Per four channels: the oversampler and the last oversampled input (ADAA). */
+#define DAP_CLIPPER_LOOKAHEAD 0.001 /* s: the safety stage's lookahead, hold and attack, and its latency */
+#define DAP_CLIPPER_HOLD 0.5        /* s: the safety gain holds its deepest reduction this long before it releases */
+#define DAP_CLIPPER_RELEASE 0.5     /* s: the time constant of the safety gain's return toward 1 */
+
+
+/* The safety stage of four lanes: the delay line of its input, the required gains of the current block of `hold` ticks
+   and the suffix minima of the previous one (the sliding minimum of M. van Herk, "A fast algorithm for local minimum
+   and maximum filters on rectangular and octagonal kernels", Pattern Recognition Letters 13(7), 1992, and J. Gil and
+   M. Werman, IEEE PAMI 15(5), 1993: three operations per tick whatever the window), and the box of the attack average
+   with its running sum. */
+typedef struct {
+  dap_v4 *ring, *rq, *suf, *box;
+  dap_v4 pre, dist;
+  dap_v4i active; /* gains below 1 in the box, per lane */
+  dap_v4i timer;  /* hold samples left, per lane */
+  dap_v4 sum;     /* of the box */
+  uint32_t w, pos; /* pos: the tick within the hold block, which is also the box's oldest entry */
+} dap_clipper_safe;
+
+/* Per four channels: the oversampler, the last oversampled input (ADAA), the dry path's decimator (mix and delta) and
+   the safety stage. */
 typedef struct {
   dap_oversampler os;
   dap_v4 prev;
+  dap_oversampler dry;
+  dap_clipper_safe safe;
 } dap_clipper_group;
 
 typedef struct {
-  float drive_db, ceiling_db, knee;
+  float drive_db, ceiling_db, knee, output_db, mix;
   float gain, c, k, w, iw; /* drive gain, ceiling, knee start, knee width 3 (c - k), 1/w (0 when w = 0) */
-  uint32_t stages, groups, safety;
+  float out_gain;          /* the output target's linear gain */
+  float rel, step, u;      /* safety: release per sample, crossfade step, crossfade position */
+  int32_t hold_n;          /* the hold in samples */
+  float inv_hold;
+  dap_smooth mix_s, out_s, delta_s;
+  uint32_t stages, groups, safety, delta;
+  uint32_t latency, hold, dmask, arm, running, fresh, dry_on;
   dap_clipper_group *group;
 } dap_clipper;
 
-DAP_INLINE size_t dap_clipper_bytes(uint32_t channels) {
-  return (size_t)((channels + 3u) / 4u) * sizeof(dap_clipper_group);
+/* Lookahead in samples at `sample_rate`: round(DAP_CLIPPER_LOOKAHEAD fs), at least 1. */
+DAP_INLINE uint32_t dap_clipper_latency(float sample_rate) {
+  uint32_t l = (uint32_t)floor((double)sample_rate * DAP_CLIPPER_LOOKAHEAD + 0.5);
+  return l > 1u ? l : 1u;
+}
+
+/* Bytes of the four v4 arrays of one group's safety stage. */
+DAP_INLINE size_t dap_clipper_safe_bytes(uint32_t latency) {
+  return (size_t)(dap_pow2(latency + 1u) + 3u * (latency + 1u) + 1u) * sizeof(dap_v4);
+}
+
+DAP_INLINE size_t dap_clipper_bytes(uint32_t channels, float sample_rate) {
+  return (size_t)((channels + 3u) / 4u) * (sizeof(dap_clipper_group) + dap_clipper_safe_bytes(dap_clipper_latency(sample_rate)));
 }
 
 DAP_INLINE float dap_clipper_db(float db) { return (float)exp((double)db * (2.302585092994045684 / 20.0)); }
@@ -115,11 +245,40 @@ DAP_INLINE void dap_clipper_curve_update(dap_clipper *s) {
   s->iw = s->w > 0.0f ? 1.0f / s->w : 0.0f;
 }
 
+/* The safety stage empty: silence in the delay line, every gain 1. */
+DAP_INLINE void dap_clipper_safe_reset(dap_clipper *s, dap_clipper_safe *q) {
+  const dap_v4 zero = { 0.0f, 0.0f, 0.0f, 0.0f }, one = { 1.0f, 1.0f, 1.0f, 1.0f };
+  for (uint32_t i = 0; i <= s->dmask; i++) q->ring[i] = zero;
+  for (uint32_t i = 0; i < s->hold; i++) q->rq[i] = q->box[i] = one;
+  for (uint32_t i = 0; i <= s->hold; i++) q->suf[i] = one;
+  q->pre = one;
+  q->dist = zero;
+  q->active = q->timer = (dap_v4i){ 0, 0, 0, 0 };
+  q->sum = (dap_v4){ (float)s->hold, (float)s->hold, (float)s->hold, (float)s->hold };
+  q->w = q->pos = 0;
+}
+
+/* The safety crossfade at once (a fresh instance, a reset, an oversampling change): on at 2x and above when `safety`
+   is, with the delay line empty. */
+DAP_INLINE void dap_clipper_safety_now(dap_clipper *s) {
+  s->running = s->safety && s->stages > 0;
+  s->u = s->running ? 1.0f : 0.0f;
+  s->arm = 0;
+  for (uint32_t g = 0; g < s->groups; g++) dap_clipper_safe_reset(s, &s->group[g].safe);
+}
+
 DAP_INLINE void dap_clipper_reset(dap_clipper *s) {
   for (uint32_t g = 0; g < s->groups; g++) {
     dap_oversampler_reset(&s->group[g].os);
+    dap_oversampler_reset(&s->group[g].dry);
     s->group[g].prev = (dap_v4){ 0.0f, 0.0f, 0.0f, 0.0f };
   }
+  dap_smooth_reset(&s->mix_s);
+  dap_smooth_reset(&s->out_s);
+  dap_smooth_reset(&s->delta_s);
+  s->fresh = 1;
+  s->dry_on = 0;
+  dap_clipper_safety_now(s);
 }
 
 DAP_INLINE void dap_clipper_set(dap_clipper *s, uint32_t param, float value) {
@@ -131,28 +290,78 @@ DAP_INLINE void dap_clipper_set(dap_clipper *s, uint32_t param, float value) {
       uint32_t stages = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 3.0f);
       if (stages != s->stages) {
         s->stages = stages;
-        for (uint32_t g = 0; g < s->groups; g++) s->group[g].os.stages = stages;
+        for (uint32_t g = 0; g < s->groups; g++) s->group[g].os.stages = s->group[g].dry.stages = stages;
         dap_clipper_reset(s);
       }
       return;
     }
-    case DAP_CLIPPER_SAFETY: s->safety = dap_clamp(value, 0.0f, 1.0f) >= 0.5f; return;
+    case DAP_CLIPPER_SAFETY: {
+      uint32_t on = dap_clamp(value, 0.0f, 1.0f) >= 0.5f;
+      if (on == s->safety) return;
+      s->safety = on;
+      if (s->stages == 0) return; /* 1x clamps, without a stage to fade */
+      if (s->fresh) dap_clipper_safety_now(s);
+      else if (on && !s->running) { /* the stage starts empty and fades in once its delay line holds the signal */
+        for (uint32_t g = 0; g < s->groups; g++) dap_clipper_safe_reset(s, &s->group[g].safe);
+        s->running = 1;
+        s->arm = s->latency;
+        s->u = 0.0f;
+      }
+      return; /* otherwise the crossfade turns around where it is */
+    }
+    case DAP_CLIPPER_OUTPUT:
+      s->output_db = dap_clamp(value, -24.0f, 24.0f);
+      s->out_gain = dap_clipper_db(s->output_db); /* 0 dB: exactly 1 */
+      dap_smooth_set(&s->out_s, s->output_db);
+      return;
+    case DAP_CLIPPER_MIX:
+      s->mix = dap_clamp(value, 0.0f, 1.0f);
+      dap_smooth_set(&s->mix_s, s->mix);
+      return;
+    case DAP_CLIPPER_DELTA:
+      s->delta = dap_clamp(value, 0.0f, 1.0f) >= 0.5f;
+      dap_smooth_set(&s->delta_s, (float)s->delta);
+      return;
     default: return;
   }
   dap_clipper_curve_update(s);
 }
 
-/* memory: dap_clipper_bytes(channels) bytes, 16-byte aligned. */
+/* memory: dap_clipper_bytes(channels, sample_rate) bytes, 16-byte aligned. */
 DAP_INLINE void dap_clipper_init(dap_clipper *s, float sample_rate, uint32_t channels, void *memory) {
-  (void)sample_rate; /* the halfbands are designed relative to the rate */
   s->groups = (channels + 3u) / 4u;
   s->group = (dap_clipper_group *)memory;
+  s->latency = dap_clipper_latency(sample_rate);
+  s->hold = s->latency + 1u;
+  s->dmask = dap_pow2(s->latency + 1u) - 1u;
+  s->inv_hold = 1.0f / (float)s->hold;
+  s->rel = (float)exp(-1.0 / (DAP_CLIPPER_RELEASE * (double)sample_rate));
+  s->hold_n = (int32_t)floor(DAP_CLIPPER_HOLD * (double)sample_rate + 0.5);
+  uint32_t fade = (uint32_t)floor((double)DAP_SMOOTH_SECONDS * (double)sample_rate + 0.5);
+  s->step = 1.0f / (float)(fade > 1u ? fade : 1u);
+  dap_v4 *p = (dap_v4 *)(s->group + s->groups);
   s->stages = 2;
-  for (uint32_t g = 0; g < s->groups; g++) dap_oversampler_init(&s->group[g].os, s->stages);
+  for (uint32_t g = 0; g < s->groups; g++) {
+    dap_clipper_group *grp = &s->group[g];
+    dap_oversampler_init(&grp->os, s->stages);
+    dap_oversampler_init(&grp->dry, s->stages);
+    grp->safe.ring = p, p += s->dmask + 1u;
+    grp->safe.rq = p, p += s->hold;
+    grp->safe.suf = p, p += s->hold + 1u;
+    grp->safe.box = p, p += s->hold;
+  }
+  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth_init(&s->mix_s, 1.0f, a, 1e-6f);
+  dap_smooth_init(&s->out_s, 0.0f, a, 1e-4f);
+  dap_smooth_init(&s->delta_s, 0.0f, a, 1e-6f);
   s->drive_db = 0.0f;
   s->ceiling_db = 0.0f;
   s->knee = 0.0f;
   s->safety = 0;
+  s->output_db = 0.0f;
+  s->out_gain = 1.0f;
+  s->mix = 1.0f;
+  s->delta = 0;
   dap_clipper_curve_update(s);
   dap_clipper_reset(s);
 }
@@ -262,10 +471,199 @@ DAP_INLINE void dap_clipper_run2(const dap_clipper *curve, dap_clipper_group *g,
   g->prev = dap_clipper_finite(__builtin_shufflevector(prev, prev, 2, 3, 2, 3));
 }
 
+/* One tick of the safety stage on four lanes: the required gain r = c / |z| where |z| > c (else 1) enters the sliding
+   minimum over `hold` ticks, the minimum returns toward 1 by the release (never above the minimum), the box averages
+   the last `hold` released gains, and the output is that gain times the input `latency` ticks ago. A lane whose box
+   holds only 1s returns 1 exactly, and its sum restarts at `hold`, so rounding cannot accumulate. */
+DAP_INLINE dap_v4 dap_clipper_safe_tick(const dap_clipper *s, dap_clipper_safe *q, dap_v4 z) {
+  const dap_v4 one = { 1.0f, 1.0f, 1.0f, 1.0f }, zero = { 0.0f, 0.0f, 0.0f, 0.0f };
+  z = dap_clipper_finite(z); /* a NaN or infinity would stay in the delay line past its block */
+  dap_v4 a = (dap_v4)((dap_v4i)z & 0x7fffffff), c = { s->c, s->c, s->c, s->c };
+  dap_v4 r = dap_clipper_select(a > c, c / a, one);
+  uint32_t pos = q->pos;
+  q->rq[pos] = r;
+  dap_v4 pre = dap_clipper_min(q->pre, r), m = dap_clipper_min(pre, q->suf[pos + 1u]);
+  /* The reduction 1 - gain: a deeper one (or an equal one) takes over and restarts the hold; then it holds, then it
+     releases, on 1 - gain, which cannot stall near 1. */
+  dap_v4 need = one - m, dist = q->dist;
+  dap_v4i deeper = need >= dist, waiting = q->timer > 0;
+  const dap_v4i hold = { s->hold_n, s->hold_n, s->hold_n, s->hold_n };
+  q->timer = (hold & deeper) | ((q->timer + waiting) & ~deeper); /* waiting is -1 where the timer runs */
+  dist = dap_clipper_select(deeper, need, dap_clipper_select(waiting, dist, dist * s->rel));
+  dist = dap_clipper_select(dist < 1e-6f, zero, dist);
+  q->dist = dist;
+  dap_v4 held = one - dist, old = q->box[pos]; /* the box and the hold block share the position */
+  q->box[pos] = held;
+  q->active += (dap_v4i)(old < one) - (dap_v4i)(held < one); /* true is -1 */
+  dap_v4i idle = q->active == 0;
+  const dap_v4 full = { (float)s->hold, (float)s->hold, (float)s->hold, (float)s->hold };
+  dap_v4 sum = dap_clipper_select(idle, full, q->sum + (held - old));
+  dap_v4 gain = dap_clipper_select(idle, one, sum * s->inv_hold);
+  if (++pos == s->hold) { /* the block is complete: its suffix minima serve the next one, and the box is re-summed */
+    dap_v4 v = one, t = zero;
+    for (uint32_t i = s->hold; i-- > 0;) q->suf[i] = v = dap_clipper_min(q->rq[i], v);
+    for (uint32_t i = 0; i < s->hold; i++) t += q->box[i];
+    sum = dap_clipper_select(idle, full, t);
+    pos = 0;
+    pre = one;
+  }
+  q->sum = sum;
+  q->pos = pos;
+  q->pre = pre;
+  uint32_t w = q->w = (q->w + 1u) & s->dmask;
+  q->ring[w] = z;
+  return gain * q->ring[(w - s->latency) & s->dmask];
+}
+
+/* What the full loops carry per call: copies of the shared smoothers and crossfade, advanced once per frame by every
+   group alike, and which stages run. */
+typedef struct {
+  dap_smooth mix, out, delta;
+  float u;
+  uint32_t arm, mixing, deltaing, gaining, dry, running;
+} dap_clipper_ctl;
+
+/* After the curve: the blend with the dry path, the delta, the output gain and the safety stage (2x and above) or the
+   clamp (1x). */
+DAP_INLINE dap_v4 dap_clipper_post(const dap_clipper *s, dap_clipper_group *g, dap_clipper_ctl *k, dap_v4 wet,
+                                   dap_v4 dry, uint32_t stages) {
+  dap_v4 z = wet;
+  if (k->mixing) z = dry + dap_smooth_next(&k->mix) * (wet - dry);
+  if (k->deltaing) z += dap_smooth_next(&k->delta) * ((dry - z) - z);
+  if (k->gaining) {
+    float db = dap_smooth_next(&k->out);
+    z *= db == s->output_db ? s->out_gain : dap_clipper_db(db);
+  }
+  if (stages == 0) return s->safety ? dap_clipper_clamp(z, -s->c, s->c) : z;
+  if (!k->running) return z;
+  dap_v4 lim = dap_clipper_safe_tick(s, &g->safe, z);
+  if (s->safety) {
+    if (k->arm) k->arm--;
+    else k->u = fminf(1.0f, k->u + s->step);
+  } else {
+    k->u = fmaxf(0.0f, k->u - s->step);
+  }
+  float u = k->u;
+  if (u == 1.0f) return dap_clipper_clamp(lim, -s->c, s->c); /* rounding of r = c / |z| */
+  if (u == 0.0f) return z;
+  return z + (u * u * (3.0f - 2.0f * u)) * (lim - z); /* smoothstep: no corner at either end */
+}
+
+/* dap_clipper_run with the dry path (the oversampled input averaged as the ADAA averages it below the knee, through its
+   own decimator) and dap_clipper_post. */
+DAP_INLINE void dap_clipper_run_full(dap_clipper *s, const dap_clipper *curve, dap_clipper_group *g,
+                                     const float *const *in, float *const *out, uint32_t c0, uint32_t lanes,
+                                     uint32_t frames, uint32_t stages, dap_clipper_ctl *k) {
+  const uint32_t factor = 1u << stages;
+  dap_v4 prev = g->prev;
+  for (uint32_t i = 0; i < frames; i++) {
+    dap_v4 x = { 0.0f, 0.0f, 0.0f, 0.0f };
+    for (uint32_t l = 0; l < lanes; l++) x[l] = in[c0 + l][i];
+    x *= curve->gain;
+    dap_v4 wet, dry = x;
+    if (factor == 1) {
+      wet = dap_clipper_curve(curve, x);
+    } else {
+      dap_v4 buf[1u << DAP_OVERSAMPLER_MAX_STAGES], dbuf[1u << DAP_OVERSAMPLER_MAX_STAGES];
+      dap_oversampler_up_n(&g->os, x, buf, stages);
+      for (uint32_t j = 0; j < factor; j++) {
+        dap_v4 b = buf[j];
+        if (k->dry) dbuf[j] = 0.5f * (prev + b);
+        buf[j] = dap_clipper_adaa(curve, prev, b);
+        prev = b;
+      }
+      wet = dap_oversampler_down_n(&g->os, buf, stages);
+      if (k->dry) dry = dap_oversampler_down_n(&g->dry, dbuf, stages);
+    }
+    dap_v4 y = dap_clipper_post(s, g, k, wet, dry, stages);
+    for (uint32_t l = 0; l < lanes; l++) out[c0 + l][i] = y[l];
+  }
+  g->prev = dap_clipper_finite(prev);
+}
+
+/* dap_clipper_run2 with the dry path and dap_clipper_post (lanes 2-3 repeat lanes 0-1 through the safety stage). */
+DAP_INLINE void dap_clipper_run2_full(dap_clipper *s, const dap_clipper *curve, dap_clipper_group *g,
+                                      const float *const *in, float *const *out, uint32_t c0, uint32_t lanes,
+                                      uint32_t frames, uint32_t stages, dap_clipper_ctl *k) {
+  const uint32_t count = 1u << (stages - 1);
+  dap_v4 prev = __builtin_shufflevector(g->prev, g->prev, 0, 1, 0, 1);
+  for (uint32_t i = 0; i < frames; i++) {
+    dap_v4 x = { 0.0f, 0.0f, 0.0f, 0.0f };
+    for (uint32_t l = 0; l < lanes; l++) x[l] = in[c0 + l][i];
+    x *= curve->gain;
+    dap_v4 pairs[1u << (DAP_OVERSAMPLER_MAX_STAGES - 1)], dpairs[1u << (DAP_OVERSAMPLER_MAX_STAGES - 1)];
+    dap_oversampler_up2(&g->os, x, pairs, stages);
+    for (uint32_t j = 0; j < count; j++) {
+      dap_v4 b = pairs[j], a = __builtin_shufflevector(prev, b, 2, 3, 4, 5);
+      if (k->dry) dpairs[j] = 0.5f * (a + b);
+      pairs[j] = dap_clipper_adaa(curve, a, b);
+      prev = b;
+    }
+    dap_v4 wet = dap_oversampler_down2(&g->os, pairs, stages);
+    dap_v4 dry = k->dry ? dap_oversampler_down2(&g->dry, dpairs, stages) : wet;
+    dap_v4 y = dap_clipper_post(s, g, k, wet, dry, stages);
+    for (uint32_t l = 0; l < lanes; l++) out[c0 + l][i] = y[l];
+  }
+  g->prev = dap_clipper_finite(__builtin_shufflevector(prev, prev, 2, 3, 2, 3));
+}
+
+/* The full path for every group: each starts from the same smoothers and crossfade and advances them alike. */
+DAP_INLINE void dap_clipper_process_full(dap_clipper *s, const float *const *in, float *const *out, uint32_t channels,
+                                         uint32_t frames) {
+  dap_clipper_ctl k0 = { s->mix_s, s->out_s, s->delta_s, s->u, s->arm, 0, 0, 0, 0, s->running };
+  k0.mixing = s->mix_s.value != 1.0f || s->mix_s.target != 1.0f;
+  k0.deltaing = s->delta_s.value != 0.0f || s->delta_s.target != 0.0f;
+  k0.gaining = s->out_s.value != 0.0f || s->out_s.target != 0.0f;
+  k0.dry = (k0.mixing || k0.deltaing) && s->stages > 0;
+  if (k0.dry && !s->dry_on) /* the dry decimator starts from the wet one's state: equal below the knee */
+    for (uint32_t g = 0; g < s->groups; g++)
+      for (uint32_t st = 0; st < DAP_OVERSAMPLER_MAX_STAGES; st++) s->group[g].dry.down[st] = s->group[g].os.down[st];
+  s->dry_on = k0.dry;
+  const dap_clipper curve = *s;
+  dap_clipper_ctl k = k0;
+  for (uint32_t grp = 0; grp < s->groups; grp++) {
+    dap_clipper_group *g = &s->group[grp];
+    uint32_t c0 = 4 * grp, lanes = channels - c0 < 4 ? channels - c0 : 4;
+    k = k0;
+    if (lanes <= 2 && s->stages > 0) {
+      switch (s->stages) {
+        case 1: dap_clipper_run2_full(s, &curve, g, in, out, c0, lanes, frames, 1, &k); break;
+        case 2: dap_clipper_run2_full(s, &curve, g, in, out, c0, lanes, frames, 2, &k); break;
+        default: dap_clipper_run2_full(s, &curve, g, in, out, c0, lanes, frames, 3, &k); break;
+      }
+    } else {
+      switch (s->stages) {
+        case 0: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 0, &k); break;
+        case 1: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 1, &k); break;
+        case 2: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 2, &k); break;
+        default: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 3, &k); break;
+      }
+    }
+    dap_oversampler_flush(&g->os);
+    if (k0.dry) dap_oversampler_flush(&g->dry);
+  }
+  s->mix_s = k.mix;
+  s->out_s = k.out;
+  s->delta_s = k.delta;
+  s->u = k.u;
+  s->arm = k.arm;
+  if (!s->safety && s->u == 0.0f) s->running = 0;
+}
+
 /* in[c] and out[c] for c < channels (the count given to init); out may alias in. */
 DAP_INLINE void dap_clipper_process(dap_clipper *s, const float *const *in, float *const *out, uint32_t channels,
                                     uint32_t frames) {
-  const float c = s->safety || s->stages == 0 ? s->c : 3.4e38f; /* at 1x the curve never exceeds c anyway */
+  if (!frames) return;
+  /* From the first sample on, a parameter change glides (or crossfades) instead of jumping. */
+  s->fresh = 0;
+  s->mix_s.fresh = s->out_s.fresh = s->delta_s.fresh = 0;
+  if (s->running || s->mix_s.value != 1.0f || s->mix_s.target != 1.0f || s->delta_s.value != 0.0f ||
+      s->delta_s.target != 0.0f || s->out_s.value != 0.0f || s->out_s.target != 0.0f) {
+    dap_clipper_process_full(s, in, out, channels, frames);
+    return;
+  }
+  /* The defaults' path: the curve alone, as before the blend, the output gain and the safety stage. */
+  const float c = s->stages == 0 ? s->c : 3.4e38f; /* at 1x the curve never exceeds c anyway */
   const dap_clipper curve = *s; /* a local copy: the curve stays in registers, not reloaded after every store */
   for (uint32_t grp = 0; grp < s->groups; grp++) {
     dap_clipper_group *g = &s->group[grp];
