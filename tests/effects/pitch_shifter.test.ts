@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { create as createFFT } from '../../src/analysis/fft.ts';
 import { pitchShifter, pitchShifterLatency } from '../../src/effects/pitch_shifter.ts';
 import { createEngine } from '../../src/offline.ts';
+import { clickScore } from '../click.ts';
 import { impulse, noise, same, SR } from '../dsp.ts';
 
 const ratioOf = (semitones: number, cents = 0) => 2 ** ((semitones + cents / 100) / 12);
@@ -13,9 +14,9 @@ const cents = (hz: number, reference: number) => 1200 * Math.log2(hz / reference
 const dB = (x: number) => 20 * Math.log10(x);
 
 /** The shifted output with the latency removed: sample n of the result belongs to input sample n. */
-async function shift(input: Float32Array[], params: Record<string, number>, sampleRate = SR): Promise<Float32Array[]> {
+async function shift(input: Float32Array[], params: Record<string, number>, events: { frame: number; param: string; value: number }[] = [], sampleRate = SR): Promise<Float32Array[]> {
   const latency = pitchShifterLatency(sampleRate);
-  const out = await pitchShifter.render({ sampleRate, input, params, tail: (latency + 1) / sampleRate });
+  const out = await pitchShifter.render({ sampleRate, input, params, events, tail: (latency + 1) / sampleRate });
   return out.map((c) => c.slice(latency, latency + input[0]!.length));
 }
 
@@ -183,6 +184,30 @@ describe('pitch_shifter: identity, mix and latency', () => {
     expect(half!.every((v, i) => Math.abs(v - (f(f(1 - f(0.3)) * dry![i]!) + f(wet![i]! * f(0.3)))) < 1e-6)).toBe(true);
   });
 
+  test('a mix change glides along the one-pole of c/lib/smooth.h (10 ms), from the sample of the change, and does not click', async () => {
+    const x = noise(SR, 6, 0.5), latency = pitchShifterLatency(SR);
+    const changes = [{ frame: 9000, value: 0.2 }, { frame: 9300, value: 0.9 }, { frame: 30000, value: 0 }];
+    const events = changes.map((e) => ({ ...e, param: 'mix' }));
+    const [dry] = await shift([x], { semitones: 7, mix: 0 });
+    const [wet] = await shift([x], { semitones: 7 });
+    const [glided] = await shift([x], { semitones: 7 }, events.map((e) => ({ ...e, frame: e.frame })));
+    // The mix the module uses on output sample n, in float: m = t + a (m - t), m = t once |m - t| <= 1e-6 or still.
+    const f = Math.fround, a = f(Math.exp(f(-1 / f(f(0.01) * SR))));
+    let m = 1, t = 1, worst = 0;
+    for (let n = 0; n < x.length; n++) {
+      for (const c of changes) if (c.frame === n + latency) t = f(c.value);
+      if (m !== t) {
+        const next = f(t + f(a * f(m - t)));
+        m = Math.abs(next - t) <= f(1e-6) || next === m ? t : next;
+      }
+      worst = Math.max(worst, Math.abs(glided![n]! - (f(f(1 - m) * dry![n]!) + f(wet![n]! * m))));
+    }
+    expect(worst).toBeLessThan(1e-6);
+    // Before smoothing the click probe of tests/click.ts scored 130.3 and 42.8 at +7 semitones (312.3 and 135.3 at -5
+    // semitones 30 cents); at 0 semitones the shifted path is the delayed input, so a mix change cannot step.
+    for (const value of [0.25, 0.75]) expect(await clickScore(pitchShifter, 'mix', value, { semitones: 7 })).toBeLessThan(3);
+  });
+
   test('channels are independent: the left of a stereo render equals the mono render of the left', async () => {
     const l = noise(SR, 7, 0.5), r = tones(SR, [[440, 0.5, 0]]);
     const [stereoLeft] = await pitchShifter.render({ sampleRate: SR, input: [l, r], params: { semitones: 5, formant: 1 } });
@@ -239,9 +264,54 @@ describe('pitch_shifter: formants', () => {
           .toEqual({ f0, semitones, kept: true, moved: true, differ: true });
       }
     });
+
+  // formantShift moves the envelope by its semitones: from where formant on keeps it, or from where formant off
+  // carries it with the pitch. The shift is read off the output as the envelope shift that fits the partials best (in
+  // 0.05 semitone steps), so every partial counts and not only the few around a formant's peak.
+  for (const f0 of [110, 150, 220])
+    test(`f0 ${f0} Hz: formantShift -5 and +4 moves the envelope by that many semitones within 0.5 (rms under 2 dB)`, async () => {
+      const count = Math.floor(8000 / f0);
+      const x = tones(2 * SR, Array.from({ length: count }, (_, k) => [f0 * (k + 1), envelope(f0 * (k + 1)), 0.3 * (k + 1) ** 2] as [number, number, number]));
+      const peak = x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      x.forEach((v, i) => (x[i] = (0.5 * v) / peak));
+      for (const [semitones, formant] of [[0, 1], [7, 1], [-7, 1], [7, 0]] as const)
+        for (const formantShift of [-5, 4]) {
+          const r = ratioOf(semitones), base = formant ? 1 : r;
+          const hz = Array.from({ length: count }, (_, k) => f0 * (k + 1) * r).filter((h) => h < 4000 && h / r < 4000);
+          const [y] = await shift([x], { semitones, formant, formantShift });
+          const levels = hz.map((h) => Math.hypot(...demodulate(y!, h, SR / 2, SR / 2)));
+          const at = (st: number) => deviation(levels, hz.map((h) => envelope(h / (base * ratioOf(st))))).rms;
+          let fitted = 0;
+          for (let st = -12; st <= 12; st += 0.05) if (at(st) < at(fitted)) fitted = st;
+          expect({ f0, semitones, formant, formantShift, fitted: Math.abs(fitted - formantShift) < 0.5, rms: at(formantShift) < 2, unmoved: at(0) > 4 })
+            .toEqual({ f0, semitones, formant, formantShift, fitted: true, rms: true, unmoved: true });
+        }
+    });
 });
 
 describe('pitch_shifter: parameter timing and state', () => {
+  // The click score of tests/click.ts reads 64 samples after the change, before a frame that saw it can reach the
+  // output (n - 1 samples later); here the window spans the latency and two hops. Input: the synthetic vowel at 220 Hz
+  // (formantShift has nothing to move on a single sine) or the probe's 220 Hz sine.
+  test('a change of semitones, cents or formantShift reaches the output through the overlap-add without a click', async () => {
+    const vowel = tones(SR, Array.from({ length: 36 }, (_, k) => [220 * (k + 1), 1 / (k + 1), 0.3 * (k + 1) ** 2] as [number, number, number]));
+    const top = vowel.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    vowel.forEach((v, i) => (vowel[i] = (0.5 * v) / top));
+    const probe = tones(SR, [[220, 0.5, 0]]), at = 24000, window = pitchShifterLatency(SR) + 1024;
+    const score = async (x: Float32Array, params: Record<string, number>, param: string, value: number) => {
+      const [y] = await pitchShifter.render({ sampleRate: SR, input: [x], params, events: [{ frame: at, param, value }] });
+      const d2 = (i: number) => Math.abs(y![i]! - 2 * y![i - 1]! + y![i - 2]!);
+      let change = 0, steady = 1e-7;
+      for (let i = at - 1; i < at + window; i++) change = Math.max(change, d2(i));
+      for (let i = at - 4000; i < at - 2; i++) steady = Math.max(steady, d2(i));
+      for (let i = at + 12000; i < at + 16000; i++) steady = Math.max(steady, d2(i));
+      return change / steady;
+    };
+    for (const params of [{ formant: 1 }, { formant: 1, semitones: 7 }, { semitones: -5 }] as Record<string, number>[])
+      for (const [x, param, value] of [[vowel, 'formantShift', -6], [vowel, 'formantShift', 6], [probe, 'semitones', -12], [probe, 'semitones', 12], [probe, 'cents', 50]] as const)
+        expect({ params, param, value, smooth: (await score(x, params, param, value)) < 3 }).toEqual({ params, param, value, smooth: true });
+  });
+
   test('a shift change applies from the next frame: frames end every 512 samples at 48 kHz, on sample 512 m - 1', async () => {
     const x = noise(2 * SR, 9, 0.5);
     const at = (frame: number) =>
@@ -253,7 +323,8 @@ describe('pitch_shifter: parameter timing and state', () => {
   test('any split into process calls gives the same samples with a shift, formants and shift events', async () => {
     const length = 20000, input = [noise(length, 10, 0.5), noise(length, 11, 0.5)];
     const params = { semitones: 7, cents: -30, formant: 1, mix: 0.8 };
-    const events = [{ frame: 3000, param: 'semitones', value: -9 }, { frame: 9001, param: 'cents', value: 55 }, { frame: 15000, param: 'formant', value: 0 }];
+    const events = [{ frame: 3000, param: 'semitones', value: -9 }, { frame: 6000, param: 'formantShift', value: 3 }, { frame: 7000, param: 'mix', value: 0.3 },
+      { frame: 9001, param: 'cents', value: 55 }, { frame: 15000, param: 'formant', value: 0 }];
     const whole = await pitchShifter.render({ sampleRate: SR, input, params, events });
     const { spec } = pitchShifter;
     const engine = createEngine(spec, await pitchShifter.load(), SR, 2, params);

@@ -10,7 +10,8 @@ const pitchShifter = defineProcessor({
     { name: "semitones", default: 0, min: -24, max: 24, unit: "st" },
     { name: "cents", default: 0, min: -100, max: 100, unit: "cents" },
     { name: "formant", default: 0, min: 0, max: 1, values: ["off", "on"] },
-    { name: "mix", default: 1, min: 0, max: 1 }
+    { name: "mix", default: 1, min: 0, max: 1 },
+    { name: "formantShift", default: 0, min: -12, max: 12, unit: "st" }
   ]
 });
 const { spec, load, render, live } = pitchShifter;

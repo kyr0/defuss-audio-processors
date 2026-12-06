@@ -51,6 +51,24 @@
       the valleys between harmonics into the envelope; on the synthetic vowel of the tests (formants at 700 and
       1800 Hz, f0 110 to 330 Hz, +-7 semitones) it missed the envelope by 2.4 to 7.8 dB rms against 0.6 to 2.0 dB for
       the peak line (native builds of both, 2026-12-05).
+   8. formantShift s (semitones, -12 to 12; s != 0, at any ratio, formant on or off): the envelope moves by s
+      semitones from where the switch puts it. Every bin b sent to b + delta is multiplied by exp(E(q sigma') - E(b)),
+      sigma' = 2^(-s / 12), E interpolated and held at its value at Nyquist: q = b + delta with formant on (the
+      envelope kept in place, then moved by s), q = b with formant off (the envelope carried with the pitch, as
+      without the step, and moved by s on top). At r = 1 both read the source bin, so formant on and off agree.
+      Why the shift adds to the switch rather than replacing it: each control keeps one meaning, the switch where
+      the envelope starts (kept or carried with the pitch) and formantShift how far it moves from there; formant on
+      with a shift and semitones 0 is the plain formant shift that makes a voice sound smaller or larger on the same
+      notes, and formant off keeps the envelope following an automated pitch. An absolute envelope position would
+      make the switch do nothing whenever formantShift is not 0, and s = 0 leaves both paths as they were.
+      VERIFIED (2026-12-06, the synthetic vowel of the tests at f0 110, 150 and 220 Hz, formantShift -5 and +4, at 0
+      and +-7 semitones with formant on and at +7 with it off): the envelope shift that fits the output partials best
+      (0.05 semitone steps) lies within 0.4 semitones of formantShift (worst +3.60 for +4 and -5.40 for -5); the
+      partials sit 0.44 to 1.71 dB rms from the moved envelope and 5.2 to 7.0 dB from the unmoved one. A parabola
+      through the partials around the first formant alone misplaces it by up to 2.3 semitones with partials 110 to
+      220 Hz apart, at formantShift 0 as well, so the test fits the whole envelope. Cost (scripts/ab.mjs, 20
+      rounds, stereo, +7 semitones): formantShift 4 against none, formant on: x1.03 in Node 26.13.1, x0.98 in Bun
+      1.4.3 (the same envelope analysis); formant off: x1.30 and x1.34 (the envelope analysis then runs).
 
    Why this design. A two-tap delay-line shifter (crossfaded read heads) combs and flutters on chords; PSOLA needs
    one pitch period and so one voice. The classic phase-vocoder pitch shift time-stretches by r and resamples by 1/r,
@@ -61,9 +79,18 @@
    and the envelope by 0.97 dB, against 0.9 cents and 0.39 dB with interpolation (native builds, 2026-12-05).
 
    Parameters: semitones (-24 to 24), cents (-100 to 100), formant (0 off, 1 on: values from 0.5 are on), mix
-   (0 to 1). The output is (1 - mix) x the delayed input + mix x the shifted signal, from the sample of a change.
-   semitones, cents and formant take effect with the next frame, so a change anywhere in the hop before a frame's
-   last sample gives the same output. Every parameter is clamped to its range, NaN to its lower bound.
+   (0 to 1), formantShift (semitones, -12 to 12). The output is (1 - mix) x the delayed input + mix x the shifted
+   signal; mix glides from the sample of a change along the one-pole of c/lib/smooth.h (10 ms, linear, taking the
+   value within 1e-6), the same for every channel, and a mix that does not move is used as it is. semitones, cents,
+   formant and formantShift take effect with the next frame, so a change anywhere in the hop before a frame's last
+   sample gives the same output; they need no glide, because a new frame enters the overlap-add through its Hann
+   window and the phases continue across a ratio change (step 5). Every parameter is clamped to its range, NaN to its
+   lower bound. VERIFIED (2026-12-06, click probe of tests/click.ts): a mix jump to 25% and 75% scored 130.3 and
+   42.8 at +7 semitones (312.3 and 135.3 at -5 semitones 30 cents) before the glide, 1.24 and 1.06 (1.24 and 1.08)
+   with it; at 0 semitones the shifted path is the delayed input, so it scored 1.00 either way. The probe's 64
+   samples end before a frame that saw the change reaches the output; over the latency plus 1,024 samples, jumps of
+   semitones, cents and formantShift (on the synthetic vowel; formant on or off, at 0, +7 and -5 semitones) score
+   0.96 to 1.00, no more than the steady signal.
 
    Latency: n - 1 samples (2,047 at 44.1 and 48 kHz): the output sample n - 1 samples after an input sample is the
    first that every frame covering that input has reached. The dry path of `mix` is delayed by as much. render()
@@ -100,18 +127,28 @@
    render equals a mono render of the left. A NaN or infinite input sample at 10,000 leaves the output finite from
    10,000 + 2 n on (measured: the last non-finite sample at 12,047 for NaN, 13,822 for Inf). Each of these deliberate
    bugs fails the tests: no onset reset (crest test), no interpolation-loss gain (levels), whole-bin rounding
-   (levels, sweep), the peak's bin instead of its measured frequency (frequencies). */
+   (levels, sweep), the peak's bin instead of its measured frequency (frequencies). A mix glide follows the float
+   one-pole as (1 - m) dry + m wet within 1e-6 at +7 semitones, and any split into process calls gives the same
+   samples with formantShift and mix events.
+   VERIFIED (2026-12-06): at formantShift 0 this build renders bit for bit what 5c848f2 renders (tmp/base build,
+   Object.is per sample): the defaults; +7 semitones; -5 semitones 30 cents formant on mix 0.8; formant on at 0
+   semitones; mono +12 formant on mix 0.3; -12 at mix 0; 44.1 kHz +3 formant on; 96 kHz +4; semitones, cents and
+   formant events. scripts/ab.mjs (20 rounds, stereo, identical output): defaults 47.28 -> 46.76 ns per sample in
+   Node 26.13.1, 43.94 -> 44.72 in Bun 1.4.3; +7 semitones formant on 74.05 -> 75.93 and 70.19 -> 69.91; with the mix
+   gliding all the time (an event every 4,800 samples, +7 semitones) 51.29 -> 53.16 and 48.63 -> 51.64. */
 #ifndef DAP_PITCH_SHIFTER_H
 #define DAP_PITCH_SHIFTER_H
 
 #include "../analysis/fft.h"
+#include "../lib/smooth.h"
 
 enum {
   DAP_PITCH_SHIFTER_SEMITONES = 0,
   DAP_PITCH_SHIFTER_CENTS = 1,
   DAP_PITCH_SHIFTER_FORMANT = 2,
   DAP_PITCH_SHIFTER_MIX = 3,
-  DAP_PITCH_SHIFTER_PARAMS = 4
+  DAP_PITCH_SHIFTER_FORMANT_SHIFT = 4,
+  DAP_PITCH_SHIFTER_PARAMS = 5
 };
 
 #define DAP_PITCH_SHIFTER_GAINS 64          /* steps per bin of the interpolation-loss table */
@@ -119,6 +156,7 @@ enum {
 #define DAP_PITCH_SHIFTER_ONSET 0.4f         /* frame onset: rectified flux above this share of the magnitude sum */
 #define DAP_PITCH_SHIFTER_RISE 1.5f          /* region onset: its magnitude sum grew by this factor in one hop */
 #define DAP_PITCH_SHIFTER_LIFTER 0.0005      /* cepstral cutoff in seconds of the mean log spectrum (formants) */
+#define DAP_PITCH_SHIFTER_SNAP 1e-6f         /* mix: a glide this close takes its target */
 
 typedef struct {
   float *ring;     /* n: the last n input samples */
@@ -143,6 +181,8 @@ typedef struct {
   uint32_t n, half, hop, mask, channels, pos, count, lifter, formant;
   double ratio;
   float semitones, cents, mix, sample_rate;
+  float formant_shift, envelope_scale; /* semitones, and 2^(-formant_shift / 12) */
+  dap_smooth s_mix;                    /* the mix in use, gliding toward mix */
 } dap_pitch_shifter;
 
 /* FFT size: the power of two nearest (in octaves) to 2048 x sample_rate / 48000, at least 32. */
@@ -187,7 +227,11 @@ DAP_INLINE void dap_pitch_shifter_set(dap_pitch_shifter *p, uint32_t param, floa
     case DAP_PITCH_SHIFTER_SEMITONES: p->semitones = dap_clamp(value, -24.0f, 24.0f); dap_pitch_shifter_ratio(p); break;
     case DAP_PITCH_SHIFTER_CENTS: p->cents = dap_clamp(value, -100.0f, 100.0f); dap_pitch_shifter_ratio(p); break;
     case DAP_PITCH_SHIFTER_FORMANT: p->formant = dap_clamp(value, 0.0f, 1.0f) >= 0.5f; break;
-    case DAP_PITCH_SHIFTER_MIX: p->mix = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_PITCH_SHIFTER_MIX: dap_smooth_set(&p->s_mix, p->mix = dap_clamp(value, 0.0f, 1.0f)); break;
+    case DAP_PITCH_SHIFTER_FORMANT_SHIFT:
+      p->formant_shift = dap_clamp(value, -12.0f, 12.0f);
+      p->envelope_scale = (float)exp2(-(double)p->formant_shift / 12.0);
+      break;
     default: break;
   }
 }
@@ -201,6 +245,7 @@ DAP_INLINE void dap_pitch_shifter_reset(dap_pitch_shifter *p) {
     for (uint32_t k = 0; k <= h; k++) ch->mag_prev[k] = ch->theta[k] = 0.0f;
   }
   p->pos = p->count = 0;
+  dap_smooth_reset(&p->s_mix);
 }
 
 /* Builds the shifter in `memory` (dap_pitch_shifter_bytes, 16-byte aligned). Returns 0, or -1 if the FFT fails. */
@@ -254,6 +299,9 @@ DAP_INLINE int dap_pitch_shifter_init(dap_pitch_shifter *p, float sample_rate, u
   p->ratio = 1.0;
   p->formant = 0;
   p->mix = 1.0f;
+  p->formant_shift = 0.0f;
+  p->envelope_scale = 1.0f;
+  dap_smooth_init(&p->s_mix, p->mix, dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate), DAP_PITCH_SHIFTER_SNAP);
   dap_pitch_shifter_reset(p);
   return 0;
 }
@@ -294,7 +342,7 @@ static inline void dap_pitch_shifter_frame(dap_pitch_shifter *p, dap_pitch_shift
   if (!np) p->peaks[np++] = loudest;
   /* Formant envelope (log): straight lines between the log magnitudes of the peaks that stand above the mean log
      spectrum, the real cepstrum of the log magnitudes liftered to its first `lifter` quefrencies. */
-  const int formant = p->formant && p->ratio != 1.0;
+  const int moved = p->formant_shift != 0.0f, formant = (p->formant && p->ratio != 1.0) || moved;
   float *logenv = p->cep;
   if (formant) {
     float *lg = p->logmag, *cep = p->cep, *mean = y;
@@ -370,9 +418,18 @@ static inline void dap_pitch_shifter_frame(dap_pitch_shifter *p, dap_pitch_shift
       if (dest > (int)h) continue;
       float br = x[2 * b], bi = x[2 * b + 1];
       float vr = zr * br - zi * bi, vi = zi * br + zr * bi;
-      if (formant) { /* the envelope at the fractional destination over the envelope at the source */
-        int e0 = dest < 0 ? -dest : dest, e1 = dest + 1 < 0 ? -(dest + 1) : dest + 1 > (int)h ? (int)h : dest + 1;
-        float s = expf(logenv[e0] + fr * (logenv[e1] - logenv[e0]) - logenv[b]);
+      if (formant) { /* the envelope wanted at the destination over the envelope at the source */
+        float at;
+        if (!moved) { /* formant on: the envelope at the fractional destination */
+          int e0 = dest < 0 ? -dest : dest, e1 = dest + 1 < 0 ? -(dest + 1) : dest + 1 > (int)h ? (int)h : dest + 1;
+          at = logenv[e0] + fr * (logenv[e1] - logenv[e0]);
+        } else { /* formantShift: at the destination (formant on) or the source (off), moved by the shift */
+          float q = (p->formant ? fabsf((float)dest + fr) : (float)b) * p->envelope_scale;
+          q = q < (float)h ? q : (float)h;
+          int e0 = (int)q, e1 = e0 < (int)h ? e0 + 1 : (int)h;
+          at = logenv[e0] + (q - (float)e0) * (logenv[e1] - logenv[e0]);
+        }
+        float s = expf(at - logenv[b]);
         vr *= s, vi *= s;
       }
       for (int part = 0; part < 2; part++, dest++) {
@@ -399,20 +456,33 @@ static inline void dap_pitch_shifter_frame(dap_pitch_shifter *p, dap_pitch_shift
 DAP_INLINE void dap_pitch_shifter_process(dap_pitch_shifter *p, const float *const *in, float *const *out,
                                           uint32_t frames) {
   const uint32_t mask = p->mask, hop = p->hop, channels = p->channels;
-  const float wet = p->mix, dry = 1.0f - p->mix;
   uint32_t i = 0;
   while (i < frames) {
     uint32_t run = frames - i < hop - p->count ? frames - i : hop - p->count;
     uint32_t boundary = p->count + run == hop, plain = run - boundary;
-    for (uint32_t c = 0; c < channels; c++) {
-      float *ring = p->ch[c].ring, *acc = p->ch[c].acc;
-      const float *src = in[c] + i;
-      float *dst = out[c] + i;
+    if (!dap_smooth_moving(&p->s_mix)) { /* a steady mix: each channel's run at once */
+      const float wet = dap_smooth_next(&p->s_mix), dry = 1.0f - wet;
+      for (uint32_t c = 0; c < channels; c++) {
+        float *ring = p->ch[c].ring, *acc = p->ch[c].acc;
+        const float *src = in[c] + i;
+        float *dst = out[c] + i;
+        for (uint32_t j = 0, pos = p->pos; j < plain; j++) {
+          uint32_t w = (pos + j) & mask, r = (w + 1) & mask;
+          ring[w] = src[j];
+          dst[j] = ring[r] * dry + acc[r] * wet;
+          acc[r] = 0.0f;
+        }
+      }
+    } else { /* a gliding mix: sample by sample, every channel at the same mix */
       for (uint32_t j = 0, pos = p->pos; j < plain; j++) {
+        const float wet = dap_smooth_next(&p->s_mix), dry = 1.0f - wet;
         uint32_t w = (pos + j) & mask, r = (w + 1) & mask;
-        ring[w] = src[j];
-        dst[j] = ring[r] * dry + acc[r] * wet;
-        acc[r] = 0.0f;
+        for (uint32_t c = 0; c < channels; c++) {
+          float *ring = p->ch[c].ring, *acc = p->ch[c].acc;
+          ring[w] = in[c][i + j];
+          out[c][i + j] = ring[r] * dry + acc[r] * wet;
+          acc[r] = 0.0f;
+        }
       }
     }
     p->pos = (p->pos + plain) & mask;
@@ -425,6 +495,7 @@ DAP_INLINE void dap_pitch_shifter_process(dap_pitch_shifter *p, const float *con
     const uint32_t r = (p->pos + 1) & mask;
     for (uint32_t c = 0; c < channels; c++) p->ch[c].ring[p->pos] = in[c][i];
     for (uint32_t c = 0; c < channels; c++) dap_pitch_shifter_frame(p, &p->ch[c]);
+    const float wet = dap_smooth_next(&p->s_mix), dry = 1.0f - wet;
     for (uint32_t c = 0; c < channels; c++) {
       out[c][i] = p->ch[c].ring[r] * dry + p->ch[c].acc[r] * wet;
       p->ch[c].acc[r] = 0.0f;

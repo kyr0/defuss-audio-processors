@@ -18,7 +18,9 @@ const stutter = defineProcessor({
     },
     { name: "gate", default: 1, min: 0.1, max: 1 },
     { name: "decay", default: 0, min: 0, max: 12, unit: "dB" },
-    { name: "fade", default: 2e-3, min: 5e-4, max: 0.02, unit: "s" }
+    { name: "fade", default: 2e-3, min: 5e-4, max: 0.02, unit: "s" },
+    { name: "pitch", default: 0, min: -24, max: 24, unit: "st" },
+    { name: "reverse", default: 0, min: 0, max: 1, values: ["off", "on"] }
   ]
 });
 const { spec, load, render, live } = stutter;

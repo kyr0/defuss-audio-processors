@@ -113,7 +113,7 @@ const PRESETS: Record<string, Record<string, number>> = {
   stereo_imager: { width: 1.8, monoBelow: 150 },
   frequency_shifter: { shift: 4, mix: 0.5, feedback: 0.6, spread: 1 },
   tape_stop: { stopTime: 1, startTime: 0.5 },
-  stutter: { bpm: 100, division: 3 },
+  stutter: { bpm: 100, division: 3, pitch: 1 },
   pitch_shifter: { semitones: 12 },
 };
 

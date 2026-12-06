@@ -53,10 +53,10 @@ const LAYOUTS: Record<string, [string, readonly string[]][]> = {
     ['Damping', ['lowCutoff', 'lowGain', 'highCutoff', 'highGain']], ['Motion', ['chorusAmount', 'chorusFrequency']], ['Mix', ['wet']]],
   plate: [['Space', ['predelay', 'decay']], ['Tone', ['damping', 'bandwidth']], ['Motion', ['modDepth', 'modRate']], ['Mix', ['mix']]],
   frequency_shifter: [['Shift', ['shift', 'mode', 'spread']], ['Mix', ['mix', 'feedback']]],
-  pitch_shifter: [['Pitch', ['semitones', 'cents', 'formant']], ['Mix', ['mix']]],
+  pitch_shifter: [['Pitch', ['semitones', 'cents']], ['Formant', ['formant', 'formantShift']], ['Mix', ['mix']]],
   vocoder: [['Bands', ['bands', 'lowFrequency', 'highFrequency', 'q', 'formantShift']], ['Envelope', ['attack', 'release']],
     ['Character', ['flatten', 'unvoiced']], ['Output', ['mix', 'gain']]],
-  stutter: [['Rhythm', ['active', 'bpm', 'division']], ['Shape', ['gate', 'decay', 'fade']]],
+  stutter: [['Rhythm', ['active', 'bpm', 'division']], ['Shape', ['gate', 'decay', 'fade']], ['Pitch', ['pitch', 'reverse']]],
   // filters
   svf_filter: vitalFilter(['gain']),
   ladder_filter: vitalFilter(),
