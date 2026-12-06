@@ -1,10 +1,12 @@
 /* Harmonic exciter, one output per input channel: y = x + amount * HP(S(HP(x))). The input's top band, above
-   `frequency`, is saturated and the new harmonics, highpassed again, are added to the dry signal.
+   `frequency`, is saturated and the new harmonics, highpassed again, are added to the dry signal. The band enters the
+   saturator at a set level whatever its own: divided by its RMS level, measured over 10 ms, and multiplied by it after.
 
    Chain, per channel: HP is a second-order Butterworth highpass at `frequency` (prewarped bilinear TPT SVF, Q 1/sqrt 2,
    A. Simper's Cytomic form, c/lib/matched_biquad.h). S is a saturator whose small-signal gain is 1, so `drive` sets how
-   hard the band is pushed into the curve, not the wet level: with u = g h, g the drive gain and h the highpassed input,
-     S = s(u) / g,  s(u) = (1 - e) tanh(u) + (e / c_b) (tanh(u + b) - tanh(b)),  b = 1/2, c_b = 1 - tanh^2(b),
+   hard the band is pushed into the curve, not the wet level: with h the highpassed input, L its RMS level (a one-pole
+   mean square of h^2 with a 10 ms time constant, its root, at least 1e-4: -80 dBFS) and k = g / 4, g the drive gain,
+     u = k h / L,  S = s(u) L / k,  s(u) = (1 - e) tanh(u) + (e / c_b) (tanh(u + b) - tanh(b)),  b = 1/2, c_b = 1 - tanh^2(b),
    a blend by `even` (e) of the odd curve tanh u and the biased curve tanh(u + b) - tanh(b), whose asymmetry adds even
    harmonics (and DC, which the second highpass removes). s'(0) = 1 for every e. The saturator is antialiased by
    first-order antiderivative antialiasing (J. D. Parker, V. Zavalishin, E. Le Bivic, DAFx 2016): the output is
@@ -19,6 +21,18 @@
    added signal above it: intermodulation products and the biased curve's DC that fall below the band are cut at 12 dB
    per octave once more.
 
+   Why the level follower (requested 2026-12-06): with a fixed drive the curve bent only once the band reached about
+   -24 dBFS at the most drive, and the band above 3 kHz of the docs' recordings sits far below that (keys -60.9 and
+   voice -55.6 dBFS RMS, measured 2026-12-06), so the exciter added a quiet copy of the band and next to no harmonics:
+   a -60 dBFS 4 kHz tone got its 3rd harmonic at -111.5 dB re the added fundamental, a -20 dBFS one at -31.8 dB.
+   Divided by its level, every band meets the curve at drive 12 dB with an RMS of 1 and at 24 dB with 4, so drive is
+   the amount of saturation and a quiet hi-hat gets the harmonics a loud one gets (both tones: 3rd harmonic -13.5 dB at
+   drive 18). The floor keeps silence and a recording's hiss below -80 dBFS out of the curve. The output stays scaled
+   by the band's level: the exciter adds at most what the band holds, so a source with little top end gets little;
+   a lower `frequency` reaches more of it. The level is a mean square over 10 ms, so it ripples by about 0.3% at
+   twice a 3 kHz band and leads the curve by little more than an attack. It costs 15% (11.0 -> 12.7 ns per sample,
+   scripts/ab.mjs, stereo, Node 26.13.1, 12 rounds, 2026-12-06).
+
    Why this design: an exciter (a sidechain highpass, a harmonics generator, mixed back in) adds brightness that an EQ
    boost cannot, because it creates partials above the ones present. Saturating only the highpassed band keeps the bass
    and mids out of the nonlinearity, so a loud kick drum does not modulate the hi-hat's harmonics. ADAA rather than
@@ -26,7 +40,8 @@
    low-passes the wet path by its average of consecutive samples, (1 + z^-1)/2, so the added signal falls by cos(pi f /
    fs) (-1.25 dB at 8 kHz, -6 dB at 16 kHz at 48 kHz). The dry path is untouched.
 
-   Parameters: frequency (Hz, 1000 to 16000, clamped to 0.49 fs, default 3000), drive (dB, 0 to 24, default 12),
+   Parameters: frequency (Hz, 1000 to 16000, clamped to 0.49 fs, default 3000), drive (dB, 0 to 24, default 12: the
+   band's RMS at the curve is drive - 12 dB),
    even (0 to 1, default 0.3), amount (0 to 1, linear, default 0.25: the added signal's gain). A change applies from
    the next sample; a drive or even change re-evaluates F at the stored input, so the next quotient stays valid. The
    wet chain runs at every setting, so raising amount from 0 starts from a running chain without a click; amount 0
@@ -38,11 +53,12 @@
    second exp instead of the shared one x0.47 / x0.52.
    VERIFIED: per tests/effects/nonfinite.test.ts, one NaN and one infinite input sample leave the output finite again
    from the next process block on, at the clean render's level (fix of the 2026-12-05 review).
-   VERIFIED: tests/effects/exciter.test.ts checks amount 0 bit for bit; a -100 dBFS sine (the saturator's linear
-   regime) adding exactly amount x HP^2 x (1 + z^-1)/2 of itself within 1e-3 dB; the module against a double-precision
-   model of this header within 1e-5 of full scale on noise and sines; and, at +24 dB drive, even 0.5, amount 1, the
-   added energy below frequency / 2 at least 30 dB under the added energy above frequency, for noise (frequency 1, 3
-   and 8 kHz: 41.7, 37.3 and 31.1 dB measured) and for 5 kHz and 11 kHz sines (42.6 to 50.7 dB). */
+   VERIFIED: tests/effects/exciter.test.ts checks amount 0 bit for bit; a -140 dBFS sine (under the floor: the
+   saturator's linear regime) adding exactly amount x HP^2 x (1 + z^-1)/2 of itself within 1e-3 dB; the module against
+   a double-precision model of this header within 1e-5 of full scale on noise and sines; a -60 dBFS tone getting the
+   2nd and 3rd harmonics of a -20 dBFS one within 0.1 dB; and, at +24 dB drive, even 0.5, amount 1, the added energy
+   below frequency / 2 at least 30 dB under the added energy above frequency, for noise (frequency 1, 3 and 8 kHz:
+   42.5, 37.8 and 31.4 dB measured 2026-12-06) and for 5 kHz and 11 kHz sines (42.4 to 50.6 dB). */
 #ifndef DAP_EXCITER_H
 #define DAP_EXCITER_H
 
@@ -51,22 +67,28 @@
 
 enum { DAP_EXCITER_FREQUENCY, DAP_EXCITER_DRIVE, DAP_EXCITER_EVEN, DAP_EXCITER_AMOUNT, DAP_EXCITER_PARAMS };
 #define DAP_EXCITER_BIAS 0.5
+/* The level follower: its mean-square time constant, the floor it holds (-80 dBFS RMS), and the RMS the saturator sees
+   at 0 dB drive (-12 dB): drive 12 dB puts the band's RMS at 1, where tanh bends clearly, drive 24 dB at 4. */
+#define DAP_EXCITER_FOLLOW_S 0.010
+#define DAP_EXCITER_FLOOR 1e-4
+#define DAP_EXCITER_REFERENCE 0.25
 
 /* Two double lanes (Wasm f64x2) for the antiderivative, and their bit patterns. */
 typedef double dap_exciter_d2 __attribute__((__vector_size__(16), __aligned__(16)));
 typedef int64_t dap_exciter_l2 __attribute__((__vector_size__(16), __aligned__(16)));
 typedef float dap_exciter_f2 __attribute__((__vector_size__(8), __aligned__(8)));
 
-/* Per four channels: the two highpasses and the ADAA memory (last scaled input and F of it), lanes 0-1 and 2-3. */
+/* Per four channels: the two highpasses, the band's mean square and the ADAA memory (last scaled input and F of it),
+   lanes 0-1 and 2-3. */
 typedef struct {
   dap_svf4 hp1, hp2;
-  dap_exciter_d2 x1[2], f1[2];
+  dap_exciter_d2 power[2], x1[2], f1[2];
 } dap_exciter_group;
 
 typedef struct {
   float sample_rate, frequency, drive_db, even, amount;
   dap_svf_coefs hp;
-  double gain, inv_gain, odd, biased, tanh_b, logcosh_b; /* odd = 1 - e, biased = e / c_b */
+  double scale, inv_scale, follow, odd, biased, tanh_b, logcosh_b; /* scale = drive gain x reference; odd = 1 - e, biased = e / c_b */
   uint32_t groups;
   dap_exciter_group *group;
 } dap_exciter;
@@ -150,8 +172,8 @@ DAP_INLINE void dap_exciter_set(dap_exciter *x, uint32_t param, float value) {
       return;
     case DAP_EXCITER_DRIVE:
       x->drive_db = dap_clamp(value, 0.0f, 24.0f);
-      x->gain = exp((double)x->drive_db * (2.302585092994045684 / 20.0));
-      x->inv_gain = 1.0 / x->gain;
+      x->scale = exp((double)x->drive_db * (2.302585092994045684 / 20.0)) * DAP_EXCITER_REFERENCE;
+      x->inv_scale = 1.0 / x->scale;
       return; /* the stored input is already scaled: F of it is unchanged */
     case DAP_EXCITER_EVEN:
       x->even = dap_clamp(value, 0.0f, 1.0f);
@@ -169,7 +191,7 @@ DAP_INLINE void dap_exciter_reset(dap_exciter *x) {
     dap_exciter_group *p = &x->group[g];
     p->hp1 = p->hp2 = (dap_svf4){ 0 };
     for (uint32_t half = 0; half < 2; half++) {
-      p->x1[half] = (dap_exciter_d2){ 0.0, 0.0 };
+      p->power[half] = p->x1[half] = (dap_exciter_d2){ 0.0, 0.0 };
       p->f1[half] = dap_exciter_F2(x, p->x1[half]); /* 0 but for rounding in log cosh */
     }
   }
@@ -181,6 +203,7 @@ DAP_INLINE void dap_exciter_init(dap_exciter *x, float sample_rate, uint32_t cha
   x->groups = (channels + 3u) / 4u;
   x->group = (dap_exciter_group *)memory;
   x->tanh_b = tanh(DAP_EXCITER_BIAS);
+  x->follow = 1.0 - exp(-1.0 / (DAP_EXCITER_FOLLOW_S * (double)sample_rate));
   x->logcosh_b = dap_exciter_logcosh((dap_exciter_d2){ DAP_EXCITER_BIAS, DAP_EXCITER_BIAS })[0];
   for (uint32_t g = 0; g < x->groups; g++) x->group[g].x1[0] = x->group[g].x1[1] = (dap_exciter_d2){ 0.0, 0.0 };
   dap_exciter_set(x, DAP_EXCITER_FREQUENCY, 3000.0f);
@@ -191,10 +214,16 @@ DAP_INLINE void dap_exciter_init(dap_exciter *x, float sample_rate, uint32_t cha
 }
 
 /* The saturated, antialiased wet signal of two lanes (`half` 0: lanes 0-1, 1: lanes 2-3) of h; `live` masks the lanes
-   that carry a channel, so an idle lane's constant input never takes the scalar fallback. */
+   that carry a channel, so an idle lane's constant input never takes the scalar fallback. The band enters the curve
+   divided by its RMS level L (at least the floor) and leaves it multiplied by L, so the curve sees the same level
+   whatever the band's: s(u) L / scale with u = scale h / L, which is h wherever s is linear. */
 DAP_INLINE dap_exciter_f2 dap_exciter_wet(const dap_exciter *x, dap_exciter_group *p, uint32_t half, dap_exciter_d2 hd,
                                           dap_exciter_l2 live) {
-  dap_exciter_d2 u = x->gain * hd, x1 = p->x1[half], d = u - x1, fu = dap_exciter_F2(x, u);
+  const dap_exciter_d2 floor2 = { DAP_EXCITER_FLOOR * DAP_EXCITER_FLOOR, DAP_EXCITER_FLOOR * DAP_EXCITER_FLOOR };
+  dap_exciter_d2 power = p->power[half] + x->follow * (hd * hd - p->power[half]);
+  p->power[half] = power;
+  dap_exciter_d2 level = __builtin_elementwise_sqrt(dap_exciter_select(power > floor2, power, floor2));
+  dap_exciter_d2 u = x->scale * hd / level, x1 = p->x1[half], d = u - x1, fu = dap_exciter_F2(x, u);
   dap_exciter_d2 s = (fu - p->f1[half]) / d;
   dap_exciter_d2 ad = (dap_exciter_d2)((dap_exciter_l2)d & 0x7fffffffffffffffLL);
   dap_exciter_l2 near = ~(ad > DAP_ADAA_SATURATE_EPS) & live; /* NaN takes the fallback, as in the scalar test */
@@ -203,7 +232,7 @@ DAP_INLINE dap_exciter_f2 dap_exciter_wet(const dap_exciter *x, dap_exciter_grou
       if (near[l]) s[l] = dap_exciter_s(x, 0.5 * (u[l] + x1[l]));
   p->x1[half] = u;
   p->f1[half] = fu;
-  return __builtin_convertvector(s * x->inv_gain, dap_exciter_f2);
+  return __builtin_convertvector(s * (level * x->inv_scale), dap_exciter_f2);
 }
 
 /* in[c] and out[c] for c < channels (the count given to init); out may alias in. */
@@ -233,13 +262,18 @@ DAP_INLINE void dap_exciter_process(dap_exciter *x, const float *const *in, floa
     p->hp1.ic2 = dap_v4_flush(hp1.ic2);
     p->hp2.ic1 = dap_v4_flush(hp2.ic1);
     p->hp2.ic2 = dap_v4_flush(hp2.ic2);
-    /* A NaN or infinite input left in the ADAA state would make every later output NaN: such a lane restarts from 0.
-       F2 of an unchanged lane is recomputed from the same value, so its bits stay. */
+    /* A NaN or infinite input left in the ADAA state or the level would make every later output NaN: such a lane
+       restarts from 0. F2 of an unchanged lane is recomputed from the same value, so its bits stay. A mean square far
+       under the floor's (1e-8) is 0 to the output: it is set to 0 before silence decays it into subnormals (about 7 s
+       at 48 kHz), as the filters' states are flushed above. */
     for (uint32_t half = 0; half < 2; half++) {
-      dap_exciter_d2 a = p->x1[half];
-      if (a[0] - a[0] == 0.0 && a[1] - a[1] == 0.0) continue;
-      for (uint32_t l = 0; l < 2; l++) if (!(a[l] - a[l] == 0.0)) a[l] = 0.0;
+      for (uint32_t l = 0; l < 2; l++) if (p->power[half][l] < 1e-30) p->power[half][l] = 0.0;
+      dap_exciter_d2 a = p->x1[half], w = p->power[half];
+      if (a[0] - a[0] == 0.0 && a[1] - a[1] == 0.0 && w[0] - w[0] == 0.0 && w[1] - w[1] == 0.0) continue;
+      for (uint32_t l = 0; l < 2; l++)
+        if (!(a[l] - a[l] == 0.0) || !(w[l] - w[l] == 0.0)) a[l] = 0.0, w[l] = 0.0;
       p->x1[half] = a;
+      p->power[half] = w;
       p->f1[half] = dap_exciter_F2(x, a);
     }
   }

@@ -208,3 +208,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T14:22:21Z s=b1183a63 FINDING site/processor-card.ts:live, oscillator pattern tick learn=none: live timing through rAF; probed in the browser, the offline pattern is pinned by tests/site/pulse.test.ts
 2026-12-06T14:22:21Z s=b1183a63 FINDING site/site.css:.dap-module-link .dap-import learn=none: presentation
 2026-12-06T14:22:21Z s=b1183a63 FINDING site/index.html, THIRD_PARTY.txt learn=none: license record kept with the asset
+2026-12-06T16:16:23Z s=b1183a63 FINDING c/effects/exciter.h:dap_exciter_process, follower mean square learn=none: derived from the decay rate; subnormal cost depends on the CPU, not observable in these tests
+2026-12-06T16:16:23Z s=b1183a63 FINDING site/catalog.ts PRESETS exciter, CARD_INPUTS learn=none: demo settings by the user's choice; recorded in the preset's comment

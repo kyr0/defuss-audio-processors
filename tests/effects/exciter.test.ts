@@ -8,11 +8,13 @@ const DEFAULTS: Settings = { frequency: 3000, drive: 12, even: 0.3, amount: 0.25
 /** log cosh u without overflow, as c/effects/adaa_saturate.h writes it. */
 const logcosh = (u: number) => Math.abs(u) + Math.log1p(Math.exp(-2 * Math.abs(u))) - Math.LN2;
 
-/** The exciter as c/effects/exciter.h documents it, in double: RBJ highpass (the SVF's bilinear response), the
- * drive-normalized odd/even saturator through first-order ADAA, the same highpass again, amount of it added. */
+/** The exciter as c/effects/exciter.h documents it, in double: RBJ highpass (the SVF's bilinear response), the band's
+ * RMS level from a 10 ms mean square (at least -80 dBFS), the odd/even saturator through first-order ADAA on the band
+ * divided by that level and multiplied by it again, the same highpass again, amount of it added. */
 function model(x: Float32Array, s: Settings, sr = SR): Float64Array {
   const f = Math.fround, [b, a] = cookbook('highpass', f(s.frequency), Math.SQRT1_2, 0, sr);
-  const g = Math.exp((f(s.drive) * Math.LN10) / 20), e = f(s.even), tb = Math.tanh(0.5), cb = 1 - tb * tb;
+  const g = Math.exp((f(s.drive) * Math.LN10) / 20) * 0.25, e = f(s.even), tb = Math.tanh(0.5), cb = 1 - tb * tb;
+  const follow = 1 - Math.exp(-1 / (0.01 * sr));
   const sat = (u: number) => (1 - e) * Math.tanh(u) + (e / cb) * (Math.tanh(u + 0.5) - tb);
   const F = (u: number) => (1 - e) * logcosh(u) + (e / cb) * (logcosh(u + 0.5) - logcosh(0.5) - tb * u);
   const biquad = () => {
@@ -24,10 +26,12 @@ function model(x: Float32Array, s: Settings, sr = SR): Float64Array {
     };
   };
   const hp1 = biquad(), hp2 = biquad(), y = new Float64Array(x.length);
-  let u1 = 0, f1 = F(0);
+  let u1 = 0, f1 = F(0), power = 0;
   for (let i = 0; i < x.length; i++) {
-    const u = g * hp1(x[i]!), d = u - u1, fu = F(u);
-    const w = (Math.abs(d) > 1e-6 ? (fu - f1) / d : sat((u + u1) / 2)) / g;
+    const h = hp1(x[i]!);
+    power += follow * (h * h - power);
+    const level = Math.sqrt(Math.max(power, 1e-8)), u = (g * h) / level, d = u - u1, fu = F(u);
+    const w = ((Math.abs(d) > 1e-6 ? (fu - f1) / d : sat((u + u1) / 2)) * level) / g;
     [u1, f1] = [u, fu];
     y[i] = x[i]! + f(s.amount) * hp2(w);
   }
@@ -56,7 +60,7 @@ describe('exciter', () => {
 
   test('in the linear regime the added signal is amount x HP^2 x (1 + z^-1)/2 of the input', async () => {
     for (const [hz, frequency] of [[8000, 3000], [4800, 3000], [12000, 6000], [2400, 1000]] as const) {
-      const x = sine(9600, hz, 1e-5); // -100 dBFS: tanh is linear to 1e-10
+      const x = sine(9600, hz, 1e-7); // -140 dBFS, under the follower's floor: tanh sees at most 1e-3, linear to 1e-6
       const [y] = await exciter.render({ sampleRate: SR, input: [x], params: { frequency, amount: 0.5 } });
       const added = Float64Array.from(y!, (v, i) => v - x[i]!).subarray(4800), dry = x.subarray(4800);
       const [ar, ai] = response(added, hz), [xr, xi] = response(dry, hz);
@@ -82,6 +86,22 @@ describe('exciter', () => {
         for (let i = 0; i < x.length; i++) e = Math.max(e, Math.abs(y![i]! - want[i]!));
         expect({ ...s, error: e < 1e-5 }).toEqual({ ...s, error: true });
       }
+  });
+
+  // Requested 2026-12-06 (option A): drive sets how hard the band is saturated whatever its level, so a quiet band gets
+  // the harmonics a loud one gets. Before, a -60 dBFS tone got its 3rd harmonic at -111.5 dB, a -20 dBFS one at -31.8.
+  test('a quiet band gets the harmonics a loud one gets', async () => {
+    const SR48 = 48000, n = 48000, at = (x: Float64Array, hz: number) => Math.hypot(...response(x, hz, SR48));
+    const harmonics = async (amp: number) => {
+      const x = sine(n, 4000, amp);
+      const [y] = await exciter.render({ sampleRate: SR48, input: [x], params: { frequency: 3000, drive: 18, even: 0.5, amount: 1 } });
+      const added = Float64Array.from(y!.subarray(4800), (v, i) => v - x[4800 + i]!), one = at(added, 4000);
+      return [20 * Math.log10(at(added, 8000) / one), 20 * Math.log10(at(added, 12000) / one)];
+    };
+    const [loud2, loud3] = await harmonics(0.1), [quiet2, quiet3] = await harmonics(0.001); // -20 and -60 dBFS
+    expect(Math.abs(quiet2! - loud2!)).toBeLessThan(0.1);
+    expect(Math.abs(quiet3! - loud3!)).toBeLessThan(0.1);
+    expect(quiet3!).toBeGreaterThan(-20); // measured -13.5 dB
   });
 
   test('the added energy below frequency / 2 stays 30 dB under the added energy above frequency', async () => {

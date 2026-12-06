@@ -106,7 +106,9 @@ const PRESETS: Record<string, Record<string, number>> = {
   dynamic_eq: { type: 2, frequency: 4000, q: 0.707, threshold: -40, ratio: 10, range: -18, attack: 0.001, release: 0.1, detectorFrequency: 8000, detectorQ: 1 },
   parametric_eq: { b1Type: 4, b1Frequency: 80, b3Type: 1, b3Gain: -6, b3Q: 1.4, b6Type: 1, b6Gain: 8, b6Q: 2, b7Type: 3, b7Gain: 6 },
   clipper: { drive: 12, knee: 0.3 },
-  exciter: { amount: 0.6, drive: 18, even: 0.5 },
+  // the voice from 1.5 kHz at full drive and amount: the keys hold -61 dBFS RMS above 3 kHz, too little to excite audibly;
+  // this raises the voice's content above 8 kHz by 5.8 dB (measured 2026-12-06, the user's choice)
+  exciter: { frequency: 1500, amount: 1, drive: 24, even: 0.5 },
   stereo_imager: { width: 1.8, monoBelow: 150 },
   frequency_shifter: { shift: 4, mix: 0.5, feedback: 0.6, spread: 1 },
   tape_stop: { stopTime: 1, startTime: 0.5 },
@@ -129,7 +131,7 @@ const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'st
 const CARD_INPUTS: Record<string, string> = {
   'effects/delay': 'plucks', 'effects/delay_line': 'plucks', 'effects/gate': 'plucks', 'effects/reverb': 'plucks', 'effects/plate': 'plucks',
   'effects/transient_shaper': 'groove', 'effects/clipper': 'groove', 'effects/dynamic_eq': 'groove', 'effects/tape_stop': 'groove', 'effects/stutter': 'groove',
-  'effects/sidechain_compressor': 'keys', 'effects/vocoder': 'keys', 'modulators/envelope_follower': 'keys', 'effects/pitch_shifter': 'voice',
+  'effects/sidechain_compressor': 'keys', 'effects/vocoder': 'keys', 'modulators/envelope_follower': 'keys', 'effects/pitch_shifter': 'voice', 'effects/exciter': 'voice',
   'analysis/key_detect': 'keys', 'analysis/tempo_detect': 'groove',
 };
 /** The second recording of the keyed and follower cards, with its label: the sidechain compressor and the envelope
