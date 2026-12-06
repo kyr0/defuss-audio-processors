@@ -21,6 +21,16 @@ import { graphInput, graphOutput, type Bridge } from 'defuss-audio-processors';
 import { render as loudness } from 'defuss-audio-processors/analysis/loudness_meter';
 import { loudnessMatch } from 'defuss-audio-processors/utilities/loudness_match';
 import { playing, RATE, type Graph } from './audio.ts';
+import { spectrum, waveform } from './draw.ts';
+import { tap, violins } from './stereo-field.ts';
+
+/** The card's stereo field view, when it has one: the input's and the output's balance as violins. */
+function field(g: Graph, el: HTMLElement, input: AudioNode | null): void {
+  const canvas = el.querySelector<HTMLCanvasElement>('canvas[data-stereo-field]');
+  if (!canvas || !input) return;
+  const before = tap(g.context, input), after = tap(g.context, g.master);
+  g.views.push(() => violins(canvas, [{ name: 'input', density: before() }, { name: 'output', density: after() }]));
+}
 
 /** Time constant of the crossfade in seconds: 99% of the way after 4.6 of them (69 ms). */
 const FADE = 0.015;
@@ -66,6 +76,14 @@ export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Pr
   wetGain.connect(g.master);
   dryGain.connect(g.master);
   let out: Bridge | null = null, wetIn: Bridge | null = null, setMatch: ((v: number) => void) | null = null;
+  // the card's before screen: the input's spectrum, beside the output's on the card's own screen
+  const before = el.querySelector<HTMLCanvasElement>('[data-before] canvas');
+  if (before && paths.dry) {
+    const analyser = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.6 });
+    paths.dry.connect(analyser);
+    g.views.push(() => spectrum(before, analyser));
+  }
+  field(g, el, paths.dry);
   if (paths.dry) {
     const reference = await graphInput(ctx, { channels: 2, frames: 16384 });
     paths.dry.connect(reference.node);
@@ -169,6 +187,11 @@ export async function routeOffline(g: Graph, el: HTMLElement, o: { dry: readonly
   power?.addEventListener('change', apply);
   match?.addEventListener('change', apply);
   o.changed?.(heard());
+  // the card's before screen: the input's waveform with the same playhead as the output's
+  const before = el.querySelector<HTMLCanvasElement>('[data-before] canvas'), first = players[0]!;
+  if (before && dry) g.views.push(() => waveform(before, dry, ((ctx.currentTime - first.started) / first.duration) % 1));
+  // the dry layer plays all the time, silent while the module is on: its node is the input in step with the output
+  field(g, el, players.find((p) => p.layer.x === dry)?.node ?? null);
   return {
     heard, apply, started: players[0]!.started, duration: players[0]!.duration,
     loudness: loud ? { dry: loud[0]!, wet: loud[1]!, matched: loud[2]! } : null,

@@ -52,7 +52,7 @@ const chosen = {
   // Defaults that pass the input unchanged, or nearly: settings that make each module act.
   transient_shaper: { params: { attack: 0.5, sustain: -0.5, mix: 0.7 } },
   gate: { params: { keyHighpass: 300 } },
-  compressor: { params: { lowCrossover: 200, highCrossover: 4000 } },
+  multiband_compressor: { params: { lowCrossover: 200, highCrossover: 4000 } },
   parametric_eq: { params: { b1Type: 4, b1Frequency: 120, b4Type: 1, b4Gain: 9, b4Q: 2, b8Type: 5, b8Frequency: 8000 } },
   clipper: { params: { drive: 12, ceiling: -6, safety: 1 } }, // safety on: no sample above the ceiling
   stereo_imager: { params: { width: 1.5, monoBelow: 120 } },

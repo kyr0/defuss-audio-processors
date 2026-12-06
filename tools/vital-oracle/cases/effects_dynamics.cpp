@@ -1,5 +1,5 @@
 // Oracle cases of the Linkwitz-Riley crossover (filters group) and of the compressor and distortion (effects group).
-// Parameter names and units are the ports' (src/filters/linkwitz_riley_filter.ts, src/effects/compressor.ts,
+// Parameter names and units are the ports' (src/filters/linkwitz_riley_filter.ts, src/effects/multiband_compressor.ts,
 // src/effects/distortion.ts); the values are what Vital's processors receive.
 // VERIFIED: a full `make oracle` after the merge (2026-12-04) rewrote these 19 recordings byte for byte.
 #include "../oracle.h"

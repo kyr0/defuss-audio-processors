@@ -1,5 +1,5 @@
 /** Four cards whose module is best heard inside a chain, so the card builds the chain around it:
- * - loudness_match: the input through a compressor or saturator, then loudness_match with the dry input as its
+ * - loudness_match: the input through a multiband compressor or saturator, then loudness_match with the dry input as its
  *   reference; an A/B picks dry, processed or processed and matched, so the processor is judged at equal loudness.
  * - legato_filter: a small synth plays a melody of held notes whose envelope restarts on each note-on the filter lets
  *   through; legato off restarts it on every note, legato on only on each phrase's first.
@@ -61,11 +61,11 @@ export function processorAt(path: string): Promise<Processor> {
 
 /** The processors the chain offers, with the settings that make them audibly louder or denser. */
 const CHAIN: Record<string, { name: string; params: Record<string, number> }> = {
-  'effects/compressor': { name: 'compressor', params: {} },
+  'effects/multiband_compressor': { name: 'multiband_compressor', params: {} },
   'effects/adaa_saturate': { name: 'saturator', params: { drive: 12 } },
   'effects/distortion': { name: 'distortion', params: { drive: 12 } },
 };
-const chainOf = (host: DemoHost) => host.el.querySelector<HTMLSelectElement>('[data-chain]')?.value ?? 'effects/compressor';
+const chainOf = (host: DemoHost) => host.el.querySelector<HTMLSelectElement>('[data-chain]')?.value ?? 'effects/multiband_compressor';
 const heard = (host: DemoHost) => host.el.querySelector('[data-ab] [aria-pressed="true"]')?.getAttribute('value') ?? 'matched';
 const PATHS = ['dry', 'processed', 'matched'] as const;
 
@@ -257,7 +257,8 @@ export async function liveLegato(host: DemoHost, g: Graph): Promise<Parts> {
 type Live = Awaited<ReturnType<Processor['live']>>;
 const gainOf = (db: number) => 10 ** (db / 20);
 const FILTER = ['cutoff', 'resonance', 'blend'] as const;
-const filterParams = (p: Record<string, number>) => ({ cutoff: p.cutoff!, resonance: p.resonance!, blend: p.blend! });
+/** The filter's svf_filter parameters from the distortion card's knobs; its card's response view measures them too. */
+export const filterParams = (p: Record<string, number>) => ({ cutoff: p.cutoff!, resonance: p.resonance!, blend: p.blend! });
 /** The distortion module's own parameters from its card's knobs (one amount knob per type). */
 export const moduleParams = (p: Record<string, number>) => ({ type: p.type!, drive: driveFor(p.type!, amountOf(p.type!, p)) });
 

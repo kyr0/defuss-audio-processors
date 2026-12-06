@@ -15,9 +15,9 @@ const threshold = (band: string, kind: 'Upper' | 'Lower', value: number) =>
  * The crossovers are this port's: Vital fixes them at its defaults, 120 Hz and 2500 Hz. The high crossover applied is
  * max(highCrossover, 2 lowCrossover), so the band spans at least an octave, in every layout. Changes apply every 64
  * samples; gains and mix ramp over them, and a crossover change keeps the filters' state. Defaults are Vital's. */
-export const compressor = defineProcessor({
-  name: 'compressor',
-  wasm: new URL('../../wasm/effects/compressor.wasm', import.meta.url),
+export const multibandCompressor = defineProcessor({
+  name: 'multiband_compressor',
+  wasm: new URL('../../wasm/effects/multiband_compressor.wasm', import.meta.url),
   params: [
     ratio('low', 'Upper', 0.9), ratio('band', 'Upper', 0.857), ratio('high', 'Upper', 1),
     ratio('low', 'Lower', 0.8), ratio('band', 'Lower', 0.8), ratio('high', 'Lower', 0.8),
@@ -34,4 +34,4 @@ export const compressor = defineProcessor({
     { name: 'highCrossover', default: 2500, min: 1000, max: 16000, unit: 'Hz' },
   ],
 });
-export const { spec, load, render, live } = compressor;
+export const { spec, load, render, live } = multibandCompressor;

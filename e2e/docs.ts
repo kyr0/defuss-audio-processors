@@ -75,6 +75,7 @@ try {
   };
 
   /** Clicks a card's button and waits for its session and for sound at the master; the status line says the rest. */
+  const blankViews: string[] = [];
   async function exercise(path: string, mode: 'offline' | 'live', press?: string): Promise<Run> {
     const id = `#${path.replace('/', '-')}`, t0 = Date.now();
     await stopAll();
@@ -88,6 +89,19 @@ try {
     await page.waitForTimeout(mode === 'live' ? 600 : 300);
     const status = (await page.textContent(`${id} [data-status]`)) ?? '';
     const error = await page.$(`${id} [data-status][data-error]`);
+    // a card with an input draws it on its before screen, beside its output, and the stereo imager its stereo field
+    // (requested 2026-12-06)
+    for (const view of [`${id} [data-before] canvas`, `${id} canvas[data-stereo-field]`]) {
+      if (!started || !(await page.$(view))) continue;
+      const drawn = await page.waitForFunction((s) => {
+        const c = document.querySelector<HTMLCanvasElement>(s);
+        if (!c || !c.width) return false;
+        const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+        for (let i = 3; i < d.length; i += 4) if (d[i]) return true;
+        return false;
+      }, view, { timeout: 5_000 }).then(() => true, () => false);
+      if (!drawn) blankViews.push(`${view} ${mode}`);
+    }
     const run = { card: path, mode, ok: started && sounded && !error, status, peak: (await state()).peak, ms: Date.now() - t0 };
     if (!run.ok) failures.push(`${path} ${mode}: ${started ? '' : 'no session; '}${sounded ? '' : 'silent; '}${status}`);
     runs.push(run);
@@ -106,6 +120,7 @@ try {
   const result = (path: string) => page.textContent(`#${path.replace('/', '-')} [data-result]`).then((t) => t ?? '');
   const expect = (what: string, ok: boolean, got: string) => { if (!ok) failures.push(`${what}: got ${got.slice(0, 200)}`); return { what, ok, got: got.slice(0, 300) }; };
   const checks = [];
+  checks.push(expect('every card with an input draws it on its before screen, and the stereo imager its stereo field, live and offline', blankViews.length === 0, blankViews.join(', ') || `${await page.$$eval('[data-before]', (b) => b.length)} cards`));
   if (!only || only.includes('analysis/chords')) {
     await select('keys');
     await exercise('analysis/chords', 'offline');
@@ -290,9 +305,31 @@ try {
   const drawn = (selector: string) => page.waitForFunction((s) => !!document.querySelector(s)?.getAttribute('d'), selector, { timeout: 10_000 }).then(() => true, () => false);
   const knob = (card: string, name: string) => page.inputValue(`${card} [data-param="${name}"]`).then(Number);
   await viewCheck('effects/clipper', 'the clipper draws its transfer curve', async (card) => [await drawn(`${card} .dap-transfer-curve`), 'curve']);
-  await viewCheck('effects/compressor', 'each compressor band draws its whole static curve', async () => {
-    const all = await Promise.all(['low', 'band', 'high'].map((b) => drawn(`#env-effects-compressor-${b} .dap-response`)));
+  await viewCheck('effects/multiband_compressor', 'each compressor band draws its whole static curve', async () => {
+    const all = await Promise.all(['low', 'band', 'high'].map((b) => drawn(`#env-effects-multiband_compressor-${b} .dap-response`)));
     return [all.every(Boolean), String(all)];
+  });
+  // Requested 2026-12-06: the bands one per row, High, Mid, Low from the top, then Global and Crossovers in one row.
+  await viewCheck('effects/multiband_compressor', 'the compressor groups stack High, Mid, Low, then Global beside Crossovers', async (card) => {
+    const tops = await page.$$eval(`${card} fieldset[data-group]`, (fs) => fs.map((f) => [(f as HTMLElement).dataset.group!, Math.round(f.getBoundingClientRect().top)] as const));
+    const top = Object.fromEntries(tops);
+    const ok = top.High! < top.Mid! && top.Mid! < top.Low! && top.Low! < top.Global! && top.Global === top.Crossovers;
+    return [ok, tops.map(([g, t]) => `${g} ${t}`).join(', ')];
+  });
+  // Requested 2026-12-06: the equalizer and the dynamic EQ edit one group at a time behind tabs, as parametric_eq does.
+  await viewCheck('effects/equalizer', 'the equalizer shows one band behind its tabs; the High tab shows High', async (card) => {
+    await page.click(`${card} [data-band-select] .toggle[value="High"]`);
+    const shown = await page.$$eval(`${card} fieldset[data-group]`, (fs) => fs.filter((f) => !(f as HTMLElement).hidden).map((f) => (f as HTMLElement).dataset.group));
+    return [shown.join() === 'High', shown.join()];
+  });
+  // Requested 2026-12-06: the dynamic EQ's dynamic curve has its own handle, which sets the range.
+  await viewCheck('effects/dynamic_eq', 'the dynamic EQ\'s dynamic handle moves its range and shows the Dynamics tab', async (card) => {
+    const before = await knob(card, 'range');
+    await page.focus(`${card} .envelope-handle[data-handle="dyn"]`);
+    await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(200);
+    const after = await knob(card, 'range'), shown = await page.$$eval(`${card} fieldset[data-group]`, (fs) => fs.filter((f) => !(f as HTMLElement).hidden).map((f) => (f as HTMLElement).dataset.group));
+    return [after > before && shown.join() === 'Dynamics', `${before} -> ${after} dB, shown ${shown.join()}`];
   });
   await viewCheck('modulators/step_gate', 'a step of the grid toggles its knob with Enter', async (card) => {
     const before = await knob(card, 'step2');
@@ -310,7 +347,9 @@ try {
     const after = await knob(card, 'x');
     return [Math.abs(after - before - 0.02) < 1e-6, `${before} -> ${after}`];
   });
-  await viewCheck('modulators/synth_lfo', "the LFO's shape preview draws", async (card) => {
+  // Requested 2026-12-06: tape_stop draws its speed curve, transient_shaper a hit before and after.
+  for (const [path, what] of [['modulators/synth_lfo', "the LFO's shape preview draws"], ['effects/tape_stop', "tape_stop's speed curve draws"], ['effects/transient_shaper', "transient_shaper's hit draws"]] as const)
+  await viewCheck(path, what, async (card) => {
     const ok = await page.waitForFunction((s) => {
       const c = document.querySelector<HTMLCanvasElement>(s);
       if (!c || !c.width) return false;
@@ -320,8 +359,10 @@ try {
     }, `${card} canvas[data-shape]`, { timeout: 10_000 }).then(() => true, () => false);
     return [ok, 'pixels'];
   });
-  if (!only || only.includes('filters/ladder_filter')) {
-    const card = '#filters-ladder_filter', knob = `${card} [data-param="cutoff"]`;
+  // The distortion card's filter (requested 2026-12-06) has the same view and handle as the Vital filters.
+  for (const [path, what] of [['filters/ladder_filter', 'a Vital filter'], ['effects/distortion', 'the distortion\'s filter']] as const) {
+    if (only && !only.includes(path)) continue;
+    const card = `#${path.replace('/', '-')}`, knob = `${card} [data-param="cutoff"]`;
     await page.locator(card).scrollIntoViewIfNeeded();
     const drawn = await page.waitForSelector(`${card} .dap-response`, { state: 'attached', timeout: 10_000 }).then(() => true, () => false);
     const before = Number(await page.inputValue(knob));
@@ -329,7 +370,7 @@ try {
     await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(200);
     const after = Number(await page.inputValue(knob));
-    checks.push(expect('a Vital filter draws its measured response and its handle moves the cutoff a semitone', drawn && Math.abs(after / before - 2 ** (1 / 12)) < 0.01, `drawn ${drawn} ${before} -> ${after} Hz`));
+    checks.push(expect(`${what} draws its measured response and its handle moves the cutoff a semitone`, drawn && Math.abs(after / before - 2 ** (1 / 12)) < 0.01, `drawn ${drawn} ${before} -> ${after} Hz`));
   }
   if (!only || only.includes('effects/sidechain_compressor')) {
     const card = '#effects-sidechain_compressor', knob = `${card} [data-param="threshold"]`;
@@ -357,22 +398,22 @@ try {
     }
     await stopAll();
   }
-  if (!only || only.includes('effects/compressor')) {
+  if (!only || only.includes('effects/multiband_compressor')) {
     await select('keys');
     // Live: the bar reads the chain's delay, and off plays the input.
-    await exercise('effects/compressor', 'live');
+    await exercise('effects/multiband_compressor', 'live');
     await page.waitForTimeout(1_000);
     const delay = (await page.textContent('#dap-delay span')) ?? '';
     checks.push(expect('the bar shows the live chain\'s delay', /^\d+\.\d ms$/.test(delay) && parseFloat(delay) > 0 && parseFloat(delay) < 100, delay));
-    await page.click('#effects-compressor label[for$="-power"]');
+    await page.click('#effects-multiband_compressor label[for$="-power"]');
     await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; });
     await page.waitForTimeout(500);
     checks.push(expect('a live module switched off plays its input', (await state()).peak > 1e-3, String((await state()).peak)));
-    await page.click('#effects-compressor label[for$="-power"]');
+    await page.click('#effects-multiband_compressor label[for$="-power"]');
     // Render: off offers the input itself, on the render; match loudness brings the render to the input's loudness.
-    await exercise('effects/compressor', 'offline');
+    await exercise('effects/multiband_compressor', 'offline');
     const download = () => page.evaluate(async () => {
-      const v = new DataView(await (await fetch(document.querySelector<HTMLAnchorElement>('#effects-compressor [data-action="download"]')!.href)).arrayBuffer());
+      const v = new DataView(await (await fetch(document.querySelector<HTMLAnchorElement>('#effects-multiband_compressor [data-action="download"]')!.href)).arrayBuffer());
       return Array.from({ length: 4800 }, (_, i) => v.getFloat32(44 + 8 * (24000 + i), true));
     });
     const keys = await page.evaluate(async () => {
@@ -381,12 +422,12 @@ try {
     });
     const differs = (a: number[]) => Math.max(...a.map((x, i) => Math.abs(x - keys[i]!)));
     const rendered = differs(await download());
-    await page.click('#effects-compressor label[for$="-power"]');
+    await page.click('#effects-multiband_compressor label[for$="-power"]');
     const bypassed = differs(await download());
-    await page.click('#effects-compressor label[for$="-power"]');
+    await page.click('#effects-multiband_compressor label[for$="-power"]');
     checks.push(expect('a rendered module switched off plays its input', bypassed < 1e-6 && rendered > 1e-2, `off ${bypassed} on ${rendered}`));
     // Match loudness is on by default (requested 2026-12-05), so this render is the matched one.
-    const text = await result('effects/compressor');
+    const text = await result('effects/multiband_compressor');
     const [dryL, procL, matchL] = [...text.matchAll(/(-?\d+\.\d) LUFS/g)].map((m) => Number(m[1]));
     checks.push(expect('match loudness plays the compressor at the input\'s loudness', Math.abs(matchL! - dryL!) <= 1 && Math.abs(procL! - dryL!) > 1, text));
     await stopAll();

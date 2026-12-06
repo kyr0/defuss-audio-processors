@@ -11,7 +11,7 @@ export interface Group {
 
 /** Prefixes a group's labels drop, because its title already says them ("Low" holds lowGain, labelled "gain"). */
 const PREFIXES: Record<string, Record<string, string>> = {
-  compressor: { Low: 'low', Mid: 'band', High: 'high' },
+  multiband_compressor: { Low: 'low', Mid: 'band', High: 'high' },
   equalizer: { Low: 'low', Mid: 'band', High: 'high' },
   parametric_eq: Object.fromEntries(Array.from({ length: 8 }, (_, k) => [`Band ${k + 1}`, `b${k + 1}`])),
 };
@@ -27,12 +27,13 @@ const eqBand = (prefix: string, title: string): [string, readonly string[]] =>
 /** The groups by module name (the spec's `name`). */
 const LAYOUTS: Record<string, [string, readonly string[]][]> = {
   // dynamics
-  compressor: [['Crossovers', ['lowCrossover', 'highCrossover']], band('low', 'Low'), band('band', 'Mid'), band('high', 'High'),
-    ['Global', ['attack', 'release', 'enabledBands', 'mix']]],
+  // High on top, as on a frequency axis; site.css gives each band its own row, Global and Crossovers share the last
+  multiband_compressor: [band('high', 'High'), band('band', 'Mid'), band('low', 'Low'),
+    ['Global', ['attack', 'release', 'enabledBands', 'mix']], ['Crossovers', ['lowCrossover', 'highCrossover']]],
   limiter: [['Input', ['gain']], ['Limit', ['ceiling', 'release']]],
   dynamic_eq: [['Band', ['type', 'frequency', 'q', 'gain']], ['Dynamics', ['threshold', 'ratio', 'range', 'attack', 'release']],
     ['Detector', ['detectorFrequency', 'detectorQ', 'listen']]],
-  equalizer: [eqBand('low', 'Low'), eqBand('band', 'Mid'), eqBand('high', 'High')],
+  equalizer: [eqBand('high', 'High'), eqBand('band', 'Mid'), eqBand('low', 'Low')],
   parametric_eq: Array.from({ length: 8 }, (_, k): [string, readonly string[]] =>
     [`Band ${k + 1}`, ['Type', 'Frequency', 'Gain', 'Q', 'Slope'].map((p) => `b${k + 1}${p}`)]),
   sidechain_compressor: [['Detector', ['source', 'keyHighpass']], ['Curve', ['threshold', 'ratio', 'knee', 'makeup']],

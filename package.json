@@ -84,10 +84,6 @@
       "types": "./dist/effects/clipper.d.ts",
       "import": "./dist/effects/clipper.js"
     },
-    "./effects/compressor": {
-      "types": "./dist/effects/compressor.d.ts",
-      "import": "./dist/effects/compressor.js"
-    },
     "./effects/delay": {
       "types": "./dist/effects/delay.d.ts",
       "import": "./dist/effects/delay.js"
@@ -127,6 +123,10 @@
     "./effects/limiter": {
       "types": "./dist/effects/limiter.d.ts",
       "import": "./dist/effects/limiter.js"
+    },
+    "./effects/multiband_compressor": {
+      "types": "./dist/effects/multiband_compressor.d.ts",
+      "import": "./dist/effects/multiband_compressor.js"
     },
     "./effects/parametric_eq": {
       "types": "./dist/effects/parametric_eq.d.ts",
@@ -319,6 +319,7 @@
     "pkgroll": "2.29.1",
     "playwright": "1.62.0",
     "ringbuf.js": "0.4.0",
+    "shiki": "4.6.0",
     "typescript": "5.9.3"
   }
 }

@@ -195,3 +195,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-05T23:30:17Z s=b1183a63 FINDING README.md speed table: adaa_saturate learn=none: host load; no defect
 2026-12-05T23:55:26Z s=b1183a63 FINDING e2e/docs.ts:293 learn=none: lint catches it
 2026-12-05T23:55:26Z s=b1183a63 FINDING tests/effects/compressor.test.ts + site/curves.ts learn=none: refactor
+2026-12-06T12:02:32Z s=b1183a63 FINDING site/stereo-field.ts (method) learn=none: recorded in ARCH.md and the module header; tests place mono, one-sided and out-of-phase signals

@@ -1,5 +1,5 @@
 /* VERIFIED: tests/runtime.test.ts checks this module's param count and channels against its spec. */
-/* Processor module: one compressor core per channel behind the shared ABI (Vital's lanes are independent); all logic
+/* Processor module multiband_compressor: one compressor core per channel behind the shared ABI (Vital's lanes are independent); all logic
    lives in c/effects/compressor.h. With SIMD128 each core runs its three bands in vector lanes inside
    dap_compressor_process, so the module itself has no SIMD branch. */
 #include "../../c/effects/compressor.h"

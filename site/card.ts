@@ -12,7 +12,7 @@ export interface ShadcnGlobal {
   shadcn: {
     knob: { value(el: Element, value?: number): number; format(name: string, fn: (value: number, ctx: { unit: string }) => string): void };
     tacho: { value(el: Element, value?: number): number; tune(el: Element, frequency: number | null): unknown };
-    envelope: { params(el: Element, params?: unknown): Record<string, unknown> | null; noteOn(el: Element): void; noteOff(el: Element): void; input(el: Element, level: number | null): number; modulate(el: Element, values: Record<string, { frequency?: number; gain?: number; Q?: number } | null> | null): void };
+    envelope: { params(el: Element, params?: unknown): Record<string, unknown> | null; noteOn(el: Element): void; noteOff(el: Element): void; input(el: Element, level: number | null): number };
   };
 }
 export const shadcn = () => df$.shadcn;
@@ -45,7 +45,7 @@ export abstract class Card {
   constructor(el: HTMLElement) {
     this.el = el;
     this.path = el.dataset.path!;
-    this.canvas = el.querySelector('canvas')!;
+    this.canvas = el.querySelector('.dap-screen:not([data-before]) canvas')!;
     this.screenLabel = el.querySelector('[data-screen-label]')!;
     this.status = el.querySelector('[data-status]')!;
     this.result = el.querySelector('[data-result]')!;

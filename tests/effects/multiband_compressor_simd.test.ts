@@ -1,4 +1,4 @@
-/** The SIMD128 paths of the compressor (bands in lanes) and of the linkwitz_riley_filter module (both channels'
+/** The SIMD128 paths of multiband_compressor (bands in lanes) and of the linkwitz_riley_filter module (both channels'
  * crossovers in lanes) against their scalar paths: each module built without -msimd128 takes the scalar code that
  * main shipped, and the two builds must give the same bits for every sample. Wasm leaves a NaN result's sign and
  * payload to the engine (.vae/MEMORY.md), so a NaN equals any NaN; every number must match bit for bit. Inputs mix
@@ -7,7 +7,7 @@
  * parameter (the crossovers included), and reset; the host splits processing into random blocks. */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { compressor } from '../../src/effects/compressor.ts';
+import { multibandCompressor as compressor } from '../../src/effects/multiband_compressor.ts';
 import { linkwitzRileyFilter } from '../../src/filters/linkwitz_riley_filter.ts';
 import { createEngine } from '../../src/offline.ts';
 import { RESET, type ProcessorSpec } from '../../src/spec.ts';
@@ -56,8 +56,8 @@ function program(length: number, seed: number): Float32Array {
 }
 
 describe('the SIMD builds equal the scalar builds bit for bit', () => {
-  test('compressor: 1 to 5 channels, every band layout and parameter, resets, decay through the flush threshold', async () => {
-    const scalar = scalarBuild('wasm/effects/compressor.c');
+  test('multiband_compressor: 1 to 5 channels, every band layout and parameter, resets, decay through the flush threshold', async () => {
+    const scalar = scalarBuild('wasm/effects/multiband_compressor.c');
     const vector = await compressor.load();
     // 2.5 s of silence after the burst: the crossovers' and envelopes' states fall below 1e-20 and are flushed to 0.
     const length = 216000;
@@ -90,9 +90,9 @@ describe('the SIMD builds equal the scalar builds bit for bit', () => {
     }
   });
 
-  test('compressor: each band layout from the stream start, mono and stereo', async () => {
+  test('multiband_compressor: each band layout from the stream start, mono and stereo', async () => {
     // A layout set before the first sample takes effect at frame 0, so the first block's ramp-in runs in every layout.
-    const scalar = scalarBuild('wasm/effects/compressor.c');
+    const scalar = scalarBuild('wasm/effects/multiband_compressor.c');
     const vector = await compressor.load();
     for (let layout = 0; layout < 4; layout++)
       for (const channels of [1, 2]) {

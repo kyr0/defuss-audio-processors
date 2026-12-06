@@ -5,9 +5,9 @@ import '../rings-BVcw92xz.js';
 
 const ratio = (band, kind, value) => ({ name: `${band}${kind}Ratio`, default: value, min: kind === "Upper" ? 0 : -1, max: 1 });
 const threshold = (band, kind, value) => ({ name: `${band}${kind}Threshold`, default: value, min: -100, max: 12, unit: "dB" });
-const compressor = defineProcessor({
-  name: "compressor",
-  wasm: new URL("../../wasm/effects/compressor.wasm", import.meta.url),
+const multibandCompressor = defineProcessor({
+  name: "multiband_compressor",
+  wasm: new URL("../../wasm/effects/multiband_compressor.wasm", import.meta.url),
   params: [
     ratio("low", "Upper", 0.9),
     ratio("band", "Upper", 0.857),
@@ -32,6 +32,6 @@ const compressor = defineProcessor({
     { name: "highCrossover", default: 2500, min: 1e3, max: 16e3, unit: "Hz" }
   ]
 });
-const { spec, load, render, live } = compressor;
+const { spec, load, render, live } = multibandCompressor;
 
-export { compressor, live, load, render, spec };
+export { live, load, multibandCompressor, render, spec };

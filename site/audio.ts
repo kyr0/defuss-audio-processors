@@ -81,6 +81,9 @@ export interface Graph {
    * master meter read. */
   master: GainNode;
   analyser: AnalyserNode;
+  /** Views drawn on every frame from the session's audio: the card's before screen (its input) and the stereo field,
+   * added by site/routing.ts for a card that has them. */
+  views: (() => void)[];
 }
 
 const GUARD_RANGE = 4, GUARD_KNEE = 0.9;
@@ -107,7 +110,7 @@ export async function graph(): Promise<Graph> {
   const guard = new WaveShaperNode(context, { curve: guardCurve(), oversample: 'none' });
   master.connect(scale).connect(guard).connect(analyser).connect(context.destination);
   await context.resume();
-  return { context, master, analyser };
+  return { context, master, analyser, views: [] };
 }
 
 export interface Source {

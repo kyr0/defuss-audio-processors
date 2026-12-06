@@ -80,7 +80,7 @@ const level = new Float32Array(2048);
 const frame = () => {
   const s = active();
   if (s) {
-    try { s.tick?.(); } catch (e) { log('tick failed', { card: s.card, error: (e as Error).message }); }
+    try { s.tick?.(); for (const view of s.graph.views) view(); } catch (e) { log('tick failed', { card: s.card, error: (e as Error).message }); }
     s.graph.analyser.getFloatTimeDomainData(level);
     let peak = 0;
     for (const v of level) peak = Math.max(peak, Math.abs(v));

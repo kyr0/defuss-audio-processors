@@ -1,5 +1,5 @@
 /** Static curves the cards draw from a module's own formula, where a level view's curve (defuss-shadcn's `dynamics`
- * kind: one threshold and ratio) cannot show the module. VERIFIED: tests/effects/compressor.test.ts holds steady
+ * kind: one threshold and ratio) cannot show the module. VERIFIED: tests/effects/multiband_compressor.test.ts holds steady
  * levels through the compressor and finds them on compressorCurve within 0.002 dB. */
 
 /** One compressor band's settings: upper threshold (dB) and ratio (0 to 1, 1 limits), lower threshold (dB) and ratio

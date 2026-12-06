@@ -44,6 +44,11 @@ describe('docs catalog', () => {
     }
   });
 
+  // Requested 2026-12-06: the import lines are highlighted with Shiki, a colour per theme.
+  test("every card's import line is highlighted for the light and the dark theme", () => {
+    for (const card of cards) expect(`${card.path} ${/<code class="dap-import"><span style="--shiki-light:#[0-9A-F]{6};--shiki-dark:#[0-9A-F]{6}">import<\/span>/.test(renderCard(card))}`).toBe(`${card.path} true`);
+  });
+
   // Requested 2026-12-05: an on/off switch on every module card, a loudness match on those with an input.
   test('cards that play a module have on/off; those with an input also match loudness', () => {
     const has = (path: string) => { const html = renderCard(cards.find((c) => c.path === path)!); return [html.includes('data-power'), html.includes('data-match')]; };
@@ -51,6 +56,14 @@ describe('docs catalog', () => {
       'effects/sidechain_compressor', 'effects/vocoder', 'modulators/envelope_follower', 'modulators/step_gate', 'effects/tape_stop', 'effects/pitch_shifter'])
       expect(`${path} ${has(path)}`).toBe(`${path} true,true`);
     for (const path of ['producers/noise', 'producers/sample_source', 'utilities/portamento_slope']) expect(`${path} ${has(path)}`).toBe(`${path} true,false`);
+    // Requested 2026-12-06: one line, on/off first, then the input (and key) picker, then the match.
+    // and a before screen beside the after screen only where there is an input
+    for (const [path, tags] of [['effects/reverb', 'before after'], ['producers/noise', ''], ['analysis/key_detect', '']] as const)
+      expect(`${path} ${[...renderCard(cards.find((c) => c.path === path)!).matchAll(/class="dap-screen-tag">(\w+)</g)].map((m) => m[1]).join(' ')}`).toBe(`${path} ${tags}`);
+    for (const path of ['effects/reverb', 'effects/vocoder', 'effects/dynamic_eq']) {
+      const html = renderCard(cards.find((c) => c.path === path)!), at = ['data-power', 'data-card-input', 'data-match'].map((k) => html.indexOf(k));
+      expect(`${path} ${at.every((v, i) => v > 0 && (i === 0 || v > at[i - 1]!))}`).toBe(`${path} true`);
+    }
     for (const path of ['utilities/peak_meter', 'utilities/loudness_match', 'utilities/legato_filter', 'analysis/fft', 'analysis/correlation_meter', 'analysis/key_detect', 'analysis/tempo_detect'])
       expect(`${path} ${has(path)}`).toBe(`${path} false,false`);
   });
@@ -60,7 +73,7 @@ describe('docs catalog', () => {
   test('the keyed cards have a key picker beside their input', () => {
     const key = (path: string) => /data-card-key/.test(renderCard(cards.find((c) => c.path === path)!)) && /data-card-input/.test(renderCard(cards.find((c) => c.path === path)!));
     for (const path of ['effects/sidechain_compressor', 'effects/vocoder', 'modulators/envelope_follower']) expect(`${path} ${key(path)}`).toBe(`${path} true`);
-    for (const path of ['effects/compressor', 'effects/reverb', 'modulators/step_gate']) expect(`${path} ${key(path)}`).toBe(`${path} false`);
+    for (const path of ['effects/multiband_compressor', 'effects/reverb', 'modulators/step_gate']) expect(`${path} ${key(path)}`).toBe(`${path} false`);
   });
 
   test('tape_stop and stutter switch their on/off parameters; step_gate has a restart button and no pattern switch', () => {
@@ -74,7 +87,7 @@ describe('docs catalog', () => {
 
   // Requested 2026-12-05: every compressor curve says what it shows.
   test('each dynamics curve has a caption', () => {
-    for (const [path, n] of [['effects/compressor', 3], ['effects/limiter', 1]] as const) {
+    for (const [path, n] of [['effects/multiband_compressor', 3], ['effects/limiter', 1]] as const) {
       const html = renderCard(cards.find((c) => c.path === path)!);
       expect([...html.matchAll(/data-kind="dynamics"/g)].length).toBe(n);
       expect([...html.matchAll(/<figcaption>/g)].length).toBe(n);
@@ -103,12 +116,18 @@ describe('docs catalog', () => {
   // Requested 2026-12-05: the charts are the controls (plans/2026-12-05_22-48_card-ux.md, M2).
   test('the dynamics and EQ cards edit their views; parametric_eq picks a band and draws its own response', () => {
     const html = (path: string) => renderCard(cards.find((c) => c.path === path)!);
-    for (const path of ['effects/compressor', 'effects/limiter', 'effects/sidechain_compressor', 'effects/dynamic_eq', 'effects/parametric_eq', 'effects/reverb', 'effects/equalizer']) {
+    for (const path of ['effects/multiband_compressor', 'effects/limiter', 'effects/sidechain_compressor', 'effects/dynamic_eq', 'effects/parametric_eq', 'effects/reverb', 'effects/equalizer']) {
       const h = html(path);
       expect(`${path} ${h.includes('class="envelope"')} ${h.includes('data-readonly')}`).toBe(`${path} true false`);
     }
-    const peq = html('effects/parametric_eq');
-    expect([...peq.matchAll(/data-band-select[\s\S]*?<\/div>/g)][0]![0].match(/class="toggle"/g)!.length).toBe(8);
+    const tabs = (path: string) => [...html(path).matchAll(/data-band-select[\s\S]*?<\/div>/g)][0]![0].match(/value="[^"]*"/g)!.join(' ');
+    expect(tabs('effects/parametric_eq')).toBe(Array.from({ length: 8 }, (_, k) => `value="Band ${k + 1}"`).join(' '));
+    // Requested 2026-12-06: the equalizer and the dynamic EQ get the same tabs, over its bands and over its groups; each
+    // tab names a group of the card (site/layouts.ts), which selectGroup shows.
+    expect(tabs('effects/equalizer')).toBe('value="Low" value="Mid" value="High"');
+    expect(tabs('effects/dynamic_eq')).toBe('value="Band" value="Dynamics" value="Detector"');
+    for (const path of ['effects/parametric_eq', 'effects/equalizer', 'effects/dynamic_eq'])
+      for (const [, title] of tabs(path).matchAll(/value="([^"]*)"/g)) expect(`${path} ${html(path).includes(`data-group="${title}"`)}`).toBe(`${path} true`);
     for (const path of ['effects/parametric_eq', 'effects/equalizer', ...['svf', 'ladder', 'diode', 'dirty', 'sallen_key', 'phaser', 'comb'].map((f) => `filters/${f}_filter`)]) expect(`${path} ${html(path).includes('data-measured-response')}`).toBe(`${path} true`);
   });
 

@@ -74,7 +74,7 @@
    that changes the gain only where the input has stayed below -200 dBFS.
    Channels are independent in Vital (each lane has its own envelopes), so the module runs one core per channel. With
    SIMD128 a core computes its three bands in vector lanes, with the same bits (see the SIMD section below).
-   VERIFIED: per tests/effects/compressor.test.ts, the port equals Vital's output bit for bit on noise, sweeps, a sine
+   VERIFIED: per tests/effects/multiband_compressor.test.ts, the port equals Vital's output bit for bit on noise, sweeps, a sine
    and a step across the four band layouts, with attack, release, gain, mix and layout changes; on an impulse it
    differs by at most 8.0e-18, where the crossovers' flushed tails meet the lifting of the lower thresholds. For the
    low, band and high settings, a steady level from -80 to +6 dB lands on the static curve above within 0.0013 dB
@@ -83,11 +83,11 @@
    VERIFIED (2026-12-06): at the default crossovers this build renders what the build before the crossovers (commit
    413b400) renders, bit for bit. Method: 413b400's c/ and wasm/ from git archive, compiled with make wasm's clang
    line with and without -msimd128, rendered against this build's two variants through the eight Vital fixture cases
-   and the program of tests/effects/compressor_simd.test.ts without its crossover events (1 to 5 channels, random
+   and the program of tests/effects/multiband_compressor_simd.test.ts without its crossover events (1 to 5 channels, random
    block splits, every layout, resets): 6,611,072 samples, all bits equal; setting lowCrossover to 121 Hz makes the
    comparison differ from frame 0. scripts/ab.mjs (Node 26.13.1, 20 rounds, stereo noise) reported identical output
    at 24.59 -> 24.56 ns per sample (x0.999).
-   VERIFIED: per tests/effects/compressor.test.ts, at neutral band settings (ratios 0, gains 0 dB) the multiband
+   VERIFIED: per tests/effects/multiband_compressor.test.ts, at neutral band settings (ratios 0, gains 0 dB) the multiband
    output equals the three splits rendered by the linkwitz_riley_filter module with the same cutoff events, summed in
    this core's order, bit for bit, and a change first shows at the boundary after its event (frame 3008 for 3000).
    The bands sum to an allpass at any crossovers: |H| - 1 from 20 Hz to 20 kHz measures at most 3.69e-3 (0.032 dB,
@@ -339,10 +339,10 @@ DAP_INLINE float dap_compressor_tick(dap_compressor *c, float x) {
    in lanes as in ladder_filter, fills all four lanes only with four channels: a prototype measured, against main in
    the same runs, x0.39 / x0.41 for stereo, x0.76 / x0.80 for mono and x0.20 / x0.21 for four channels (Node / Bun),
    where this layout gives x0.31 / x0.33 for each.
-   VERIFIED: tests/effects/compressor_simd.test.ts renders 1 to 5 channels through every band layout, every parameter,
+   VERIFIED: tests/effects/multiband_compressor_simd.test.ts renders 1 to 5 channels through every band layout, every parameter,
    resets, a quiet passage, a burst at 30 times full scale and a tail through the flush threshold, in random block
    splits, through this path and through the scalar one (the module built without -msimd128): equal bit for bit. The
-   fixture tests of tests/effects/compressor.test.ts run this path and keep their tolerances.
+   fixture tests of tests/effects/multiband_compressor.test.ts run this path and keep their tolerances.
    VERIFIED (scripts/ab.mjs against main's scalar build, 2026-12-04, Apple M5 Max, 40 rounds of 1 s after 20 s of
    warm-up, median ns per sample, Node 26.13.1 / Bun 1.4.3, identical output): stereo 77.9 -> 24.3 / 79.5 -> 26.1
    (x0.31 / x0.33), mono 78.4 -> 24.4 / 79.9 -> 26.3 (x0.31 / x0.33), four channels 75.8 -> 23.6 / 79.4 -> 26.1

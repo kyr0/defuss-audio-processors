@@ -152,7 +152,7 @@ try {
     plate: [{ decay: 1.2, predelay: 0.02 }, { param: 'damping', value: 3000 }],
     yin: [{ hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }],
     distortion: [{ type: 3, drive: 12 }, { param: 'type', value: 5 }],
-    compressor: [{}, { param: 'enabledBands', value: 2 }], // a band layout change resets the state
+    multiband_compressor: [{}, { param: 'enabledBands', value: 2 }], // a band layout change resets the state
     // Short stereo echoes inside the 20,000 compared frames, then a switch to ping-pong.
     delay: [{ frequency: 20, frequencyAux: 30, style: 1, wet: 0.5 }, { param: 'style', value: 2 }],
     reverb: [{ decay: 1, wet: 0.5 }, { param: 'size', value: 0.8 }],

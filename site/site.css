@@ -160,19 +160,30 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 @keyframes dap-pulse { to { opacity: 0.35; } }
 .dap-card .card-description { margin: 0.35rem 0 0; line-height: 1.5; }
 .dap-import { display: block; margin-top: 0.6rem; padding: 0.35rem 0.6rem; overflow-x: auto; border-radius: calc(var(--radius) - 2px); background: var(--muted); color: var(--muted-foreground); font-size: 0.75rem; white-space: nowrap; }
+/* the import line's Shiki colours (site/highlight.ts): the light theme's, the dark theme's under :root.dark */
+.dap-import span { color: var(--shiki-light); }
+:root.dark .dap-import span { color: var(--shiki-dark); }
 .dap-card-body { display: grid; gap: 1rem; }
 .dap-screen { position: relative; overflow: hidden; height: 8.5rem; border: 1px solid color-mix(in oklch, var(--primary) 22%, var(--border)); border-radius: var(--radius); background:
   linear-gradient(color-mix(in oklch, var(--dap-screen-line) 7%, transparent) 1px, transparent 1px) 0 0 / 100% 1.0625rem,
   linear-gradient(90deg, color-mix(in oklch, var(--dap-screen-line) 7%, transparent) 1px, transparent 1px) 0 0 / 2.5rem 100%,
   var(--dap-screen); }
 .dap-canvas { display: block; width: 100%; height: 100%; }
-.dap-screen-label { position: absolute; inset-inline-start: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.8); font: 500 0.7rem/1.2 var(--font-mono); pointer-events: none; }
+/* before and after: the input's screen beside the output's */
+.dap-screens { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.dap-screen:has(> .dap-screen-tag) > .dap-screen-label { inset-inline-end: 4.2rem; }
+.dap-screen-tag { position: absolute; inset-inline-end: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.55); font: 600 0.62rem/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; }
+.dap-screen-label { position: absolute; inset-inline: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.8); font: 500 0.7rem/1.2 var(--font-mono); pointer-events: none; }
 .dap-rack { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.9rem 1.4rem; --knob-reserve: 0; }
 .dap-rack .dap-field { min-width: 9rem; }
 /* groups of controls by meaning (site/layouts.ts): a quiet frame with a small title, the controls wrapping inside */
 .dap-rack:has(> .dap-group) { align-items: stretch; gap: 0.75rem; }
 .dap-group { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.9rem 1.2rem; min-width: 0; margin: 0; padding: 0.35rem 0.85rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); }
 .dap-group > legend { padding: 0 0.35rem; font: 600 0.68rem/1.4 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-foreground); }
+/* multiband_compressor: one band per row, High on top (site/layouts.ts); Global and Crossovers share the last row */
+#effects-multiband_compressor .dap-group { flex: 1 1 0; }
+#effects-multiband_compressor .dap-group[data-group="Global"] { flex-grow: 2; }
+#effects-multiband_compressor .dap-group:is([data-group="High"], [data-group="Mid"], [data-group="Low"]) { flex-basis: 100%; }
 .dap-field { display: grid; gap: 0.3rem; }
 .dap-field .label { font-size: 0.75rem; color: var(--muted-foreground); }
 .dap-switch { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; align-self: center; }
@@ -189,6 +200,11 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .envelope[data-measured] :is(.envelope-curve, .envelope-fill, .envelope-band-curve) { visibility: hidden; }
 .dap-response { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; }
 .dap-band-select { flex-wrap: wrap; }
+/* dynamic_eq: its two bands are one band at two gains, so the view draws each (static solid, dynamic dashed) and not
+   their sum */
+#env-effects-dynamic_eq :is(.envelope-curve, .envelope-fill) { visibility: hidden; }
+#env-effects-dynamic_eq .envelope-band-curve { stroke-width: 2; opacity: 1; }
+#env-effects-dynamic_eq .envelope-band-curve + .envelope-band-curve { stroke-dasharray: 5 4; }
 /* a waveshaper's transfer curve (site/transfer.ts): a square plot beside the knobs */
 .dap-transfer-figure { max-width: 15rem; }
 .dap-transfer { width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); }
@@ -210,12 +226,18 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 /* the row under a card's screen: its input picker and its on/off and match switches */
 .dap-routing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
 .dap-dynamics > .tacho { flex: 0 0 auto; --tacho-size: 8.5rem; }
-.dap-card-input { max-width: 14rem; }
+/* a card's input and key pickers: the label beside the select, on the switches' middle line */
+.dap-card-input { display: flex; align-items: center; gap: 0.5rem; }
+.dap-card-input .label { white-space: nowrap; }
+.dap-card-input .select { width: auto; min-width: 9rem; }
 /* distortion: the selected type's own knob, then the filter and mix around the module */
 .dap-mode { display: flex; align-items: center; gap: 1.25rem; }
 .dap-mode-hint { margin: 0; color: var(--muted-foreground); font-size: 0.875rem; }
 .dap-mode-hint b { color: var(--foreground); }
-.dap-around { border-top: 1px dashed var(--border); padding-top: 0.75rem; }
+.dap-around { border-top: 1px dashed var(--border); padding-top: 0.75rem; align-items: stretch; gap: 0.75rem; }
+/* distortion: the filter's response on its own line above the filter's controls, dimmed while the filter is off */
+.dap-group > [data-filter-view] { flex: 1 1 100%; margin: 0; display: grid; gap: 0.35rem; }
+[data-filter-view][data-off] .envelope { opacity: 0.45; }
 .dap-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin: 0; }
 .dap-stats div { padding: 0.5rem; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); text-align: center; }
 .dap-stats dt { color: var(--muted-foreground); font-size: 0.7rem; }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { compressor } from '../../src/effects/compressor.ts';
+import { multibandCompressor as compressor } from '../../src/effects/multiband_compressor.ts';
 import { linkwitzRileyFilter } from '../../src/filters/linkwitz_riley_filter.ts';
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
@@ -8,7 +8,7 @@ import { compressorCurve as staticCurve, type BandCurve as Curve } from '../../s
 
 const db = (x: number) => 20 * Math.log10(x);
 
-describe('compressor (Vital port)', () => {
+describe('multiband_compressor (Vital port)', () => {
   // Vital's arithmetic in Vital's order with the futils polynomials, and the crossovers' tanf coefficients equal
   // Apple's at 120 and 2500 Hz: equal bit for bit. On the impulse the crossovers' tails decay below 1e-20, where the
   // port flushes their state and Vital keeps subnormal values; the lower thresholds lift that difference by up to
@@ -100,7 +100,7 @@ describe('compressor (Vital port)', () => {
   });
 });
 
-describe("compressor crossovers (lowCrossover, highCrossover: this port's parameters)", () => {
+describe("multiband_compressor crossovers (lowCrossover, highCrossover: this port's parameters)", () => {
   // Ratios 0 and gains 0 dB make every band's gain exactly 1 once the first block's ramp-in is over (frame 64), so
   // the output is the crossovers' bands summed.
   const neutral = {
