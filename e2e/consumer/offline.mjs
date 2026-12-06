@@ -47,15 +47,17 @@ const chosen = {
   sample_source: { sample: { sampleRate, channels }, params: { transpose: 7 } }, // plays the input recording a fifth up
   // Four inputs, the audio (the vocoder's carrier) pair and then the key (modulator) pair: here the input is both, so
   // the key compresses the audio; the input peaks near -4 dB, so -30 dB compresses.
-  sidechain_compressor: { input: [channels[0], channels[1], channels[0], channels[1]], params: { threshold: -30, ratio: 10 } },
+  sidechain_compressor: { input: [channels[0], channels[1], channels[0], channels[1]], params: { threshold: -30, ratio: 10, lookahead: 0.005 }, tail: 0.005 },
+  // the key carves the audio's low band: -12 dB at 150 Hz above -30 dB of key
+  sidechain_eq: { input: [channels[0], channels[1], channels[0], channels[1]], params: { frequency: 150, range: -12, threshold: -30, ratio: 10 } },
   vocoder: { input: [channels[0], channels[1], channels[0], channels[1]] },
   // Defaults that pass the input unchanged, or nearly: settings that make each module act.
   transient_shaper: { params: { attack: 0.5, sustain: -0.5, mix: 0.7 } },
   gate: { params: { keyHighpass: 300 } },
   multiband_compressor: { params: { lowCrossover: 200, highCrossover: 4000 } },
-  parametric_eq: { params: { b1Type: 4, b1Frequency: 120, b4Type: 1, b4Gain: 9, b4Q: 2, b8Type: 5, b8Frequency: 8000 } },
+  parametric_eq: { params: { b1Type: 4, b1Frequency: 120, b4Type: 1, b4Gain: 9, b4Q: 2, b4Channel: 1, b8Type: 5, b8Frequency: 8000 } }, // band 4 on the mid only
   clipper: { params: { drive: 12, ceiling: -6, safety: 1 } }, // safety on: no sample above the ceiling
-  stereo_imager: { params: { width: 1.5, monoBelow: 120 } },
+  stereo_imager: { params: { width: 1.5, monoBelow: 120, lowWidth: 0.5, highWidth: 1.6 } }, // three bands
   frequency_shifter: { params: { shift: 100, feedback: 0.5 } },
   // Stop at 0.1 s over 0.3 s, start at 0.6 s over 0.15 s, then the 20 ms crossfade onto the input.
   tape_stop: { params: { stopTime: 0.3, startTime: 0.15 }, events: [{ frame: 4800, param: 'stop', value: 1 }, { frame: 28800, param: 'stop', value: 0 }] },

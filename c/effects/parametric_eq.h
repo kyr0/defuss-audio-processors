@@ -29,6 +29,27 @@
    The module processes in chunks of 64 frames: every active section runs through the chunk in turn, so no
    per-sample branch selects a type. With every band off (or flat) the input is copied: bit for bit. No latency.
 
+   Stereo, mid, side, left or right per band: b<k>Channel (index 40 + k - 1, after the 40 parameters above, so their
+   indices stay), 0 stereo (every channel, the default), 1 mid, 2 side, 3 left, 4 right; it rounds to the nearest
+   integer and is not smoothed. Mid/side EQ is the mastering use: a low cut on the side only tightens the bass's
+   image, a high shelf on the side widens the air, a bell on the mid carves a vocal without touching what is panned.
+   Channels pair up as (1, 2), (3, 4), ..., the lanes (0, 1) and (2, 3) of a vector: M = (L + R) / 2 and
+   S = (L - R) / 2, back as L = M + S and R = M - S. A channel without a partner (a mono input, the last of an odd
+   count) is a mid on its own (S = 0): stereo and mid bands filter it, side, left and right bands pass it. Pairs suit
+   stereo and stems (two stereo pairs in four channels); a surround layout is not pairs (5.1's third and fourth
+   channels are center and LFE), and its mid/side bands mean nothing. A band filters its lanes and passes the others
+   bit for bit (a lane mask over its output); it runs in the form it needs, mid/side for mid and side bands, left/right
+   for left and right bands, and a stereo band in whatever form the chain has reached, which gives the same filter
+   (it is linear and alike on both lanes) with as few conversions as possible: the signal converts when the next
+   band needs the other form, and back to left/right at the end. A band's state converts with it, M and S states from
+   L and R states by the same formulas: a linear filter run on the converted signal from the start would hold exactly
+   that state, so a band that changes form (its own channel switched, or a stereo band whose neighbor's channel
+   switched) continues without a transient of its own. Why not always run in mid/side: the plain stereo chain would
+   then round through the conversion (L' differs from L in the last bit) and pay two conversions per chunk; with no
+   band on mid, side, left or right, and every state in left/right form, the module runs the loop it ran before
+   b<k>Channel existed. Why a lane mask and not an identity filter on the other lanes (m0 = 1, m1 = m2 = 0): x + 0 v
+   turns -0 into +0 and passes a NaN of that lane's own state on.
+
    Accuracy contract of the matched bands against their analog prototypes, up to 0.4 fs at 44.1 and 48 kHz (tested, see
    VERIFIED): shelves within 0.1 dB for corners up to 5 kHz at any gain (0.0003 dB up to 1 kHz); bells within 0.1 dB in
    three regions: Q >= 0.707 up to 1 kHz at any gain, Q >= 2 up to 5 kHz at gains within +-12 dB, Q >= 5 up to 11 kHz at
@@ -50,7 +71,34 @@
    0.01 dB down to -80 dB, -3.01 dB at the corner, and drop 11.3, 23.9, 36.1 and 48.2 dB over the warped octave from
    1.5 to 3 times the corner; the resonant cut, notch and band pass meet their RBJ responses within 0.01 dB; two bands
    multiply their responses; six channels give what each gives alone, bit for bit; and a bell swept from 200 Hz to
-   10 kHz in 480 steps never moves the output by more than the boosted input's own largest step. */
+   10 kHz in 480 steps never moves the output by more than the boosted input's own largest step.
+   VERIFIED (same file, b<k>Channel): for a bell, a high shelf and a 48 dB/octave low cut on stereo noise, a mid band
+   leaves the side within 1e-7 (2.98e-8 measured, the rounding of L = M + S) and filters the mid as a mono render of
+   the mid through the same band does within 1e-7 (1.49e-8 measured); a side band likewise the other way round. A left
+   band gives the left channel's mono render and passes the right channel bit for bit, a right band the reverse. A
+   chain of a mid bell, a stereo shelf (run in mid/side form), a side low cut and a left bell equals the four bands
+   rendered one after another within 1e-6 (1.49e-7 measured). With seven channels, the pairs (1, 2), (3, 4), (5, 6)
+   each give what the pair gives alone, bit for bit, for every channel value; the seventh gives what a mono input
+   gives, and a mono input is filtered by stereo and mid bands and passed by side, left and right bands, bit for bit.
+   On a centered input (L = R), switching a band from stereo to mid and back while two stereo bands follow it, so
+   their states convert to mid/side form and back, leaves the output bit for bit as without the switch; without the
+   state conversion that test fails. A NaN at frame 5000 and an infinity at 9000 in the left channel, through a mid, a
+   side, a stereo and a left band, leave both outputs finite from frame 9024 on, the end of the infinity's 64-frame
+   chunk, where the states are flushed: through mid and side bands a non-finite sample reaches the pair's other
+   channel within its chunk.
+   VERIFIED (2026-12-06): with every parameter held, this build renders bit for bit what 5c848f2 (compiled into
+   tmp/base/) renders: 515 renders of 20,000 frames at 44.1, 48 and 96 kHz on 1, 2, 3, 4 and 6 channels, on noise and
+   on noise with NaN, infinities, subnormals and -0, with every band off, the docs card's preset, two other
+   multi-band settings, every type on band 1 and on band 8 (b<k>Channel unset and set to stereo), and a reset event.
+   Cost (scripts/ab.mjs, 20 rounds, median ns per sample of base -> this build, the mean of both build orders, Node
+   26.13.1 / Bun 1.4.3, load average 11 to 16, the docs card's preset: a 24 dB/octave low cut, two bells and a high
+   shelf): all bands stereo 8.22 -> 8.28 / 8.50 -> 8.40, within the spread; with the first bell on mid and the shelf
+   on side 8.47 -> 9.97 / 8.62 -> 10.15 (x1.18: two conversions and two masked bands per chunk); the second bell on
+   left 8.26 -> 8.38 / 8.12 -> 8.42; six channels with the first bell on mid 5.76 -> 6.54 / 6.03 -> 6.81.
+   UNKNOWN: with every band off (a copy) the base reads 0.27 to 0.29 in every slot of three-build runs, this build
+   0.27 to 0.33 in the first two slots and up to 0.52 in the third; a variant without the channel path matched the
+   base, and one with both filter paths out of line read 0.45 in the third slot too. Whether any of it is code and not
+   placement is open; it is at most 0.25 ns per sample, only while the equalizer does nothing. */
 #ifndef DAP_PARAMETRIC_EQ_H
 #define DAP_PARAMETRIC_EQ_H
 
@@ -59,7 +107,8 @@
 enum {
   DAP_PARAMETRIC_EQ_BANDS = 8,
   DAP_PARAMETRIC_EQ_FIELDS = 5,
-  DAP_PARAMETRIC_EQ_PARAMS = DAP_PARAMETRIC_EQ_BANDS * DAP_PARAMETRIC_EQ_FIELDS
+  DAP_PARAMETRIC_EQ_CHANNEL0 = DAP_PARAMETRIC_EQ_BANDS * DAP_PARAMETRIC_EQ_FIELDS, /* b1Channel; b<k>Channel follows */
+  DAP_PARAMETRIC_EQ_PARAMS = DAP_PARAMETRIC_EQ_CHANNEL0 + DAP_PARAMETRIC_EQ_BANDS
 };
 enum { DAP_PARAMETRIC_EQ_TYPE, DAP_PARAMETRIC_EQ_FREQUENCY, DAP_PARAMETRIC_EQ_GAIN, DAP_PARAMETRIC_EQ_Q, DAP_PARAMETRIC_EQ_SLOPE };
 enum {
@@ -72,11 +121,22 @@ enum {
   DAP_PARAMETRIC_EQ_NOTCH,
   DAP_PARAMETRIC_EQ_BAND_PASS
 };
+/* What a band filters (b<k>Channel). */
+enum {
+  DAP_PARAMETRIC_EQ_STEREO,
+  DAP_PARAMETRIC_EQ_MID,
+  DAP_PARAMETRIC_EQ_SIDE,
+  DAP_PARAMETRIC_EQ_LEFT,
+  DAP_PARAMETRIC_EQ_RIGHT
+};
+/* The form a band's signal and state are in: left and right, or mid and side, per pair of lanes. */
+enum { DAP_PARAMETRIC_EQ_LR, DAP_PARAMETRIC_EQ_MS };
 #define DAP_PARAMETRIC_EQ_SECTIONS 4u
 #define DAP_PARAMETRIC_EQ_CHUNK 64u
 
 typedef struct {
   uint32_t type, slope, sections; /* sections: how many of coef[] run */
+  uint32_t channel, form;         /* form: the form its state is in */
   float frequency, gain_db, q;
   dap_svf_coefs coef[DAP_PARAMETRIC_EQ_SECTIONS];
 } dap_parametric_eq_band;
@@ -136,6 +196,11 @@ DAP_INLINE void dap_parametric_eq_update(dap_parametric_eq *eq, uint32_t b) {
 
 DAP_INLINE void dap_parametric_eq_set(dap_parametric_eq *eq, uint32_t param, float value) {
   if (param >= DAP_PARAMETRIC_EQ_PARAMS) return;
+  if (param >= DAP_PARAMETRIC_EQ_CHANNEL0) {
+    float channel = dap_clamp(value + 0.5f, 0.0f, (float)DAP_PARAMETRIC_EQ_RIGHT);
+    eq->band[param - DAP_PARAMETRIC_EQ_CHANNEL0].channel = (uint32_t)channel;
+    return;
+  }
   uint32_t b = param / DAP_PARAMETRIC_EQ_FIELDS;
   dap_parametric_eq_band *p = &eq->band[b];
   switch (param % DAP_PARAMETRIC_EQ_FIELDS) {
@@ -168,7 +233,97 @@ DAP_INLINE void dap_parametric_eq_init(dap_parametric_eq *eq, float sample_rate,
     p->gain_db = 0.0f;
     p->q = 0.70710678f;
     p->slope = 1;
+    p->channel = DAP_PARAMETRIC_EQ_STEREO;
+    p->form = DAP_PARAMETRIC_EQ_LR;
     dap_parametric_eq_update(eq, b);
+  }
+}
+
+/* Lanes whose partner lane (0 with 1, 2 with 3) is a channel too: they form a pair. An unpaired channel (a mono input,
+   the last of an odd count) is a pair's mid on its own. */
+DAP_INLINE dap_v4i dap_parametric_eq_paired(uint32_t lanes) {
+  return (dap_v4i){ -(lanes >= 2), -(lanes >= 2), -(lanes >= 4), -(lanes >= 4) };
+}
+
+/* Left and right to mid and side per pair, M = (L + R) / 2 and S = (L - R) / 2 (to = MS), or back, L = M + S and
+   R = M - S (to = LR); unpaired lanes stay as they are. */
+DAP_INLINE dap_v4 dap_parametric_eq_convert(dap_v4 v, dap_v4i paired, uint32_t to) {
+  const dap_v4i even = { -1, 0, -1, 0 };
+  dap_v4 swapped = __builtin_shufflevector(v, v, 1, 0, 3, 2);
+  dap_v4i sum = (dap_v4i)(v + swapped), difference = (dap_v4i)(swapped - v);
+  dap_v4 c = (dap_v4)((sum & even) | (difference & ~even));
+  if (to == DAP_PARAMETRIC_EQ_MS) c = c * 0.5f;
+  return (dap_v4)(((dap_v4i)c & paired) | ((dap_v4i)v & ~paired));
+}
+
+/* The lanes a band filters, in the form it runs in. */
+DAP_INLINE dap_v4i dap_parametric_eq_lanes(uint32_t channel, dap_v4i paired) {
+  const dap_v4i even = { -1, 0, -1, 0 }, all = { -1, -1, -1, -1 };
+  switch (channel) {
+    case DAP_PARAMETRIC_EQ_MID: return even;
+    case DAP_PARAMETRIC_EQ_SIDE: return ~even;
+    case DAP_PARAMETRIC_EQ_LEFT: return even & paired;
+    case DAP_PARAMETRIC_EQ_RIGHT: return ~even & paired;
+    default: return all;
+  }
+}
+
+/* Some band filters mid, side, left or right: each band runs in its form (stereo bands in whatever form the signal is
+   in, so a chain converts as rarely as it can), and a band's state follows its form, converted as the signal is. */
+DAP_INLINE void dap_parametric_eq_process_channels(dap_parametric_eq *eq, const float *const *in, float *const *out,
+                                                   uint32_t channels, uint32_t frames) {
+  uint32_t form[DAP_PARAMETRIC_EQ_BANDS], last = DAP_PARAMETRIC_EQ_LR;
+  for (uint32_t b = 0; b < DAP_PARAMETRIC_EQ_BANDS; b++) {
+    dap_parametric_eq_band *p = &eq->band[b];
+    if (!p->sections) continue;
+    if (p->channel == DAP_PARAMETRIC_EQ_MID || p->channel == DAP_PARAMETRIC_EQ_SIDE) last = DAP_PARAMETRIC_EQ_MS;
+    else if (p->channel != DAP_PARAMETRIC_EQ_STEREO) last = DAP_PARAMETRIC_EQ_LR;
+    form[b] = last;
+    if (p->form == last) continue;
+    for (uint32_t grp = 0; grp < eq->groups; grp++) { /* a linear filter's state converts as its signal does */
+      uint32_t lanes = channels - 4 * grp < 4 ? channels - 4 * grp : 4;
+      dap_svf4 *st = dap_parametric_eq_state(eq, grp, b);
+      for (uint32_t s = 0; s < p->sections; s++) {
+        st[s].ic1 = dap_parametric_eq_convert(st[s].ic1, dap_parametric_eq_paired(lanes), last);
+        st[s].ic2 = dap_parametric_eq_convert(st[s].ic2, dap_parametric_eq_paired(lanes), last);
+      }
+    }
+    p->form = last;
+  }
+  for (uint32_t grp = 0; grp < eq->groups; grp++) {
+    uint32_t c0 = 4 * grp, lanes = channels - c0 < 4 ? channels - c0 : 4;
+    const dap_v4i paired = dap_parametric_eq_paired(lanes);
+    for (uint32_t start = 0; start < frames; start += DAP_PARAMETRIC_EQ_CHUNK) {
+      uint32_t n = frames - start < DAP_PARAMETRIC_EQ_CHUNK ? frames - start : DAP_PARAMETRIC_EQ_CHUNK;
+      dap_v4 buf[DAP_PARAMETRIC_EQ_CHUNK], dry[DAP_PARAMETRIC_EQ_CHUNK];
+      for (uint32_t i = 0; i < n; i++) {
+        dap_v4 v = { 0.0f, 0.0f, 0.0f, 0.0f };
+        for (uint32_t l = 0; l < lanes; l++) v[l] = in[c0 + l][start + i];
+        buf[i] = v;
+      }
+      uint32_t now = DAP_PARAMETRIC_EQ_LR;
+      for (uint32_t b = 0; b < DAP_PARAMETRIC_EQ_BANDS; b++) {
+        const dap_parametric_eq_band *p = &eq->band[b];
+        if (!p->sections) continue;
+        if (form[b] != now)
+          for (uint32_t i = 0; i < n; i++) buf[i] = dap_parametric_eq_convert(buf[i], paired, form[b]);
+        now = form[b];
+        dap_svf4 *st = dap_parametric_eq_state(eq, grp, b);
+        if (p->channel == DAP_PARAMETRIC_EQ_STEREO) {
+          for (uint32_t s = 0; s < p->sections; s++) dap_svf4_run(&st[s], &p->coef[s], buf, n);
+          continue;
+        }
+        /* The other lanes keep the band's input bit for bit. */
+        const dap_v4i keep = dap_parametric_eq_lanes(p->channel, paired);
+        for (uint32_t i = 0; i < n; i++) dry[i] = buf[i];
+        for (uint32_t s = 0; s < p->sections; s++) dap_svf4_run(&st[s], &p->coef[s], buf, n);
+        for (uint32_t i = 0; i < n; i++) buf[i] = (dap_v4)(((dap_v4i)buf[i] & keep) | ((dap_v4i)dry[i] & ~keep));
+      }
+      if (now != DAP_PARAMETRIC_EQ_LR)
+        for (uint32_t i = 0; i < n; i++) buf[i] = dap_parametric_eq_convert(buf[i], paired, DAP_PARAMETRIC_EQ_LR);
+      for (uint32_t l = 0; l < lanes; l++)
+        for (uint32_t i = 0; i < n; i++) out[c0 + l][start + i] = buf[i][l];
+    }
   }
 }
 
@@ -183,6 +338,14 @@ DAP_INLINE void dap_parametric_eq_process(dap_parametric_eq *eq, const float *co
         for (uint32_t i = 0; i < frames; i++) out[c][i] = in[c][i];
     return;
   }
+  for (uint32_t b = 0; b < DAP_PARAMETRIC_EQ_BANDS; b++) { /* (a state still in mid/side form converts back there) */
+    const dap_parametric_eq_band *p = &eq->band[b];
+    if (p->sections && (p->channel != DAP_PARAMETRIC_EQ_STEREO || p->form != DAP_PARAMETRIC_EQ_LR)) {
+      dap_parametric_eq_process_channels(eq, in, out, channels, frames);
+      return;
+    }
+  }
+  /* Every running band filters all channels alike: the module as it was before b<k>Channel (5c848f2). */
   for (uint32_t grp = 0; grp < eq->groups; grp++) {
     uint32_t c0 = 4 * grp, lanes = channels - c0 < 4 ? channels - c0 : 4;
     for (uint32_t start = 0; start < frames; start += DAP_PARAMETRIC_EQ_CHUNK) {

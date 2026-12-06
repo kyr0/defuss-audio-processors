@@ -61,7 +61,7 @@ const TOOLS: Record<string, { kind: Kind; symbol: string }> = {
  * whose output is the gain of the card's input. */
 const KINDS: Record<string, Kind> = {
   envelope: 'modulator', synth_lfo: 'modulator', random_lfo: 'modulator', trigger_random: 'modulator', step_gate: 'modulator',
-  envelope_follower: 'follower', sidechain_compressor: 'keyed', vocoder: 'keyed',
+  envelope_follower: 'follower', sidechain_compressor: 'keyed', sidechain_eq: 'keyed', vocoder: 'keyed',
   portamento_slope: 'pitch', legato_filter: 'events',
   peak_meter: 'meter', loudness_meter: 'meter', yin: 'meter', correlation_meter: 'meter',
   linkwitz_riley_filter: 'split', loudness_match: 'match',
@@ -73,6 +73,7 @@ export const PATTERNED: ReadonlySet<string> = new Set(['envelope', 'synth_lfo', 
 /** Parameters a card does not show: synth_lfo's custom shape is drawn by customShape events, not knobs. */
 const HIDDEN: Record<string, readonly string[]> = {
   synth_lfo: ['customPoints', 'customIndex', 'customX', 'customY', 'customPower', 'customSmooth'],
+  volume_shaper: ['customPoints', 'customIndex', 'customX', 'customY', 'customPower', 'customSmooth'],
   // its card plays a melody that sends the triggers (site/demos.ts)
   legato_filter: ['trigger'],
   // its card shows one knob per type instead, each in that type's unit (site/distortion-modes.ts)
@@ -88,7 +89,11 @@ const EVENTS: Record<string, { label: string; value: number; hold?: boolean }[]>
   kill: [{ label: 'Kill', value: 1 }],
   trigger: [{ label: 'Note on', value: 2 }, { label: 'Note off', value: 5 }],
   restart: [{ label: 'Restart', value: 1 }],
+  // volume_shaper: beat 0 of the bar now, as a host sends it at a bar line
+  position: [{ label: 'Sync', value: 0 }],
 };
+/** The events an effect's card shows as buttons. */
+const EFFECT_EVENTS = new Set(['position']);
 
 /** Starting values that make a module audible on the example recordings; the knobs reset (double click) to the
  * spec's defaults. */
@@ -110,7 +115,12 @@ const PRESETS: Record<string, Record<string, number>> = {
   // the voice from 1.5 kHz at full drive and amount: the keys hold -61 dBFS RMS above 3 kHz, too little to excite audibly;
   // this raises the voice's content above 8 kHz by 5.8 dB (measured 2026-12-06, the user's choice)
   exciter: { frequency: 1500, amount: 1, drive: 24, even: 0.5 },
-  stereo_imager: { width: 1.8, monoBelow: 150 },
+  // wide highs over a narrow low-mid and a mono bass, the usual master imaging
+  stereo_imager: { width: 1, monoBelow: 120, lowWidth: 0.5, highWidth: 1.6, lowCrossover: 250, highCrossover: 4000 },
+  // measured on the keys with the groove as key (tmp/carve.ts of the q-dynamics unit): -8.1 dB below 200 Hz in kick beats
+  sidechain_eq: { frequency: 150, q: 0.7, range: -12, threshold: -30, ratio: 10, release: 0.1, detectorFrequency: 130, detectorQ: 4 },
+  // the keys are 100 BPM with chords from frame 0: the duck pumps them on every beat
+  volume_shaper: { bpm: 100 },
   frequency_shifter: { shift: 4, mix: 0.5, feedback: 0.6, spread: 1 },
   tape_stop: { stopTime: 1, startTime: 0.5 },
   stutter: { bpm: 100, division: 3, pitch: 1 },
@@ -130,7 +140,7 @@ const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'st
  * mode exists to show, so site/routing.ts pauses the match while one is selected (decided 2026-12-06,
  * plans/2026-12-06_17-57_sound-controls-speed.md: on the keys the imager's mid and side played 1.4 dB apart with the
  * match on). The control carries the values as data-solo. */
-const SOLO: Record<string, Record<string, readonly number[]>> = { stereo_imager: { output: [1, 2] }, dynamic_eq: { listen: [1] } };
+const SOLO: Record<string, Record<string, readonly number[]>> = { stereo_imager: { output: [1, 2] }, dynamic_eq: { listen: [1] }, sidechain_eq: { listen: [1] } };
 
 /** Cards that start on a recording of their own, each with its own input picker: time effects and the gate need short
  * sounds with silence between, which the dense page recordings lack; the drum effects and the tempo detector need a
@@ -148,6 +158,8 @@ const CARD_INPUTS: Record<string, string> = {
  * follower duck the keys on the groove's hits, the vocoder makes the keys speak with the voice. */
 const KEY_INPUTS: Record<string, { label: string; recording: string }> = {
   'effects/sidechain_compressor': { label: 'Key', recording: 'groove' },
+  // the kick of the groove carves the keys' low band (detector at 130 Hz, the start of the kick's pitch sweep)
+  'effects/sidechain_eq': { label: 'Key', recording: 'groove' },
   'effects/vocoder': { label: 'Modulator', recording: 'voice' },
   'modulators/envelope_follower': { label: 'Key', recording: 'groove' },
 };
@@ -248,7 +260,9 @@ export function controls(card: Card): { rack: string; events: string } {
   for (const p of shown) {
     const start = preset[p.name] ?? p.default;
     const ev = EVENTS[p.name];
-    if (ev && card.kind !== 'effect' && card.kind !== 'meter') {
+    // an effect's parameters share names with the generators' events (stutter's gate is a length), so an effect gets
+    // only the events named for effects
+    if (ev && (card.kind !== 'effect' || EFFECT_EVENTS.has(p.name)) && card.kind !== 'meter') {
       for (const e of ev)
         events.push(`<button class="btn" data-variant="secondary" data-size="sm" type="button" data-event="${p.name}" data-value="${e.value}"${e.hold ? ' data-hold' : ''}>${e.label}</button>`);
       continue;
@@ -322,6 +336,8 @@ function extras(card: Card): string {
       return xyMarkup('Vowel position');
     case 'effects/stereo_imager':
       return `<figure class="dap-curve"><canvas class="dap-shape dap-field-view" data-stereo-field aria-hidden="true"></canvas><figcaption>The stereo field while it plays, the input above the output: where the energy sits, each sample at its direction on a polar vectorscope. Mono is a line at C, a hard-panned sound sits at L or R, and beyond them the sound is out of phase; widening spreads it out</figcaption></figure>`;
+    case 'effects/volume_shaper':
+      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>Two cycles of the gain at the current settings, rendered through the module from a constant input: the level falls to 1 - depth where the curve is low, and edge softens every step</figcaption></figure>`;
     case 'effects/tape_stop':
       return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The tape speed through a stop and a start at the current settings, rendered from a constant input, whose level follows the speed: stop time and curve shape the fall, start time the rise</figcaption></figure>`;
     case 'effects/transient_shaper':
@@ -332,7 +348,7 @@ function extras(card: Card): string {
       return `<figure class="dap-curve dap-transfer-figure">${transferMarkup('Transfer curve')}<figcaption>Output against input from -1.5 to 1.5, full scale marked, the straight line dashed: the module's curve at its settings, measured from held levels</figcaption></figure>`;
     case 'effects/sidechain_compressor':
       return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="Compressor curve">${source({ threshold: -24, ratio: 4, knee: 6, makeup: 0, attack: 0.002, release: 0.15 })}</div><figcaption>Output level against the detector's level: drag the threshold (up and down sets the knee) and the ratio; makeup lifts the curve</figcaption></figure></div>`;
-    case 'effects/dynamic_eq':
+    case 'effects/dynamic_eq': case 'effects/sidechain_eq':
       return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Dynamic EQ band">${source({ bands: [{ id: 'eq', label: 'Static', type: 'peaking', frequency: 1000, gain: 0, Q: 1 }, { id: 'dyn', label: 'Dynamic', type: 'peaking', frequency: 1000, gain: -12, Q: 1 }] })}</div><figcaption>The band at its static gain (solid) and with its whole range applied (dashed), the most the dynamics move it. Drag the static handle for frequency and gain, the dynamic one up or down for the range; the wheel over either sets Q</figcaption></figure>${tabs('Controls to edit', ['Band', 'Dynamics', 'Detector'])}`;
     case 'effects/parametric_eq':
       return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-measured-response aria-label="Equalizer response">${source({ bands: Array.from({ length: 8 }, (_, k) => ({ id: `b${k + 1}`, label: `Band ${k + 1}`, type: 'peaking', frequency: 100 * 2 ** k, gain: 0, Q: 0.7071, on: false })) })}</div><figcaption>The equalizer's own response, measured from an impulse; a handle per band: drag for frequency and gain, the wheel sets Q</figcaption></figure>${tabs('Band to edit', Array.from({ length: 8 }, (_, k) => `Band ${k + 1}`))}`;

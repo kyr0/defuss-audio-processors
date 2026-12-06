@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { sidechainCompressor } from '../../src/effects/sidechain_compressor.ts';
+import { clickScore } from '../click.ts';
 import { noise, rms, same, sine, SR } from '../dsp.ts';
 import { coefficient as coef, deviation, staticCurve } from '../lib/dynamics_reference.ts';
 
@@ -10,11 +11,14 @@ const coefficient = (seconds: number) => coef(seconds, SR);
 
 interface Settings {
   threshold: number; ratio: number; knee: number; attack: number; release: number; keyHighpass: number;
-  source: number; makeup: number; mix: number;
+  source: number; makeup: number; mix: number; lookahead: number;
 }
 const DEFAULTS: Settings = {
   threshold: -24, ratio: 4, knee: 6, attack: 0.002, release: 0.15, keyHighpass: 20, source: 0, makeup: 0, mix: 1,
+  lookahead: 0,
 };
+/** The parameter glides' one-pole coefficient: a 10 ms time constant (c/lib/smooth.h). */
+const GLIDE = Math.exp(-1 / (0.01 * SR));
 
 /** The compressor as c/effects/sidechain_compressor.h documents it, in double: the gain on every sample. */
 function reference(audio: Float32Array[], key: Float32Array[], s: Settings): Float64Array {
@@ -63,6 +67,12 @@ function kicks(length: number, period = 0.5): Float32Array {
 const dc = (length: number, v = 0.25) => new Float32Array(length).fill(v);
 const render = (audio: Float32Array[], key: Float32Array[], params: Partial<Settings> = {}) =>
   sidechainCompressor.render({ sampleRate: SR, input: [...audio, ...key], params: { ...params } });
+/** The audio delayed by `d` frames, zeros first. */
+const delayed = (x: Float32Array, d: number, length = x.length) => {
+  const y = new Float32Array(length);
+  y.set(x.subarray(0, Math.max(0, length - d)), d);
+  return y;
+};
 
 describe('sidechain_compressor', () => {
   // Regression (review of 2026-12-05): mix 0 with gain reduction gave w = -0, which turned a -0 input into +0.
@@ -190,5 +200,101 @@ describe('sidechain_compressor', () => {
       expect(same(y.subarray(n), fresh[c]!)).toBe(true);
       expect(same(plain[c]!.subarray(n), fresh[c]!)).toBe(false);
     });
+  });
+  // The probe of plans/2026-12-06_17-57_sound-controls-speed.md: makeup scored 30.3 and mix 16.5 before their glides.
+  test('no parameter jump clicks: every click score below 3', async () => {
+    for (const q of sidechainCompressor.spec.params.filter((p) => !p.values))
+      for (const f of [0.25, 0.75]) {
+        const score = await clickScore(sidechainCompressor, q.name, q.min + f * (q.max - q.min));
+        expect({ param: q.name, f, ok: score < 3 }).toEqual({ param: q.name, f, ok: true });
+      }
+  });
+
+  test('makeup glides in dB and mix linearly, each with a 10 ms time constant, and then hold their targets exactly', async () => {
+    const length = SR / 2, at = 12_000, audio = dc(length);
+    const loud = nyquist([length / SR, -6]); // a steady key the highpass passes unchanged: 13.5 dB of reduction
+    const silent = new Float32Array(length);
+    const [up] = await sidechainCompressor.render({ sampleRate: SR, input: [audio, audio, silent, silent],
+      events: [{ frame: at, param: 'makeup', value: 12 }] });
+    const [held] = await render([audio, audio], [silent, silent], { makeup: 12 });
+    for (let k = 0; k < 2_000; k++)
+      expect(Math.abs(toDb(up![at + k]! / 0.25) - 12 * (1 - GLIDE ** (k + 1)))).toBeLessThan(2e-3);
+    // the glide takes its target once within 1e-4 dB: ln(12 / 1e-4) time constants, 117 ms
+    expect(same(up!.subarray(at + 0.12 * SR), held!.subarray(at + 0.12 * SR))).toBe(true);
+    const s = { attack: 0, release: 0, knee: 0 };
+    const [dry] = await sidechainCompressor.render({ sampleRate: SR, input: [audio, audio, loud, loud], params: s,
+      events: [{ frame: at, param: 'mix', value: 0 }] });
+    const g = dbGain(-0.75 * (-6 + 24));
+    for (let k = 0; k < 2_000; k++)
+      expect(Math.abs(dry![at + k]! / 0.25 - (1 + GLIDE ** (k + 1) * (g - 1)))).toBeLessThan(1e-5);
+    expect(dry!.subarray(at + 0.12 * SR).every((v) => v === 0.25)).toBe(true);
+  });
+
+  test('threshold glides: with attack and release 0 the reduction follows the curve at the gliding threshold', async () => {
+    const length = SR / 2, at = 12_000, audio = dc(length), key = nyquist([length / SR, -6]);
+    const [y] = await sidechainCompressor.render({ sampleRate: SR, input: [audio, audio, key, key],
+      params: { attack: 0, release: 0, knee: 0, ratio: 4 }, events: [{ frame: at, param: 'threshold', value: -36 }] });
+    const level = toDb(f(dbGain(-6)));
+    for (let k = 0; k < 3_000; k++) {
+      const t = -36 + 12 * GLIDE ** (k + 1);
+      expect(Math.abs(-toDb(y![at + k]! / 0.25) - 0.75 * (level - t))).toBeLessThan(2e-3);
+    }
+  });
+
+  test('lookahead delays the audio by round(lookahead x fs) samples, bit for bit, at 44.1, 48 and 96 kHz', async () => {
+    for (const sampleRate of [44100, 48000, 96000])
+      for (const lookahead of [0.001, 0.005, 0.01]) {
+        const length = 4096, d = Math.round(lookahead * sampleRate);
+        const audio = [noise(length, 1, 0.5), noise(length, 2, 0.5)], key = [kicks(length), kicks(length)];
+        // ratio 1 makes the gain exactly 1, so the output is the delayed audio
+        const out = await sidechainCompressor.render({ sampleRate, input: [...audio, ...key], params: { ratio: 1, lookahead }, tail: 0.01 });
+        out.forEach((y, c) => expect({ sampleRate, lookahead, c, ok: same(y, delayed(audio[c]!, d, length + Math.round(0.01 * sampleRate))) })
+          .toEqual({ sampleRate, lookahead, c, ok: true }));
+      }
+  });
+
+  // Measured on these kicks at 48 kHz, every sample of the first 60 Hz cycle reduced by at least: attack 1 ms 4.42 dB,
+  // 2 ms 6.55 dB, 5 ms 8.01 dB with lookahead = attack (11.26 dB at 2 ms with twice the attack); 0.76 to 0.91 dB
+  // without lookahead, the rest of the previous kick's release.
+  test('lookahead at the attack time or more ducks a kick\'s first cycle by at least 4 dB on every sample; without, the onset passes', async () => {
+    // The audio varies, so its gain y[n + d] / x[n] is read at the delay the lookahead claims.
+    const length = SR, key = kicks(length), audio = noise(length, 5, 0.05).map((v) => v + 0.25), onset = SR / 2, cycle = SR / 60;
+    const least = async (attack: number, lookahead: number) => {
+      const d = Math.round(lookahead * SR);
+      const [y] = await render([audio, audio], [key, key], { attack, lookahead });
+      return -toDb(Math.max(...Array.from({ length: cycle }, (_, k) => y![onset + d + k]! / audio[onset + k]!)));
+    };
+    for (const attack of [0.001, 0.002, 0.005]) {
+      expect(await least(attack, 0)).toBeLessThan(1);
+      expect(await least(attack, attack)).toBeGreaterThan(4);
+      expect(await least(attack, Math.min(0.01, 2 * attack))).toBeGreaterThan(await least(attack, attack));
+    }
+  });
+
+  // The fade's weights are 0.5 - 0.5 cos(pi k / L) for k = 1 .. L - 1, L = 480 samples (10 ms), from the event's
+  // sample on; then the new position alone.
+  test('a lookahead change crossfades the two read positions with a raised cosine over 10 ms', async () => {
+    const length = SR / 2, at = 10_000, fade = 0.01 * SR;
+    const audio = [noise(length, 1, 0.5), sine(length, 220, 0.5)], key = [kicks(length), kicks(length)];
+    const out = await sidechainCompressor.render({ sampleRate: SR, input: [...audio, ...key], params: { ratio: 1, lookahead: 0.002 },
+      events: [{ frame: at, param: 'lookahead', value: 0.007 }] });
+    out.forEach((y, c) => {
+      const from = delayed(audio[c]!, 96), to = delayed(audio[c]!, 336);
+      expect(same(y.subarray(0, at), from.subarray(0, at))).toBe(true);
+      for (let k = 0; k < fade - 1; k++) {
+        const w = 0.5 - 0.5 * Math.cos((Math.PI * (k + 1)) / fade);
+        expect(Math.abs(y[at + k]! - (from[at + k]! + w * (to[at + k]! - from[at + k]!)))).toBeLessThan(1e-6);
+      }
+      expect(same(y.subarray(at + fade - 1), to.subarray(at + fade - 1))).toBe(true);
+    });
+  });
+
+  test('a reset with lookahead empties the delay: from frame n on, a fresh render of the rest', async () => {
+    const n = 5001, length = SR / 2;
+    const input = [noise(length, 1, 0.5), noise(length, 2, 0.5), kicks(length), noise(length, 4, 0.2)];
+    const params = { threshold: -40, release: 0.5, lookahead: 0.005 };
+    const reset = await sidechainCompressor.render({ sampleRate: SR, input, params, events: [{ frame: n, reset: true }] });
+    const fresh = await sidechainCompressor.render({ sampleRate: SR, input: input.map((c) => c.subarray(n)), params });
+    reset.forEach((y, c) => expect(same(y.subarray(n), fresh[c]!)).toBe(true));
   });
 });

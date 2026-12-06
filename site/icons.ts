@@ -49,6 +49,10 @@ export const MODULE_ICONS: Record<string, string> = {
   'effects/delay_line': a('M6 34h46m-6-6 6 6-6 6') + b('M18 34V18M32 34V24M46 34V14') + dot(18, 16) + dot(32, 22) + dot(46, 12),
   'effects/distortion': a('M6 32l5-18 5 30 5-26 5 22 5-30 5 26 5-18 5 22 5-14 5 8'),
   'effects/dynamic_eq': AXES + a('M8 40h12c6 0 8-20 12-20s6 20 12 20h14') + b('M32 26v18m-6-6 6 6 6-6'),
+  // the dynamic EQ's dip, pushed down by a key's hits (the ticks)
+  'effects/sidechain_eq': AXES + a('M8 28h12c6 0 8 20 12 20s6-20 12-20h14') + b('M14 8v8M24 8v8M34 8v8M44 8v8'),
+  // two ducks over a time axis, the beats dashed
+  'effects/volume_shaper': x('M6 56h52') + dash('M6 10v44M32 10v44') + a('M6 48C11 48 15 14 25 14H31L32 48C37 48 41 14 51 14H57L58 48'),
   'effects/equalizer': x('M12 10v44M24 10v44M36 10v44M48 10v44') + a('M6 36l6-6 12 6 12-14 12 8 10-4') + dot(12, 30) + dot(24, 36) + dot(36, 22) + dot(48, 30),
   'effects/exciter': a('M6 46c5-10 10-10 13 0s8 10 13 0 8-10 13 0 8 10 13 0') + b('M44 8v14M37 15h14M22 12v10M17 17h10'),
   'effects/flanger': a('M6 20c4 0 6 22 10 22s6-22 10-22 6 22 10 22 6-22 10-22 6 22 10 22') + b('M10 54h40m-6-5 6 5-6 5'),

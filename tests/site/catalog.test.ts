@@ -31,10 +31,10 @@ describe('docs catalog', () => {
     for (const card of cards.filter((c) => c.processor)) {
       const { rack, events } = controls(card);
       const bound = new Set([...`${rack}${events}`.matchAll(/data-(?:param|event)="([^"]+)"/g)].map((m) => m[1]));
-      // set another way: synth_lfo's custom shape is not drawn, distortion's drive comes from one knob per type
+      // set another way: synth_lfo's and volume_shaper's custom shapes are not drawn, distortion's drive comes from one knob per type
       // (tests/site/distortion-modes.test.ts), legato_filter's triggers from the melody its card plays, step_gate's
       // steps beyond its default 16 from stepPattern()
-      const hidden = { synth_lfo: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/ }[card.processor!.spec.name] ?? /^$/;
+      const hidden = { synth_lfo: /^custom/, volume_shaper: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/ }[card.processor!.spec.name] ?? /^$/;
       for (const p of card.processor!.spec.params) if (!hidden.test(p.name)) expect(`${card.path}.${p.name}: ${bound.has(p.name)}`).toBe(`${card.path}.${p.name}: true`);
     }
   });

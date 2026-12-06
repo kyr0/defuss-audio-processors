@@ -6,7 +6,9 @@ import { defineProcessor } from '../processor.ts';
  * highpass at `keyHighpass` (Hz) on the detector path only; its peak, linked over both channels, goes through a
  * soft-knee gain computer (`threshold` dB, `ratio`, `knee` dB) whose gain reduction follows the key with the time
  * constants `attack` and `release` (s). `makeup` (dB) lifts the compressed part, `mix` blends it with the dry audio.
- * No latency. */
+ * `lookahead` (s, 0 to 0.01) delays the audio but not the detector, so the duck is in place before a kick's first
+ * cycle: it is the latency, round(lookahead x sample rate) samples, which a render needs as its `tail`; a change
+ * crossfades over 10 ms. */
 export const sidechainCompressor = defineProcessor({
   name: 'sidechain_compressor',
   wasm: new URL('../../wasm/effects/sidechain_compressor.wasm', import.meta.url),
@@ -22,6 +24,7 @@ export const sidechainCompressor = defineProcessor({
     { name: 'source', default: 0, min: 0, max: 1, values: ['external', 'internal'] },
     { name: 'makeup', default: 0, min: 0, max: 24, unit: 'dB' },
     { name: 'mix', default: 1, min: 0, max: 1 },
+    { name: 'lookahead', default: 0, min: 0, max: 0.01, unit: 's' },
   ],
 });
 export const { spec, load, render, live } = sidechainCompressor;

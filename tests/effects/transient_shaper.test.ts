@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { transientShaper } from '../../src/effects/transient_shaper.ts';
+import { clickScore } from '../click.ts';
 import { noise, rms, same, sine, SR } from '../dsp.ts';
 import { coefficient, gainError } from '../lib/dynamics_reference.ts';
 
@@ -9,9 +10,15 @@ interface Settings { attack: number; sustain: number; speed: number; length: num
 const DEFAULTS: Settings = { attack: 0, sustain: 0, speed: 0.02, length: 0.2, output: 0 };
 const WINDOW = Math.round(0.02 * SR);
 
-/** The shaper as c/effects/transient_shaper.h documents it, in double: the gain on every sample, smoothed over 1 ms. */
-function reference(input: Float32Array[], s: Settings): Float64Array {
+/** A jump of output and mix at frame `at`, which then glide toward their new values with a 10 ms time constant. */
+interface Glide { at: number; output: number; mix: number }
+
+/** The shaper as c/effects/transient_shaper.h documents it, in double: the gain on every sample, smoothed over 1 ms,
+ * with output and mix as they glide after `jump`. */
+function reference(input: Float32Array[], s: Settings, jump?: Glide): Float64Array {
   const speed = coefficient(s.speed, SR), length = coefficient(s.length, SR), glide = coefficient(0.001, SR);
+  const slow = Math.exp(-1 / (0.01 * SR));
+  let output = s.output, mix = s.mix ?? 1;
   const level = Float64Array.from(input[0]!, (_, n) => Math.max(...input.map((c) => Math.abs(c[n]!))));
   const db = (v: number) => 20 * Math.log10(Math.max(v, 1e-6));
   const gains = new Float64Array(level.length);
@@ -25,7 +32,11 @@ function reference(input: Float32Array[], s: Settings): Float64Array {
     const target = Math.min(24, Math.max(-24, g));
     smoothed = target + glide * (smoothed - target);
     if (Math.abs(smoothed - target) < 1e-6) smoothed = target;
-    gains[n] = 10 ** ((smoothed + s.output) / 20);
+    if (jump && n >= jump.at) {
+      output = jump.output + slow * (output - jump.output);
+      mix = jump.mix + slow * (mix - jump.mix);
+    }
+    gains[n] = (1 - mix) * 10 ** (output / 20) + mix * 10 ** ((smoothed + output) / 20);
   }
   return gains;
 }
@@ -197,5 +208,30 @@ describe('transient_shaper: mix, parallel shaping', () => {
     expect(first(full!)).toBeLessThan(-10); // as in the attack test above
     expect(first(half!)).toBeGreaterThan(20 * Math.log10(0.5)); // 0.5 + 0.5 g > 0.5 for any gain g > 0
     expect(first(half!)).toBeLessThan(-3);
+  });
+  // The probe of plans/2026-12-06_17-57_sound-controls-speed.md: output scored 26.0 before its glide.
+  test('no parameter jump clicks: every click score below 3', async () => {
+    for (const q of transientShaper.spec.params)
+      for (const f of [0.25, 0.75]) {
+        const score = await clickScore(transientShaper, q.name, q.min + f * (q.max - q.min));
+        expect({ param: q.name, f, ok: score < 3 }).toEqual({ param: q.name, f, ok: true });
+      }
+  });
+
+  // Before the glides a mix jump from 1 to 0.25 on an onset at attack 1 moved the gain by 6.36 dB in one sample
+  // (measured 2026-12-06); attack and sustain need none of their own, since the 1 ms glide of the gain they scale
+  // moves it at most 0.495 dB per sample after such a jump, as after an onset.
+  test('output glides in dB and mix linearly with a 10 ms time constant: the gain follows the model within 2e-3 dB', async () => {
+    const at = 24_030; // 30 samples into the second burst
+    const x = Float32Array.from({ length: SR }, (_, i) => 0.8 * Math.exp(-(i % 24_000) / (0.1 * SR)) * Math.sin((2 * Math.PI * 200 * (i % 24_000)) / SR));
+    const hits = noise(SR, 3, 0.9).map((v, n) => v * Math.exp(-((n % (0.25 * SR)) / (0.03 * SR))));
+    for (const [input, s, jump] of [[[x], { attack: 1 }, { at, output: -12, mix: 0.25 }],
+      [[hits, x], { attack: -1, sustain: 1, output: 6, mix: 0.5 }, { at: 30_001, output: -3, mix: 1 }]] as const) {
+      const settings = { ...DEFAULTS, ...s };
+      const out = await transientShaper.render({ sampleRate: SR, input: [...input], params: { ...s },
+        events: [{ frame: jump.at, param: 'output', value: jump.output }, { frame: jump.at, param: 'mix', value: jump.mix }] });
+      const g = reference([...input], settings, jump);
+      out.forEach((y, ch) => expect({ ...jump, ch, ok: gainError(y, input[ch]!, g) < 2e-3 }).toEqual({ ...jump, ch, ok: true }));
+    }
   });
 });

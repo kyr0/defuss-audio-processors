@@ -5,6 +5,7 @@ import '../rings-BVcw92xz.js';
 
 const FREQUENCIES = [50, 120, 300, 700, 1600, 3600, 8e3, 15e3];
 const PARAMETRIC_EQ_TYPES = ["off", "bell", "lowShelf", "highShelf", "lowCut", "highCut", "notch", "bandPass"];
+const PARAMETRIC_EQ_CHANNELS = ["stereo", "mid", "side", "left", "right"];
 const band = (k, frequency) => [
   { name: `b${k}Type`, default: 0, min: 0, max: 7, values: PARAMETRIC_EQ_TYPES },
   { name: `b${k}Frequency`, default: frequency, min: 20, max: 2e4, unit: "Hz" },
@@ -15,8 +16,12 @@ const band = (k, frequency) => [
 const parametricEq = defineProcessor({
   name: "parametric_eq",
   wasm: new URL("../../wasm/effects/parametric_eq.wasm", import.meta.url),
-  params: FREQUENCIES.flatMap((frequency, i) => band(i + 1, frequency))
+  // b<k>Channel after all bands' other fields, so the ids of 5c848f2's 40 parameters stay
+  params: [
+    ...FREQUENCIES.flatMap((frequency, i) => band(i + 1, frequency)),
+    ...FREQUENCIES.map((_, i) => ({ name: `b${i + 1}Channel`, default: 0, min: 0, max: 4, values: PARAMETRIC_EQ_CHANNELS }))
+  ]
 });
 const { spec, load, render, live } = parametricEq;
 
-export { PARAMETRIC_EQ_TYPES, live, load, parametricEq, render, spec };
+export { PARAMETRIC_EQ_CHANNELS, PARAMETRIC_EQ_TYPES, live, load, parametricEq, render, spec };

@@ -1,18 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { dynamicEq } from '../../src/effects/dynamic_eq.ts';
+import { clickScore } from '../click.ts';
 import { impulse, noise, response, rms, same, sine, SR } from '../dsp.ts';
-import { coefficient } from '../lib/dynamics_reference.ts';
+import { DEFAULTS, reference, type Jump, type Settings } from './dynamic_eq_reference.ts';
 
 const toDb = (g: number) => 20 * Math.log10(g);
-
-interface Settings {
-  type: number; frequency: number; q: number; gain: number; threshold: number; ratio: number; range: number;
-  attack: number; release: number; detectorFrequency: number; detectorQ: number; listen: number;
-}
-const DEFAULTS: Settings = {
-  type: 0, frequency: 7000, q: 1, gain: 0, threshold: -30, ratio: 4, range: -12, attack: 0.002, release: 0.08,
-  detectorFrequency: 0, detectorQ: 2, listen: 0,
-};
 
 /** |H| of the analog prototype at the prewarped frequency, which the bilinear transform maps exactly. */
 function prototype(type: number, f0: number, q: number, gainDb: number, hz: number): number {
@@ -23,43 +15,6 @@ function prototype(type: number, f0: number, q: number, gainDb: number, hz: numb
     : [[A, A * sa / q, A * A], [A, sa / q, 1]];
   const mag = (c: number[]) => Math.hypot(c[0]! - c[2]! * w * w, c[1]! * w);
   return mag(num) / mag(den);
-}
-
-/** The dynamic EQ as c/effects/dynamic_eq.h documents it, in double: the output channels. */
-function reference(input: Float32Array[], s: Settings): Float64Array[] {
-  const fd = s.detectorFrequency >= 20 ? s.detectorFrequency : s.frequency;
-  const svf = (hz: number, q: number) => {
-    const g = Math.tan((Math.PI * hz) / SR), k = 1 / q, a1 = 1 / (1 + g * (g + k));
-    return { k, a1, a2: g * a1, a3: g * g * a1 };
-  };
-  const tick = (c: { a1: number; a2: number; a3: number }, st: number[], x: number) => {
-    const v3 = x - st[1]!, v1 = c.a1 * st[0]! + c.a2 * v3, v2 = st[1]! + c.a2 * st[0]! + c.a3 * v3;
-    st[0] = 2 * v1 - st[0]!;
-    st[1] = 2 * v2 - st[1]!;
-    return [v1, v2] as const;
-  };
-  const det = svf(fd, s.detectorQ), g0 = Math.tan((Math.PI * s.frequency) / SR), k0 = 1 / s.q;
-  const ds = input.map(() => [0, 0]), bs = input.map(() => [0, 0]);
-  const attack = coefficient(s.attack, SR), release = coefficient(s.release, SR);
-  const out = input.map((x) => new Float64Array(x.length));
-  let y = 0;
-  for (let n = 0; n < input[0]!.length; n++) {
-    const bp = input.map((x, c) => det.k * tick(det, ds[c]!, x[n]!)[0]);
-    const level = toDb(Math.max(1e-6, ...bp.map(Math.abs)));
-    const r = (1 - 1 / s.ratio) * Math.max(0, level - s.threshold);
-    y = r + (r > y ? attack : release) * (y - r);
-    const G = s.gain + Math.sign(s.range || 1) * Math.min(y, Math.abs(s.range)), A = 10 ** (G / 40);
-    let g = g0, k = k0, m0 = 1, m1: number, m2 = 0;
-    if (s.type === 0) [k, m1] = [k0 / A, (k0 / A) * (A * A - 1)];
-    else if (s.type === 1) [g, m1, m2] = [g0 / Math.sqrt(A), k0 * (A - 1), A * A - 1];
-    else [g, m0, m1, m2] = [g0 * Math.sqrt(A), A * A, k0 * (1 - A) * A, 1 - A * A];
-    const a1 = 1 / (1 + g * (g + k)), band = { a1, a2: g * a1, a3: g * g * a1 };
-    input.forEach((x, c) => {
-      const [v1, v2] = tick(band, bs[c]!, x[n]!);
-      out[c]![n] = s.listen ? bp[c]! : G !== 0 ? m0 * x[n]! + m1 * v1 + m2 * v2 : x[n]!;
-    });
-  }
-  return out;
 }
 
 const render = (input: Float32Array[], params: Partial<Settings>) =>
@@ -155,5 +110,43 @@ describe('dynamic_eq', () => {
       expect(same(y.subarray(n), fresh[c]!)).toBe(true);
       expect(same(plain[c]!.subarray(n), fresh[c]!)).toBe(false);
     });
+  });
+  // The probe of plans/2026-12-06_17-57_sound-controls-speed.md at the defaults (gain scored 61.2 before its glide),
+  // and with the band on the probe's 220 Hz tone, where the 12 dB cut holds: there frequency scored 310.0, q 89.3,
+  // gain 147.9 and range 13.2 before their glides (measured 2026-12-06).
+  test('no parameter jump clicks: every click score below 3, at the defaults and with the band on the tone', async () => {
+    for (const base of [{}, { frequency: 220 }] as Record<string, number>[])
+      for (const q of dynamicEq.spec.params.filter((p) => !p.values))
+        for (const f of [0.25, 0.75]) {
+          const score = await clickScore(dynamicEq, q.name, q.min + f * (q.max - q.min), base);
+          expect({ ...base, param: q.name, f, ok: score < 3 }).toEqual({ ...base, param: q.name, f, ok: true });
+        }
+  });
+
+  // Measured worst: 1.8e-5 of the peak, the static model's own error at a 9 dB shelf gain (before the jump 1.1e-5).
+  test('jumps of gain, range, frequency, q, threshold and ratio glide: noise and tone bursts follow the model within 3e-5', async () => {
+    const length = SR / 2;
+    const bursts = (hz: number, gain: number) => sine(length, hz, gain).map((v, i) => ((i / (0.05 * SR)) & 1 ? v : 0.01 * v));
+    const inputs = [[noise(length, 1, 0.5), noise(length, 2, 0.1)], [bursts(7000, 0.5), bursts(6500, 0.2)]];
+    const jumps: [Partial<Settings>, Jump][] = [
+      [{}, { at: 6001, to: { gain: 6, range: -6, frequency: 3000, q: 4, threshold: -45, ratio: 8 } }],
+      [{ type: 2, frequency: 6000, q: 0.707, gain: -3, range: 9, threshold: -40 }, { at: 12_345, to: { gain: 9, range: -18, frequency: 9000, q: 2, threshold: -20, ratio: 2 } }],
+      [{ type: 1, frequency: 300, gain: 4, detectorFrequency: 5000 }, { at: 777, to: { gain: -6, range: 0, frequency: 120, q: 0.3, ratio: 20 } }],
+    ];
+    for (const input of inputs)
+      for (const [c, jump] of jumps) {
+        const s = { ...DEFAULTS, ...c };
+        const out = await dynamicEq.render({ sampleRate: SR, input, params: { ...c },
+          events: Object.entries(jump.to).map(([param, value]) => ({ frame: jump.at, param, value })) });
+        const ref = reference(input, s, jump);
+        out.forEach((y, ch) => {
+          let e = 0, peak = 0;
+          for (let n = 0; n < y.length; n++) {
+            e = Math.max(e, Math.abs(y[n]! - ref[ch]![n]!));
+            peak = Math.max(peak, Math.abs(ref[ch]![n]!));
+          }
+          expect({ ...c, ch, e: e / peak < 3e-5 }).toEqual({ ...c, ch, e: true });
+        });
+      }
   });
 });

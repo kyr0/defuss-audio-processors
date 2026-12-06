@@ -152,6 +152,10 @@
       "types": "./dist/effects/sidechain_compressor.d.ts",
       "import": "./dist/effects/sidechain_compressor.js"
     },
+    "./effects/sidechain_eq": {
+      "types": "./dist/effects/sidechain_eq.d.ts",
+      "import": "./dist/effects/sidechain_eq.js"
+    },
     "./effects/stereo_imager": {
       "types": "./dist/effects/stereo_imager.d.ts",
       "import": "./dist/effects/stereo_imager.js"
@@ -171,6 +175,10 @@
     "./effects/vocoder": {
       "types": "./dist/effects/vocoder.d.ts",
       "import": "./dist/effects/vocoder.js"
+    },
+    "./effects/volume_shaper": {
+      "types": "./dist/effects/volume_shaper.d.ts",
+      "import": "./dist/effects/volume_shaper.js"
     },
     "./filters/comb_filter": {
       "types": "./dist/filters/comb_filter.d.ts",

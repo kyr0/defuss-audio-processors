@@ -17,7 +17,8 @@ const sidechainCompressor = defineProcessor({
     { name: "keyHighpass", default: 20, min: 20, max: 2e3, unit: "Hz" },
     { name: "source", default: 0, min: 0, max: 1, values: ["external", "internal"] },
     { name: "makeup", default: 0, min: 0, max: 24, unit: "dB" },
-    { name: "mix", default: 1, min: 0, max: 1 }
+    { name: "mix", default: 1, min: 0, max: 1 },
+    { name: "lookahead", default: 0, min: 0, max: 0.01, unit: "s" }
   ]
 });
 const { spec, load, render, live } = sidechainCompressor;

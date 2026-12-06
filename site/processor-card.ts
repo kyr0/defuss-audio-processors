@@ -17,7 +17,7 @@ import { draw as drawResponse, drawLevels, measure } from './response.ts';
 import { compressorCurve } from './curves.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
 import { bindSteps, bindXY } from './pads.ts';
-import { tapeSpeed, transientHit } from './previews.ts';
+import { tapeSpeed, transientHit, shaperCurve } from './previews.ts';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
 import { db, dbResonance, eqQ, eqResonance, hzNote, noteHz, resonanceDb, undb } from './units.ts';
 
@@ -177,6 +177,9 @@ export class ProcessorCard extends Card {
         if (this.path === 'effects/tape_stop') {
           const speed = await tapeSpeed(module, p, RATE);
           if (ticket === this.measuring) series(shape, [speed], 0, 1, null, ['tape speed']);
+        } else if (this.path === 'effects/volume_shaper') {
+          const gain = await shaperCurve(module, p, RATE);
+          if (ticket === this.measuring) series(shape, [gain], 0, 1, null, ['gain']);
         } else if (this.path === 'effects/transient_shaper') {
           const [x, y] = await transientHit(module, p, RATE);
           if (ticket === this.measuring) series(shape, [x, y], -48, Math.max(0, ...y), null, ['input', 'output']);
@@ -280,7 +283,7 @@ export class ProcessorCard extends Card {
           return { id: b, label: `Band ${k + 1}`, type, frequency: p[`${b}Frequency`], gain: p[`${b}Gain`], Q: cut(type) ? db(q) : q, slope: 12 * (p[`${b}Slope`]! + 1), on: p[`${b}Type`]! > 0 };
         }) });
         break;
-      case 'effects/dynamic_eq': {
+      case 'effects/dynamic_eq': case 'effects/sidechain_eq': {
         const type = DEQ_TYPES[p.type!]!;
         // solid: the band at its static gain; dashed: with its whole range applied, the most the dynamics move it
         env.params(el()!, { bands: [{ id: 'eq', label: 'Static', type, frequency: p.frequency, gain: p.gain, Q: p.q },
@@ -370,7 +373,7 @@ export class ProcessorCard extends Card {
         if (k) this.selectGroup(`Band ${k}`);
         break;
       }
-      case 'effects/dynamic_eq': {
+      case 'effects/dynamic_eq': case 'effects/sidechain_eq': {
         // the static handle moves frequency, gain and Q; the dynamic one the range (its gain less the static gain),
         // and frequency and Q, which both curves share
         const id = handle.split('.')[0], b = bands.find((x) => x.id === id);
@@ -664,7 +667,8 @@ export class ProcessorCard extends Card {
     else if (inputs > 0) input = dry!.slice(0, inputs);
     const sample = spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
     // A module with latency needs a tail of at least that latency (README, Offline rendering).
-    const latency = spec.name === 'pitch_shifter' ? pitchShifterLatency(RATE) : 0;
+    const latency = spec.name === 'pitch_shifter' ? pitchShifterLatency(RATE)
+      : spec.name === 'sidechain_compressor' ? Math.round((this.params().lookahead ?? 0) * RATE) : 0; // its lookahead delays the audio
     const tail = /reverb|plate|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : latency / RATE;
     const t0 = performance.now();
     let out = await processor.render({

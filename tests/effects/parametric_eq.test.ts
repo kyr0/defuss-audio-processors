@@ -4,6 +4,7 @@ import { biquadResponse, cookbook, db, impulse, noise, response, same, sine, SR 
 
 type Coefs = [number[], number[]];
 const TYPES = { off: 0, bell: 1, lowShelf: 2, highShelf: 3, lowCut: 4, highCut: 5, notch: 6, bandPass: 7 } as const;
+const CHANNELS = { stereo: 0, mid: 1, side: 2, left: 3, right: 4 } as const;
 
 /** M. Vicanek, "Matched Second Order Digital Filters" (2016), section 4.4, in the paper's own form: poles by impulse
  * invariance (eq. 12), numerator from eq. 44, 45 and 29. */
@@ -225,5 +226,93 @@ describe('parametricEq', () => {
     for (let i = 1; i < n; i++) step = Math.max(step, Math.abs(y![i]! - y![i - 1]!));
     // A 997 Hz sine at 0.5 moves by at most 0.066 per sample; +18 dB (x7.9) bounds the filtered one by 0.52.
     expect(step).toBeLessThan(0.53);
+  });
+  describe('b<k>Channel: stereo, mid, side, left or right per band', () => {
+    const n = 12000, l = noise(n, 41, 0.5), r = noise(n, 42, 0.5);
+    const mid = Float32Array.from(l, (v, i) => Math.fround(Math.fround(v + r[i]!) * 0.5));
+    const side = Float32Array.from(l, (v, i) => Math.fround(Math.fround(v - r[i]!) * 0.5));
+    const midOf = (a: Float32Array, b: Float32Array) => Float64Array.from(a, (v, i) => (v + b[i]!) / 2);
+    const sideOf = (a: Float32Array, b: Float32Array) => Float64Array.from(a, (v, i) => (v - b[i]!) / 2);
+    const bands = [band1(TYPES.bell, 700, 9, 2), band1(TYPES.highShelf, 5000, -12), band1(TYPES.lowCut, 300, 0, Math.SQRT1_2, 3)];
+    const mono = async (x: Float32Array, params: Record<string, number>) => (await parametricEq.render({ sampleRate: SR, input: [x], params }))[0]!;
+
+    test('a mid band filters the mid and leaves the side as it was; a side band the reverse (within float rounding)', async () => {
+      for (const params of bands) {
+        for (const [channel, filtered, kept] of [[CHANNELS.mid, mid, side], [CHANNELS.side, side, mid]] as const) {
+          const [yl, yr] = await parametricEq.render({ sampleRate: SR, input: [l, r], params: { ...params, b1Channel: channel } });
+          const [f, k] = channel === CHANNELS.mid ? [midOf(yl!, yr!), sideOf(yl!, yr!)] : [sideOf(yl!, yr!), midOf(yl!, yr!)];
+          // the kept signal comes back through L = M + S, R = M - S in float: 2.98e-8 measured
+          expect({ channel, params, ok: maxAbs(k, kept) < 1e-7 }).toEqual({ channel, params, ok: true });
+          // the filtered one is the band applied to it alone (1.49e-8 measured)
+          expect({ channel, params, ok: maxAbs(f, await mono(filtered, params)) < 1e-7 }).toEqual({ channel, params, ok: true });
+          expect(maxAbs(f, filtered)).toBeGreaterThan(0.01);
+        }
+      }
+    });
+
+    test('a left band filters the first channel of a pair as a mono render does, and passes the second bit for bit; a right band the reverse', async () => {
+      for (const params of bands) {
+        const [ll, lr] = await parametricEq.render({ sampleRate: SR, input: [l, r], params: { ...params, b1Channel: CHANNELS.left } });
+        expect(same(ll!, await mono(l, params)) && same(lr!, r)).toBe(true);
+        const [rl, rr] = await parametricEq.render({ sampleRate: SR, input: [l, r], params: { ...params, b1Channel: CHANNELS.right } });
+        expect(same(rl!, l) && same(rr!, await mono(r, params))).toBe(true);
+      }
+    });
+
+    test('bands of every kind in one chain multiply as their own renders, stereo bands in mid/side form included', async () => {
+      const chain = { ...band1(TYPES.bell, 700, 9, 2), b1Channel: CHANNELS.mid, b2Type: TYPES.highShelf, b2Frequency: 5000, b2Gain: -6,
+        b3Type: TYPES.lowCut, b3Frequency: 200, b3Channel: CHANNELS.side, b4Type: TYPES.bell, b4Frequency: 3000, b4Gain: 4, b4Channel: CHANNELS.left };
+      const [yl, yr] = await parametricEq.render({ sampleRate: SR, input: [l, r], params: chain });
+      // the same bands one at a time, each render feeding the next
+      let x = [l, r];
+      for (const k of [1, 2, 3, 4]) {
+        const one = Object.fromEntries(Object.entries(chain).filter(([p]) => p.startsWith(`b${k}`)).map(([p, v]) => [`b1${p.slice(2)}`, v]));
+        x = await parametricEq.render({ sampleRate: SR, input: x, params: one });
+      }
+      expect(maxAbs(yl!, x[0]!)).toBeLessThan(1e-6); // 1.49e-7 measured: the renders convert to mid/side and back each
+      expect(maxAbs(yr!, x[1]!)).toBeLessThan(1e-6);
+    });
+
+    test('mono and more channels: pairs (1, 2), (3, 4), ... render as each pair alone, bit for bit; an unpaired channel is a mid', async () => {
+      const input = Array.from({ length: 7 }, (_, c) => noise(4000, c + 51, 0.5));
+      for (const channel of Object.values(CHANNELS)) {
+        const params = { ...band1(TYPES.bell, 900, 8, 1.5), b1Channel: channel, b2Type: TYPES.lowShelf, b2Gain: 5 };
+        const all = await parametricEq.render({ sampleRate: SR, input, params });
+        for (const c of [0, 2, 4]) {
+          const pair = await parametricEq.render({ sampleRate: SR, input: [input[c]!, input[c + 1]!], params });
+          expect({ channel, c, ok: same(all[c]!, pair[0]!) && same(all[c + 1]!, pair[1]!) }).toEqual({ channel, c, ok: true });
+        }
+        // the seventh channel and a mono input: stereo and mid bands filter it, side, left and right pass it
+        const alone = await mono(input[6]!, params);
+        const asStereo = await mono(input[6]!, { ...params, b1Channel: CHANNELS.stereo });
+        const shelfOnly = await mono(input[6]!, { ...params, b1Type: TYPES.off });
+        const filtered = channel === CHANNELS.stereo || channel === CHANNELS.mid;
+        expect({ channel, ok: same(all[6]!, alone) && same(alone, filtered ? asStereo : shelfOnly) }).toEqual({ channel, ok: true });
+      }
+    });
+
+    test('a NaN or an infinity in one channel reaches its partner through mid/side bands only until the end of its 64-frame chunk', async () => {
+      const bad = Float32Array.from(l);
+      bad[5000] = NaN;
+      bad[9000] = Infinity;
+      const params = { ...band1(TYPES.bell, 700, 9), b1Channel: CHANNELS.mid, b2Type: TYPES.highShelf, b2Gain: 6, b2Channel: CHANNELS.side,
+        b3Type: TYPES.lowCut, b3Frequency: 60, b3Slope: 3, b4Type: TYPES.bell, b4Frequency: 3000, b4Gain: 5, b4Channel: CHANNELS.left };
+      const out = await parametricEq.render({ sampleRate: SR, input: [bad, r], params });
+      for (const y of out) {
+        const broken = y.map((v) => (Number.isFinite(v) ? 0 : 1)).lastIndexOf(1);
+        expect(broken).toBe(9023); // 9000 lies in the chunk of frames 8960 to 9023
+      }
+    });
+
+    test('a band moving between left/right and mid/side form converts its state: switching a band to mid on a centered input changes nothing, bit for bit', async () => {
+      const x = noise(n, 61, 0.5); // L = R: the side is 0, so a mid band does what a stereo band does
+      const params = { ...band1(TYPES.bell, 400, 12, 3), b2Type: TYPES.highShelf, b2Frequency: 3000, b2Gain: 9, b3Type: TYPES.lowCut, b3Frequency: 80, b3Slope: 3 };
+      const steady = await parametricEq.render({ sampleRate: SR, input: [x, x], params });
+      const events = [{ frame: 3000, param: 'b1Channel', value: CHANNELS.mid }, { frame: 7000, param: 'b1Channel', value: CHANNELS.stereo }];
+      const switched = await parametricEq.render({ sampleRate: SR, input: [x, x], params, events });
+      // b2 and b3 run in mid/side form from 3000 to 7000, their states converted there and back; with L = R every
+      // conversion is exact (M = (x + x) / 2 = x, S = 0), so the output is the steady one bit for bit
+      switched.forEach((y, c) => expect(same(y, steady[c]!)).toBe(true));
+    });
   });
 });
