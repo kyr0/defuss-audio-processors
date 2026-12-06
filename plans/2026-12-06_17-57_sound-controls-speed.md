@@ -232,15 +232,19 @@ is this plan's: the other session handed `site/` over on 2026-12-06 and asks for
 
 Each milestone is one commit through the gate; reverting it undoes it.
 
-- [ ] M0 `c/lib/smooth.h` and its test in main, before the units branch.
-- [ ] M1 P1 smoothing and the generic click test. Proof: the test fails on 49b07fc for the 54 parameters and passes
+- [x] M0 `c/lib/smooth.h` and its test in main, before the units branch. Done in 5c848f2.
+- [x] M1 P1 smoothing and the generic click test. Proof: the test fails on 49b07fc for the 54 parameters and passes
   after for 47, with the 7 Vital per-call glides of P1 bounded by their current scores; the defaults render bit for
-  bit.
-- [ ] M2 P2a and P2b, the clipper. Proof: the aliasing figures above improve as stated, and no sample exceeds the
+  bit. Done: `tests/clicks.test.ts` covers every continuous parameter of every effect and filter (259 checks). It
+  bounds the Vital per-call glides, the two integer counts, and five scores that the plan's probe missed: clipper and
+  adaa_saturate `drive`, chorus `wet` and `modDepth`, limiter `ceiling`. VERIFIED: the builds from before the plan
+  score the same five, so they are open work, not regressions. Each unit's tests check bit identity for constant
+  settings.
+- [x] M2 P2a and P2b, the clipper (451d091; P2b measured and dropped, the numbers in `c/effects/clipper.h`). Proof: the aliasing figures above improve as stated, and no sample exceeds the
   ceiling with safety on.
-- [ ] M3 P2c to P2e, oversampling where approved. Proof: the probe's figures per module and the measured cost.
-- [ ] M4 Section 3, the approved rows. Proof: the M4 contract of the card plan.
-- [ ] M5 P4 and the card work, after a message to the other session. Proof: the Chromium probe, with mid and side at least 6 dB apart or
+- [x] M3 P2c to P2e, oversampling where approved (451d091, 73aeaf7, 91dc90e). Proof: the probe's figures per module and the measured cost.
+- [x] M4 Section 3, the approved rows (c015848, a91fc15, 451d091). Proof: the M4 contract of the card plan.
+- [x] M5 P4 and the card work (6058282), after a message to the other session. Proof: the Chromium probe, with mid and side at least 6 dB apart or
   plainly different in spectrum.
-- [ ] M6 P5, the libm probe and A/B.
-- [ ] M7 G1 to G3, the approved ones. Proof: each falsifier in section 6.
+- [ ] M6 P5, the libm probe and A/B. Open: not started.
+- [x] M7 G1 to G3, the approved ones (G2, 6058282). Proof: each falsifier in section 6.

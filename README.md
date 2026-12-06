@@ -457,7 +457,9 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-0
 
 VERIFIED: the rows of the fifteen processors of the EDM plan (correlation_meter, clipper, dynamic_eq, exciter, frequency_shifter, parametric_eq, pitch_shifter, sidechain_compressor, stereo_imager, stutter, tape_stop, transient_shaper, vocoder, envelope_follower and step_gate) come from `make bench` on the same machine on 2026-12-05 (Node 26.13.1 and Bun 1.4.3), while other jobs held the load average near 8, so they may read up to 20% high as well: in that run the older rows' processors measured a median 5% slower than in the table (from 15% faster to 16% slower). The modules whose defaults leave the input untouched run with settings from `scripts/bench.mjs`: parametric_eq with all eight bands on, stereo_imager at width 1.5 with mono below 120 Hz, stutter repeating, and tape_stop stopping every 5 s and starting 2 s later, so its ramps fill 80% of the render. dynamic_eq runs its defaults, under which the cut on noise mostly holds at the range, so its coefficients are reused; with a gain that moves on every sample it measured 14.3 ns per sample in Node and 10.7 in Bun in the A/B of its header.
 
-VERIFIED: transient_shaper, vocoder and exciter changed after their rows were measured: the transient shaper's 1 ms gain smoother and the vocoder's amplitude envelopes (fixes for crackle, 2026-12-05) and the exciter's level follower (2026-12-06) cost x1.08, x1.23 and x1.15 in interleaved A/B runs against the previous builds (`scripts/ab.mjs`, Node 26.13.1; the numbers are in each header), so their rows read that much low.
+VERIFIED: transient_shaper and vocoder changed after their rows were measured: the transient shaper's 1 ms gain smoother and the vocoder's amplitude envelopes (fixes for crackle, 2026-12-05) cost x1.08 and x1.23 in interleaved A/B runs against the previous builds (`scripts/ab.mjs`, Node 26.13.1; the numbers are in each header), so their rows read that much low.
+
+VERIFIED: the rows of the six Vital filter models with a drive (svf, sallen_key, ladder, diode, dirty, phaser), distortion, exciter and delay_line, and the new sidechain_eq and volume_shaper, come from `make bench`'s render timings on the same machine on 2026-12-06 (Node 26.13.1 and Bun 1.4.3, load average 5 to 9). The filters, distortion and exciter now run at 2x by default (plans/2026-12-06_17-57_sound-controls-speed.md, decision 2), which costs x2.2 to x3.4 their 1x rows; `oversampling: 0` gives back the 1x cost. delay_line's crossfade replaced the 50 ms glide and runs x0.77 its old row. In the same run every other row measured within x0.8 to x1.25 of the table: the other modules of that plan glide only while a parameter moves.
 
 | Processor | ns per sample, Node | ns per sample, Bun | Times realtime, Node |
 |---|---|---|---|
@@ -469,11 +471,11 @@ VERIFIED: transient_shaper, vocoder and exciter changed after their rows were me
 | effects/chorus | 21.8 | 21.6 | 477 |
 | effects/clipper (4x oversampling) | 17.0 | 16.7 | 612 |
 | effects/delay | 4.9 | 5.0 | 2,125 |
-| effects/delay_line | 2.7 | 2.6 | 3,882 |
-| effects/distortion | 1.8 | 1.8 | 5,692 |
+| effects/delay_line | 2.1 | 2.4 | 4,978 |
+| effects/distortion (2x default) | 6.1 | 6.5 | 1,711 |
 | effects/dynamic_eq (defaults: on noise the cut holds at the range) | 5.0 | 4.9 | 2,077 |
 | effects/equalizer | 9.3 | 10.4 | 1,114 |
-| effects/exciter | 11.7 | 13.4 | 891 |
+| effects/exciter (2x default) | 28.5 | 29.1 | 366 |
 | effects/flanger | 3.8 | 4.1 | 2,725 |
 | effects/frequency_shifter | 12.4 | 12.4 | 840 |
 | effects/gate | 2.8 | 2.9 | 3,697 |
@@ -485,25 +487,27 @@ VERIFIED: transient_shaper, vocoder and exciter changed after their rows were me
 | effects/plate (mono in, stereo out, per input sample) | 7.3 | 7.5 | 2,839 |
 | effects/reverb | 24.6 | 26.8 | 424 |
 | effects/sidechain_compressor (4 inputs, per input sample) | 2.8 | 3.1 | 1,848 |
+| effects/sidechain_eq (4 inputs, per input sample) | 4.7 | 5.0 | 1,107 |
 | effects/stereo_imager (width 1.5, mono below 120 Hz) | 2.4 | 2.5 | 4,350 |
 | effects/stutter (repeating) | 0.7 | 0.8 | 14,663 |
 | effects/tape_stop (stop and start ramps 80% of the time) | 5.9 | 5.7 | 1,770 |
 | effects/transient_shaper | 7.3 | 8.4 | 1,419 |
 | effects/vocoder (4 inputs, per input sample) | 10.6 | 10.7 | 490 |
+| effects/volume_shaper | 1.0 | 1.0 | 10,641 |
 | filters/comb_filter | 3.7 | 3.6 | 2,822 |
 | filters/dc_filter | 3.0 | 3.2 | 3,510 |
 | filters/decimator | 4.8 | 4.8 | 2,152 |
-| filters/diode_filter | 15.1 | 17.3 | 692 |
-| filters/dirty_filter | 13.4 | 15.2 | 779 |
+| filters/diode_filter (2x default) | 33.6 | 36.7 | 310 |
+| filters/dirty_filter (2x default) | 30.9 | 31.2 | 338 |
 | filters/fir_halfband_decimator | 2.8 | 2.5 | 3,695 |
 | filters/formant_filter | 7.7 | 7.7 | 1,359 |
 | filters/iir_halfband_decimator | 2.2 | 2.3 | 4,804 |
-| filters/ladder_filter | 17.6 | 19.4 | 590 |
+| filters/ladder_filter (2x default) | 39.1 | 39.6 | 266 |
 | filters/linkwitz_riley_filter | 2.4 | 2.5 | 4,318 |
 | filters/onepole_filter | 2.4 | 2.5 | 4,364 |
-| filters/phaser_filter | 26.4 | 26.5 | 395 |
-| filters/sallen_key_filter | 7.4 | 7.5 | 1,403 |
-| filters/svf_filter | 2.8 | 2.9 | 3,709 |
+| filters/phaser_filter (2x default) | 59.2 | 56.4 | 176 |
+| filters/sallen_key_filter (2x default) | 18.8 | 18.6 | 554 |
+| filters/svf_filter (2x default) | 9.4 | 9.2 | 1,103 |
 | filters/trapezoidal_svf | 3.4 | 3.6 | 3,025 |
 | filters/upsampler | 0.8 | 0.9 | 12,996 |
 | modulators/envelope | 5.4 | 4.9 | 3,829 |
