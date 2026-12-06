@@ -14,6 +14,9 @@
  * glides between the two along the module's own smoothing (0.5 s): a switch that inserted the stage would have to
  * rebuild the chain. Render renders the match too and crossfades to it like the on/off switch.
  *
+ * The match pauses while a solo or listen mode is selected (a control with data-solo, site/catalog.ts SOLO): such a
+ * mode plays one part of the signal at its own level on purpose, and matching it to the input would hide that.
+ *
  * Why a crossfade of two running paths rather than reconnecting nodes: a reconnection switches between two signals in
  * one sample, which is the click the switch must avoid. VERIFIED: e2e/docs.ts records the master while it switches a
  * live module off and on, renders a module with the match on (within 1 LU of the input), and reads the delay. */
@@ -39,10 +42,28 @@ const MATCH_DB = 24;
 /** Lag readings the delay estimate takes the median of. */
 const READINGS = 15;
 
-const switches = (el: HTMLElement) => ({
-  power: el.querySelector<HTMLInputElement>('[data-power]'),
-  match: el.querySelector<HTMLInputElement>('[data-match]'),
-});
+/** Whether one of the card's solo or listen modes is selected: a control with data-solo set to one of its values. */
+function soloing(el: HTMLElement): boolean {
+  return [...el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-solo]')].some((c) =>
+    c.dataset.solo!.split(',').includes(c instanceof HTMLInputElement && c.type === 'checkbox' ? (c.checked ? '1' : '0') : c.value));
+}
+
+const switches = (el: HTMLElement) => {
+  const match = el.querySelector<HTMLInputElement>('[data-match]');
+  const solos = [...el.querySelectorAll<HTMLElement>('[data-solo]')];
+  /** The match is heard: switched on and no solo mode selected. The switch shows the pause as data-paused. */
+  const matching = () => {
+    const paused = !!match?.checked && soloing(el);
+    match?.closest('.dap-switch')?.toggleAttribute('data-paused', paused);
+    return !!match?.checked && !paused;
+  };
+  /** Calls `f` whenever what `matching` says may change; returns the removal. */
+  const onMatch = (f: () => void) => {
+    for (const e of [match, ...solos]) e?.addEventListener('change', f);
+    return () => { for (const e of [match, ...solos]) e?.removeEventListener('change', f); };
+  };
+  return { power: el.querySelector<HTMLInputElement>('[data-power]'), match, matching, onMatch };
+};
 
 /** Integrated loudness in LUFS of a stereo recording (the package's loudness meter, read at the last frame). */
 export async function integrated(x: readonly Float32Array[]): Promise<number> {
@@ -70,7 +91,7 @@ export interface LiveRoute {
 }
 
 export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Promise<LiveRoute> {
-  const ctx = g.context, { power, match } = switches(el);
+  const ctx = g.context, { power, matching, onMatch } = switches(el);
   const on = () => power?.checked !== false;
   const wetGain = new GainNode(ctx, { gain: 0 }), dryGain = new GainNode(ctx, { gain: 0 });
   wetGain.connect(g.master);
@@ -94,7 +115,7 @@ export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Pr
       paths.wet.connect(wetIn.node);
       rings = wetIn.rings;
     }
-    const m = await loudnessMatch.live(ctx, { input: [...reference.rings, ...rings], params: { maxGain: match?.checked ? MATCH_DB : 0 }, frames: 16384 });
+    const m = await loudnessMatch.live(ctx, { input: [...reference.rings, ...rings], params: { maxGain: matching() ? MATCH_DB : 0 }, frames: 16384 });
     setMatch = (v) => void m.control.set('maxGain', v);
     out = await graphOutput(ctx, { rings: m.output });
     out.node.connect(wetGain);
@@ -124,9 +145,9 @@ export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Pr
     switched = ctx.currentTime;
   };
   const toggled = () => apply();
-  const matched = () => setMatch?.(match?.checked ? MATCH_DB : 0);
+  const matched = () => setMatch?.(matching() ? MATCH_DB : 0);
   power?.addEventListener('change', toggled);
-  match?.addEventListener('change', matched);
+  const unmatch = onMatch(matched);
   if (ready) apply();
   return {
     delay: () => { const e = estimate(); return e === null ? null : e / ctx.sampleRate; },
@@ -140,7 +161,7 @@ export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Pr
       const e = estimate()!;
       if (on() && ctx.currentTime - switched > 8 * FADE && Math.abs(e - align.delayTime.value * ctx.sampleRate) >= 32) realign();
     },
-    stop: () => { power?.removeEventListener('change', toggled); match?.removeEventListener('change', matched); },
+    stop: () => { power?.removeEventListener('change', toggled); unmatch(); },
   };
 }
 
@@ -163,15 +184,15 @@ const padded = (x: readonly Float32Array[], n: number) => x.map((c) => { if (c.l
  * step and crossfaded. `variants` are renders the card picks between (the upsampler's two), `pick` says which is
  * heard; `changed` hears every change of what is heard (for the download). */
 export async function routeOffline(g: Graph, el: HTMLElement, o: { dry: readonly Float32Array[] | null; variants: readonly (readonly Float32Array[])[]; pick?: () => number; changed?: (heard: Float32Array[]) => void }): Promise<OfflineRoute> {
-  const ctx = g.context, { power, match } = switches(el);
+  const ctx = g.context, { power, matching, onMatch } = switches(el);
   const wets = o.variants.map(stereo), n = wets[0]![0]!.length;
   const dry = o.dry ? padded(stereo(o.dry), n) : null;
   const matcheds = dry ? await Promise.all(wets.map((w) => loudnessMatch.render({ sampleRate: RATE, input: [...dry, ...w] }))) : [];
   const loud = dry ? await Promise.all([dry, wets[0]!, matcheds[0]!].map(integrated)) : null;
   const pick = () => Math.min(wets.length - 1, Math.max(0, o.pick?.() ?? 0));
   const layers: { x: Float32Array[]; heard: () => boolean }[] = [
-    ...wets.map((x, k) => ({ x, heard: () => power?.checked !== false && !match?.checked && pick() === k })),
-    ...matcheds.map((x, k) => ({ x, heard: () => power?.checked !== false && !!match?.checked && pick() === k })),
+    ...wets.map((x, k) => ({ x, heard: () => power?.checked !== false && !matching() && pick() === k })),
+    ...matcheds.map((x, k) => ({ x, heard: () => power?.checked !== false && matching() && pick() === k })),
     ...(dry ? [{ x: dry, heard: () => power?.checked === false }] : []),
   ];
   const players = layers.map((l) => {
@@ -185,7 +206,7 @@ export async function routeOffline(g: Graph, el: HTMLElement, o: { dry: readonly
     o.changed?.(heard());
   };
   power?.addEventListener('change', apply);
-  match?.addEventListener('change', apply);
+  const unmatch = onMatch(apply);
   o.changed?.(heard());
   // the card's before screen: the input's waveform with the same playhead as the output's
   const before = el.querySelector<HTMLCanvasElement>('[data-before] canvas'), first = players[0]!;
@@ -195,7 +216,7 @@ export async function routeOffline(g: Graph, el: HTMLElement, o: { dry: readonly
   return {
     heard, apply, started: players[0]!.started, duration: players[0]!.duration,
     loudness: loud ? { dry: loud[0]!, wet: loud[1]!, matched: loud[2]! } : null,
-    stop: () => { power?.removeEventListener('change', apply); match?.removeEventListener('change', apply); for (const p of players) p.stop(); },
+    stop: () => { power?.removeEventListener('change', apply); unmatch(); for (const p of players) p.stop(); },
   };
 }
 

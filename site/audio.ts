@@ -6,8 +6,8 @@
 import { graphInput, RingBuffer } from 'defuss-audio-processors';
 
 export const RATE = 48000;
-export type Input = 'keys' | 'groove' | 'voice' | 'plucks' | 'mic';
-export const RECORDINGS = ['keys', 'groove', 'voice', 'plucks'] as const;
+export type Input = 'keys' | 'groove' | 'voice' | 'plucks' | 'song' | 'mic';
+export const RECORDINGS = ['keys', 'groove', 'voice', 'plucks', 'song'] as const;
 export type RecordingName = (typeof RECORDINGS)[number];
 
 export interface Recording {
@@ -52,7 +52,7 @@ export function encodeWav(sampleRate: number, channels: readonly Float32Array[])
 }
 
 const cache = new Map<RecordingName, Promise<Recording>>();
-/** One of the three input recordings, fetched and decoded once. */
+/** One of the input recordings (RECORDINGS), fetched and decoded once. */
 export function recording(name: RecordingName): Promise<Recording> {
   let r = cache.get(name);
   if (!r) {

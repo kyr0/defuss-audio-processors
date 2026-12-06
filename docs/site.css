@@ -224,6 +224,9 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-field { display: grid; gap: 0.3rem; }
 .dap-field .label { font-size: 0.75rem; color: var(--muted-foreground); }
 .dap-switch { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; align-self: center; }
+/* match loudness while a solo or listen mode plays: still on, not applied (site/routing.ts) */
+.dap-switch[data-paused] label { opacity: 0.6; }
+.dap-switch[data-paused] label::after { content: ' (paused: solo)'; }
 .dap-events { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .dap-events [data-hold][aria-pressed='true'] { background: var(--dap-magenta); color: var(--background); }
 .dap-tachos { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 1rem; }

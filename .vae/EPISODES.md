@@ -219,3 +219,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T18:22:35Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 1 P03/B03 learn=none: page precision
 2026-12-06T18:22:35Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:P1/M1 against decision 2 L03 learn=none: plan logic; M1's test will encode it
 2026-12-06T18:22:35Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 5 P02/B03 learn=none: page precision
+2026-12-06T18:50:06Z s=4f09d0b7 FINDING site/tempo.ts:1-4 (comment) learn=none: comment precision
+2026-12-06T18:50:06Z s=4f09d0b7 FINDING site/catalog.ts imports learn=none: caught before running: an import graph concern, the build and e2e pass
+2026-12-06T18:50:06Z s=4f09d0b7 FINDING site/beats.ts:1-3, site/tempo.ts:8-9 learn=none: comment wording

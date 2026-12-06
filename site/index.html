@@ -50,6 +50,7 @@
       <button class="btn dap-stop" data-variant="destructive" data-size="sm" type="button" data-action="stop-all" disabled title="Stops the demo that plays">Panic</button>
       </div>
       <div class="dap-transport-side dap-transport-end">
+      <div class="knob" data-size="sm" data-scale="linear" data-format="number" data-unit="BPM" data-default="100" title="The page's tempo: every card with a tempo follows it (the groove plays at 100 BPM)"><input class="knob-input" type="range" id="dap-tempo" min="40" max="240" step="1" value="100" /><label class="knob-label" for="dap-tempo">Tempo</label></div>
       <div class="knob" data-size="sm" data-scale="decibel" data-format="signed" data-unit="dB" data-default="-6"><input class="knob-input" type="range" id="dap-volume" min="-60" max="6" step="any" value="-6" /><label class="knob-label" for="dap-volume">Master</label><output class="knob-value" for="dap-volume">-6 dB</output></div>
       </div>
     </div>

@@ -8,6 +8,7 @@ import { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Radio, Square, Sun, Z
 import { graphInput } from 'defuss-audio-processors';
 import { active, end, liveReady, onSession, RATE, RingReader } from './audio.ts';
 import { setVolume, shadcn, supersede, type Card } from './card.ts';
+import { bindTempoKnob } from './tempo.ts';
 import { resetPalette } from './draw.ts';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
@@ -65,6 +66,7 @@ const stopAll = document.querySelector<HTMLButtonElement>('[data-action="stop-al
 const master = document.querySelector<HTMLElement>('#dap-master')!;
 const delay = document.querySelector<HTMLElement>('#dap-delay span')!;
 document.querySelector('#dap-volume')!.closest('.knob')!.addEventListener('knob-change', (e) => setVolume((e as CustomEvent).detail.value));
+bindTempoKnob(document.querySelector('#dap-tempo')!.closest('.knob')!);
 // Stop ends whatever plays; it is disabled while nothing does.
 stopAll.addEventListener('click', () => end());
 onSession((s) => {

@@ -468,6 +468,51 @@ try {
     }
     await stopAll();
   }
+  // One tempo for the page (plans/2026-12-06_17-57_sound-controls-speed.md, P4c): the step gate opens at the page's
+  // 100 BPM, the bottom bar's Tempo moves it, the stutter opened next has the new tempo, and tape_stop's beat picker
+  // sets its stop time to that many beats and follows the tempo.
+  if (!only || ['modulators/step_gate', 'effects/stutter', 'effects/tape_stop'].every((c) => only.includes(c))) {
+    const knobValue = (sel: string) => page.inputValue(sel).then(Number);
+    // the knob's own event, as a turn of the bottom bar's Tempo knob sends it
+    const setTempo = (v: number) => page.evaluate((x) => document.querySelector('#dap-tempo')!.closest('.knob')!.dispatchEvent(new CustomEvent('knob-change', { detail: { value: x, committed: true } })), v);
+    await open('modulators/step_gate');
+    const first = await knobValue('#modulators-step_gate [data-param="bpm"]');
+    await setTempo(140);
+    const moved = await knobValue('#modulators-step_gate [data-param="bpm"]');
+    await open('effects/stutter');
+    const stutter = await knobValue('#effects-stutter [data-param="bpm"]');
+    await open('effects/tape_stop');
+    await page.selectOption('#effects-tape_stop [data-beats="stopTime"]', '1');
+    const oneBeat = await knobValue('#effects-tape_stop [data-param="stopTime"]');
+    await setTempo(120);
+    const followed = await knobValue('#effects-tape_stop [data-param="stopTime"]');
+    await setTempo(100);
+    checks.push(expect('the cards follow the page\'s tempo, and a beat picker converts at it', first === 100 && moved === 140 && stutter === 140 && Math.abs(oneBeat - 60 / 140) < 1e-3 && Math.abs(followed - 0.5) < 1e-3,
+      JSON.stringify({ first, moved, stutter, oneBeat, followed })));
+  }
+  // The stereo imager's mid and side outputs sound different (reported 2026-12-06: on the keys they played 1.4 dB apart
+  // with the match on). The card plays the song (the voice in the center over the keys), and match loudness pauses
+  // while a solo mode is selected. Measure: the level of 2 s of each output, live, with the match switched on.
+  if (!only || only.includes('effects/stereo_imager')) {
+    await open('effects/stereo_imager');
+    const card = '#effects-stereo_imager';
+    const level: Record<string, number> = {};
+    const paused: Record<string, boolean> = {};
+    for (const [value, name] of [['1', 'mid'], ['2', 'side']] as const) {
+      await page.selectOption(`${card} [data-param="output"]`, value);
+      await exercise('effects/stereo_imager', 'live');
+      await page.waitForTimeout(1_000);
+      const { samples } = await page.evaluate(() => (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(2));
+      level[name] = 10 * Math.log10(samples.reduce((e, v) => e + v * v, 0) / samples.length);
+      paused[name] = !!(await page.$(`${card} .dap-switch[data-paused]`));
+    }
+    await page.selectOption(`${card} [data-param="output"]`, '0');
+    const resumed = !(await page.$(`${card} .dap-switch[data-paused]`));
+    await stopAll();
+    checks.push(expect('the imager card plays the song and its mid and side outputs at least 6 dB apart with match loudness on',
+      (await page.inputValue(`${card} [data-card-input]`)) === 'song' && level.mid! - level.side! >= 6, `mid ${level.mid!.toFixed(1)} dB, side ${level.side!.toFixed(1)} dB`));
+    checks.push(expect('match loudness pauses while the imager plays mid or side, and resumes on stereo', paused.mid! && paused.side! && resumed, JSON.stringify({ ...paused, resumed })));
+  }
   if (!only || only.includes('effects/multiband_compressor')) {
     await open('effects/multiband_compressor');
     await page.selectOption('#effects-multiband_compressor [data-card-input]', 'keys');

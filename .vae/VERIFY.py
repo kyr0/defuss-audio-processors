@@ -7,7 +7,14 @@ CONFIG = {
     "coverage_command": None,      # None → `make coverage`; output needs `TOTAL <n>%` or an `All files |…|` table.
     "integration_commands": [],    # [] → `make integration` if present.
     "e2e_commands": [],            # [] → `make e2e`: build + consume the publishable artifact.
-    "e2e_paths": [],               # globs e2e depends on, e.g. ["web/*"]: e2e reruns only when one (or a build file) changed; [] → any code file.
+    # globs e2e depends on: e2e reruns only when one (or a build file: Makefile, package.json, bun.lock, tsconfig.json)
+    # changed. The read set of e2e/run.ts and e2e/docs.ts (2026-12-06): the package build (src, c, wasm), the consumer
+    # and its inputs (e2e, input), the docs freshness rebuild and the page (site, docs, scripts/build-docs.ts,
+    # scripts/serve-docs.ts, THIRD_PARTY.txt and LICENSE, which the docs copy), tests/dsp.ts (e2e/docs.ts imports it)
+    # and the toolchain pin (mise.toml: the wasi-sdk that compiles the modules). A change to other tests, plans, tools,
+    # vendor or the other scripts leaves the e2e result valid (plans/2026-12-06_17-57_sound-controls-speed.md, G2).
+    "e2e_paths": ["src/*", "c/*", "wasm/*", "site/*", "e2e/*", "input/*", "docs/*", "scripts/build-docs.ts",
+                  "scripts/serve-docs.ts", "tests/dsp.ts", "mise.toml", "THIRD_PARTY.txt", "LICENSE"],
     "timeout_s": 600,             # make e2e runs every docs card offline and live in Chromium (about 70 s more, 2026-12-05)
     # `init` on a GitHub remote writes .github/workflows/verify.yml (uv/bun via their official setup actions) unless a
     # workflow already runs `make verify`, these commands or every verify verb. None → make setup, make verify.

@@ -1,6 +1,8 @@
-// The four input recordings of the docs site (docs/audio/*.wav): keys (an FM electric piano playing C, Am, F, G),
-// groove (drums and bass at 100 BPM), voice (a sung melody, formant synthesis) and plucks (short dry notes with silence
-// between, for delays, reverbs and the gate). Synthesized here; the first three are mixed
+// The five input recordings of the docs site (docs/audio/*.wav): keys (an FM electric piano playing C, Am, F, G),
+// groove (drums and bass at 100 BPM), voice (a sung melody, formant synthesis), plucks (short dry notes with silence
+// between, for delays, reverbs and the gate) and song (the dry voice in the center over the keys in stereo, for the
+// stereo imager: its mid is mostly the voice, its side only the keys' width). Synthesized here; keys, groove and voice
+// are mixed
 // through this package's chorus, plate and limiter and set to -16 LUFS by its loudness meter: the site's inputs are
 // made with the processors it demonstrates. Deterministic: seeded noise, no clock, no randomness from the platform.
 //
@@ -279,12 +281,29 @@ export function wav16(channels: Float32Array[], seed: number): Uint8Array {
   return new Uint8Array(out.buffer);
 }
 
-export async function recordings(): Promise<Record<'keys' | 'groove' | 'voice' | 'plucks', Float32Array[]>> {
+/** The dry voice in the center, 3 LU above the keys in stereo, mastered like the others. The voice is the same in
+ * both channels, so it sits in the mid alone: soloing the side plays the keys' width without the voice, which makes
+ * the stereo imager's mid and side outputs plainly different (with keys alone they carried the same notes, 1.4 dB
+ * apart on the card: plans/2026-12-06_17-57_sound-controls-speed.md, section 4). */
+async function song(wideKeys: Float32Array[], dryVoice: Float32Array[]): Promise<Float32Array[]> {
+  const n = Math.max(wideKeys[0]!.length, dryVoice[0]!.length), out = [new Float32Array(n), new Float32Array(n)];
+  const [k, v] = await Promise.all([measure(wideKeys), measure(dryVoice)]);
+  const g = 10 ** ((k.lufs - v.lufs + 3) / 20);
+  out.forEach((c, ch) => {
+    c.set(wideKeys[ch]!);
+    for (let i = 0; i < dryVoice[0]!.length; i++) c[i]! += g * dryVoice[0]![i]!;
+  });
+  return master(out);
+}
+
+export async function recordings(): Promise<Record<'keys' | 'groove' | 'voice' | 'plucks' | 'song', Float32Array[]>> {
+  const wideKeys = await space(keys(), 2.4, 0.22, true);
   return {
-    keys: await master(await space(keys(), 2.4, 0.22, true)),
+    keys: await master(wideKeys),
     groove: await master(await space(groove(), 0.8, 0.08)),
     voice: await master(await space(voice(), 2.2, 0.3)),
     plucks: plucks(),
+    song: await song(wideKeys, voice()),
   };
 }
 

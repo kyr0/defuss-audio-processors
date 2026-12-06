@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParamSpec, Processor } from '../src/index.ts';
+import { BEAT_LENGTHS, BEATS } from './beats.ts';
 import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
 import { groups, shortName } from './layouts.ts';
 import { transferMarkup } from './transfer.ts';
@@ -124,6 +125,13 @@ const WHEN: Record<string, Record<string, [string, number]>> = { noise: { densit
 const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits']);
 const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'] };
 
+/** Solo and listen modes: a parameter value that plays one part of the signal (the imager's mid or side, the dynamic
+ * EQ's detector band) on purpose at that part's own level. Match loudness would undo the level difference that the
+ * mode exists to show, so site/routing.ts pauses the match while one is selected (decided 2026-12-06,
+ * plans/2026-12-06_17-57_sound-controls-speed.md: on the keys the imager's mid and side played 1.4 dB apart with the
+ * match on). The control carries the values as data-solo. */
+const SOLO: Record<string, Record<string, readonly number[]>> = { stereo_imager: { output: [1, 2] }, dynamic_eq: { listen: [1] } };
+
 /** Cards that start on a recording of their own, each with its own input picker: time effects and the gate need short
  * sounds with silence between, which the dense page recordings lack; the drum effects and the tempo detector need a
  * beat; the keyed cards hear the keys under their key. VERIFIED: e2e/docs.ts measures the gate's preset closing on the
@@ -133,6 +141,8 @@ const CARD_INPUTS: Record<string, string> = {
   'effects/transient_shaper': 'groove', 'effects/clipper': 'groove', 'effects/dynamic_eq': 'groove', 'effects/tape_stop': 'groove', 'effects/stutter': 'groove',
   'effects/sidechain_compressor': 'keys', 'effects/vocoder': 'keys', 'modulators/envelope_follower': 'keys', 'effects/pitch_shifter': 'voice', 'effects/exciter': 'voice',
   'analysis/key_detect': 'keys', 'analysis/tempo_detect': 'groove',
+  // its mid (the voice) and side (the keys' width) differ, so its mid and side outputs sound different
+  'effects/stereo_imager': 'song',
 };
 /** The second recording of the keyed and follower cards, with its label: the sidechain compressor and the envelope
  * follower duck the keys on the groove's hits, the vocoder makes the keys speak with the voice. */
@@ -143,7 +153,7 @@ const KEY_INPUTS: Record<string, { label: string; recording: string }> = {
 };
 /** The input picker's label where the card's input has a role of its own. */
 const INPUT_LABELS: Record<string, string> = { 'effects/vocoder': 'Carrier' };
-export const RECORDING_TITLES: [string, string][] = [['keys', 'Keys'], ['groove', 'Groove'], ['voice', 'Voice'], ['plucks', 'Plucks']];
+export const RECORDING_TITLES: [string, string][] = [['keys', 'Keys'], ['groove', 'Groove'], ['voice', 'Voice'], ['plucks', 'Plucks'], ['song', 'Song']];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -244,16 +254,20 @@ export function controls(card: Card): { rack: string; events: string } {
       continue;
     }
     const inputId = `${id}-${p.name}`;
+    const solo = SOLO[spec.name]?.[p.name], soloAttr = solo ? ` data-solo="${solo.join(',')}"` : '';
     if (p.values && p.values.length === 2 && /^(off|standby)$/.test(p.values[0]!)) {
-      control.set(p.name, `<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${inputId}" data-param="${p.name}"${start ? ' checked' : ''} /><label for="${inputId}">${esc(text(p.name))}</label></div>`);
+      control.set(p.name, `<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${inputId}" data-param="${p.name}"${soloAttr}${start ? ' checked' : ''} /><label for="${inputId}">${esc(text(p.name))}</label></div>`);
     } else if (p.values) {
       const options = p.values.map((v, i) => `<option value="${i}"${i === start ? ' selected' : ''}>${esc(v)}</option>`).join('');
-      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">${esc(text(p.name))}</label><select class="select" data-size="sm" id="${inputId}" data-param="${p.name}">${options}</select></div>`);
+      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">${esc(text(p.name))}</label><select class="select" data-size="sm" id="${inputId}" data-param="${p.name}"${soloAttr}>${options}</select></div>`);
     } else if (p.name === 'seed') {
       control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">seed</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="seed" min="${p.min}" max="${p.max}" step="1" value="${p.default}" /></div>`);
     } else {
       const when = WHEN[spec.name]?.[p.name];
-      control.set(p.name, knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start, INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name), text(p.name)));
+      const beats = BEATS[spec.name]?.includes(p.name)
+        ? `<div class="dap-field"><label class="label" for="${inputId}-beats">${esc(text(p.name))} in beats</label><select class="select" data-size="sm" id="${inputId}-beats" data-beats="${p.name}"><option value="">free (seconds)</option>${BEAT_LENGTHS.map(([t, b]) => `<option value="${b}">${t}</option>`).join('')}</select></div>`
+        : '';
+      control.set(p.name, knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start, INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name), text(p.name)) + beats);
     }
   }
   // The controls in their groups (site/layouts.ts): a titled fieldset each, or the bare controls for one untitled group.
@@ -420,7 +434,7 @@ function routing(card: Card): string {
   const parts = [
     SWITCHED.includes(card.kind) ? toggle('power', 'Off plays the input without the module; the switch crossfades, so it never clicks', 'on', true) : '',
     inputPicker(card),
-    MATCHED.includes(card.kind) ? toggle('match', 'Plays the module at the input\'s loudness (loudness_match, ITU-R BS.1770), so on/off compares sound, not level', 'Match loudness', true) : '',
+    MATCHED.includes(card.kind) ? toggle('match', 'Plays the module at the input\'s loudness (loudness_match, ITU-R BS.1770), so on/off compares sound, not level; paused while a solo or listen mode plays', 'Match loudness', true) : '',
   ].join('');
   return parts ? `<div class="dap-routing">${parts}</div>` : '';
 }

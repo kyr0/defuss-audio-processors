@@ -5,6 +5,7 @@
  * master through site/routing.ts, which owns the on/off and match loudness switches and the measured live delay, so a
  * card builds its paths and the switches behave the same on every card. VERIFIED: e2e/docs.ts runs every processor
  * card offline and live in Chromium and fails when one stays silent. */
+import { bindCardTempo } from './tempo.ts';
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
 import { encodeWav, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
@@ -114,6 +115,8 @@ export class ProcessorCard extends Card {
       for (const f of el.querySelectorAll<HTMLElement>('fieldset[data-group="Steps"]')) f.hidden = true;
     }
     if (el.querySelector('[data-xy]')) this.pads = bindXY(el, (name, v) => this.setKnob(name, v));
+    // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
+    bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
     for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
       t.addEventListener('click', () => { for (const o of el.querySelectorAll('[data-band-picker] .toggle')) o.setAttribute('aria-pressed', String(o === t)); this.bands?.(); });
     this.syncEnvelope();
