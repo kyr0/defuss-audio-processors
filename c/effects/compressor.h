@@ -26,8 +26,8 @@
    jump on single peaks. The two thresholds per band make one curve do compression, upward compression and
    expansion, where a classic design would chain a compressor and an expander.
 
-   Parameters (Vital's MultibandCompressor inputs, in its order; ranges are the clamps compressor.cpp applies, defaults
-   are Vital's preset defaults from vendor/vital/src/common/synth_parameters.cpp):
+   Parameters (Vital's MultibandCompressor inputs, in its order; ranges are the clamps compressor.cpp applies,
+   defaults are Vital's preset defaults from vendor/vital/src/common/synth_parameters.cpp):
    - lowUpperRatio, bandUpperRatio, highUpperRatio: r_up in [0, 1]; defaults 0.9, 0.857, 1.
    - lowLowerRatio, bandLowerRatio, highLowerRatio: r_low in [-1, 1]; defaults 0.8 each.
    - lowUpperThreshold, bandUpperThreshold, highUpperThreshold: dB in [-100, 12]; defaults -28, -25, -30.
@@ -57,44 +57,58 @@
      recomputed with the crossover's own formula (Vital's, warp = 1 / tanf(pi f / rate)) and the filter states carry
      over, as in filters/linkwitz_riley_filter's cutoff change. Nothing ramps and nothing resets, so a change sounds as
      the filters' own coefficient change and no more.
-   Why: a musician sets where the bands split to fit the material, such as the low crossover under a kick's body or the
-   high one under a vocal's sibilance; Vital's fixed 120 and 2500 Hz suit one kind of mix. Why the octave: with
+   Why: a musician sets where the bands split to fit the material, such as the low crossover under a kick's body or
+   the high one under a vocal's sibilance; Vital's fixed 120 and 2500 Hz suit one kind of mix. Why the octave: with
    |L| = 1 / (1 + W^4) per Linkwitz-Riley slope (the formula the sine levels below confirm), crossovers an octave
-   apart pass the band's centre at about 0.8 x 0.8 (-3.9 dB) and equal ones at 0.5 x 0.5 (-12 dB), so a narrower
-   band would hardly be a band of its own. Raising the applied high crossover, rather than rejecting the setting,
-   keeps every pair of knob positions valid.
+   apart pass the band's centre at about 0.8 x 0.8 (-3.9 dB) and equal ones at 0.5 x 0.5 (-12 dB), so a narrower band
+   would hardly be a band of its own. Raising the applied high crossover, rather than rejecting the setting, keeps
+   every pair of knob positions valid.
 
    Vital reads its inputs once per process() call and ramps the output gain and the mix linearly across the call; the
    port does that every 64 samples counted from the stream start, ramping over those 64 samples, and moves the
    crossovers at the same boundaries (above).
    Glides. Vital smooths none of these controls (CompressorModule::init, vendor/vital/src/synthesis/modules/
    compressor_module.cpp:39-61, creates them plain, the thresholds and ratios as base controls), so a change reached
-   the gain computer as a step: tests/click.ts scored jumps to 25% and 75% of the range at up to 1348.1 (highCrossover),
-   1185.8 (lowLowerThreshold), 1030.1 (bandLowerThreshold), 720.7 (lowCrossover), 651.1 (bandUpperRatio), 574.5
-   (bandUpperThreshold), 490.3 (lowUpperThreshold), 11.3 (highLowerRatio), 9.6 (bandGain) and 8.5 (lowGain). The port
-   glides every continuous parameter (all but enabledBands) through c/lib/smooth.h's one-pole, one dap_smooth per
-   parameter in each channel's core (the channels get the same settings, so their glides agree), stepped once per
-   64-sample block with the glide's coefficient at the block rate: in dB for thresholds and gains, in octaves for the
-   crossovers (at rest the value applied is the one set, not 2 to the power of its logarithm), linearly for the rest.
-   Within a block every glided value then moves linearly to the block's point of the glide, sample by sample: the gain
-   and mix through Vital's own ramps; the thresholds (as squared magnitudes) and ratios through ramps of this port,
-   which also start from the last block's points; the crossovers' eight biquad coefficients likewise, so the filters
-   stay a Linkwitz-Riley pair at every point of the glide and their state carries on. Without a moving glide nothing
-   ramps and every value is the one set, so a constant setting computes what it computed before. Time constants: 10 ms
-   (DAP_SMOOTH_SECONDS) for the ratios, attack, release and mix; 30 ms for thresholds, gains and crossovers, whose
-   ranges span 112 dB, 60 dB and 8.6 octaves. Measured reasons: with 10 ms, a gain jump from 16.3 to -15 dB scored
-   3.75 (2.55 at 20 ms, 2.07 at 30 ms), an upper threshold from -25 to -72 dB 3.84 (2.90, 2.41), and both crossovers
-   swept from 900 to 60 Hz and 12 to 1.5 kHz moved a 200 Hz sine's level per period by up to 3.1 dB (1.6 dB at 30 ms;
-   the same sweep as steps, +9.6 dB, and +23.5 dB at 1 kHz). Extremes: a gain to -30 dB scores 2.65, an upper threshold
-   from -25 to -100 dB 3.00. A value set before the first sample, or right after a reset, applies at once; a reset ends
-   the glides at their targets, and a band layout change (which clears the filters and envelopes, as in Vital) does not.
-   VERIFIED: tests/effects/multiband_compressor.test.ts measures click scores below 3 for every continuous parameter to
-   25% and 75% of its range (at most 2.41), the gain's glide within 1e-5 of the model of one-pole points in dB joined
-   by each block's linear ramp, and that crossover sweep within 2 dB (steps: above 8 dB); and that without events the
-   module equals the build without glides bit for bit. Vital's recordings feed the compressor unsmoothed, so the fixture
-   tests replay them through a build with the glides set to 0 (DAP_COMPRESSOR_GLIDE, DAP_COMPRESSOR_LONG_GLIDE), where
-   a change steps at the next boundary as before; the cases without events also run through the shipped module; and
-   the crossovers' equality with the linkwitz_riley_filter module at neutral settings holds for that build.
+   the gain computer as a step: tests/click.ts scored jumps to 25% and 75% of the range at up to 1348.1
+   (highCrossover), 1185.8 (lowLowerThreshold), 1030.1 (bandLowerThreshold), 720.7 (lowCrossover), 651.1
+   (bandUpperRatio), 574.5 (bandUpperThreshold), 490.3 (lowUpperThreshold), 11.3 (highLowerRatio), 9.6 (bandGain) and
+   8.5 (lowGain). The port glides every continuous parameter (all but enabledBands) through c/lib/smooth.h's glide,
+   one dap_smooth2 per parameter in each channel's core (the channels get the same settings, so their glides agree),
+   stepped once per 64-sample block with the glide's coefficient at the block rate: in dB for thresholds and gains, in
+   octaves for the crossovers (at rest the value applied is the one set, not 2 to the power of its logarithm),
+   linearly for the rest. Within a block every glided value then moves linearly to the block's point of the glide,
+   sample by sample: the gain and mix through Vital's own ramps; the thresholds (as squared magnitudes) and ratios
+   through ramps of this port, which also start from the last block's points; the crossovers' eight biquad
+   coefficients likewise, so the filters stay a Linkwitz-Riley pair at every point of the glide and their state
+   carries on. Without a moving glide nothing ramps and every value is the one set, so a constant setting computes
+   what it computed before. Time constants: 10 ms (DAP_SMOOTH_SECONDS) for the ratios, attack, release and mix; 30 ms
+   for thresholds, gains and crossovers, whose ranges span 112 dB, 60 dB and 8.6 octaves. Measured reasons: with 10
+   ms, a gain jump from 16.3 to -15 dB scored 3.75 (2.55 at 20 ms, 2.07 at 30 ms), an upper threshold from -25 to -72
+   dB 3.84 (2.90, 2.41), and both crossovers swept from 900 to 60 Hz and 12 to 1.5 kHz moved a 200 Hz sine's level per
+   period by up to 3.1 dB (1.6 dB at 30 ms; the same sweep as steps, +9.6 dB, and +23.5 dB at 1 kHz). Extremes: a gain
+   to -30 dB scores 2.65, an upper threshold from -25 to -100 dB 3.00. Those measurements were of one-pole glides
+   (tests/click.ts' clickScore, the jump at a zero crossing of a 220 Hz sine). The glides now take two stages
+   (dap_smooth2: two one-poles in series, each with half the time, so a glide starts flat), and the thresholds 60 ms
+   (DAP_COMPRESSOR_THRESHOLD_GLIDE). Why: a one-pole starts at its steepest slope, and where the lower threshold's
+   lift leaves its clamp at 32 a fast threshold turns that clamp into a corner. VERIFIED (2026-12-06, tests/click.ts'
+   jumpScores, a 220 Hz sine at 0.5 changed at its crest, scored against a 100 ms turn and the turn against the
+   settings held; worst of 16 phases of the sine, the change moved 0 to 210 frames past the crest in 14-frame steps):
+   the one-poles scored lowLowerThreshold 7.89 / 1.16 (jump / turn, 12 to -100 dB; peaks at the block boundaries after
+   the change and where the clamp lets go), bandUpperThreshold 4.92 / 1.03 and bandLowerThreshold 3.95 / 1.00; two
+   stages over 30 ms scored lowLowerThreshold 3.38 (4.05 at the worst phase), over 60 ms 1.00 / 1.29 (2.60 at the
+   worst phase). Every continuous parameter now scores below 3, at most 1.68 (attack) for the jump and 2.28
+   (lowCrossover) for the turn. A value set before the first sample, or right after a reset, applies at once; a reset
+   ends the glides at their targets, and a band layout change (which clears the filters and envelopes, as in Vital)
+   does not.
+   VERIFIED: tests/effects/multiband_compressor.test.ts measures click scores below 3 for every continuous parameter
+   to 25% and 75% of its range (at most 2.41), the gain's glide within 1e-5 of the model of two-stage points in dB
+   (two one-pole steps per block, a = exp(-64 / (0.015 s fs)) each) joined by each block's linear ramp, jumpScores
+   below 3 for the three thresholds that clicked and lowGain (3d87fea's build fails both), and that crossover sweep
+   within 2 dB (steps: above 8 dB); and that without events the module equals the build without glides bit for bit.
+   Vital's recordings feed the compressor unsmoothed, so the fixture tests replay them through a build with the glides
+   set to 0 (DAP_COMPRESSOR_GLIDE, DAP_COMPRESSOR_LONG_GLIDE), where a change steps at the next boundary as before;
+   the cases without events also run through the shipped module; and the crossovers' equality with the
+   linkwitz_riley_filter module at neutral settings holds for that build.
    tests/effects/multiband_compressor_simd.test.ts renders the ramps through the vector and the scalar path: equal bit
    for bit.
    VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders at the defaults and with each parameter
@@ -108,30 +122,38 @@
    functions, the state processed in place). JSC's code for this loop depends on its surroundings: 5c848f2's own
    code with the plain loop moved into a noinline function ran x1.15 in Bun too. UNKNOWN: which property of the
    compiled function JSC is sensitive to.
+   VERIFIED (2026-12-06): without events the two-stage build renders bit for bit what 3d87fea renders (compiled into
+   tmp/): 44.1, 48 and 96 kHz; 1, 2 and 5 channels of noise and kick-like bursts with NaN, infinities, a subnormal and
+   -0; the defaults, every parameter held at 0, 25, 75 and 100% of its range (enabledBands at each value) and two
+   combinations; with and without a reset (4,032 output channels, compared with Object.is). scripts/ab.mjs against
+   3d87fea's build (same machine and load average 8 to 10, two runs of 20 and 30 rounds of 1 s, stereo noise, Node /
+   Bun, identical output): 31.27 -> 31.52 and 24.27 -> 24.94 / 31.73 -> 31.79 and 26.75 -> 26.91 (x1.01 and x1.03 /
+   x1.00 and x1.01).
 
    A stream starts dry and ramps in over the first block, as Vital's does (its gain and mix ramps start at 0), and so
    does the block after a change of enabledBands. A reset clears the filters and envelopes, keeps the crossovers'
    coefficients, and makes the output dry until the next boundary, from which it ramps in again. Vital's meter outputs
-   (the input and output mean squares per band) are not ported: nothing in its audio path reads them. The envelopes go through dap_flush, which Vital does not do;
-   that changes the gain only where the input has stayed below -200 dBFS.
+   (the input and output mean squares per band) are not ported: nothing in its audio path reads them. The envelopes go
+   through dap_flush, which Vital does not do; that changes the gain only where the input has stayed below -200 dBFS.
    Channels are independent in Vital (each lane has its own envelopes), so the module runs one core per channel. With
    SIMD128 a core computes its three bands in vector lanes, with the same bits (see the SIMD section below).
-   VERIFIED: per tests/effects/multiband_compressor.test.ts, the port equals Vital's output bit for bit on noise, sweeps, a sine
-   and a step across the four band layouts, with attack, release, gain, mix and layout changes; on an impulse it
-   differs by at most 8.0e-18, where the crossovers' flushed tails meet the lifting of the lower thresholds. For the
-   low, band and high settings, a steady level from -80 to +6 dB lands on the static curve above within 0.0013 dB
-   (Vital's exp2 and log2 polynomials). With the band settings, the output follows the envelope model above within
-   1.8e-4 for attack and release knobs from 0 to 1, where lengths 1% off measure 3.8e-3 or more.
+   VERIFIED: per tests/effects/multiband_compressor.test.ts, the port equals Vital's output bit for bit on noise,
+   sweeps, a sine and a step across the four band layouts, with attack, release, gain, mix and layout changes; on an
+   impulse it differs by at most 8.0e-18, where the crossovers' flushed tails meet the lifting of the lower
+   thresholds. For the low, band and high settings, a steady level from -80 to +6 dB lands on the static curve above
+   within 0.0013 dB (Vital's exp2 and log2 polynomials). With the band settings, the output follows the envelope model
+   above within 1.8e-4 for attack and release knobs from 0 to 1, where lengths 1% off measure 3.8e-3 or more.
    VERIFIED (2026-12-06): at the default crossovers this build renders what the build before the crossovers (commit
    413b400) renders, bit for bit. Method: 413b400's c/ and wasm/ from git archive, compiled with make wasm's clang
    line with and without -msimd128, rendered against this build's two variants through the eight Vital fixture cases
-   and the program of tests/effects/multiband_compressor_simd.test.ts without its crossover events (1 to 5 channels, random
-   block splits, every layout, resets): 6,611,072 samples, all bits equal; setting lowCrossover to 121 Hz makes the
-   comparison differ from frame 0. scripts/ab.mjs (Node 26.13.1, 20 rounds, stereo noise) reported identical output
-   at 24.59 -> 24.56 ns per sample (x0.999).
-   VERIFIED: per tests/effects/multiband_compressor.test.ts, at neutral band settings (ratios 0, gains 0 dB) the multiband
-   output equals the three splits rendered by the linkwitz_riley_filter module with the same cutoff events, summed in
-   this core's order, bit for bit, and a change first shows at the boundary after its event (frame 3008 for 3000).
+   and the program of tests/effects/multiband_compressor_simd.test.ts without its crossover events (1 to 5 channels,
+   random block splits, every layout, resets): 6,611,072 samples, all bits equal; setting lowCrossover to 121 Hz makes
+   the comparison differ from frame 0. scripts/ab.mjs (Node 26.13.1, 20 rounds, stereo noise) reported identical
+   output at 24.59 -> 24.56 ns per sample (x0.999).
+   VERIFIED: per tests/effects/multiband_compressor.test.ts, at neutral band settings (ratios 0, gains 0 dB) the
+   multiband output equals the three splits rendered by the linkwitz_riley_filter module with the same cutoff events,
+   summed in this core's order, bit for bit, and a change first shows at the boundary after its event (frame 3008 for
+   3000).
    The bands sum to an allpass at any crossovers: |H| - 1 from 20 Hz to 20 kHz measures at most 3.69e-3 (0.032 dB,
    at 20 Hz) with the low crossover at 40 Hz, where the float32 direct form loses accuracy, 1.12e-3 at 120 Hz, 8.2e-5
    at 300 Hz. A sine's level is the in-phase sum of the bands' |L| and |H| times their gains within 0.0011 dB: 300 Hz
@@ -175,14 +197,16 @@ enum { DAP_COMPRESSOR_MULTIBAND, DAP_COMPRESSOR_LOW_BAND, DAP_COMPRESSOR_HIGH_BA
 enum { DAP_COMPRESSOR_LOW, DAP_COMPRESSOR_BAND, DAP_COMPRESSOR_HIGH };
 #define DAP_COMPRESSOR_BLOCK 64u
 /* The glides of the continuous parameters in seconds: c/lib/smooth.h's default for ratios, attack, release and mix,
-   three times that for the thresholds, gains and crossovers (see the header). Test builds set both to 0, which makes
-   every change a jump at the next block, to replay Vital's recordings, whose steps reach the compressor unsmoothed. */
+   three times that for the gains and crossovers, six times for the thresholds (see the header). Test builds set the
+   first two to 0, which makes every change a jump at the next block, to replay Vital's recordings, whose steps reach
+   the compressor unsmoothed. */
 #ifndef DAP_COMPRESSOR_GLIDE
 #define DAP_COMPRESSOR_GLIDE DAP_SMOOTH_SECONDS
 #endif
 #ifndef DAP_COMPRESSOR_LONG_GLIDE
 #define DAP_COMPRESSOR_LONG_GLIDE (3.0f * DAP_SMOOTH_SECONDS)
 #endif
+#define DAP_COMPRESSOR_THRESHOLD_GLIDE (2.0f * DAP_COMPRESSOR_LONG_GLIDE) /* 60 ms; 0 in the test build */
 
 /* One band: Vital's Compressor for one lane. */
 typedef struct {
@@ -208,7 +232,7 @@ typedef struct {
 typedef struct {
   float sample_rate;
   float params[DAP_COMPRESSOR_PARAMS]; /* clamped values, applied at the next boundary */
-  dap_smooth glide[DAP_COMPRESSOR_PARAMS]; /* every continuous parameter (crossovers in log2 Hz), one step per block */
+  dap_smooth2 glide[DAP_COMPRESSOR_PARAMS]; /* every continuous parameter (crossovers in log2 Hz), one step per block */
   dap_linkwitz_riley_filter low_split;  /* the low crossover on the input */
   dap_linkwitz_riley_filter high_split; /* the high crossover on the low output of low_split, or on the input */
   dap_linkwitz_riley_filter band_split; /* the high crossover on the high output of low_split (multiband) */
@@ -336,7 +360,7 @@ DAP_INLINE void dap_compressor_clear(dap_compressor *c) {
 
 DAP_INLINE void dap_compressor_reset(dap_compressor *c) {
   dap_compressor_clear(c);
-  for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) dap_smooth_reset(&c->glide[k]);
+  for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) dap_smooth2_reset(&c->glide[k]);
   c->quiet = 0;
 }
 
@@ -366,12 +390,15 @@ DAP_INLINE void dap_compressor_init(dap_compressor *c, float sample_rate) {
   c->ramp = 0;
   c->quiet = 0;
   for (int k = 0; k < 3; k++) c->ramps[k].active = 0;
-  float block = dap_smooth_coefficient(DAP_COMPRESSOR_GLIDE, sample_rate / (float)DAP_COMPRESSOR_BLOCK);
-  float slow_block = dap_smooth_coefficient(DAP_COMPRESSOR_LONG_GLIDE, sample_rate / (float)DAP_COMPRESSOR_BLOCK);
+  float block = dap_smooth_coefficient2(DAP_COMPRESSOR_GLIDE, sample_rate / (float)DAP_COMPRESSOR_BLOCK);
+  float slow_block = dap_smooth_coefficient2(DAP_COMPRESSOR_LONG_GLIDE, sample_rate / (float)DAP_COMPRESSOR_BLOCK);
+  float threshold_block =
+      dap_smooth_coefficient2(DAP_COMPRESSOR_THRESHOLD_GLIDE, sample_rate / (float)DAP_COMPRESSOR_BLOCK);
   for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) {
-    int slow = (k >= DAP_COMPRESSOR_LOW_UPPER_THRESHOLD && k <= DAP_COMPRESSOR_HIGH_GAIN) ||
-               k >= DAP_COMPRESSOR_LOW_CROSSOVER;
-    dap_smooth_init(&c->glide[k], dap_compressor_glide_value(k, defaults[k]), slow ? slow_block : block, 1e-6f);
+    int threshold = k >= DAP_COMPRESSOR_LOW_UPPER_THRESHOLD && k <= DAP_COMPRESSOR_HIGH_LOWER_THRESHOLD;
+    int slow = (k >= DAP_COMPRESSOR_LOW_GAIN && k <= DAP_COMPRESSOR_HIGH_GAIN) || k >= DAP_COMPRESSOR_LOW_CROSSOVER;
+    dap_smooth2_init(&c->glide[k], dap_compressor_glide_value(k, defaults[k]),
+                     threshold ? threshold_block : slow ? slow_block : block, 1e-6f);
   }
   dap_compressor_reset(c);
 }
@@ -433,18 +460,18 @@ DAP_INLINE void dap_compressor_block(dap_compressor *c) {
   if (!c->quiet) { /* the glides; once all rest with nothing set, later blocks skip them */
     int rest = 1;
     for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) {
-      dap_smooth *g = &c->glide[k];
+      dap_smooth2 *g = &c->glide[k];
       if (k == DAP_COMPRESSOR_ENABLED_BANDS) {
         glided[k] = c->params[k];
         continue;
       }
-      dap_smooth_set(g, dap_compressor_glide_value(k, c->params[k]));
-      int moving = dap_smooth_moving(g) && g->a > 0.0f; /* a glide of 0 s (test builds) steps as before */
+      dap_smooth2_set(g, dap_compressor_glide_value(k, c->params[k]));
+      int moving = dap_smooth2_moving(g) && g->a > 0.0f; /* a glide of 0 s (test builds) steps as before */
       if (k <= DAP_COMPRESSOR_HIGH_LOWER_THRESHOLD) bands_glide |= moving;
       if (k >= DAP_COMPRESSOR_LOW_CROSSOVER) crossovers_glide |= moving;
-      float v = dap_smooth_next(g);
+      float v = dap_smooth2_next(g);
       glided[k] = v == g->target ? c->params[k] : k >= DAP_COMPRESSOR_LOW_CROSSOVER ? exp2f(v) : v;
-      rest &= !dap_smooth_moving(g);
+      rest &= !dap_smooth2_moving(g);
     }
     p = glided;
     c->quiet = rest;

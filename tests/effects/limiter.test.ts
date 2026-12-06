@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { loudnessMeter } from '../../src/analysis/loudness_meter.ts';
 import { limiter } from '../../src/effects/limiter.ts';
+import { jumpScores } from '../click.ts';
 import { impulse, noise, same } from '../dsp.ts';
 import { db, idealPeak } from '../lib/loudness_reference.ts';
 
@@ -160,5 +161,49 @@ describe('limiter: gain, the input gain before detection and limiting', () => {
     // The release (0.1 s) holds the gain down between peaks, so the second 12 dB adds far less than the first.
     expect(levels[1]! - levels[0]!).toBeGreaterThan(3);
     expect(levels[2]!).toBeGreaterThan(levels[1]!);
+  });
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no parameter jump or slow turn clicks. Before,
+// tests/click.ts' jumpScores measured gain 68.48 / 49.80 (jump / turn) and ceiling 5.07 / 1.01 (2026-12-06): the input
+// gain stepped, and the step reached the output one lookahead later; a ceiling jump made the gain's ramp over the
+// lookahead start and end with a corner.
+describe('limiter: gain and ceiling glide in dB', () => {
+  test('gain and ceiling jump and turn below 3', async () => {
+    for (const [param, from, to] of [['gain', 0, -3], ['gain', 24, -12], ['gain', -12, 24], ['ceiling', -1, -60], ['ceiling', -60, 0]] as const) {
+      const { jump, turn } = await jumpScores(limiter, param, from, to);
+      expect({ param, from, to, jump: jump < 3, turn: turn < 3 }).toEqual({ param, from, to, jump: true, turn: true });
+    }
+  });
+
+  test('below the ceiling a gain jump reaches the delayed input through the two-stage 10 ms glide in dB', async () => {
+    // Noise at -20 dBFS, gain 0 -> -6 dB at frame 3001: input sample m >= 3001 is scaled by 10^(d / 20) with
+    // d = -6 + 6 a^n (1 + n (1 - a)), n = m - 3000, a = exp(-1 / (0.005 fs)), and comes out L = 240 samples later.
+    const L = 240, at = 3001, a = Math.exp(-1 / (0.005 * SR));
+    const input = [noise(SR / 4, 7, 0.1), noise(SR / 4, 8, 0.1)];
+    const out = await limiter.render({ sampleRate: SR, input, events: [{ frame: at, param: 'gain', value: -6 }] });
+    out.forEach((y, c) => {
+      let worst = 0;
+      for (let m = 0; m < SR / 4 - L; m++) {
+        const n = m - at + 1, d = n < 1 ? 0 : -6 + 6 * a ** n * (1 + n * (1 - a));
+        const exact = input[c]![m]! * 10 ** (d / 20);
+        worst = Math.max(worst, Math.abs(y[m + L]! - exact) / Math.max(Math.abs(exact), 1e-30));
+      }
+      // within the glide's snap, 1e-4 dB (1.15e-5): it takes its target once both stages are that close (9.5e-6 measured)
+      expect({ c, ok: worst < 1.2e-5 }).toEqual({ c, ok: true });
+    });
+  });
+
+  test('while the gain glides into the ceiling, the true peak stays at the ceiling', async () => {
+    // Lowpassed noise at -6 dBTP pushed by a jump of +24 dB, and a ceiling jump from -1 to -12 dBTP under +12 dB.
+    const input = [lowpassed(3, 0.6), lowpassed(4, 0.6)];
+    for (const [params, events, ceiling] of [[{}, [{ frame: 9_000, param: 'gain', value: 24 }], -1],
+      [{ gain: 12 }, [{ frame: 9_000, param: 'ceiling', value: -12 }], -1]] as const) {
+      const out = await limiter.render({ sampleRate: SR, input, capacity: 0.005, params, events: [...events], tail: 0.015 });
+      const peak = await annexPeak(out);
+      expect({ params, peak, ok: peak <= ceiling + 0.001 }).toMatchObject({ ok: true });
+      // after the ceiling's glide (99.9% in 46 ms) the output holds the new ceiling
+      if ('ceiling' in events[0]!) expect(await annexPeak(out.map((y) => y.subarray(12_000)))).toBeLessThanOrEqual(-12 + 0.001);
+    }
   });
 });

@@ -78,9 +78,10 @@
    Parameters: frequency (Hz, 1000 to 16000, clamped to 0.49 fs, default 3000), drive (dB, 0 to 24, default 12: the
    band's RMS at the curve is drive - 12 dB),
    even (0 to 1, default 0.3), amount (0 to 1, linear, default 0.25: the added signal's gain), listen (0 off, 1 on,
-   default 0), tone (Hz, 1000 to 20000, default 20000: open), oversampling (0 1x, 1 2x, default 1). Frequency, drive,
-   even and amount apply from the next sample; listen and tone glide as above; an oversampling change clears the
-   halfbands. A drive or even change re-evaluates F at the stored input, so the next quotient stays valid. The
+   default 0), tone (Hz, 1000 to 20000, default 20000: open), oversampling (0 1x, 1 2x, default 1). Even and amount
+   apply from the next sample; frequency and drive glide (below), listen and tone as above; an oversampling change
+   clears the halfbands. An even change re-evaluates F at the stored input, so the next quotient stays valid; a drive
+   change needs none, since the stored input is the curve's input u, already scaled. The
    wet chain runs at every setting, so raising amount from 0 starts from a running chain without a click; amount 0
    outputs the input itself, bit for bit. No latency on the dry path. Channels run in f32x4 lanes for the filters and
    in pairs of f64x2 lanes for the saturator; only the rare fallback near u = u1 calls libm's tanh, per lane.
@@ -105,7 +106,34 @@
    dB at 1x, 37.0 to 64.9 dB at 2x); that 2x cuts the 5 kHz figure by at least 25 dB for the docs preset and the
    defaults; that listen outputs the render minus its input (within 3.0e-8 measured) and silence at amount 0; that tone
    at 4 kHz lowers the added energy above 8 kHz by more than 20 dB (22.3 dB measured); and that listen toggles and tone
-   jumps to 25% and 75% of its range score clicks below 3 (tests/click.ts: 0.15 to 1.00). */
+   jumps to 25% and 75% of its range score clicks below 3 (tests/click.ts: 0.15 to 1.00).
+
+   Clicks (plans/2026-12-06_22-30_clicks-everywhere.md). Drive and frequency glide along the two-stage glide of
+   c/lib/smooth.h (dap_smooth2, 10 ms): drive in dB, the curve's scale and its inverse per sample while it moves;
+   frequency in octaves, both highpasses' coefficients per sample while it moves, and at the glide's end the
+   coefficients set for the target, so a settled glide computes what a jump computes, bit for bit. Each group of four
+   channels runs the glides from the same state, so every channel sees the same values. VERIFIED (2026-12-07,
+   jumpScores of tests/click.ts, as in c/effects/adaa_saturate.h; jump / slow turn, below 3 is smooth): applied from
+   their event's sample, drive scored 8.30 / 1.05 and frequency 3.52 / 1.03 at the defaults, and with the band at 1 kHz
+   and amount 1 drive up to 164 (1x) and 117 (2x) and frequency up to 9.3: a drive step changes how far the band is
+   pushed into the curve, so the added signal's level steps, and a frequency step moves both highpasses at once. With
+   the glides every case scores 1.00 to 1.08, also on 1 and 2.5 kHz test tones. Even and amount stay unglided:
+   measured on 220 Hz and 5 kHz tones at the defaults and on 1, 1.5 and 2.5 kHz tones with the band at 1 kHz and drive
+   24 dB, they score at most 1.45 (even) and 1.43 (amount) (tmp/probe-hz.ts of unit c-sat, jumpScores with another
+   test tone). Why drive in dB and frequency in octaves: a sweep then moves
+   evenly in level and in pitch, as the library's other glides.
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   Object.is per sample through both builds' render()): the defaults (2x); 1x; frequency 12 kHz, drive 0, even 0,
+   amount 0.7; amount 0; drive 24, even 0.5, amount 1, frequency 1.5 kHz; 1x with drive 3 and frequency 8 kHz; tone
+   5 kHz with listen; 1x with tone 4 kHz; each at 44.1, 48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines
+   with -0, a subnormal and a sample at +12 dBFS (96 renders).
+   VERIFIED (scripts/ab.mjs against 3d87fea's build, 2026-12-07, 10 rounds of 1 s after 20 s of warm-up, median ns per
+   sample, stereo, Node 26.13.1 / Bun 1.4.3, load average about 13): the defaults 30.39 -> 30.72 / 30.33 -> 30.15
+   (x1.01 / x0.99); 1x 12.85 -> 12.76 / 15.23 -> 13.72 (x0.99 / x0.90); identical output. With an event every 4,800
+   samples, so that a glide runs most of the time: drive between 12 and 18 dB 29.83 -> 31.41 / 31.92 -> 33.68 (x1.05),
+   frequency between 3 and 5 kHz 29.82 -> 40.18 / 30.08 -> 38.77 (x1.35 / x1.29): a tan in double per sample.
+   VERIFIED: tests/effects/exciter.test.ts checks that drive and frequency jumps and slow turns score below 3 at 1x and
+   2x, with the band at 1 kHz and amount 1 (jumpScores; this test fails against 3d87fea's build). */
 #ifndef DAP_EXCITER_H
 #define DAP_EXCITER_H
 
@@ -147,10 +175,12 @@ typedef struct {
 
 typedef struct {
   float sample_rate, frequency, drive_db, even, amount, tone;
-  dap_svf_coefs hp, lp;    /* lp: the tone lowpass at its target */
+  dap_svf_coefs hp, hp_to, lp; /* the highpasses in use and at the frequency's target; lp: the tone at its target */
   dap_smooth dry_s, tone_s, lp_s; /* the dry signal's gain (listen), the tone in octaves, the lowpass's share */
+  dap_smooth2 drive_s, freq_s;    /* the drive in dB and the frequency in octaves */
   uint32_t listen, stages, lp_on;
   double scale, inv_scale, follow, odd, biased, tanh_b, logcosh_b; /* scale = drive gain x reference; odd = 1 - e, biased = e / c_b */
+  double scale_to, inv_scale_to; /* scale and 1 / scale at the drive's target; scale and inv_scale glide toward them */
   uint32_t groups;
   dap_exciter_group *group;
 } dap_exciter;
@@ -220,6 +250,27 @@ DAP_INLINE dap_exciter_d2 dap_exciter_F2(const dap_exciter *x, dap_exciter_d2 u)
   return x->odd * lu + x->biased * (lv - x->logcosh_b - x->tanh_b * u);
 }
 
+/* The saturator's input scale at `db` of drive: the drive gain times the reference. */
+DAP_INLINE double dap_exciter_scale(float db) {
+  return exp((double)db * (2.302585092994045684 / 20.0)) * DAP_EXCITER_REFERENCE;
+}
+
+/* One sample of the drive and frequency glides (copies `drive` and `band`, the highpasses' coefficients `hp`). Where a
+   glide has ended the values are those dap_exciter_set computed for the target, bit for bit. */
+DAP_INLINE void dap_exciter_shape(dap_exciter *x, dap_smooth2 *drive, dap_smooth2 *band, dap_svf_coefs *hp) {
+  if (dap_smooth2_moving(drive)) {
+    float db = dap_smooth2_next(drive);
+    int done = db == x->drive_db;
+    x->scale = done ? x->scale_to : dap_exciter_scale(db);
+    x->inv_scale = done ? x->inv_scale_to : 1.0 / x->scale;
+  }
+  if (dap_smooth2_moving(band)) {
+    float octave = dap_smooth2_next(band);
+    if (octave == band->target) *hp = x->hp_to;
+    else dap_svf_highpass(hp, tan(DAP_PI * exp2((double)octave) / (double)x->sample_rate), 1.41421356237309504880);
+  }
+}
+
 /* A new curve: F at every stored input again. */
 DAP_INLINE void dap_exciter_refresh(dap_exciter *x) {
   for (uint32_t g = 0; g < x->groups; g++)
@@ -228,14 +279,18 @@ DAP_INLINE void dap_exciter_refresh(dap_exciter *x) {
 
 DAP_INLINE void dap_exciter_set(dap_exciter *x, uint32_t param, float value) {
   switch (param) {
-    case DAP_EXCITER_FREQUENCY:
+    case DAP_EXCITER_FREQUENCY: /* while fresh at once, else the process loops glide hp toward hp_to */
       x->frequency = dap_hz(value, 1000.0f, 16000.0f, x->sample_rate);
-      dap_svf_highpass(&x->hp, tan(DAP_PI * (double)x->frequency / (double)x->sample_rate), 1.41421356237309504880);
+      dap_svf_highpass(&x->hp_to, tan(DAP_PI * (double)x->frequency / (double)x->sample_rate), 1.41421356237309504880);
+      dap_smooth2_set(&x->freq_s, log2f(x->frequency));
+      if (!dap_smooth2_moving(&x->freq_s)) x->hp = x->hp_to;
       return;
     case DAP_EXCITER_DRIVE:
       x->drive_db = dap_clamp(value, 0.0f, 24.0f);
-      x->scale = exp((double)x->drive_db * (2.302585092994045684 / 20.0)) * DAP_EXCITER_REFERENCE;
-      x->inv_scale = 1.0 / x->scale;
+      x->scale_to = dap_exciter_scale(x->drive_db);
+      x->inv_scale_to = 1.0 / x->scale_to;
+      dap_smooth2_set(&x->drive_s, x->drive_db);
+      if (!dap_smooth2_moving(&x->drive_s)) x->scale = x->scale_to, x->inv_scale = x->inv_scale_to;
       return; /* the stored input is already scaled: F of it is unchanged */
     case DAP_EXCITER_EVEN:
       x->even = dap_clamp(value, 0.0f, 1.0f);
@@ -281,6 +336,11 @@ DAP_INLINE void dap_exciter_reset(dap_exciter *x) {
   dap_smooth_reset(&x->dry_s);
   dap_smooth_reset(&x->tone_s);
   dap_smooth_reset(&x->lp_s);
+  dap_smooth2_reset(&x->drive_s);
+  dap_smooth2_reset(&x->freq_s);
+  x->scale = x->scale_to;
+  x->inv_scale = x->inv_scale_to;
+  x->hp = x->hp_to;
   x->lp_on = 0;
 }
 
@@ -300,6 +360,9 @@ DAP_INLINE void dap_exciter_init(dap_exciter *x, float sample_rate, uint32_t cha
   dap_smooth_init(&x->dry_s, 1.0f, a, 1e-6f);
   dap_smooth_init(&x->tone_s, log2f(DAP_EXCITER_OPEN), a, 1e-4f);
   dap_smooth_init(&x->lp_s, 0.0f, a, 1e-6f);
+  float a2 = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth2_init(&x->drive_s, 12.0f, a2, 1e-4f);
+  dap_smooth2_init(&x->freq_s, log2f(3000.0f), a2, 1e-4f);
   x->listen = 0;
   x->stages = 1;
   dap_exciter_set(x, DAP_EXCITER_TONE, DAP_EXCITER_OPEN);
@@ -408,8 +471,10 @@ static inline __attribute__((noinline)) void dap_exciter_process_full(dap_excite
                                                                       float *const *out, uint32_t channels,
                                                                       uint32_t frames) {
   const float amount = x->amount;
-  const dap_svf_coefs hp = x->hp;
+  const dap_svf_coefs hp0 = x->hp;
+  const double scale0 = x->scale, inv_scale0 = x->inv_scale;
   const uint32_t stages = x->stages;
+  const int shaping = dap_smooth2_moving(&x->drive_s) || dap_smooth2_moving(&x->freq_s);
   const int listening = dap_smooth_moving(&x->dry_s) || x->dry_s.value != 1.0f;
   const int toning = dap_smooth_moving(&x->lp_s) || x->lp_s.value != 0.0f;
   const int gliding = dap_smooth_moving(&x->tone_s);
@@ -417,6 +482,8 @@ static inline __attribute__((noinline)) void dap_exciter_process_full(dap_excite
     for (uint32_t g = 0; g < x->groups; g++) x->group[g].lp = (dap_svf4){ 0 };
   x->lp_on = toning;
   dap_smooth dry = x->dry_s, tone = x->tone_s, share = x->lp_s;
+  dap_smooth2 drive = x->drive_s, band = x->freq_s;
+  dap_svf_coefs hp = hp0;
   for (uint32_t grp = 0; grp < x->groups; grp++) {
     dap_exciter_group *p = &x->group[grp];
     uint32_t c0 = 4 * grp, lanes = channels - c0 < 4 ? channels - c0 : 4;
@@ -425,7 +492,9 @@ static inline __attribute__((noinline)) void dap_exciter_process_full(dap_excite
     dap_svf4 hp1 = p->hp1, hp2 = p->hp2, lp = p->lp;
     dap_svf_coefs lc = x->lp;
     dry = x->dry_s, tone = x->tone_s, share = x->lp_s;
+    drive = x->drive_s, band = x->freq_s, hp = hp0, x->scale = scale0, x->inv_scale = inv_scale0;
     for (uint32_t i = 0; i < frames; i++) {
+      if (shaping) dap_exciter_shape(x, &drive, &band, &hp);
       dap_v4 v = { 0.0f, 0.0f, 0.0f, 0.0f };
       for (uint32_t l = 0; l < lanes; l++) v[l] = in[c0 + l][i];
       dap_v4 h = dap_svf4_tick(&hp1, &hp, v), w;
@@ -463,14 +532,18 @@ static inline __attribute__((noinline)) void dap_exciter_process_full(dap_excite
   x->dry_s = dry;
   x->tone_s = tone;
   x->lp_s = share;
+  x->drive_s = drive;
+  x->freq_s = band;
+  x->hp = hp;
 }
 
 /* in[c] and out[c] for c < channels (the count given to init); out may alias in. */
 DAP_INLINE void dap_exciter_process(dap_exciter *x, const float *const *in, float *const *out, uint32_t channels,
                                     uint32_t frames) {
-  if (frames) x->dry_s.fresh = x->tone_s.fresh = x->lp_s.fresh = 0; /* from the first sample on, a change glides */
+  if (frames) /* from the first sample on, a change glides */
+    x->dry_s.fresh = x->tone_s.fresh = x->lp_s.fresh = x->drive_s.fresh = x->freq_s.fresh = 0;
   if (x->stages || dap_smooth_moving(&x->dry_s) || x->dry_s.value != 1.0f || dap_smooth_moving(&x->lp_s) ||
-      x->lp_s.value != 0.0f) {
+      x->lp_s.value != 0.0f || dap_smooth2_moving(&x->drive_s) || dap_smooth2_moving(&x->freq_s)) {
     dap_exciter_process_full(x, in, out, channels, frames);
     return;
   }

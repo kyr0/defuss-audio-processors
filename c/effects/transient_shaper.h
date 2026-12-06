@@ -32,21 +32,21 @@
    modulation at twice the tone's frequency; a release long enough to bridge a bass tone's period would no longer
    follow a drum's decay. A window of 20 ms holds every crest until the next arrives for any tone above 25 Hz, so E
    stays flat on a steady tone (up to the spread of its sampled crests), A and R settle on it, both differences go
-   to 0 and the tone passes at the output gain. The price: E reports a decay up to 20 ms late. Attack 0 and hold 20 ms are fixed because `speed` and
-   `length`, the slow followers' times, set the shape, and nothing rises faster than the sample peak. A and R follow
-   E, not |x|, so both differences compare against the same ripple-free level. There is no lookahead and no latency:
-   a transient's gain starts to move on its first sample and covers 63% of its way in 1 ms.
+   to 0 and the tone passes at the output gain. The price: E reports a decay up to 20 ms late. Attack 0 and hold 20 ms
+   are fixed because `speed` and `length`, the slow followers' times, set the shape, and nothing rises faster than the
+   sample peak. A and R follow E, not |x|, so both differences compare against the same ripple-free level. There is no
+   lookahead and no latency: a transient's gain starts to move on its first sample and covers 63% of its way in 1 ms.
 
    Parameters: attack (-1 to 1, default 0: +1 adds the attack difference in dB to the onset, -1 subtracts it), sustain
    (-1 to 1, default 0: +1 lengthens decays, -1 shortens them), speed (s, 0.001 to 0.1, default 0.02: A's attack
    time, so how long an onset counts as attack), length (s, 0.02 to 2, default 0.2: R's release time), output (dB,
-   -24 to 24, default 0), mix (0 to 1, default 1). Changes apply from the next sample, output and mix as glides (below);
-   those set before the first sample or right after a reset apply at once. A reset empties the window and the
+   -24 to 24, default 0), mix (0 to 1, default 1). Changes apply from the next sample, output and mix as glides
+   (below); those set before the first sample or right after a reset apply at once. A reset empties the window and the
    followers, as after init, and ends both glides at their targets. The window takes 2 round(0.02 fs) + 1 floats of
    instance memory (7,684 bytes at 48 kHz).
 
-   Glides: output glides in dB and mix linearly toward a new value, each through c/lib/smooth.h's one-pole with a
-   10 ms time constant (DAP_SMOOTH_SECONDS); while either moves, the dry part (1 - mix) o is recomputed per sample,
+   Glides: output glides in dB and mix linearly toward a new value, each through c/lib/smooth.h's two-stage glide over
+   10 ms (dap_smooth2, DAP_SMOOTH_SECONDS); while either moves, the dry part (1 - mix) o is recomputed per sample,
    and at their targets the gain is computed from the targets' own values, as before the glides. Why: both act on the
    output directly, after the 1 ms smoother of the shaped gain, so a jump stepped it. Attack and sustain need no glide
    of their own: they scale the differences before that smoother, which already moves the gain at most 24 (1 -
@@ -56,19 +56,22 @@
    steady tone has no attack or sustain difference). Moved to its worst phase (0 to 217 frames after the probe's zero
    crossing, 7-frame steps), output scored 903 / 904 before and 4.46 / 0.62 after: the one-pole starts with a corner
    in its slope, 12 dB per 10 ms at once, which shows where it meets a crest of the tone; the probe jumps where the
-   tone crosses zero, 110 periods in, and does not see it. On a 200 Hz burst decaying with 0.1 s, a jump of mix from 1 to 0.25 30 samples into an onset at
-   attack 1 moved the gain by 6.36 dB in one sample before and by at most 0.27 dB after, what the onset itself moves
-   it (0.28 dB); a jump of attack from 0 to 1 at an onset moves it by at most 0.495 dB, of sustain during a decay by
-   0.149 dB.
+   tone crosses zero, 110 periods in, and does not see it. VERIFIED (2026-12-06, tests/click.ts' jumpScores, which
+   changes a parameter at the sine's crest): the one-pole's output scored 12.99 (jump from 24 to -24 dB) against 1.14
+   for the 100 ms turn; the two-stage glide, whose slope starts at 0, scores 1.11 / 1.06, and at most 1.11 at the
+   worst of 16 phases of the sine (the change moved 0 to 210 frames past the crest in 14-frame steps). On a 200 Hz
+   burst decaying with 0.1 s, a jump of mix from 1 to 0.25 30 samples into an onset at attack 1 moved the gain by 6.36
+   dB in one sample before and by at most 0.27 dB after, what the onset itself moves it (0.28 dB); a jump of attack
+   from 0 to 1 at an onset moves it by at most 0.495 dB, of sustain during a decay by 0.149 dB.
    VERIFIED (scripts/ab.mjs against the build without the glides, 2026-12-06, Apple M5 Max, load average 11 to 15, 30
    rounds of 1 s after 20 s of warm-up, stereo noise, attack 0.5, sustain -0.5, median ns per sample, two runs, Node
    26.13.1 / Bun 1.4.3, identical output): 10.17 -> 9.55 and 9.15 -> 9.74 / 10.03 -> 9.72 and 10.36 -> 10.49 (x0.94
    and x1.06 / x0.97 and x1.01): no cost above the noise, as the glides cost one predictable branch per sample while
    they rest.
    VERIFIED (2026-12-06): with no parameter event this build renders bit for bit what 5c848f2 renders (compiled into
-   tmp/): 44.1, 48 and 96 kHz; 1, 2 and 5 channels; noise and kick-like input with NaN, infinities, a subnormal and -0;
-   the defaults, every parameter held at four values across its range and two combinations; with and without a reset
-   (1,248 output channels, NaN compared as NaN). Output and mix events now glide, so renders with them differ by
+   tmp/): 44.1, 48 and 96 kHz; 1, 2 and 5 channels; noise and kick-like input with NaN, infinities, a subnormal and
+   -0; the defaults, every parameter held at four values across its range and two combinations; with and without a
+   reset (1,248 output channels, NaN compared as NaN). Output and mix events now glide, so renders with them differ by
    design.
    VERIFIED (before the gain smoother: scripts/ab.mjs against the build with a monotonic deque, 2026-12-05, Apple M5
    Max, load average 8 to 14, 12 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, attack 0.5,
@@ -95,9 +98,20 @@
    the 6.02 dB bound. A blend without the dry part, a dry part without the output gain, and an ignored mix each fail
    these tests (checked by mutation, 2026-12-06).
    VERIFIED: tests/effects/transient_shaper.test.ts, glides (2026-12-06): every parameter scores below 3 on the probe;
-   on a decaying burst (attack 1) and on drum-like noise hits beside a burst (attack -1, sustain 1, output 6, mix 0.5),
-   jumps of output to -12 and -3 dB and of mix to 0.25 and 1 give a gain within 2e-3 dB of the model above with both
-   glides. The base build fails both tests (checked 2026-12-06).
+   on a decaying burst (attack 1) and on drum-like noise hits beside a burst (attack -1, sustain 1, output 6, mix
+   0.5), jumps of output to -12 and -3 dB and of mix to 0.25 and 1 give a gain within 2e-3 dB of the model above with
+   both glides. The base build fails both tests (checked 2026-12-06). With the two-stage glides (2026-12-06) the
+   model's glides are two one-poles in series, each with a 5 ms time constant, and output jumped from 24 to -24 dB or
+   from 0 to 24 dB scores below 3 in jumpScores; 3d87fea's build fails both.
+   VERIFIED (2026-12-06): without events this build renders bit for bit what 3d87fea renders (compiled into tmp/):
+   44.1, 48 and 96 kHz; 1, 2 and 5 channels of noise and kick-like bursts with NaN, infinities, a subnormal and -0;
+   the defaults, every parameter held at 0, 25, 75 and 100% of its range and two combinations; with and without a
+   reset (1,248 output channels, compared with Object.is).
+   VERIFIED (scripts/ab.mjs against 3d87fea's build in tmp/, 2026-12-06, Apple M5 Max under other agents' load (load
+   average 8 to 10), two runs of 20 and 30 rounds of 1 s after 20 s of warm-up, stereo noise at the defaults, median
+   ns per sample, Node 26.13.1 / Bun 1.4.3, identical output): 8.62 -> 8.83 and 7.91 -> 7.93 / 10.88 -> 10.12 and 8.81
+   -> 9.12 (x1.02 and x1.00 / x0.93 and x1.03): no cost above the noise; a block at rest checks the glides once and
+   takes the loop of the build before.
 
    Neutral setting: attack 0, sustain 0 and output 0 make g exactly 0 dB and the gain exactly 1 at any mix, so the
    input passes bit for bit: (1 - mix) + mix rounds to 1 for every float mix in [0, 1]. Above 0.5, 1 - mix is exact;
@@ -111,13 +125,13 @@
    decaying with a 0.1 s time constant, attack +1 raises the RMS of its first 10 ms by more than 12 dB (16.2 dB
    measured) and attack -1 lowers it by more than 10 dB (13.5 dB), and from 0.15 s after the onset on both pass the
    burst bit for bit; sustain -1 shortens its 20 dB fall from 0.235 s to below 0.15 s (0.140 s measured) and sustain
-   +1 lengthens it beyond 0.4 s (0.51 s); on drum-like noise hits and a tone burst the gain moves by at most 0.5 dB per
-   sample; on a burst after silence the gain reaches within 0.02 dB and never passes +-24 dB plus the output gain at
-   attack and sustain +-1, and at speed 0.1 +12 dB at attack 0.5 and -6 dB at attack -0.25 (at the default speed the
-   attack difference holds its cap for 1.3 ms, too short for the smoother: 10.4 dB of 12 measured); a burst in one
-   channel sets the gain of the other; a reset at frame n
-   gives a fresh instance's output from n on. A one-sample window (followers on |x|) fails the steady-tone and onset
-   tests, and swapping A's attack and release fails the model and onset tests (checked by mutation, 2026-12-05). */
+   +1 lengthens it beyond 0.4 s (0.51 s); on drum-like noise hits and a tone burst the gain moves by at most 0.5 dB
+   per sample; on a burst after silence the gain reaches within 0.02 dB and never passes +-24 dB plus the output gain
+   at attack and sustain +-1, and at speed 0.1 +12 dB at attack 0.5 and -6 dB at attack -0.25 (at the default speed
+   the attack difference holds its cap for 1.3 ms, too short for the smoother: 10.4 dB of 12 measured); a burst in one
+   channel sets the gain of the other; a reset at frame n gives a fresh instance's output from n on. A one-sample
+   window (followers on |x|) fails the steady-tone and onset tests, and swapping A's attack and release fails the
+   model and onset tests (checked by mutation, 2026-12-05). */
 #ifndef DAP_TRANSIENT_SHAPER_H
 #define DAP_TRANSIENT_SHAPER_H
 
@@ -145,7 +159,7 @@ typedef struct {
   float sample_rate;
   float attack, sustain, output;  /* amounts, output in dB (its target) */
   float mix, dry;                 /* mix 0..1 (its target); dry = (1 - mix) x the output gain, linear, at the targets */
-  dap_smooth glide_output, glide_mix; /* output and mix while they glide toward their targets */
+  dap_smooth2 glide_output, glide_mix; /* output and mix while they glide toward their targets */
   float speed, length;            /* follower coefficients */
   float glide, gain;              /* the smoother's coefficient and its state: the smoothed gain in dB */
   float *block;                   /* the levels of the current block of `window` samples ... */
@@ -177,11 +191,11 @@ DAP_INLINE void dap_transient_shaper_set(dap_transient_shaper *t, uint32_t param
       return;
     case DAP_TRANSIENT_SHAPER_OUTPUT:
       t->output = dap_clamp(value, -24.0f, 24.0f);
-      dap_smooth_set(&t->glide_output, t->output);
+      dap_smooth2_set(&t->glide_output, t->output);
       break;
     case DAP_TRANSIENT_SHAPER_MIX:
       t->mix = dap_clamp(value, 0.0f, 1.0f);
-      dap_smooth_set(&t->glide_mix, t->mix);
+      dap_smooth2_set(&t->glide_mix, t->mix);
       break;
     default: return;
   }
@@ -194,8 +208,8 @@ DAP_INLINE void dap_transient_shaper_reset(dap_transient_shaper *t) {
   for (uint32_t k = 0; k <= t->window; k++) t->suffix[k] = 0.0f; /* levels are >= 0: an empty past reads 0 */
   t->a.input = t->a.distance = t->r.input = t->r.distance = 0.0f;
   t->gain = 0.0f;
-  dap_smooth_reset(&t->glide_output);
-  dap_smooth_reset(&t->glide_mix);
+  dap_smooth2_reset(&t->glide_output);
+  dap_smooth2_reset(&t->glide_mix);
 }
 
 /* `memory`: dap_transient_shaper_bytes(sample_rate) bytes, 4-byte aligned. */
@@ -205,9 +219,9 @@ DAP_INLINE void dap_transient_shaper_init(dap_transient_shaper *t, float sample_
   t->block = (float *)memory;
   t->suffix = t->block + t->window;
   t->glide = dap_dyn_coefficient((float)DAP_TRANSIENT_SHAPER_GLIDE, sample_rate);
-  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
-  dap_smooth_init(&t->glide_output, 0.0f, a, DAP_TRANSIENT_SHAPER_SNAP_DB);
-  dap_smooth_init(&t->glide_mix, 1.0f, a, DAP_TRANSIENT_SHAPER_SNAP_MIX);
+  float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth2_init(&t->glide_output, 0.0f, a, DAP_TRANSIENT_SHAPER_SNAP_DB);
+  dap_smooth2_init(&t->glide_mix, 1.0f, a, DAP_TRANSIENT_SHAPER_SNAP_MIX);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_ATTACK, 0.0f);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SUSTAIN, 0.0f);
   dap_transient_shaper_set(t, DAP_TRANSIENT_SHAPER_SPEED, 0.02f);
@@ -256,11 +270,11 @@ DAP_INLINE float dap_transient_shaper_tick(dap_transient_shaper *t, float level)
 DAP_INLINE void dap_transient_shaper_process(dap_transient_shaper *t, const float *const *in, float *const *out,
                                              uint32_t channels, uint32_t frames) {
   dap_transient_shaper st = *t;
-  int gliding = dap_smooth_moving(&st.glide_output) | dap_smooth_moving(&st.glide_mix);
+  int gliding = dap_smooth2_moving(&st.glide_output) | dap_smooth2_moving(&st.glide_mix);
   /* Only dap_smooth_next ends a smoother's freshness (a set while fresh jumps); on one at rest it returns the value
      unchanged, so calling it once per block makes every later set glide. */
-  if (frames && !dap_smooth_moving(&st.glide_output)) (void)dap_smooth_next(&st.glide_output);
-  if (frames && !dap_smooth_moving(&st.glide_mix)) (void)dap_smooth_next(&st.glide_mix);
+  if (frames && !dap_smooth2_moving(&st.glide_output)) (void)dap_smooth2_next(&st.glide_output);
+  if (frames && !dap_smooth2_moving(&st.glide_mix)) (void)dap_smooth2_next(&st.glide_mix);
   for (uint32_t i = 0; i < frames; i++) {
     float level = 0.0f;
     for (uint32_t c = 0; c < channels; c++) {
@@ -270,10 +284,10 @@ DAP_INLINE void dap_transient_shaper_process(dap_transient_shaper *t, const floa
     level = level < DAP_DYN_CEILING ? level : DAP_DYN_CEILING;
     float output = st.output, mix = st.mix, dry = st.dry;
     if (gliding) { /* at their targets the glides give the targets' own values, so dry is st.dry bit for bit */
-      output = dap_smooth_next(&st.glide_output);
-      mix = dap_smooth_next(&st.glide_mix);
+      output = dap_smooth2_next(&st.glide_output);
+      mix = dap_smooth2_next(&st.glide_mix);
       dry = (1.0f - mix) * dap_dyn_gain(output);
-      gliding = dap_smooth_moving(&st.glide_output) | dap_smooth_moving(&st.glide_mix);
+      gliding = dap_smooth2_moving(&st.glide_output) | dap_smooth2_moving(&st.glide_mix);
     }
     /* (1 - mix) out + mix gain: exactly the shaped gain at mix 1, since 0 + 1 x gain = gain */
     float gain = dry + mix * dap_dyn_gain(dap_transient_shaper_tick(&st, level) + output);

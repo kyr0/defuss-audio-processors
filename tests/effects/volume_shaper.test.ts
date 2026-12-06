@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { customShape, volumeShaper } from '../../src/effects/volume_shaper.ts';
 import type { ShapePoint } from '../../src/modulators/synth_lfo.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { noise, same, sine, SR } from '../dsp.ts';
 
 const f = Math.fround;
@@ -55,20 +55,25 @@ function curveAt({ points, smooth }: Curve, w: number, v: number): number {
   return clamp01(c);
 }
 
-/** dap_smooth of c/lib/smooth.h in float, as the module runs it. */
+/** dap_smooth2 of c/lib/smooth.h (two one-poles in series, each with half the time constant) in float, as the module
+ * runs it: m = t + a (m - t), then v = m + a (v - m); both take t once both are within the snap or once a step changes
+ * neither. */
 class Smooth {
   fresh = true;
-  constructor(public value: number, public target: number, readonly a: number) {}
+  mid: number;
+  constructor(public value: number, public target: number, readonly a: number) { this.mid = value; }
   set(t: number) {
     this.target = t;
-    if (this.fresh) this.value = t;
+    if (this.fresh) this.value = this.mid = t;
   }
   next(): number {
     this.fresh = false;
-    if (this.value === this.target) return this.value;
-    let v = f(this.target + f(this.a * f(this.value - this.target)));
-    if (Math.abs(f(v - this.target)) <= SNAP || v === this.value) v = this.target;
-    return (this.value = v);
+    const t = this.target;
+    if (this.value === t && this.mid === t) return this.value;
+    const m = f(t + f(this.a * f(this.mid - t))), v = f(m + f(this.a * f(this.value - m)));
+    const done = (Math.abs(f(v - t)) <= SNAP && Math.abs(f(m - t)) <= SNAP) || (v === this.value && m === this.mid);
+    [this.value, this.mid] = done ? [t, t] : [v, m];
+    return this.value;
   }
 }
 
@@ -79,7 +84,7 @@ class Model {
   custom = { x: [0, 0.75, 1], y: [0, 1, 1], power: [0, 0, 0], count: 3, index: 0, smooth: true };
   beat = (SR * 60) / f(128); cycle = 1;
   anchorP = 0; anchorB = 0; n = 0; k = 0; q = 0; uq = 0; du = 0; e = 0;
-  readonly a = f(Math.exp(f(-1 / f(f(0.01) * SR))));
+  readonly a = f(Math.exp(f(-1 / f(f(0.5 * f(0.01)) * SR))));
   depth = new Smooth(1, 1, this.a);
   offset = new Smooth(0, 0, this.a);
   fresh = true; pending = false; before = 0;
@@ -169,7 +174,10 @@ class Model {
   }
   /** The gain of the next sample. */
   gain(): number {
-    if (this.pending && !this.fresh) this.offset.value = f(this.offset.value + f(this.before - this.now()));
+    if (this.pending && !this.fresh) {
+      const jump = f(this.before - this.now());
+      [this.offset.value, this.offset.mid] = [f(this.offset.value + jump), f(this.offset.mid + jump)];
+    }
     this.pending = this.fresh = false;
     const c = this.now();
     this.n++;
@@ -313,7 +321,7 @@ describe('volume_shaper', () => {
     for (const [P, division] of [[0, 2], [2.5, 4], [7.25, 0]] as const) {
       const [y] = await volumeShaper.render({ sampleRate: SR, input: x, params: { division }, events: [{ frame: at, param: 'position', value: P }] });
       const [fresh] = await volumeShaper.render({ sampleRate: SR, input: [x[0]!.subarray(at)], params: { division, position: P } });
-      const glide = 8000; // the 10 ms glide falls below its 1e-6 snap within ln(1e6) 480 = 6,631 samples
+      const glide = 8000; // the two-stage 10 ms glide of a jump of at most 1 snaps to 0 within 1e-6 after 4,005 samples
       expect({ P, same: same(y!.subarray(at + glide), fresh!.subarray(glide)) }).toEqual({ P, same: true });
     }
     // Beat 2.5 of a bar on sample 31111: the next bar starts 1.5 beats later.
@@ -391,6 +399,17 @@ describe('volume_shaper', () => {
     for (let i = 23999; i < 24064; i++) jump = Math.max(jump, d2(i));
     for (let i = 20000; i < 23998; i++) steady = Math.max(steady, d2(i));
     expect(jump / steady).toBeLessThan(3);
+  });
+
+  // plans/2026-12-06_22-30_clicks-everywhere.md: the one-poles of depth and of the carried level jump started at their
+  // steepest slope, a corner in the gain (tests/click.ts' jumpScores: depth 0 -> 1 jumped 3.37, position 0 -> 12 beats
+  // turned 3.52, every 48 samples a jump whose carry cornered). Both now glide in two stages; a jump enters both.
+  test('depth and position: jumps and slow turns score below 3', async () => {
+    const cases: [string, number, number, Settings][] = [['depth', 0, 1, {}], ['depth', 1, 0, {}], ['position', 0, 12, {}], ['position', 0, 4, {}], ['phase', 1, 0, {}]];
+    for (const [param, from, to, params] of cases) {
+      const s = await jumpScores(volumeShaper, param, from, to, { params });
+      expect({ param, from, to, params, jump: s.jump < 3, turn: s.turn < 3 }).toEqual({ param, from, to, params, jump: true, turn: true });
+    }
   });
 
   test('a reset restarts the curve: from the reset on, the output is a fresh render of the rest', async () => {

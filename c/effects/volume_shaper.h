@@ -48,10 +48,12 @@
    even at 20 bpm and 48 kHz); send `bpm` on each tempo change. Between those the grid runs exactly on its own. A `position`
    of 0 is a restart on the bar.
    Every jump of the level, from a change of shape, phase, edge, division, position, tempo (a window's width) or a
-   custom point while the custom curve plays, glides: a dap_smooth toward 0 (c/lib/smooth.h, DAP_SMOOTH_SECONDS, snap
-   1e-6) takes the jump, level before minus level after on that sample, as its value, and the level played is the new
-   curve plus it, clamped to [0, 1]. depth glides with a dap_smooth of its own, linearly. The new position and timing
-   hold at once; only the level glides. Why carry the jump rather than crossfade the old curve into the new one: one
+   custom point while the custom curve plays, glides: the two-stage glide of c/lib/smooth.h toward 0 (dap_smooth2,
+   DAP_SMOOTH_SECONDS, snap 1e-6) takes the jump, level before minus level after on that sample, into both its stages,
+   and the level played is the new curve plus its value, clamped to [0, 1]. depth glides with a dap_smooth2 of its own,
+   linearly. The new position and timing hold at once; only the level glides. Why the jump enters both stages: the
+   glide then starts flat, and under way its slope changes by (1 - a)^2 of the jump, against (1 - a) for a jump into
+   the second stage alone or into a one-pole (a = e^(-1/240) at 48 kHz: 1/240 of a corner's size). Why carry the jump rather than crossfade the old curve into the new one: one
    curve is evaluated per sample, and the level follows the new curve's motion from the first sample on. All changes
    on one sample act together: the level before is taken at the first and the curve rebuilt once, before the next
    sample, so a drawn curve of 100 points (403 events) costs one rebuild. A change before any sample since init or a
@@ -102,14 +104,39 @@
    0.3, the largest step between samples is 1.636e-2 and the largest second difference 5.35e-4, within the raised
    cosine's pi / (2E) and pi^2 / (2E^2) for the 96-sample edge plus the curves' own slopes; a 220 Hz sine at 0.5 keeps
    its second difference at 6.8e-4, below stutter's window bound of 1.25e-3 (the sine alone: 4.1e-4). The click score
-   of tests/click.ts stays at or below 1.03 for every continuous parameter jumping to 25% and 75% of its range, every
+   of tests/click.ts (measured with the one-pole glides of 2026-12-06; the test asserts below 3) stays at or below 1.03
+   for every continuous parameter jumping to 25% and 75% of its range, every
    shape and divisions 1/16, 1/1 and 1/4T, both at the defaults and with phase 0.4 (where the jump meets the gain at
    0.68), and for depth leaving the depth-0 pass-through; without the level's glide, phase, position, shape and
    division jumps scored 3.3 to 26.8, and skipping dap_smooth_next while the smoothers rest made depth jump (25.5).
    Rounding cycle starts by truncation, dropping the windows, the glide or the windows' clamp to the previous step,
    losing the position on a tempo change, a drifting power recurrence and runs that overrun a piece each fail these
    tests.
-   Contract 1 of the plan's units (bit for bit against the previous build) does not apply: the module is new.
+   Clicks (plans/2026-12-06_22-30_clicks-everywhere.md). VERIFIED (2026-12-07, jumpScores of tests/click.ts, as in
+   c/effects/adaa_saturate.h; jump / slow turn, below 3 is smooth): with one-poles depth from 0 to 1 scored 3.37 / 1.02
+   and position from 0 to 12 beats 0.89 / 3.52: a slow turn of position is 100 events 48 samples apart, each a jump
+   of the curve whose carry started at its steepest slope, a corner every 48 samples. With the two-stage glides depth
+   1.02 / 1.00, position 0.89 / 0.93, phase 1.00 / 1.10 (was 1.00 / 1.76), every other parameter at most 1.08.
+   Open (UNKNOWN whether a fix exists that keeps the jumps smooth): away from the survey's defaults a slow turn of
+   phase still steps. The gate at 1/16 turned from phase 0 to 1 scores 11.52 (jump 0.09), the pump at phase 0.4 turned
+   to 0.775 6.38 (tmp/probe.ts, tmp/turnsteps.ts of unit c-sat). Each of the 100 events relocates the curve by 1% of
+   its cycle; the carry keeps the level continuous but not its slope, and in a steep curve the slope differs between
+   the old and the new place. The same turn in 4,800 per-sample steps scores 1.49 and 0.78, so the excess is the
+   stepping. A glided phase, the curve rebuilt and relocated on every sample while it moves, was tried and dropped:
+   on the default duck a full-cycle phase turn then scored 7.63 (from 1.10), and the per-sample turn of the build
+   before already scored 7.77 there, a traversal of the whole curve in 100 ms. Position turns are not this case: a
+   turn from 0 to 16 beats plays 64 cycles of the 1/16 gate in 100 ms and scores 10.15 in 100 steps and 12.24 per
+   sample, loud however it moves.
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   Object.is per sample through both builds' render()): the defaults; depth 0.5; depth 0; pump at phase 0.3; gate at
+   1/16 with a 10 ms edge; rampUp at 90 bpm in 1/4T; rampDown at depth 0.7 and phase 0.9; each at 44.1, 48 and 96 kHz
+   with 1, 2, 3 and 6 channels of noise and sines with -0, a subnormal and a sample at +12 dBFS (84 renders).
+   VERIFIED (scripts/ab.mjs against 3d87fea's build, 2026-12-07, 10 rounds of 1 s after 20 s of warm-up, median ns per
+   sample, stereo, Node 26.13.1 / Bun 1.4.3): the defaults 0.71 -> 0.71 / 0.81 -> 0.80; depth 0.5 0.70 -> 0.74 / 0.82
+   -> 0.81 (x1.06 / x0.99); identical output.
+   VERIFIED: tests/effects/volume_shaper.test.ts checks that depth and position jumps and slow turns and a full-cycle
+   phase turn score below 3 (jumpScores; fails against 3d87fea's build), and its model of the two-stage glides (the
+   test of 19 changes fails against 3d87fea's build).
    HYPOTHESIS: the duck matches common volume-shaper and sidechain presets: silent on the beat after a short fall,
    back by about 3/4 of the beat along an S-curve, which is also the shape of a compressor's release in linear gain
    (gain reduction in dB decaying exponentially); the pump's power 3 is this library's choice. Falsifier: render
@@ -174,7 +201,7 @@ typedef struct {
   double n;                   /* the next sample, counted from init or the last reset */
   int64_t k;                  /* the cycle of sample n */
   double q, uq, du, e;        /* in cycle k, u = uq + (n - q) du until the cycle ends on sample e */
-  dap_smooth depth, offset;   /* the depth, and the glide that carries a jump of the curve */
+  dap_smooth2 depth, offset;  /* the depth, and the glide that carries a jump of the curve */
   double before;              /* the curve at sample n before the pending changes */
   uint32_t pending, dirty, fresh;
   struct { /* build's scratch, here rather than on Wasm's 16 KiB stack */
@@ -398,7 +425,7 @@ DAP_INLINE void dap_volume_shaper_set(dap_volume_shaper *s, uint32_t param, floa
       s->dirty = 1;
       return;
     }
-    case DAP_VOLUME_SHAPER_DEPTH: dap_smooth_set(&s->depth, dap_clamp(value, 0.0f, 1.0f)); return;
+    case DAP_VOLUME_SHAPER_DEPTH: dap_smooth2_set(&s->depth, dap_clamp(value, 0.0f, 1.0f)); return;
     case DAP_VOLUME_SHAPER_SHAPE: {
       uint32_t shape = dap_volume_shaper_round(value, 0.0f, (float)DAP_VOLUME_SHAPER_CUSTOM);
       if (shape == s->shape) return;
@@ -452,9 +479,9 @@ DAP_INLINE void dap_volume_shaper_reset(dap_volume_shaper *s) {
   s->n = 0.0;
   s->k = 0;
   dap_volume_shaper_resync(s, 0.0);
-  dap_smooth_reset(&s->depth);
-  s->offset.value = s->offset.target = 0.0f;
-  dap_smooth_reset(&s->offset);
+  dap_smooth2_reset(&s->depth);
+  s->offset.value = s->offset.mid = s->offset.target = 0.0f;
+  dap_smooth2_reset(&s->offset);
   s->pending = 0;
   s->fresh = 1;
 }
@@ -478,17 +505,23 @@ DAP_INLINE void dap_volume_shaper_init(dap_volume_shaper *s, float sample_rate, 
   for (uint32_t i = 0; i < s->custom.count; i++) s->custom.x[i] = x[i], s->custom.y[i] = y[i], s->custom.power[i] = power[i];
   s->custom.smooth = smooth;
   s->custom.index = 0;
-  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
-  dap_smooth_init(&s->depth, 1.0f, a, DAP_VOLUME_SHAPER_SNAP);
-  dap_smooth_init(&s->offset, 0.0f, a, DAP_VOLUME_SHAPER_SNAP);
+  float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth2_init(&s->depth, 1.0f, a, DAP_VOLUME_SHAPER_SNAP);
+  dap_smooth2_init(&s->offset, 0.0f, a, DAP_VOLUME_SHAPER_SNAP);
   dap_volume_shaper_reset(s);
   dap_volume_shaper_build(s);
 }
 
-/* Changes since the last sample: rebuild the pieces, and let the glide carry the curve's jump. */
+/* Changes since the last sample: rebuild the pieces, and let the glide carry the curve's jump. The jump enters both
+   stages of the glide, so its slope does not step: at rest the glide starts flat, and under way its slope changes by
+   (1 - a)^2 of the jump, against (1 - a) for a jump in the second stage alone. */
 DAP_INLINE void dap_volume_shaper_apply(dap_volume_shaper *s) {
   if (s->dirty) dap_volume_shaper_build(s);
-  if (s->pending && !s->fresh) s->offset.value += (float)(s->before - dap_volume_shaper_now(s));
+  if (s->pending && !s->fresh) {
+    float jump = (float)(s->before - dap_volume_shaper_now(s));
+    s->offset.value += jump;
+    s->offset.mid += jump;
+  }
   s->pending = 0;
 }
 
@@ -555,11 +588,11 @@ DAP_INLINE void dap_volume_shaper_process(dap_volume_shaper *s, const float *con
   dap_volume_shaper_apply(s);
   s->fresh = 0;
   uint32_t chs = s->channels;
-  if (s->depth.value == 0.0f && !dap_smooth_moving(&s->depth)) {
+  if (s->depth.value == 0.0f && !dap_smooth2_moving(&s->depth)) {
     /* Depth 0: the input passes; the grid and the glide run on. */
-    dap_smooth_next(&s->depth);
-    dap_smooth_next(&s->offset);
-    for (uint32_t i = 1; i < frames && dap_smooth_moving(&s->offset); i++) dap_smooth_next(&s->offset);
+    dap_smooth2_next(&s->depth);
+    dap_smooth2_next(&s->offset);
+    for (uint32_t i = 1; i < frames && dap_smooth2_moving(&s->offset); i++) dap_smooth2_next(&s->offset);
     s->n += (double)frames;
     while (s->n >= s->e) dap_volume_shaper_next_cycle(s);
     for (uint32_t ch = 0; ch < chs; ch++)
@@ -572,13 +605,13 @@ DAP_INLINE void dap_volume_shaper_process(dap_volume_shaper *s, const float *con
   for (uint32_t at = 0; at < frames; at += DAP_VOLUME_SHAPER_CHUNK) {
     uint32_t n = frames - at < DAP_VOLUME_SHAPER_CHUNK ? frames - at : DAP_VOLUME_SHAPER_CHUNK;
     dap_volume_shaper_curve(s, c, n);
-    if (!dap_smooth_moving(&s->depth) && !dap_smooth_moving(&s->offset)) {
-      double d = (double)dap_smooth_next(&s->depth);
-      dap_smooth_next(&s->offset);
+    if (!dap_smooth2_moving(&s->depth) && !dap_smooth2_moving(&s->offset)) {
+      double d = (double)dap_smooth2_next(&s->depth);
+      dap_smooth2_next(&s->offset);
       for (uint32_t i = 0; i < n; i++) g[i] = (float)(1.0 - d * (1.0 - c[i]));
     } else {
       for (uint32_t i = 0; i < n; i++) {
-        double d = (double)dap_smooth_next(&s->depth), o = (double)dap_smooth_next(&s->offset);
+        double d = (double)dap_smooth2_next(&s->depth), o = (double)dap_smooth2_next(&s->offset);
         g[i] = (float)(1.0 - d * (1.0 - dap_volume_shaper_clamp01(c[i] + o)));
       }
     }

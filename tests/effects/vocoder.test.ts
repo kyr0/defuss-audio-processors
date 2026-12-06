@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { vocoder } from '../../src/effects/vocoder.ts';
 import { readFileSync } from 'node:fs';
 import { decodeWav } from '../../site/audio.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { biquadResponse, cookbook, noise, powerAbove, rms, same, sine, SR } from '../dsp.ts';
 
 interface Settings {
@@ -55,24 +55,30 @@ function svf(c: Coefs) {
   return { band: (x: number) => (tick(x), c.k * v1), high: (x: number) => (tick(x), x - c.k * v1 - v2), magnitude: () => c.k * Math.sqrt(Math.max(v1 * v1 - v2 * hp, v1 * v1)) };
 }
 
-/** The glides of c/effects/vocoder.h: lowFrequency, highFrequency and q in log2, gain in dB, the rest linearly, each
- * with the snap of the header. */
-const GLIDES = { lowFrequency: 1e-4, highFrequency: 1e-4, q: 1e-4, flatten: 1e-6, unvoiced: 1e-6, mix: 1e-6, gain: 1e-4 } as const;
+/** The glides of c/effects/vocoder.h: lowFrequency, highFrequency and q in log2, formantShift in semitones, gain in
+ * dB, the rest linearly, each with the snap of the header. */
+const GLIDES = { lowFrequency: 1e-4, highFrequency: 1e-4, q: 1e-4, formantShift: 1e-3, flatten: 1e-6, unvoiced: 1e-6, mix: 1e-6, gain: 1e-4 } as const;
 type Glided = keyof typeof GLIDES;
 const LOG2 = new Set<string>(['lowFrequency', 'highFrequency', 'q']);
-/** One sample of the one-pole of c/lib/smooth.h at 10 ms, in float as the module computes it. */
-const A = f(Math.exp(f(-1 / f(f(0.01) * SR))));
-const glide = (v: number, t: number, snap: number) => {
-  const next = f(t + f(A * f(v - t)));
-  return Math.abs(next - t) <= f(snap) || next === v ? t : next;
+const BANDS = new Set<string>([...LOG2, 'formantShift']);
+/** One sample of the two-stage glide of c/lib/smooth.h (dap_smooth2) at 10 ms, in float as the module computes it:
+ * m = t + a (m - t), then v = m + a (v - m), a = exp(-1 / (0.005 fs)); both take t once both are within the snap, or
+ * once a step changes neither. */
+const A = f(Math.exp(f(-1 / f(f(0.5 * f(0.01)) * SR))));
+type Stage = { v: number; m: number };
+const glide = (g: Stage, t: number, snap: number) => {
+  const m = f(t + f(A * f(g.m - t))), v = f(m + f(A * f(g.v - m)));
+  const done = (Math.abs(f(v - t)) <= f(snap) && Math.abs(f(m - t)) <= f(snap)) || (v === g.v && m === g.m);
+  [g.v, g.m] = done ? [t, t] : [v, m];
 };
 type Event = [frame: number, name: keyof Settings, value: number];
 
 /** The vocoder of c/effects/vocoder.h in double; `events` set parameters at their frame, the glided ones gliding. */
 function model(x: Float32Array[], s: Settings, events: Event[] = []): Float64Array[] {
   const now: Settings = { ...s }, to: Settings = { ...s };
-  const state = Object.fromEntries(Object.keys(GLIDES).map((k) => [k, LOG2.has(k) ? f(Math.log2(f(s[k as Glided]))) : f(s[k as Glided])])) as Record<Glided, number>;
-  const target = { ...state };
+  const start = (k: Glided) => (LOG2.has(k) ? f(Math.log2(f(s[k]))) : f(s[k]));
+  const state = Object.fromEntries(Object.keys(GLIDES).map((k) => [k, { v: start(k as Glided), m: start(k as Glided) }])) as Record<Glided, Stage>;
+  const target = Object.fromEntries(Object.keys(GLIDES).map((k) => [k, start(k as Glided)])) as Record<Glided, number>;
   const { syn, ana, hp } = design(s);
   let { plain, flat } = design(s);
   let att = f(Math.exp(-1 / (f(s.attack) * SR))), rel = f(Math.exp(-1 / (f(s.release) * SR)));
@@ -106,15 +112,15 @@ function model(x: Float32Array[], s: Settings, events: Event[] = []): Float64Arr
         now[name] = to[name] = value;
         if (name === 'attack') att = f(Math.exp(-1 / (f(value) * SR)));
         else if (name === 'release') rel = f(Math.exp(-1 / (f(value) * SR)));
-        else bands = true; // formantShift
       }
     }
-    for (const k of Object.keys(GLIDES) as Glided[])
-      if (state[k] !== target[k]) {
-        state[k] = glide(state[k], target[k], GLIDES[k]);
-        now[k] = state[k] === target[k] ? to[k] : LOG2.has(k) ? f(2 ** state[k]) : state[k];
-        if (LOG2.has(k)) bands = true;
-      }
+    for (const k of Object.keys(GLIDES) as Glided[]) {
+      const g = state[k], t = target[k];
+      if (g.v === t && g.m === t) continue;
+      glide(g, t, GLIDES[k]);
+      now[k] = g.v === t && g.m === t ? to[k] : LOG2.has(k) ? f(2 ** g.v) : g.v;
+      if (BANDS.has(k)) bands = true;
+    }
     if (bands) redesign();
     output();
     const m = f(0.5 * f(x[2]![i]! + x[3]![i]!)), acc = [0, 0], floor = peak.map((p) => Math.max(p * CAP, EPSILON));
@@ -177,7 +183,7 @@ describe('vocoder', () => {
     }
   });
 
-  test('parameters glide to a new value along the one-pole of c/lib/smooth.h (10 ms): band frequencies and q in octaves, gain in dB', async () => {
+  test('parameters glide to a new value along the two-stage glide of c/lib/smooth.h (10 ms): band frequencies and q in octaves, formantShift in semitones, gain in dB', async () => {
     const n = 24000;
     const inputs = [noise(n, 13, 0.3), noise(n, 14, 0.3), noise(n, 15, 0.3), sine(n, 440, 0.5)];
     const events: Event[] = [[3000, 'lowFrequency', 400], [3100, 'q', 3], [3300, 'highFrequency', 3000], [3400, 'formantShift', 4],
@@ -194,7 +200,7 @@ describe('vocoder', () => {
       }
     }
     // A reset during the glides ends them at their values: from the reset on the output is a fresh render of the rest.
-    const glides = { lowFrequency: 300, q: 2, gain: 6, mix: 0.5, flatten: 0.3, unvoiced: 0.7 };
+    const glides = { lowFrequency: 300, q: 2, formantShift: 5, gain: 6, mix: 0.5, flatten: 0.3, unvoiced: 0.7 };
     const reset = await vocoder.render({ sampleRate: SR, input: inputs, events: [...Object.entries(glides).map(([param, value]) => ({ frame: 5000, param, value })), { frame: 5050, reset: true }] });
     const fresh = await vocoder.render({ sampleRate: SR, input: inputs.map((x) => x.subarray(5050)), params: glides });
     reset.forEach((y, c) => expect(same(y.subarray(5050), fresh[c]!)).toBe(true));
@@ -215,6 +221,21 @@ describe('vocoder', () => {
     const silent = { ...vocoder, spec: { ...vocoder.spec, inputs: 2 } }; // the probe's sine as the modulator only
     silent.render = (options) => vocoder.render({ ...options, input: [new Float32Array(options.input![0]!.length), new Float32Array(options.input![0]!.length), ...options.input!] });
     for (const value of [0.25, 0.75]) expect(await clickScore(silent, 'unvoiced', value, { highFrequency: 1000 })).toBeLessThan(3);
+  });
+
+  // plans/2026-12-06_22-30_clicks-everywhere.md: the one-pole glides started at their steepest slope, a corner (gain
+  // from +24 to -24 dB: 11.6 in tests/click.ts' jumpScores; q 2.96, flatten 2.61), and formantShift moved the analysis
+  // bands at once: at flatten 0 a jump scored up to 61.9 and a slow turn 21.5, which its envelope followers did not
+  // smooth. Every glide now runs in two stages and formantShift glides in semitones, the bands recomputed per sample.
+  test('gain, q, flatten and formantShift: jumps and slow turns score below 3', async () => {
+    const cases: [string, number, number, Record<string, number>][] = [
+      ['gain', 24, -24, {}], ['gain', -24, 24, { flatten: 0 }], ['q', 0.25, 4, {}], ['flatten', 0, 1, {}],
+      ['formantShift', 0, 12, { flatten: 0 }], ['formantShift', 0, -12, { flatten: 0 }], ['formantShift', 0, 6, {}],
+    ];
+    for (const [param, from, to, params] of cases) {
+      const s = await jumpScores(vocoder, param, from, to, { params });
+      expect({ param, from, to, params, jump: s.jump < 3, turn: s.turn < 3 }).toEqual({ param, from, to, params, jump: true, turn: true });
+    }
   });
 
   test('the designed bands are log-spaced and adjacent bands cross at -3 dB', () => {

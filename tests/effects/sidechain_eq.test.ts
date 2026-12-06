@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { dynamicEq } from '../../src/effects/dynamic_eq.ts';
 import { sidechainEq } from '../../src/effects/sidechain_eq.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { noise, rms, same, sine, SR } from '../dsp.ts';
 import { DEFAULTS as DYNAMIC, reference, type Settings } from './dynamic_eq_reference.ts';
 
@@ -94,5 +94,17 @@ describe('sidechain_eq', () => {
       expect(same(y.subarray(n), fresh[c]!)).toBe(true);
       expect(same(plain[c]!.subarray(n), fresh[c]!)).toBe(false);
     });
+  });
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no parameter jump or slow turn clicks. Before,
+// tests/click.ts' jumpScores measured q 6.31 / 1.00 (jump / turn), gain 3.90 / 1.02, attack 1.52 / 93.59, release 47.15 / 3.65, detectorQ 8.32 / 1.00 and
+// range at the sine's worst phase 4.21 (2026-12-06).
+describe('sidechainEq: jumps and slow turns', () => {
+  test('the parameters that clicked jump and turn below 3', async () => {
+    for (const [param, from, to] of [['q', 0.1, 10], ['gain', 0, -24], ['attack', 0.5, 0], ['release', 0.08, 0], ['release', 2, 0], ['detectorQ', 2, 0.1], ['range', 24, -24]] as const) {
+      const { jump, turn } = await jumpScores(sidechainEq, param, from, to);
+      expect({ param, from, to, jump: jump < 3, turn: turn < 3 }).toEqual({ param, from, to, jump: true, turn: true });
+    }
   });
 });

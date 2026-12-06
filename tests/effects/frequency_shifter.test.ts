@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { frequencyShifter } from '../../src/effects/frequency_shifter.ts';
 import { createEngine } from '../../src/offline.ts';
 import { RESET } from '../../src/spec.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { compileWasm } from '../cc.ts';
 import { noise, same, sine, SR } from '../dsp.ts';
 
@@ -30,16 +30,21 @@ interface Settings { shift: number; mode: number; mix: number; feedback: number;
 const NEUTRAL: Settings = { shift: 0, mode: 0, mix: 1, feedback: 0, spread: 0 };
 
 type Glide = { frame: number; param: 'mix' | 'feedback'; value: number };
-/** One sample of the one-pole glide of c/lib/smooth.h at 10 ms, in float as the module computes it: v = t + a (v - t),
- * a = exp(-1 / (0.01 fs)), and v = t once |v - t| <= 1e-6 or once a step no longer changes v. */
-const GLIDE = f(Math.exp(f(-1 / f(f(0.01) * SR))));
-const glide = (v: number, t: number) => {
-  const next = f(t + f(GLIDE * f(v - t)));
-  return Math.abs(next - t) <= f(1e-6) || next === v ? t : next;
+/** One sample of the two-stage glide of c/lib/smooth.h (dap_smooth2) at 10 ms, in float as the module computes it:
+ * m = t + a (m - t), then v = m + a (v - m), a = exp(-1 / (0.005 fs)); both take t once both are within the snap of
+ * it, or once a step changes neither. */
+const GLIDE = f(Math.exp(f(-1 / f(f(0.5 * f(0.01)) * SR))));
+type Stage = { v: number; m: number };
+const glide = (g: Stage, t: number, snap: number) => {
+  if (g.v === t && g.m === t) return t;
+  const m = f(t + f(GLIDE * f(g.m - t))), v = f(m + f(GLIDE * f(g.v - m)));
+  const done = (Math.abs(f(v - t)) <= f(snap) && Math.abs(f(m - t)) <= f(snap)) || (v === g.v && m === g.m);
+  [g.v, g.m] = done ? [t, t] : [v, m];
+  return g.v;
 };
 
-/** The shifter of c/effects/frequency_shifter.h in double, both channels; `shifts` are shift events by frame,
- * `glides` mix and feedback events, which glide to their value. */
+/** The shifter of c/effects/frequency_shifter.h in double, both channels; `shifts` are shift events by frame and
+ * `glides` mix and feedback events, each gliding to its value (the shift within 1e-3 Hz, the others within 1e-6). */
 function reference(input: Float32Array[], s: Settings, shifts: { frame: number; value: number }[] = [], glides: Glide[] = []): Float64Array[] {
   const spread = f(s.spread);
   const onePole = (hz: number) => { const g = Math.tan((Math.PI * hz) / SR); return g / (1 + g); };
@@ -59,14 +64,16 @@ function reference(input: Float32Array[], s: Settings, shifts: { frame: number; 
     };
     const qChain = chain(Q2), iChain = chain(I2);
     const rate = (shift: number) => (2 * Math.PI * f(shift) * (ch === 0 ? 1 : 1 - 2 * spread)) / SR;
-    let q = 0, wet = 0, hp = 0, lp = 0, theta = 0, step = rate(s.shift), next = 0, g = 0;
-    const value = { mix: f(s.mix), feedback: f(s.feedback) }, target = { ...value };
+    let q = 0, wet = 0, hp = 0, lp = 0, theta = 0, next = 0, g = 0;
+    const stage = (x: number): Stage => ({ v: f(x), m: f(x) });
+    const value = { mix: stage(s.mix), feedback: stage(s.feedback), shift: stage(s.shift) };
+    const target = { mix: f(s.mix), feedback: f(s.feedback), shift: f(s.shift) };
     const y = new Float64Array(x.length);
     for (let n = 0; n < x.length; n++) {
-      while (next < shifts.length && shifts[next]!.frame <= n) step = rate(shifts[next++]!.value);
+      while (next < shifts.length && shifts[next]!.frame <= n) target.shift = f(shifts[next++]!.value);
       while (g < glides.length && glides[g]!.frame <= n) target[glides[g]!.param] = f(glides[g++]!.value);
-      for (const k of ['mix', 'feedback'] as const) value[k] = glide(value[k], target[k]);
-      const { mix, feedback: fb } = value;
+      const mix = glide(value.mix, target.mix, 1e-6), fb = glide(value.feedback, target.feedback, 1e-6);
+      const step = rate(glide(value.shift, target.shift, 1e-3));
       let v = (wet - hp) * gh, low = v + hp;
       hp = low + v;
       v = (wet - low - lp) * gl;
@@ -165,17 +172,17 @@ describe('frequency_shifter', () => {
     }
   });
 
-  test('mix and feedback glide to a new value along the one-pole of c/lib/smooth.h (10 ms), and a jump does not click', async () => {
+  test('mix and feedback glide to a new value along the two-stage glide of c/lib/smooth.h (10 ms), and a jump does not click', async () => {
     const l = noise(SR / 2, 63, 0.5), r = noise(SR / 2, 64, 0.5), s: Settings = { shift: 137.5, mode: 0, mix: 0.6, feedback: 0.7, spread: 0.3 };
     const glides: Glide[] = [{ frame: 6000, param: 'mix', value: 0.1 }, { frame: 6100, param: 'feedback', value: 0.95 },
       { frame: 6300, param: 'mix', value: 1 }, { frame: 12000, param: 'feedback', value: 0 }, { frame: 14000, param: 'mix', value: 0 }];
     const out = await frequencyShifter.render({ sampleRate: SR, input: [l, r], params: { ...s }, events: glides });
     const ref = reference([l, r], s, [], glides);
     out.forEach((y, c) => expect({ c, ok: maxError(y, ref[c]!) < 1e-5 }).toEqual({ c, ok: true }));
-    // Once the mix has reached 0 the input passes bit for bit again: the glide snaps to its target within 1e-6, 13.8
-    // time constants (6,632 samples) after the event.
-    expect(same(out[0]!.subarray(14000 + 6632), l.subarray(14000 + 6632))).toBe(true);
-    expect(same(out[0]!.subarray(14000 + 6000), l.subarray(14000 + 6000))).toBe(false);
+    // Once the mix has reached 0 the input passes bit for bit again: the glide snaps to its target within 1e-6, on the
+    // 4,005th sample from the event (the float model above; e^-x (1 + x) = 1e-6 at x = 16.7 stage time constants).
+    expect(same(out[0]!.subarray(14000 + 4004), l.subarray(14000 + 4004))).toBe(true);
+    expect(same(out[0]!.subarray(14000 + 3900), l.subarray(14000 + 3900))).toBe(false);
     // A reset during a glide ends it at its value: from the reset on the output is a fresh render of the rest.
     const reset = await frequencyShifter.render({ sampleRate: SR, input: [l, r], params: { ...s },
       events: [{ frame: 9000, param: 'mix', value: 0.2 }, { frame: 9000, param: 'feedback', value: 0.1 }, { frame: 9100, reset: true }] });
@@ -188,6 +195,22 @@ describe('frequency_shifter', () => {
         const score = await clickScore(frequencyShifter, param, value);
         expect({ param, value, smooth: score < 3 }).toEqual({ param, value, smooth: true });
       }
+  });
+
+  // plans/2026-12-06_22-30_clicks-everywhere.md: shift and spread changed the oscillators' rate on the event's sample.
+  // The phase stays continuous, but every partial's slope steps with its frequency, a corner at the test sine's peak:
+  // jump 12.35 in tests/click.ts' jumpScores (shift 0 -> -1000 Hz), spread 7.79 at shift 1000 Hz. The mix's one-pole
+  // started at its steepest slope (3.10 from 0 to 1). Shift and spread now glide too, all four in two stages, and the
+  // shift's glide ends on the rotation a jump would have set (the model test above follows it within 1e-5).
+  test('shift, spread and mix: jumps and slow turns score below 3', async () => {
+    const cases: [string, number, number, Record<string, number>][] = [
+      ['shift', 0, -1000, {}], ['shift', 1000, 0, {}], ['shift', -2000, 2000, { feedback: 0.9 }], ['shift', 0, 300, { mode: 1 }],
+      ['spread', 0, 1, { shift: 1000 }], ['spread', 0, 0.75, { shift: 1000 }], ['mix', 0, 1, {}], ['mix', 1, 0, { shift: 1000 }],
+    ];
+    for (const [param, from, to, params] of cases) {
+      const s = await jumpScores(frequencyShifter, param, from, to, { params });
+      expect({ param, from, to, params, jump: s.jump < 3, turn: s.turn < 3 }).toEqual({ param, from, to, params, jump: true, turn: true });
+    }
   });
 
   test('feedback 0.95 stays bounded where the loop without its band limit diverges', async () => {

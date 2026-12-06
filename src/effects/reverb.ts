@@ -4,9 +4,10 @@ import { defineProcessor } from '../processor.ts';
 /** Vital's reverb (not effects/plate): a 16-line feedback delay network, stereo in and out. `decay` is the T60 of the
  * tank loss in seconds; cutoffs are MIDI notes (Hz = 8.1758 * 2^(note / 12)) of the input band and the damping
  * shelves, whose gains are in dB; `chorusAmount` and `chorusFrequency` modulate the lines; `size` scales them by
- * 2^(4 size - 3); `delay` is the predelay in seconds; `wet` an equal-power crossfade. Changes apply every 64 samples;
- * a size change crossfades the lines' reads over 10 ms, and chorusAmount glides with a 30 ms one-pole (this port's,
- * against Vital's clicks). */
+ * 2^(4 size - 3); `delay` is the predelay in seconds; `wet` an equal-power crossfade. Changes apply every 64 samples
+ * and glide without a click (this port's, against Vital's clicks): wet and the shelves' gains per sample over 10 ms,
+ * decay and the cutoffs over 10 ms in steps of 64 samples, chorusAmount over 30 ms; a size or predelay change
+ * crossfades two reads over 10 ms. */
 export const reverb = defineProcessor({
   name: 'reverb',
   wasm: new URL('../../wasm/effects/reverb.wasm', import.meta.url),

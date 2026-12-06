@@ -5,7 +5,7 @@ import { multibandCompressor as compressor } from '../../src/effects/multiband_c
 import { linkwitzRileyFilter as glidingLr } from '../../src/filters/linkwitz_riley_filter.ts';
 import { defineProcessor } from '../../src/processor.ts';
 import { compileWasm } from '../cc.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
@@ -128,17 +128,19 @@ describe('multiband_compressor (Vital port)', () => {
     expect(same(dry!, x)).toBe(true);
   });
 
-  test('a gain glides in dB with a 30 ms time constant, one step per block, each block ramping to its step', async () => {
+  test('a gain glides in dB through the two-stage 30 ms glide, one step per block, each block ramping to its step', async () => {
     // From the boundary after the event, block k ramps the magnitude linearly from block k - 1's point to its own,
-    // point k = 2^(d_k / 6.02) with d_k = 6 + (0 - 6) a^(k + 1), a = exp(-64 / (0.03 s 48 kHz)) (one step of the
-    // one-pole per block). Measured within 3e-6 relative of that model (Vital's exp2 polynomial, the float32 glide).
+    // point k = 2^(d_k / 6.02) with d_k = 6 + (0 - 6) a^n (1 + n (1 - a)), n = k + 1, a = exp(-64 / (0.015 s 48 kHz)):
+    // one step per block of c/lib/smooth.h's two one-poles in series, each with half of the 30 ms. Measured within
+    // 3e-6 relative of that model (Vital's exp2 polynomial, the float32 glide).
     const x = noise(8192, 5, 0.5);
     const neutral = { enabledBands: 3, bandUpperRatio: 0, bandLowerRatio: 0, bandGain: 0 };
     const [y] = await compressor.render({
       sampleRate: SR, input: [x], params: neutral, events: [{ frame: 100, param: 'bandGain', value: 6 }],
     });
     expect(same(y!.subarray(64, 128), x.subarray(64, 128))).toBe(true);
-    const a = Math.exp(-64 / (0.03 * SR)), point = (k: number) => (k < 0 ? 1 : 10 ** ((6 - 6 * a ** (k + 1)) / 20));
+    const a = Math.exp(-64 / (0.015 * SR)), remains = (n: number) => a ** n * (1 + n * (1 - a));
+    const point = (k: number) => (k < 0 ? 1 : 10 ** ((6 - 6 * remains(k + 1)) / 20));
     let worst = 0;
     for (let n = 128; n < x.length; n++) {
       const k = Math.floor((n - 128) / 64), j = (n - 128) % 64;
@@ -309,6 +311,18 @@ describe("multiband_compressor crossovers (lowCrossover, highCrossover: this por
       expect(same(await at(800, 1700), octave)).toBe(false); // above the octave: applied as set
       // 1000 Hz is exactly an octave above 500 Hz, so only the low crossover differs, which the high band layout skips.
       expect(same(await at(500, 1000), await at(120, 1000))).toBe(enabledBands === 2);
+    }
+  });
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no parameter jump or slow turn clicks. Before,
+// tests/click.ts' jumpScores measured lowLowerThreshold 7.89 / 1.16 (jump / turn), bandUpperThreshold 4.92 / 1.03 and bandLowerThreshold 3.95 / 1.00
+// (2026-12-06): the one-pole glide started at its steepest, where the lower threshold's lift leaves its clamp at 32.
+describe('compressor: jumps and slow turns', () => {
+  test('the parameters that clicked jump and turn below 3', async () => {
+    for (const [param, from, to] of [['lowLowerThreshold', 12, -100], ['bandUpperThreshold', 12, -100], ['bandLowerThreshold', 12, -100], ['lowGain', 30, -30]] as const) {
+      const { jump, turn } = await jumpScores(compressor, param, from, to);
+      expect({ param, from, to, jump: jump < 3, turn: turn < 3 }).toEqual({ param, from, to, jump: true, turn: true });
     }
   });
 });

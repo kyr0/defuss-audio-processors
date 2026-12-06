@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { envelopeFollower } from '../../src/modulators/envelope_follower.ts';
+import { jumpScores } from '../click.ts';
 import { noise, same, sine, SR } from '../dsp.ts';
 import { coefficient } from '../lib/dynamics_reference.ts';
 
@@ -134,5 +135,39 @@ describe('envelope_follower', () => {
     const fresh = await envelopeFollower.render({ sampleRate: SR, input: [l.subarray(n), r.subarray(n)], params });
     expect(same(reset[0]!.subarray(n), fresh[0]!)).toBe(true);
     expect(same(plain[0]!.subarray(n), fresh[0]!)).toBe(false);
+  });
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no parameter jump or slow turn clicks; the
+// output is scored as a gain on the test sine. Before, tests/click.ts' jumpScores measured attack 89.85 / 2.78 (jump /
+// turn), release 1.00 / 4.10, low 40.31 / 151.89, high 59.28 / 17.06 (2026-12-06).
+describe('envelope_follower: glides', () => {
+  test('attack, release, low and high jump and turn below 3 where they clicked', async () => {
+    for (const [param, from, to] of [['attack', 1, 0], ['release', 5, 0], ['low', 0, -100], ['low', -60, -25], ['high', 0, 12], ['high', 12, -60]] as const) {
+      const { jump, turn } = await jumpScores(envelopeFollower, param, from, to, { asGain: true });
+      expect({ param, from, to, jump: jump < 3, turn: turn < 3 }).toEqual({ param, from, to, jump: true, turn: true });
+    }
+  });
+
+  test('a new low or high maps at once, and the output glides onto the new map through the two-stage 10 ms glide', async () => {
+    // A steady level of -20 dB (the follower reaches it exactly): low -60 maps it to 2/3, low -30 to 1/3. From the
+    // change on, the output is the new map plus the old map's difference times a^n (1 + n (1 - a)), n = k + 1 on the
+    // k-th sample, a = exp(-1 / (0.005 fs)): c/lib/smooth.h's two one-poles in series.
+    const x = steps([0.5, f(0.1)]), at = 12_001, a = Math.exp(-1 / (0.005 * SR));
+    const level = 20 * Math.log10(f(0.1));
+    for (const [param, value, before, after] of [['low', -30, map(level, DEFAULTS), map(level, { ...DEFAULTS, low: -30 })],
+      ['high', -10, map(level, DEFAULTS), map(level, { ...DEFAULTS, high: -10 })]] as const) {
+      const [y] = await envelopeFollower.render({ sampleRate: SR, input: [x, x], events: [{ frame: at, param, value }] });
+      let worst = 0;
+      for (let k = 0; k < 4_000; k++) {
+        const n = k + 1, model = after + (before - after) * a ** n * (1 + n * (1 - a));
+        worst = Math.max(worst, Math.abs(y![at + k]! - model));
+      }
+      expect({ param, worst: worst < 1e-6 }).toEqual({ param, worst: true });
+      expect(y![at - 1]!).toBeCloseTo(before, 6);
+      // the glide ends on the new map: from then on the output is that of a render held at the new setting
+      const [held] = await envelopeFollower.render({ sampleRate: SR, input: [x, x], params: { [param]: value } });
+      expect(same(y!.subarray(at + 4_000), held!.subarray(at + 4_000))).toBe(true);
+    }
   });
 });

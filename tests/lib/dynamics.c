@@ -16,3 +16,7 @@ EXPORT(reduction) float t_reduction(float level, float threshold, float ratio, f
   dap_dyn_curve_set(&c, threshold, ratio, knee);
   return dap_dyn_reduction(&c, level);
 }
+static dap_smooth2 glide;
+EXPORT(glide_init) void t_glide_init(float coefficient, float sample_rate) { dap_dyn_glide_init(&glide, coefficient, sample_rate); }
+EXPORT(glide_set) void t_glide_set(float coefficient) { dap_smooth2_set(&glide, coefficient); }
+EXPORT(glide_next) float t_glide_next(void) { return dap_smooth2_next(&glide); }

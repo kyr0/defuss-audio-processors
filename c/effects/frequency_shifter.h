@@ -43,19 +43,27 @@
    -0 into +0). The dry path has no delay; the wet path has the allpass phase of the I chain, so dry and wet mixed
    comb at low frequencies, which is part of the effect.
 
-   Glides: mix and feedback move to a new value along the one-pole of c/lib/smooth.h (10 ms time constant, linear,
-   taking the value within 1e-6), read per sample; a value that does not move is used as it is, so a constant setting
-   computes what it computed before. Why they glide and shift and spread do not: a step in mix or feedback steps the
-   output's level or the loop's gain, while shift and spread change the oscillators' rotation, not their phase, so a
-   jump in either is a jump in frequency without a step in the signal. A glide of the shift would also sweep it
-   through every frequency in between, which is an effect of its own. VERIFIED (click probe of tests/click.ts,
-   2026-12-06): a jump from the default to 25% and 75% of the range scored mix 913.7 and 303.9, feedback 213.6 and
-   701.3 before the glides, 2.84 and 1.60, 1.43 and 2.32 with them; shift scores 2.39 and 1.00, spread 1.00 and 1.00
-   without one. A full-range mix jump from 1 to 0 at shift 0 still scores 3.46: the one-pole's slope steps by
-   (1 - a) on its first sample, and wet and dry differ there by the allpass phase alone.
+   Glides: mix, feedback, shift and spread move to a new value along the two-stage glide of c/lib/smooth.h
+   (dap_smooth2, 10 ms, linearly: the shift in Hz within 1e-3 Hz, the others within 1e-6), read per sample. While the
+   shift or the spread moves, both oscillators' rotations are recomputed per sample from the glided values (a cos and
+   a sin in double per channel); at the glide's end they are the rotations set for the target, bit for bit. Whether
+   any glide moves is tested once per process call: at rest the loop reads the values as constants, as before the
+   glides, without a test per sample (a single extra test per sample cost this module x1.11 in Bun, c/lib/smooth.h).
+   Why the shift glides: shift and spread change the oscillators' rotation, not their phase, so the output stays
+   continuous, but each partial's slope is proportional to its frequency, so a jump of frequency at a partial's crest
+   is a corner. VERIFIED (2026-12-07, jumpScores of tests/click.ts, as in c/effects/adaa_saturate.h; jump / slow turn,
+   below 3 is smooth): applied on the event's sample, shift from 0 to -1000 Hz scored 12.35 / 1.00 and spread at shift
+   1000 Hz 7.79 / 1.00; the mix's one-pole, whose slope is largest on a jump's first sample, 3.10 / 1.02 from 0 to 1.
+   With the glides: shift 1.00 / 1.00, spread 1.00 / 1.00 (at shift 1000 Hz), mix 1.03 / 1.00, feedback 1.11 / 1.02;
+   with feedback 0.9 or in ring mode at most 1.10 (tmp/probe.ts of unit c-sat). Why a glide rather than a jump: the
+   glide sweeps through the frequencies in between, but within 10 ms, where the ear hears the change of shift and not a
+   sweep; a crossfade between two oscillators would not click either, but would comb while both sound.
+   Earlier record: VERIFIED (clickScore of tests/click.ts, 2026-12-06): a jump from the default to 25% and 75% of the
+   range scored mix 913.7 and 303.9, feedback 213.6 and 701.3 before the first glides (one-poles), 2.84 and 1.60, 1.43
+   and 2.32 with them.
 
    Parameters: shift (Hz, -2000 to 2000, default 0), mode (0 shift, 1 ring), mix (0 to 1, 1), feedback (0 to 0.95, 0),
-   spread (0 to 1, 0). A change of shift, spread or mode applies on the next sample; mix and feedback glide from it.
+   spread (0 to 1, 0). A change of mode applies on the next sample; the others glide from it.
    A reset clears the chains, the feedback and its filters, ends the glides at their values, and returns the
    oscillators to theta = 0. No latency. The design band scales with the sample rate: the phase error
    stays within 0.71 degrees from 4.6e-4 fs to 0.4995 fs (22 Hz to 23,978 Hz at 48 kHz); outside it the other
@@ -73,15 +81,27 @@
    for a 100 Hz sine shifted by -0.1 Hz, 1.9 for DC at 0.1 Hz, 1.4 for a Nyquist tone at 0.01 Hz and 5.2 for noise
    at 2000 Hz. The SIMD128 build equals the scalar build bit for bit in random block splits with parameter events, a
    reset and a decay through the flush threshold. Dropping the Q chain's extra sample of delay, flipping the sign of
-   Q sin, or removing the loop filter each fail these tests. Mix and feedback events glide as the model's float
-   one-pole does within 1e-5, and mix 0 passes the input bit for bit again once its glide has ended; a reset during
-   the glides gives, from the reset on, the samples of a fresh render at their values.
+   Q sin, or removing the loop filter each fail these tests. Mix, feedback and shift events glide as the model's float
+   two-stage glide does within 1e-5 (the model's shift events glide too, so the shift model test also checks the
+   shift's glide; both fail against 3d87fea's build), and mix 0 passes the input bit for bit again once its glide has
+   ended, 4,005 samples after a jump from 1; a reset during the glides gives, from the reset on, the samples of a fresh
+   render at their values. Shift, spread and mix jumps and slow turns score below 3 (jumpScores; fails against
+   3d87fea's build).
    VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders (tmp/base build, Object.is per
    sample): the defaults; shift 300; shift -1200, mix 0.6, feedback 0.7, spread 0.3; ring mode at mix 0.25 and
    feedback 0.95; mix 0 with feedback; 44.1 and 96 kHz; shift, spread and mode events. scripts/ab.mjs (20 rounds,
    stereo, defaults, load average about 8): 13.37 -> 13.39 ns per sample in Node 26.13.1, 11.61 -> 11.88 in Bun
    1.4.3, identical output; with feedback gliding all the time (an event every 4,800 samples) 13.90 -> 13.28 and
-   12.50 -> 12.35, within the noise. */
+   12.50 -> 12.35, within the noise.
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   Object.is per sample through both builds' render()): the defaults; shift 300; shift -1200, mix 0.6, feedback 0.7,
+   spread 0.3; ring mode at mix 0.25, feedback 0.95, shift 50; mix 0 with feedback 0.5 and shift 100; shift 2000 with
+   spread 1; each at 44.1, 48 and 96 kHz on noise and sines with -0, a subnormal and a sample at +12 dBFS (18 renders).
+   scripts/ab.mjs against 3d87fea's build (2026-12-07, 20 rounds of 1 s after 20 s of warm-up, median ns per sample,
+   stereo, Node 26.13.1 / Bun 1.4.3, load average about 13): the defaults 12.12 -> 12.19 / 12.70 -> 12.61 (x1.006 /
+   x0.993); shift 300, feedback 0.7, mix 0.6 12.57 -> 12.10 / 12.45 -> 12.45 (x0.963 / x1.000); identical output.
+   With an event every 4,800 samples toggling the shift between 100 and 300 Hz, so that it glides most of the time,
+   11.85 -> 12.97 / 11.89 -> 13.45 (x1.09 / x1.13). */
 #ifndef DAP_FREQUENCY_SHIFTER_H
 #define DAP_FREQUENCY_SHIFTER_H
 
@@ -102,7 +122,8 @@ enum {
 enum { DAP_FREQUENCY_SHIFTER_SSB = 0, DAP_FREQUENCY_SHIFTER_RING = 1 };
 
 #define DAP_FS_SECTIONS 4u
-#define DAP_FREQUENCY_SHIFTER_SNAP 1e-6f /* mix and feedback: closer than this, a glide takes its target */
+#define DAP_FREQUENCY_SHIFTER_SNAP 1e-6f /* mix, feedback and spread: closer than this, a glide takes its target */
+#define DAP_FREQUENCY_SHIFTER_SNAP_HZ 1e-3f /* the shift's, in Hz */
 
 /* Niemitalo's a^2 per section: lane 0 and 2 the Q chain, 1 and 3 the I chain. */
 #define DAP_FS_Q(a) ((float)((a) * (a)))
@@ -117,7 +138,8 @@ typedef struct {
   float sample_rate;
   float shift, mix, feedback, spread;
   uint32_t mode;
-  dap_smooth s_mix, s_feedback; /* the mix and the feedback as they glide toward mix and feedback */
+  dap_smooth2 s_mix, s_feedback; /* the mix and the feedback as they glide toward mix and feedback */
+  dap_smooth2 s_shift, s_spread; /* the shift and the spread as they glide; rc and rs follow them */
   /* allpass sections: [section][lane] past inputs and outputs, lanes as in dap_frequency_shifter_a2 */
   float x1[DAP_FS_SECTIONS][4], x2[DAP_FS_SECTIONS][4], y1[DAP_FS_SECTIONS][4], y2[DAP_FS_SECTIONS][4];
   float q[2];            /* the Q chain's last output per channel: its extra sample of delay */
@@ -129,8 +151,8 @@ typedef struct {
 } dap_frequency_shifter;
 
 /* The per-sample rotations of both oscillators: the shift on the left, shift (1 - 2 spread) on the right. */
-DAP_INLINE void dap_frequency_shifter_rotation(dap_frequency_shifter *f) {
-  double hz[2] = { (double)f->shift, (double)f->shift * (1.0 - 2.0 * (double)f->spread) };
+DAP_INLINE void dap_frequency_shifter_rotation(dap_frequency_shifter *f, float shift, float spread) {
+  double hz[2] = { (double)shift, (double)shift * (1.0 - 2.0 * (double)spread) };
   for (int ch = 0; ch < 2; ch++) {
     double w = 2.0 * DAP_PI * hz[ch] / (double)f->sample_rate;
     f->rc[ch] = cos(w);
@@ -140,16 +162,18 @@ DAP_INLINE void dap_frequency_shifter_rotation(dap_frequency_shifter *f) {
 
 DAP_INLINE void dap_frequency_shifter_set(dap_frequency_shifter *f, uint32_t param, float value) {
   switch (param) {
-    case DAP_FREQUENCY_SHIFTER_SHIFT: f->shift = dap_clamp(value, -2000.0f, 2000.0f); break;
-    case DAP_FREQUENCY_SHIFTER_SPREAD: f->spread = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_FREQUENCY_SHIFTER_SHIFT: dap_smooth2_set(&f->s_shift, f->shift = dap_clamp(value, -2000.0f, 2000.0f)); break;
+    case DAP_FREQUENCY_SHIFTER_SPREAD: dap_smooth2_set(&f->s_spread, f->spread = dap_clamp(value, 0.0f, 1.0f)); break;
     case DAP_FREQUENCY_SHIFTER_MODE: f->mode = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f); return;
-    case DAP_FREQUENCY_SHIFTER_MIX: dap_smooth_set(&f->s_mix, f->mix = dap_clamp(value, 0.0f, 1.0f)); return;
+    case DAP_FREQUENCY_SHIFTER_MIX: dap_smooth2_set(&f->s_mix, f->mix = dap_clamp(value, 0.0f, 1.0f)); return;
     case DAP_FREQUENCY_SHIFTER_FEEDBACK:
-      dap_smooth_set(&f->s_feedback, f->feedback = dap_clamp(value, 0.0f, 0.95f));
+      dap_smooth2_set(&f->s_feedback, f->feedback = dap_clamp(value, 0.0f, 0.95f));
       return;
     default: return;
   }
-  dap_frequency_shifter_rotation(f);
+  /* While fresh the rotation applies at once; otherwise the process loop glides it from sample to sample. */
+  if (!dap_smooth2_moving(&f->s_shift) && !dap_smooth2_moving(&f->s_spread))
+    dap_frequency_shifter_rotation(f, f->shift, f->spread);
 }
 
 DAP_INLINE void dap_frequency_shifter_reset(dap_frequency_shifter *f) {
@@ -160,8 +184,11 @@ DAP_INLINE void dap_frequency_shifter_reset(dap_frequency_shifter *f) {
     f->c[ch] = 1.0;
     f->s[ch] = 0.0;
   }
-  dap_smooth_reset(&f->s_mix);
-  dap_smooth_reset(&f->s_feedback);
+  dap_smooth2_reset(&f->s_mix);
+  dap_smooth2_reset(&f->s_feedback);
+  dap_smooth2_reset(&f->s_shift);
+  dap_smooth2_reset(&f->s_spread);
+  dap_frequency_shifter_rotation(f, f->shift, f->spread);
 }
 
 DAP_INLINE float dap_frequency_shifter_one_pole_g(double hz, float sample_rate) {
@@ -177,9 +204,11 @@ DAP_INLINE void dap_frequency_shifter_init(dap_frequency_shifter *f, float sampl
   f->mix = 1.0f;
   f->feedback = 0.0f;
   f->spread = 0.0f;
-  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
-  dap_smooth_init(&f->s_mix, f->mix, a, DAP_FREQUENCY_SHIFTER_SNAP);
-  dap_smooth_init(&f->s_feedback, f->feedback, a, DAP_FREQUENCY_SHIFTER_SNAP);
+  float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth2_init(&f->s_mix, f->mix, a, DAP_FREQUENCY_SHIFTER_SNAP);
+  dap_smooth2_init(&f->s_feedback, f->feedback, a, DAP_FREQUENCY_SHIFTER_SNAP);
+  dap_smooth2_init(&f->s_shift, 0.0f, a, DAP_FREQUENCY_SHIFTER_SNAP_HZ);
+  dap_smooth2_init(&f->s_spread, f->spread, a, DAP_FREQUENCY_SHIFTER_SNAP);
   dap_frequency_shifter_set(f, DAP_FREQUENCY_SHIFTER_SHIFT, 0.0f);
   dap_frequency_shifter_reset(f);
 }
@@ -207,9 +236,10 @@ DAP_INLINE void dap_frequency_shifter_rotate(dap_frequency_shifter *f) {
   }
 }
 
-/* l, r in; out_l, out_r out (they may alias the inputs). */
-DAP_INLINE void dap_frequency_shifter_process(dap_frequency_shifter *f, const float *l, const float *r, float *out_l,
-                                              float *out_r, uint32_t frames) {
+/* The process loop; `glide` (a constant in each of its two instances) advances the four glides per sample, else their
+   values are constant for the call. */
+DAP_INLINE void dap_frequency_shifter_run(dap_frequency_shifter *f, const float *l, const float *r, float *out_l,
+                                          float *out_r, uint32_t frames, const int glide) {
   const int ring = f->mode == DAP_FREQUENCY_SHIFTER_RING;
 #ifdef __wasm_simd128__
   dap_f32x4 a2[DAP_FS_SECTIONS], x1[DAP_FS_SECTIONS], x2[DAP_FS_SECTIONS], y1[DAP_FS_SECTIONS], y2[DAP_FS_SECTIONS];
@@ -219,8 +249,16 @@ DAP_INLINE void dap_frequency_shifter_process(dap_frequency_shifter *f, const fl
     y1[j] = dap_lib4_load(f->y1[j]), y2[j] = dap_lib4_load(f->y2[j]);
   }
 #endif
+  float feedback = f->s_feedback.value, mix = f->s_mix.value;
   for (uint32_t i = 0; i < frames; i++) {
-    const float feedback = dap_smooth_next(&f->s_feedback), mix = dap_smooth_next(&f->s_mix), dry = 1.0f - mix;
+    if (glide) {
+      feedback = dap_smooth2_next(&f->s_feedback), mix = dap_smooth2_next(&f->s_mix);
+      if (dap_smooth2_moving(&f->s_shift) || dap_smooth2_moving(&f->s_spread)) {
+        float shift = dap_smooth2_next(&f->s_shift), spread = dap_smooth2_next(&f->s_spread);
+        dap_frequency_shifter_rotation(f, shift, spread);
+      }
+    }
+    const float dry = 1.0f - mix;
     const int bypass = mix == 0.0f;
     float xl = l[i], xr = r[i];
     float ul = xl + feedback * dap_frequency_shifter_loop(f, 0);
@@ -262,6 +300,19 @@ DAP_INLINE void dap_frequency_shifter_process(dap_frequency_shifter *f, const fl
     dap_lib4_store(f->y1[j], y1[j]), dap_lib4_store(f->y2[j], y2[j]);
   }
 #endif
+}
+
+/* l, r in; out_l, out_r out (they may alias the inputs). Whether a glide moves is checked once per call: at rest the
+   loop reads constants, as before the glides. */
+DAP_INLINE void dap_frequency_shifter_process(dap_frequency_shifter *f, const float *l, const float *r, float *out_l,
+                                              float *out_r, uint32_t frames) {
+  if (!frames) return;
+  f->s_mix.fresh = f->s_feedback.fresh = f->s_shift.fresh = f->s_spread.fresh = 0; /* from now on a change glides */
+  if (dap_smooth2_moving(&f->s_mix) || dap_smooth2_moving(&f->s_feedback) || dap_smooth2_moving(&f->s_shift) ||
+      dap_smooth2_moving(&f->s_spread))
+    dap_frequency_shifter_run(f, l, r, out_l, out_r, frames, 1);
+  else
+    dap_frequency_shifter_run(f, l, r, out_l, out_r, frames, 0);
 }
 
 #endif

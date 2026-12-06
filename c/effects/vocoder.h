@@ -84,33 +84,47 @@
 
    SIMD: four bands per vector (the bands are independent), B padded to a multiple of 4 with lanes that repeat the
    last band and weigh 0; the neighbors come from lane shuffles across vectors. Each sample runs the modulator's
-   bands, then each carrier channel's bands and envelopes, then the weighted sums. bands, attack, release and
-   formantShift take effect on the next sample (coefficients are recomputed on a change, filter states keep their
-   values); the others glide (below). mix 0 at gain 0 dB passes the carrier bit for bit once their glides have ended;
+   bands, then each carrier channel's bands and envelopes, then the weighted sums. bands, attack and release take
+   effect on the next sample (coefficients are recomputed on a change, filter states keep their values); the others
+   glide (below). mix 0 at gain 0 dB passes the carrier bit for bit once their glides have ended;
    the filters keep running. No latency.
 
-   Glides: lowFrequency, highFrequency and q move to a new value along the one-pole of c/lib/smooth.h (10 ms time
-   constant) in log2, so a sweep of the band range or of q is even in octaves; gain in dB; flatten, unvoiced and mix
-   linearly. While lowFrequency, highFrequency or q moves, every band's coefficients, the unvoiced highpass and both
-   normalizations are recomputed on each sample from the gliding value, and from the value as set on the sample the
-   glide ends, so the bands then equal those of a jump. A value that does not move is used as it is: a constant setting
-   computes what it computed before. A reset ends every glide at its value. Why per sample rather than a jump: the TPT
-   SVFs keep their states across a coefficient change, but a jump moves every band at once, which steps the output;
-   recomputed per sample the bands sweep. Why bands, attack, release and formantShift do not glide: bands is an integer,
-   and the others change only how the modulator's envelopes move, which the followers already smooth. VERIFIED (click
-   probe of tests/click.ts, 2026-12-06; jumps from the default to 25% and 75% of the range, before and after the
-   glides): gain 425.8 and 425.3 -> 2.08 and 0.30; lowFrequency 142.5 and 274.5 -> 1.10 and 1.20; highFrequency 52.7 and
-   7.1 -> 0.74 and 1.01; q 47.7 and 210.6 -> 0.97 and 0.97; flatten 349.6 and 220.7 -> 0.60 and 0.59; mix 394.5 and
-   141.9 -> 1.21 and 0.97. unvoiced scores 1.0 on the probe, whose 220 Hz sine lies far below the highpass at 8 kHz;
-   with highFrequency 1 kHz and a silent carrier it scored 81.5 and 297.9, with the glide 0.82 and 0.48. attack, release
-   and formantShift score 1.00 to 1.01 without a glide; bands still scores 13.3 and 231.4 (an integer). A full-range
-   gain jump to -24 dB scores 3.70 (16 bands; 3.12 at 32): the one-pole's slope steps on its first sample by (1 - a)
-   times the jump, and a drop in dB is steepest at its start. Cost (glide-timing probe after scripts/ab.mjs, Node
-   26.13.1 and Bun 1.4.3, an event every 4,800 samples, so a glide always runs; ns per sample and channel): lowFrequency
-   gliding 12.8 -> 111.6 and 12.1 -> 102.5 (x8.7, x8.4), 23.1 -> 203.4 at 32 bands (x8.8); q gliding 15.3 -> 117.9 and
-   13.3 -> 116.8; mix gliding x1.05 and x1.09; gain gliding x1.09 in Node. The band glides cost because each sample
-   computes, per band, exp, two tan and two sin in double: about 2% of one core (4% at 32 bands) for the four inputs at
-   48 kHz, and only for the about 100 ms a glide takes to end (within 1e-4 octaves).
+   Glides: lowFrequency, highFrequency and q move to a new value along the two-stage glide of c/lib/smooth.h
+   (dap_smooth2, 10 ms) in log2, so a sweep of the band range or of q is even in octaves; formantShift in semitones;
+   gain in dB; flatten, unvoiced and mix linearly. While lowFrequency, highFrequency, q or formantShift moves, every
+   band's coefficients, the unvoiced highpass and both normalizations are recomputed on each sample from the gliding
+   value, and from the value as set on the sample the glide ends, so the bands then equal those of a jump. A value that
+   does not move is used as it is: a constant setting computes what it computed before. A reset ends every glide at
+   its value. Why per sample rather than a jump: the TPT SVFs keep their states across a coefficient change, but a jump
+   moves every band at once, which steps the output; recomputed per sample the bands sweep. Why two stages rather than
+   a one-pole: the one-pole's slope is largest on a jump's first sample, a corner. Why bands, attack and release do
+   not glide: bands is an integer, and attack and release change only how fast the envelope followers move; they score
+   1.00 on 220 Hz, 1 kHz and 4 kHz test tones at flatten 0 (tmp/probe-hz.ts of unit c-sat, 2026-12-07).
+   VERIFIED (clickScore of tests/click.ts, 2026-12-06; jumps from the default to 25% and 75% of the range, before and
+   after the first, one-pole glides): gain 425.8 and 425.3 -> 2.08 and 0.30; lowFrequency 142.5 and 274.5 -> 1.10 and
+   1.20; highFrequency 52.7 and 7.1 -> 0.74 and 1.01; q 47.7 and 210.6 -> 0.97 and 0.97; flatten 349.6 and 220.7 ->
+   0.60 and 0.59; mix 394.5 and 141.9 -> 1.21 and 0.97. unvoiced scores 1.0 on the probe, whose 220 Hz sine lies far
+   below the highpass at 8 kHz; with highFrequency 1 kHz and a silent carrier it scored 81.5 and 297.9, with the glide
+   0.82 and 0.48.
+   Clicks (plans/2026-12-06_22-30_clicks-everywhere.md). VERIFIED (2026-12-07, jumpScores of tests/click.ts, as in
+   c/effects/adaa_saturate.h; jump / slow turn, below 3 is smooth): with one-poles, gain from +24 to -24 dB scored
+   11.64 / 1.11, q 2.96 and flatten 2.61; formantShift, applied on its event's sample, 1.15 / 1.29 at the defaults but
+   at flatten 0 up to 61.9 / 21.5 on the 220 Hz test tone and 15.8 on a 1 kHz tone: the analysis bands' coefficients
+   step, and their envelope followers do not hide it (the argument this header gave before, falsified). With the
+   two-stage glides gain 1.00 / 1.00, q 1.11 / 1.26, flatten 1.00 / 1.00, mix 1.02 / 1.00, lowFrequency 1.84 / 1.97,
+   highFrequency 1.58 / 1.53, formantShift 1.00 / 1.29 and at flatten 0 at most 1.08 (jump). bands keeps 7.80 / 140.84:
+   an integer count, which re-voices the module. Two slow turns stay above 3 on test tones other than the survey's
+   220 Hz, and are sweeps, not clicks: formantShift from -12 to +12 at flatten 0 turns 3.36 on a 1 kHz tone (jump
+   0.61) and 3.43 back (0.49), whose largest second difference, 3.98e-2, lies below that of the render held at 0
+   semitones, 4.50e-2 (at 4 kHz: 5.50e-1 against 5.67e-1 held at +3); highFrequency from 8 to 1 kHz on a 4 kHz tone
+   turns 4.39 (jump 0.46) as the top band and the unvoiced highpass cross the tone (tmp/sweep.ts of unit c-sat).
+   Cost (tmp/glide-cost.mjs of unit c-sat, scripts/ab.mjs's method, 2026-12-07, an event every 4,800 samples, so a
+   glide runs most of the time; ns per sample and channel, Node 26.13.1 / Bun 1.4.3): formantShift between 0 and 4
+   12.59 -> 67.83 / 12.85 -> 64.27 (x5.4 / x5.0); gain between 0 and 6 dB 13.01 -> 13.87 / 12.60 -> 13.87. Earlier, for
+   the one-poles (2026-12-06): lowFrequency gliding 12.8 -> 111.6 and 12.1 -> 102.5 (x8.7, x8.4), 23.1 -> 203.4 at 32
+   bands (x8.8); q 15.3 -> 117.9 and 13.3 -> 116.8. The band glides cost because each sample computes, per band, exp,
+   two tan and two sin in double: about 2% of one core (4% at 32 bands) for the four inputs at 48 kHz, and only until
+   the glide ends: about 63 ms for a jump of two octaves within 1e-4 octaves, or of 24 semitones within 1e-3 (computed).
 
    Parameters: bands (8 to 32, rounded), lowFrequency (Hz, 50 to 1000), highFrequency (Hz, 1000 to 16000), q (0.25 to
    4), attack (s, 0.0005 to 0.1), release (s, 0.005 to 0.5), formantShift (semitones, -12 to 12), flatten (0 to 1),
@@ -138,16 +152,25 @@
    highpass of the modulator within 1e-5; mix 0 passes the carrier bit for bit. With the rectifier envelopes, using
    Q3 / 2, the synthesis centers for the analysis bands at a formant shift, the band's own envelope as the limit, or
    no floor failed these tests (checked by mutation before 2026-12-05). With events of every glided parameter (and
-   formantShift and attack between them), at 16 and 32 bands, the output follows the model with the float one-pole
-   in its domain within 2e-5 of the peak; the model with a jump instead of a glide, or a 5 ms time constant, fails.
-   A reset during six glides gives, from the reset on, the samples of a fresh render at their values (bit for bit;
-   without the recomputation at the reset it fails).
+   attack between them), at 16 and 32 bands, the output follows the model with the float two-stage glide in its
+   domain within 2e-5 of the peak; 3d87fea's build (one-poles, formantShift applied at once) fails it, as the module
+   with a jump instead of a glide, or a 5 ms time constant, failed the one-pole model before. A reset during seven
+   glides gives, from the reset on, the samples of a fresh render at their values (bit for bit; without the
+   recomputation at the reset it fails). Gain, q, flatten and formantShift jumps and slow turns, formantShift also at
+   flatten 0, score below 3 (jumpScores; fails against 3d87fea's build).
    VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders (tmp/base build, Object.is per sample):
    the defaults; 8 bands; 32 bands from 50 Hz to 16 kHz with q 2, formantShift -7, flatten 0, unvoiced 1, mix 0.7 and
    gain -6; 13 bands with formantShift 5, q 0.5, attack 0.001, release 0.2 and flatten 0.5; mix 0; gain 12 with mix
    0.3 from 400 Hz to 3 kHz; 44.1 and 96 kHz; bands, formantShift, attack and release events. scripts/ab.mjs (20
    rounds, four inputs, defaults): 14.70 -> 14.69 ns per sample in Node 26.13.1, 12.57 -> 12.72 in Bun 1.4.3,
-   identical output. */
+   identical output.
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   Object.is per sample through both builds' render()): the defaults; 8 bands; 32 bands from 50 Hz to 16 kHz with q 2,
+   formantShift -7, flatten 0, unvoiced 1, mix 0.7 and gain -6; 13 bands with formantShift 5, q 0.5, attack 0.001,
+   release 0.2 and flatten 0.5; mix 0; gain 12 with mix 0.3 from 400 Hz to 3 kHz; each at 44.1, 48 and 96 kHz on
+   noise and sines with -0, a subnormal and a sample at +12 dBFS (18 renders). scripts/ab.mjs (2026-12-07, 10 rounds of
+   1 s after 20 s of warm-up, four inputs, defaults, load average about 13): 12.60 -> 12.70 ns per sample in Node
+   26.13.1 (x1.008), 12.53 -> 12.70 in Bun 1.4.3 (x1.014), identical output. */
 #ifndef DAP_VOCODER_H
 #define DAP_VOCODER_H
 
@@ -176,6 +199,7 @@ enum {
 #define DAP_VOCODER_EPSILON 1e-9f
 #define DAP_VOCODER_SNAP_LOG 1e-4f /* octaves (and log2 q): a glide this close takes its target */
 #define DAP_VOCODER_SNAP_DB 1e-4f  /* dB, the gain's */
+#define DAP_VOCODER_SNAP_SEMITONES 1e-3f /* the formant shift's (1e-4 octaves is 1.2e-3 semitones) */
 #define DAP_VOCODER_SNAP 1e-6f     /* flatten, unvoiced and mix */
 
 /* Generic vectors: f32x4 under -msimd128, scalar code elsewhere. */
@@ -201,8 +225,8 @@ typedef struct {
   float h1, h2;
   /* Glides: low, high, q, flatten, unvoiced, mix and gain_db above are the values in use, which glide toward the
      values set; low_to, high_to and q_to keep those exactly, because their glides run in log2. */
-  float low_to, high_to, q_to;
-  dap_smooth s_low, s_high, s_q, s_flatten, s_unvoiced, s_mix, s_gain;
+  float low_to, high_to, q_to, formant_to;
+  dap_smooth2 s_low, s_high, s_q, s_formant, s_flatten, s_unvoiced, s_mix, s_gain;
   uint32_t gliding; /* some glide still moves */
 } dap_vocoder;
 
@@ -279,37 +303,41 @@ DAP_INLINE void dap_vocoder_output(dap_vocoder *v) {
 }
 
 DAP_INLINE int dap_vocoder_moving(const dap_vocoder *v) {
-  return dap_smooth_moving(&v->s_low) || dap_smooth_moving(&v->s_high) || dap_smooth_moving(&v->s_q) ||
-         dap_smooth_moving(&v->s_flatten) || dap_smooth_moving(&v->s_unvoiced) || dap_smooth_moving(&v->s_mix) ||
-         dap_smooth_moving(&v->s_gain);
+  return dap_smooth2_moving(&v->s_low) || dap_smooth2_moving(&v->s_high) || dap_smooth2_moving(&v->s_q) ||
+         dap_smooth2_moving(&v->s_formant) || dap_smooth2_moving(&v->s_flatten) || dap_smooth2_moving(&v->s_unvoiced) || dap_smooth2_moving(&v->s_mix) ||
+         dap_smooth2_moving(&v->s_gain);
 }
 
 /* One sample of every moving glide, and what depends on it: the bands for low, high and q (in log2, the exact value
    as set once the glide ends), the weights for flatten, wet and dry for mix and gain. */
 DAP_INLINE void dap_vocoder_step(dap_vocoder *v) {
   int bands = 0, output = 0;
-  if (dap_smooth_moving(&v->s_low)) {
-    float x = dap_smooth_next(&v->s_low);
-    v->low = dap_smooth_moving(&v->s_low) ? exp2f(x) : v->low_to;
+  if (dap_smooth2_moving(&v->s_low)) {
+    float x = dap_smooth2_next(&v->s_low);
+    v->low = dap_smooth2_moving(&v->s_low) ? exp2f(x) : v->low_to;
     bands = 1;
   }
-  if (dap_smooth_moving(&v->s_high)) {
-    float x = dap_smooth_next(&v->s_high);
-    v->high = dap_smooth_moving(&v->s_high) ? exp2f(x) : v->high_to;
+  if (dap_smooth2_moving(&v->s_high)) {
+    float x = dap_smooth2_next(&v->s_high);
+    v->high = dap_smooth2_moving(&v->s_high) ? exp2f(x) : v->high_to;
     bands = 1;
   }
-  if (dap_smooth_moving(&v->s_q)) {
-    float x = dap_smooth_next(&v->s_q);
-    v->q = dap_smooth_moving(&v->s_q) ? exp2f(x) : v->q_to;
+  if (dap_smooth2_moving(&v->s_q)) {
+    float x = dap_smooth2_next(&v->s_q);
+    v->q = dap_smooth2_moving(&v->s_q) ? exp2f(x) : v->q_to;
     bands = 1;
   }
-  if (dap_smooth_moving(&v->s_flatten)) {
-    v->flatten = dap_smooth_next(&v->s_flatten);
+  if (dap_smooth2_moving(&v->s_formant)) { /* in semitones, linearly: it ends on formant_to itself */
+    v->formant = dap_smooth2_next(&v->s_formant);
+    bands = 1;
+  }
+  if (dap_smooth2_moving(&v->s_flatten)) {
+    v->flatten = dap_smooth2_next(&v->s_flatten);
     if (!bands) dap_vocoder_weights(v);
   }
-  if (dap_smooth_moving(&v->s_unvoiced)) v->unvoiced = dap_smooth_next(&v->s_unvoiced);
-  if (dap_smooth_moving(&v->s_mix)) v->mix = dap_smooth_next(&v->s_mix), output = 1;
-  if (dap_smooth_moving(&v->s_gain)) v->gain_db = dap_smooth_next(&v->s_gain), output = 1;
+  if (dap_smooth2_moving(&v->s_unvoiced)) v->unvoiced = dap_smooth2_next(&v->s_unvoiced);
+  if (dap_smooth2_moving(&v->s_mix)) v->mix = dap_smooth2_next(&v->s_mix), output = 1;
+  if (dap_smooth2_moving(&v->s_gain)) v->gain_db = dap_smooth2_next(&v->s_gain), output = 1;
   if (bands) dap_vocoder_update(v);
   if (output) dap_vocoder_output(v);
   v->gliding = (uint32_t)dap_vocoder_moving(v);
@@ -317,9 +345,9 @@ DAP_INLINE void dap_vocoder_step(dap_vocoder *v) {
 
 /* Starts a glide of `s` to `target` (in its domain). Returns 1 when the value jumped there instead (a fresh smoother,
    or the value already there), so the caller applies it at once. */
-DAP_INLINE int dap_vocoder_glide(dap_vocoder *v, dap_smooth *s, float target) {
-  dap_smooth_set(s, target);
-  if (dap_smooth_moving(s)) {
+DAP_INLINE int dap_vocoder_glide(dap_vocoder *v, dap_smooth2 *s, float target) {
+  dap_smooth2_set(s, target);
+  if (dap_smooth2_moving(s)) {
     v->gliding = 1;
     return 0;
   }
@@ -344,7 +372,11 @@ DAP_INLINE void dap_vocoder_set(dap_vocoder *v, uint32_t param, float value) {
       if (!dap_vocoder_glide(v, &v->s_q, log2f(v->q_to))) return;
       v->q = v->q_to;
       break;
-    case DAP_VOCODER_FORMANT: v->formant = dap_clamp(value, -12.0f, 12.0f); break;
+    case DAP_VOCODER_FORMANT:
+      v->formant_to = dap_clamp(value, -12.0f, 12.0f);
+      if (!dap_vocoder_glide(v, &v->s_formant, v->formant_to)) return;
+      v->formant = v->formant_to;
+      break;
     case DAP_VOCODER_ATTACK:
       v->attack = dap_clamp(value, 0.0005f, 0.1f);
       v->att = dap_vocoder_coefficient(v->attack, v->sample_rate);
@@ -386,10 +418,10 @@ DAP_INLINE void dap_vocoder_reset(dap_vocoder *v) {
   v->peak[0] = v->peak[1] = 0.0f;
   v->h1 = v->h2 = 0.0f;
   /* Every glide ends at its value, and a parameter set before the next sample applies at once. */
-  dap_smooth *all[7] = {&v->s_low, &v->s_high, &v->s_q, &v->s_flatten, &v->s_unvoiced, &v->s_mix, &v->s_gain};
-  for (int k = 0; k < 7; k++) dap_smooth_reset(all[k]);
+  dap_smooth2 *all[8] = {&v->s_low, &v->s_high, &v->s_q, &v->s_formant, &v->s_flatten, &v->s_unvoiced, &v->s_mix, &v->s_gain};
+  for (int k = 0; k < 8; k++) dap_smooth2_reset(all[k]);
   if (v->gliding) {
-    v->low = v->low_to, v->high = v->high_to, v->q = v->q_to;
+    v->low = v->low_to, v->high = v->high_to, v->q = v->q_to, v->formant = v->formant_to;
     v->flatten = v->s_flatten.value, v->unvoiced = v->s_unvoiced.value;
     v->mix = v->s_mix.value, v->gain_db = v->s_gain.value;
     dap_vocoder_update(v);
@@ -404,18 +436,19 @@ DAP_INLINE void dap_vocoder_init(dap_vocoder *v, float sample_rate) {
   v->low = v->low_to = 100.0f;
   v->high = v->high_to = 8000.0f;
   v->q = v->q_to = 1.0f;
-  v->formant = 0.0f;
+  v->formant = v->formant_to = 0.0f;
   v->flatten = 1.0f;
   v->gain_db = 0.0f;
   v->gliding = 0;
-  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
-  dap_smooth_init(&v->s_low, log2f(v->low), a, DAP_VOCODER_SNAP_LOG);
-  dap_smooth_init(&v->s_high, log2f(v->high), a, DAP_VOCODER_SNAP_LOG);
-  dap_smooth_init(&v->s_q, log2f(v->q), a, DAP_VOCODER_SNAP_LOG);
-  dap_smooth_init(&v->s_flatten, v->flatten, a, DAP_VOCODER_SNAP);
-  dap_smooth_init(&v->s_unvoiced, 0.2f, a, DAP_VOCODER_SNAP);
-  dap_smooth_init(&v->s_mix, 1.0f, a, DAP_VOCODER_SNAP);
-  dap_smooth_init(&v->s_gain, 0.0f, a, DAP_VOCODER_SNAP_DB);
+  float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth2_init(&v->s_low, log2f(v->low), a, DAP_VOCODER_SNAP_LOG);
+  dap_smooth2_init(&v->s_high, log2f(v->high), a, DAP_VOCODER_SNAP_LOG);
+  dap_smooth2_init(&v->s_q, log2f(v->q), a, DAP_VOCODER_SNAP_LOG);
+  dap_smooth2_init(&v->s_formant, 0.0f, a, DAP_VOCODER_SNAP_SEMITONES);
+  dap_smooth2_init(&v->s_flatten, v->flatten, a, DAP_VOCODER_SNAP);
+  dap_smooth2_init(&v->s_unvoiced, 0.2f, a, DAP_VOCODER_SNAP);
+  dap_smooth2_init(&v->s_mix, 1.0f, a, DAP_VOCODER_SNAP);
+  dap_smooth2_init(&v->s_gain, 0.0f, a, DAP_VOCODER_SNAP_DB);
   dap_vocoder_set(v, DAP_VOCODER_ATTACK, 0.005f);
   dap_vocoder_set(v, DAP_VOCODER_RELEASE, 0.05f);
   dap_vocoder_set(v, DAP_VOCODER_UNVOICED, 0.2f);
@@ -508,9 +541,9 @@ DAP_INLINE void dap_vocoder_process(dap_vocoder *v, const float *car_l, const fl
   float h1 = v->h1, h2 = v->h2;
   dap_vocoder_f4 band[2][DAP_VOCODER_VECTORS], env[2][DAP_VOCODER_VECTORS];
   if (frames) { /* a set after the first sample glides: end the smoothers' fresh state */
-    dap_smooth *all[7] = {&v->s_low, &v->s_high, &v->s_q, &v->s_flatten, &v->s_unvoiced, &v->s_mix, &v->s_gain};
-    for (int k = 0; k < 7; k++)
-      if (!dap_smooth_moving(all[k])) (void)dap_smooth_next(all[k]);
+    dap_smooth2 *all[8] = {&v->s_low, &v->s_high, &v->s_q, &v->s_formant, &v->s_flatten, &v->s_unvoiced, &v->s_mix, &v->s_gain};
+    for (int k = 0; k < 8; k++)
+      if (!dap_smooth2_moving(all[k])) (void)dap_smooth2_next(all[k]);
   }
   for (uint32_t i = 0; i < frames; i++) {
     if (v->gliding) dap_vocoder_step(v);

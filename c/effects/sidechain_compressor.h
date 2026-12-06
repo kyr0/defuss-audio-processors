@@ -11,7 +11,8 @@
    Gain: the gain computer of Giannoulis, Massberg and Reiss ("Digital Dynamic Range Compressor Design - A Tutorial
    and Analysis", JAES 60(6), 2012; c/lib/dynamics.h) with a quadratic soft knee gives the gain reduction in dB, x_L =
    x_G - y_G >= 0; their smooth branching peak detector follows it, y_L' = a y_L + (1 - a) x_L with a = exp(-1 /
-   (attack fs)) while x_L rises above y_L and exp(-1 / (release fs)) otherwise (0 for a time of 0). Then g = 10^((makeup
+   (attack fs)) while x_L rises above y_L and exp(-1 / (release fs)) otherwise (0 for a time of 0). Then g =
+   10^((makeup
    - y_L) / 20) and the output is x + mix (g - 1) x: mix 1 is the compressed signal with makeup, a lower mix adds the
    dry signal back (parallel compression; makeup lifts the compressed part only).
 
@@ -20,30 +21,38 @@
    sample peak, not an RMS, so a duck starts on the kick's first loud sample, which pumping needs. Linking the two
    detector channels by their maximum keeps the stereo image still when only one side of the key is loud.
 
-   Lookahead: the audio, not the detector, passes a delay of D = round(lookahead fs) samples, so the gain computed from
-   the key at sample n acts on the audio of sample n - D. The reduction then builds up before the kick's first cycle
-   reaches the output, where without lookahead any attack lets the onset through. The latency is D samples (0 at the
-   default); a render needs a `tail` of at least the lookahead, or the end of the input stays in the delay. The delay
-   is a ring of two interleaved channels, a power of two above round(0.01 fs) frames (4 KiB at 48 kHz, 64 KiB at
-   768 kHz), written on every sample whatever the lookahead, so a later change reads real audio.
-   A lookahead change crossfades from the old read position to the new one with a raised cosine over L = round(0.01 fs)
-   samples: the weight of the new position is 0.5 - 0.5 cos(pi k / L) on the k-th sample, k = 1 .. L - 1, from the
-   change's sample on, and the new position alone from then on. A change that arrives during a crossfade waits for its
-   end and then fades the same way, so the read position never jumps. Why a crossfade, not a gliding delay: a delay
-   that glides reads the audio at 1 - dD/dt times its speed, so a 5 ms change over a 10 ms time constant starts at half
-   speed, an octave down, a chirp on every move; the crossfade keeps the pitch and costs a comb filter for 10 ms
-   (between two copies of a tone D samples apart its level dips, at worst to silence for a half period's offset).
-   Why a parameter and not the instance's capacity, as the limiter's lookahead: a duck is set by ear against the
-   attack, on a running card, and a capacity is fixed for the instance's life. The price is a latency that changes
-   with the parameter, which a host that compensates latency reads from it.
+   Lookahead: the audio, not the detector, passes a delay of D = round(lookahead fs) samples, so the gain computed
+   from the key at sample n acts on the audio of sample n - D. The reduction then builds up before the kick's first
+   cycle reaches the output, where without lookahead any attack lets the onset through. The latency is D samples (0 at
+   the default); a render needs a `tail` of at least the lookahead, or the end of the input stays in the delay. The
+   delay is a ring of two interleaved channels, a power of two above round(0.01 fs) frames (4 KiB at 48 kHz, 64 KiB at
+   768 kHz), written on every sample whatever the lookahead, so a later change reads real audio. A lookahead change
+   crossfades from the old read position to the new one with a raised cosine over L = round(0.01 fs) samples: the
+   weight of the new position is 0.5 - 0.5 cos(pi k / L) on the k-th sample, k = 1 .. L - 1, from the change's sample
+   on, and the new position alone from then on. A change that arrives during a crossfade waits for its end and then
+   fades the same way, so the read position never jumps. Why a crossfade, not a gliding delay: a delay that glides
+   reads the audio at 1 - dD/dt times its speed, so a 5 ms change over a 10 ms time constant starts at half speed, an
+   octave down, a chirp on every move; the crossfade keeps the pitch and costs a comb filter for 10 ms (between two
+   copies of a tone D samples apart its level dips, at worst to silence for a half period's offset). Why a parameter
+   and not the instance's capacity, as the limiter's lookahead: a duck is set by ear against the attack, on a running
+   card, and a capacity is fixed for the instance's life. The price is a latency that changes with the parameter,
+   which a host that compensates latency reads from it.
 
    Glides: threshold, knee and makeup glide in dB, ratio as its slope 1 - 1/ratio (the share of the overshoot removed,
-   so the reduction above the knee glides linearly) and mix linearly, each through c/lib/smooth.h's one-pole with a
-   10 ms time constant (DAP_SMOOTH_SECONDS), shared by both channels; while a gain computer parameter glides, its curve
-   is recomputed per sample, and at the targets it is the targets' own curve again. Why: makeup and mix act on the
-   output directly, so a jump stepped it; threshold, ratio and knee step the gain computer, whose step the attack
+   so the reduction above the knee glides linearly) and mix linearly, each through c/lib/smooth.h's two-stage glide
+   over 10 ms (dap_smooth2, DAP_SMOOTH_SECONDS), shared by both channels; while a gain computer parameter glides, its
+   curve is recomputed per sample, and at the targets it is the targets' own curve again. Why: makeup and mix act on
+   the output directly, so a jump stepped it; threshold, ratio and knee step the gain computer, whose step the attack
    follower turns into a ramp of 2 ms (the default attack), a corner that is still heard as a click on a sustained
-   sound. The attack and release times and keyHighpass act through the follower or the detector and need no glide.
+   sound. Attack and release glide their coefficients (c/lib/dynamics.h, dap_dyn_glide_init), read per sample in the
+   loop that runs the other glides: a time stepped to 0 snapped the follower onto the reduction in one sample.
+   keyHighpass acts through the detector and needs no glide (1.30 / 1.06 below).
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores, which changes a parameter at the sine's crest and scores the jump
+   against a 100 ms turn and the turn against the settings held; worst of 16 phases of the sine, the change moved 0 to
+   210 frames past the crest in 14-frame steps): with one-pole glides and stepped coefficients, attack scored 65.19 /
+   7.02 (jump / turn, 0.5 s to 0: the snap), release 1.00 / 3.38 (the turn's last step to 0), makeup 7.46 / 1.05 (the
+   one-pole's slope starts at its largest); now attack 1.00 / 1.00, release 1.00 / 1.00, makeup 1.05 / 1.00 and mix
+   1.02 / 1.00 (2.90 before), at the worst phase at most 1.06.
    VERIFIED (tests/click.ts's probe, a 220 Hz sine at 0.5 on all four inputs, a jump from the default to 25% / 75% of
    the range, 2026-12-06): makeup 17.3 / 30.3 -> 0.54 / 0.17, mix 25.3 / 16.5 -> 0.38 / 0.59, lookahead 1.06 / 1.08;
    the other parameters scored at most 1.08 before and after. The probe jumps at a zero crossing of the sine; moved
@@ -67,9 +76,10 @@
    attack (s, 0 to 0.5, default 0.002), release (s, 0 to 2, default 0.15), keyHighpass (Hz, 20 to 2000, default 20),
    source (0 external key, 1 internal: the audio itself; default 0), makeup (dB, 0 to 24, default 0), mix (0 to 1,
    default 1), lookahead (s, 0 to 0.01, default 0). Parameters set before the first sample, or right after a reset,
-   apply at once; later changes glide or fade as above, from the next sample, and the follower keeps its state
-   through them. A source change lets the highpass continue on the other signal, a click only the detector hears. A
-   reset clears the highpass, the follower and the delay, and ends every glide and crossfade at its target.
+   apply at once; later changes glide or fade as above, attack and release too, from the next sample, and the follower
+   keeps its state through them. A source change lets the highpass continue on the other signal, a click only the
+   detector hears. A reset clears the highpass, the follower and the delay, and ends every glide and crossfade at its
+   target.
 
    Neutral settings: ratio 1 makes the reduction exactly 0 dB, so with makeup 0 the gain is exactly 1; mix 0 makes
    mix (g - 1) x a signed zero; a silent external key leaves the level at -120 dB, below every threshold. In all three
@@ -102,7 +112,20 @@
    cycle, read at the delay, is reduced by 0.76 to 0.91 dB without lookahead (what is left of the previous kick's
    release) and, with lookahead equal to the attack, by 4.42 dB (attack 1 ms), 6.55 dB (2 ms) and 8.01 dB (5 ms);
    with twice the attack by more (11.26 dB at 2 ms). The test requires less than 1 dB without and more than 4 dB with
-   lookahead at the attack time. The base build fails all of these but the reset test (checked 2026-12-06). */
+   lookahead at the attack time. The base build fails all of these but the reset test (checked 2026-12-06). With the
+   two-stage glides (2026-12-06) the makeup, mix and threshold tests above model two one-poles in series, of a jump
+   a^n (1 + n (1 - a)) remaining after n samples (a = exp(-1 / (0.005 fs))), within the same bounds; attack 0.5 s ->
+   0, release 2 s -> 0, makeup 24 -> 0 and 0 -> 24 dB and mix 0 -> 1 jump and turn below 3. 3d87fea's build fails
+   these.
+   VERIFIED (2026-12-06): without events this build renders bit for bit what 3d87fea renders (compiled into tmp/):
+   44.1, 48 and 96 kHz; noise and kick-like bursts with NaN, infinities, a subnormal and -0; the defaults, every
+   parameter held at 0, 25, 75 and 100% of its range (source at each value) and two combinations; with and without a
+   reset (420 output channels, compared with Object.is).
+   VERIFIED (scripts/ab.mjs against 3d87fea's build in tmp/, 2026-12-06, Apple M5 Max under other agents' load (load
+   average 8 to 10), two runs of 20 and 30 rounds of 1 s after 20 s of warm-up, noise on all four inputs at the
+   defaults, median ns per sample, Node 26.13.1 / Bun 1.4.3, identical output): 4.06 -> 4.47 and 3.03 -> 3.01 / 4.34
+   -> 4.25 and 3.36 -> 3.38 (x1.10 and x0.99 / x0.98 and x1.01), and a third Node run of 60 rounds of 2 s 3.06 -> 3.08
+   (x1.01): no cost above the noise; a block at rest checks the glides once and takes the loop of the build before. */
 #ifndef DAP_SIDECHAIN_COMPRESSOR_H
 #define DAP_SIDECHAIN_COMPRESSOR_H
 
@@ -133,11 +156,12 @@ typedef struct {
   float sample_rate;
   float threshold, ratio, knee;
   dap_dyn_curve curve;   /* the gain computer at the targets */
-  dap_smooth glide[3];   /* threshold (dB), slope 1 - 1/ratio, knee (dB): the gain computer while it glides */
-  float attack, release; /* follower coefficients */
+  dap_smooth2 glide[3];   /* threshold (dB), slope 1 - 1/ratio, knee (dB): the gain computer while it glides */
+  float attack, release; /* follower coefficients (their targets) */
+  dap_smooth2 glide_attack, glide_release; /* the coefficients while they glide (c/lib/dynamics.h) */
   dap_dyn_svf highpass;
   uint32_t source;       /* 0 external key, 1 internal */
-  dap_smooth makeup, mix; /* dB, 0..1: each glides to its target */
+  dap_smooth2 makeup, mix; /* dB, 0..1: each glides to its target */
   float ic[2][2];        /* highpass state per detector channel */
   dap_dyn_follower reduction; /* the followed gain reduction y_L, dB */
   float *ring;           /* the audio, left and right interleaved, mask + 1 frames */
@@ -169,16 +193,18 @@ DAP_INLINE void dap_sidechain_compressor_set(dap_sidechain_compressor *s, uint32
     case DAP_SIDECHAIN_KNEE: s->knee = dap_clamp(value, 0.0f, 24.0f); break;
     case DAP_SIDECHAIN_ATTACK:
       s->attack = dap_dyn_coefficient(dap_clamp(value, 0.0f, 0.5f), s->sample_rate);
+      dap_smooth2_set(&s->glide_attack, s->attack);
       return;
     case DAP_SIDECHAIN_RELEASE:
       s->release = dap_dyn_coefficient(dap_clamp(value, 0.0f, 2.0f), s->sample_rate);
+      dap_smooth2_set(&s->glide_release, s->release);
       return;
     case DAP_SIDECHAIN_KEY_HIGHPASS:
       dap_dyn_svf_set(&s->highpass, dap_clamp(value, 20.0f, 2000.0f), 0.70710678f, s->sample_rate);
       return;
     case DAP_SIDECHAIN_SOURCE: s->source = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f); return;
-    case DAP_SIDECHAIN_MAKEUP: dap_smooth_set(&s->makeup, dap_clamp(value, 0.0f, 24.0f)); return;
-    case DAP_SIDECHAIN_MIX: dap_smooth_set(&s->mix, dap_clamp(value, 0.0f, 1.0f)); return;
+    case DAP_SIDECHAIN_MAKEUP: dap_smooth2_set(&s->makeup, dap_clamp(value, 0.0f, 24.0f)); return;
+    case DAP_SIDECHAIN_MIX: dap_smooth2_set(&s->mix, dap_clamp(value, 0.0f, 1.0f)); return;
     case DAP_SIDECHAIN_LOOKAHEAD:
       s->target = dap_sidechain_lookahead(value, s->sample_rate);
       if (s->fresh) s->delay = s->target, s->fade = 0;
@@ -186,17 +212,19 @@ DAP_INLINE void dap_sidechain_compressor_set(dap_sidechain_compressor *s, uint32
     default: return;
   }
   dap_dyn_curve_set(&s->curve, s->threshold, s->ratio, s->knee);
-  dap_smooth_set(&s->glide[0], s->curve.threshold);
-  dap_smooth_set(&s->glide[1], s->curve.slope);
-  dap_smooth_set(&s->glide[2], s->curve.knee);
+  dap_smooth2_set(&s->glide[0], s->curve.threshold);
+  dap_smooth2_set(&s->glide[1], s->curve.slope);
+  dap_smooth2_set(&s->glide[2], s->curve.knee);
 }
 
 DAP_INLINE void dap_sidechain_compressor_reset(dap_sidechain_compressor *s) {
   s->ic[0][0] = s->ic[0][1] = s->ic[1][0] = s->ic[1][1] = 0.0f;
   s->reduction.input = s->reduction.distance = 0.0f;
-  for (uint32_t k = 0; k < 3u; k++) dap_smooth_reset(&s->glide[k]);
-  dap_smooth_reset(&s->makeup);
-  dap_smooth_reset(&s->mix);
+  for (uint32_t k = 0; k < 3u; k++) dap_smooth2_reset(&s->glide[k]);
+  dap_smooth2_reset(&s->makeup);
+  dap_smooth2_reset(&s->mix);
+  dap_smooth2_reset(&s->glide_attack);
+  dap_smooth2_reset(&s->glide_release);
   for (uint32_t k = 0; k < 2u * (s->mask + 1u); k++) s->ring[k] = 0.0f;
   s->pos = 0;
   s->delay = s->target;
@@ -212,12 +240,14 @@ DAP_INLINE void dap_sidechain_compressor_init(dap_sidechain_compressor *s, float
   uint32_t fade = (uint32_t)(DAP_SIDECHAIN_FADE * (double)sample_rate + 0.5);
   s->fade_length = fade > 2u ? fade : 2u;
   s->target = 0;
-  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
-  dap_smooth_init(&s->glide[0], 0.0f, a, DAP_SIDECHAIN_SNAP_DB);
-  dap_smooth_init(&s->glide[1], 0.0f, a, DAP_SIDECHAIN_SNAP_SLOPE);
-  dap_smooth_init(&s->glide[2], 0.0f, a, DAP_SIDECHAIN_SNAP_DB);
-  dap_smooth_init(&s->makeup, 0.0f, a, DAP_SIDECHAIN_SNAP_DB);
-  dap_smooth_init(&s->mix, 1.0f, a, DAP_SIDECHAIN_SNAP_MIX);
+  float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
+  dap_smooth2_init(&s->glide[0], 0.0f, a, DAP_SIDECHAIN_SNAP_DB);
+  dap_smooth2_init(&s->glide[1], 0.0f, a, DAP_SIDECHAIN_SNAP_SLOPE);
+  dap_smooth2_init(&s->glide[2], 0.0f, a, DAP_SIDECHAIN_SNAP_DB);
+  dap_smooth2_init(&s->makeup, 0.0f, a, DAP_SIDECHAIN_SNAP_DB);
+  dap_smooth2_init(&s->mix, 1.0f, a, DAP_SIDECHAIN_SNAP_MIX);
+  dap_dyn_glide_init(&s->glide_attack, 0.0f, sample_rate);
+  dap_dyn_glide_init(&s->glide_release, 0.0f, sample_rate);
   dap_sidechain_compressor_set(s, DAP_SIDECHAIN_THRESHOLD, -24.0f);
   dap_sidechain_compressor_set(s, DAP_SIDECHAIN_RATIO, 4.0f);
   dap_sidechain_compressor_set(s, DAP_SIDECHAIN_KNEE, 6.0f);
@@ -244,30 +274,31 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
   const float *det_l = s->source ? in_l : key_l, *det_r = s->source ? in_r : key_r;
   dap_dyn_svf hp = s->highpass;
   dap_dyn_curve curve = s->curve;
-  dap_smooth glide[3] = {s->glide[0], s->glide[1], s->glide[2]};
-  int gliding = dap_smooth_moving(&glide[0]) | dap_smooth_moving(&glide[1]) | dap_smooth_moving(&glide[2]);
+  dap_smooth2 glide[3] = {s->glide[0], s->glide[1], s->glide[2]};
+  int gliding = dap_smooth2_moving(&glide[0]) | dap_smooth2_moving(&glide[1]) | dap_smooth2_moving(&glide[2]);
   float ic0[2] = {s->ic[0][0], s->ic[0][1]}, ic1[2] = {s->ic[1][0], s->ic[1][1]};
   dap_dyn_follower follower = s->reduction;
   float attack = s->attack, release = s->release;
-  dap_smooth makeup = s->makeup, mix = s->mix;
+  dap_smooth2 makeup = s->makeup, mix = s->mix, ga = s->glide_attack, gr = s->glide_release;
   float *ring = s->ring;
   const uint32_t mask = s->mask, target = s->target, length = s->fade_length;
   uint32_t pos = s->pos, delay = s->delay, next = s->next, fade = s->fade;
   for (uint32_t i = 0; i < frames; i++) {
     if (general && gliding) { /* the curve at the glides' values; at their targets, the targets' own curve */
-      float knee = dap_smooth_next(&glide[2]);
-      curve.threshold = dap_smooth_next(&glide[0]);
-      curve.slope = dap_smooth_next(&glide[1]);
+      float knee = dap_smooth2_next(&glide[2]);
+      curve.threshold = dap_smooth2_next(&glide[0]);
+      curve.slope = dap_smooth2_next(&glide[1]);
       curve.knee = knee;
       curve.inv_two_knee = knee > 0.0f ? 0.5f / knee : 0.0f;
-      gliding = dap_smooth_moving(&glide[0]) | dap_smooth_moving(&glide[1]) | dap_smooth_moving(&glide[2]);
+      gliding = dap_smooth2_moving(&glide[0]) | dap_smooth2_moving(&glide[1]) | dap_smooth2_moving(&glide[2]);
       if (!gliding) curve = s->curve;
     }
+    if (general) attack = dap_smooth2_next(&ga), release = dap_smooth2_next(&gr); /* at rest: the targets */
     float hl = fabsf(dap_sidechain_highpass(&hp, ic0, dap_dyn_sane(det_l[i])));
     float hr = fabsf(dap_sidechain_highpass(&hp, ic1, dap_dyn_sane(det_r[i])));
     float level = hr > hl ? hr : hl;
     float y = dap_dyn_follow(&follower, dap_dyn_reduction(&curve, dap_dyn_db(level)), attack, release);
-    float m = general ? dap_smooth_next(&mix) : mix.value, up = general ? dap_smooth_next(&makeup) : makeup.value;
+    float m = general ? dap_smooth2_next(&mix) : mix.value, up = general ? dap_smooth2_next(&makeup) : makeup.value;
     float w = m * (dap_dyn_gain(up - y) - 1.0f) + 0.0f; /* + 0: mix 0 gives +0, so -0 inputs stay -0 */
     /* The audio enters the ring and leaves it `delay` frames later; at delay 0 the same bits come back. */
     float l = in_l[i], r = in_r[i];
@@ -292,7 +323,7 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
   s->ic[1][0] = dap_dyn_flush(ic1[0]), s->ic[1][1] = dap_dyn_flush(ic1[1]);
   s->reduction = follower;
   s->glide[0] = glide[0], s->glide[1] = glide[1], s->glide[2] = glide[2];
-  s->makeup = makeup, s->mix = mix;
+  s->makeup = makeup, s->mix = mix, s->glide_attack = ga, s->glide_release = gr;
   s->pos = pos, s->delay = delay, s->next = next, s->fade = fade;
 }
 
@@ -301,13 +332,14 @@ DAP_INLINE void dap_sidechain_compressor_process(dap_sidechain_compressor *s, co
                                                  const float *key_l, const float *key_r, float *out_l, float *out_r,
                                                  uint32_t frames) {
   if (!frames) return;
-  dap_smooth *all[5] = {&s->glide[0], &s->glide[1], &s->glide[2], &s->makeup, &s->mix};
+  dap_smooth2 *all[7] = {&s->glide[0], &s->glide[1], &s->glide[2], &s->makeup, &s->mix, &s->glide_attack,
+                         &s->glide_release};
   int general = s->fade || s->delay != s->target;
   /* Only dap_smooth_next ends a smoother's freshness (a set while fresh jumps); on one at rest it returns the value
      unchanged, so calling it once per block makes every later set glide. A lookahead change fades from now on too. */
-  for (uint32_t k = 0; k < 5u; k++)
-    if (dap_smooth_moving(all[k])) general = 1;
-    else (void)dap_smooth_next(all[k]);
+  for (uint32_t k = 0; k < 7u; k++)
+    if (dap_smooth2_moving(all[k])) general = 1;
+    else (void)dap_smooth2_next(all[k]);
   s->fresh = 0;
   if (general) dap_sidechain_compressor_run(s, in_l, in_r, key_l, key_r, out_l, out_r, frames, 1, 1);
   else if (s->delay) dap_sidechain_compressor_run(s, in_l, in_r, key_l, key_r, out_l, out_r, frames, 0, 1);

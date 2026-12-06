@@ -6,8 +6,8 @@ import { defineProcessor } from '../processor.ts';
  * antialiased tanh saturator blended toward an asymmetric curve by `even` (0 odd harmonics only, 1 even ones too),
  * scaled back to its level, highpassed again, lowpassed at `tone` (Hz; 20,000, the default, is no lowpass) and added
  * to the dry signal at `amount` (linear). `listen` on outputs only what is added. The saturator runs at `oversampling`
- * 2x (default) or 1x, the rate of builds before 2026-12-06. Amount 0 passes the input bit for bit; the dry path has no
- * latency. */
+ * 2x (default) or 1x, the rate of builds before 2026-12-06. `frequency`, `drive`, `tone` and `listen` glide over
+ * about 10 ms. Amount 0 passes the input bit for bit; the dry path has no latency. */
 export const exciter = defineProcessor({
   name: 'exciter',
   wasm: new URL('../../wasm/effects/exciter.wasm', import.meta.url),

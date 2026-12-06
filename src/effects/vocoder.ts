@@ -7,8 +7,8 @@ import { defineProcessor } from '../processor.ts';
  * modulator's highpassed sibilance (`unvoiced`). `flatten` 1 divides each carrier band by the largest envelope of it and
  * its two neighbours, raising a band by 30 dB at most, so the output level follows the modulator for any carrier; 0
  * multiplies plainly. `q` 1 makes adjacent bands cross at
- * -3 dB. `lowFrequency`, `highFrequency` and `q` glide to a new value over about 10 ms in octaves, `gain` in dB,
- * `flatten`, `unvoiced` and `mix` linearly. No latency. */
+ * -3 dB. `lowFrequency`, `highFrequency` and `q` glide to a new value over about 10 ms in octaves, `formantShift` in
+ * semitones, `gain` in dB, `flatten`, `unvoiced` and `mix` linearly. No latency. */
 export const vocoder = defineProcessor({
   name: 'vocoder',
   wasm: new URL('../../wasm/effects/vocoder.wasm', import.meta.url),

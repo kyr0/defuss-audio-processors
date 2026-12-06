@@ -85,10 +85,14 @@
    knee, and delta hears exactly what the curve takes away. The dry decimator starts from the wet one's state when mix
    or delta comes into use, equal below the knee, so it does not start from silence. Output scales the result before the
    safety stage, so with safety on the ceiling holds at any output gain.
-   Smoothing (c/lib/smooth.h, 10 ms one-poles): output in dB (its gain from the glided dB per sample while it glides),
-   mix linearly, and delta as a 0-to-1 crossfade between the mixed and the delta signal, so a toggle does not jump.
-   While none of them is away from its default and the stage is off, the module runs the loops it ran before these
-   parameters; the full loops add the dry chain, the blend and the stage only where they are used.
+   Smoothing (c/lib/smooth.h, 10 ms): drive, ceiling and output in dB and knee linearly along the two-stage glide
+   (dap_smooth2), output's gain from the glided dB per sample while it glides; mix linearly and delta as a 0-to-1
+   crossfade between the mixed and the delta signal along one-poles, so neither a change nor a toggle jumps. While
+   drive, ceiling or knee glides, the curve (the drive gain, c, k, w and 1/w) is recomputed per frame from the glided
+   values, and the 1x clamp and the safety stage take the glided ceiling; at a glide's end the values are the targets
+   as set, so the curve is the one a jump would set, bit for bit. While none of them moves or is away from its default
+   and the stage is off, the module runs the loops it ran before these parameters; the full loops add the dry chain,
+   the blend and the stage only where they are used, and the curve's glide only while it moves.
 
    Why this design: oversampling alone still folds back every harmonic above the oversampled Nyquist, at full level for
    a hard clip; ADAA alone dulls the top octave at the base rate. Together at 4x, the default, the 5 kHz aliasing above
@@ -111,9 +115,9 @@
    Parameters: drive (dB, 0 to 24, default 0), ceiling (dBFS, -24 to 0, default 0), knee (0 to 1, default 0),
    oversampling (0 to 3: 1x, 2x, 4x, 8x, default 2 = 4x), safety (0 off, 1 on, default 0), output (dB, -24 to +24,
    default 0), mix (0 to 1, default 1), delta (0 off, 1 on, default 0). Enumerations round to the nearest integer and
-   safety and delta switch at 0.5. Drive, ceiling and knee apply from the next sample; output, mix and delta glide and
-   safety crossfades as above. An oversampling change clears the halfbands, the ADAA memory and the safety stage (the
-   filters of the old rate mean nothing at the new one), which a reset does too.
+   safety and delta switch at 0.5. Drive, ceiling, knee, output, mix and delta glide and safety crossfades as above.
+   An oversampling change clears the halfbands, the ADAA memory and the safety stage (the filters of the old rate mean
+   nothing at the new one), which a reset does too.
    Lanes. Channels run in the lanes of f32x4 vectors, four per vector. A group of one or two channels (mono, stereo,
    the last group of an odd count) packs instead: both paths of each halfband in one vector (dap_oversampler_up2 and
    down2 of c/lib/halfband.h) and two consecutive oversampled samples per ADAA, {previous, earlier} against {earlier,
@@ -135,6 +139,37 @@
    drive 18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling -3 at 8x; safety on at 1x, drive 12; the three new
    parameters set to their defaults; each at 44.1, 48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines with
    -0, a subnormal and a sample at +12 dBFS (96 renders). Safety on at 2x and above renders differently, by design.
+   Clicks (plans/2026-12-06_22-30_clicks-everywhere.md). VERIFIED (2026-12-07, jumpScores of tests/click.ts through
+   scripts/click-scores.ts, as in c/effects/adaa_saturate.h; jump / slow turn, below 3 is smooth): while drive, ceiling
+   and knee applied from their event's sample they stepped the curve at the test sine's peak, drive 44.5 / 6.3, ceiling
+   34.0 / 1.3, knee 41.9 / 5.0; output's one-pole, whose slope is largest on a jump's first sample, scored 13.0 / 1.1.
+   With the glides: drive 1.00 / 1.00, ceiling 1.00 / 1.00, knee 1.04 / 1.03, output 1.11 / 1.06; with safety on at 4x
+   at most 1.58 for the four, and at 1x with safety on, at 2x with knee 0.5, at 8x with drive 24 and at mix 0.5 with
+   output -6 dB at most 1.29 (tmp/probe.ts of unit c-sat, every case of the six). The ADAA keeps no state that a
+   gliding curve invalidates: only the previous oversampled input, and each mean is of the frame's curve over the line
+   from it. The safety stage follows a gliding ceiling through its required gain c / |z| per tick, so the limiter's
+   gain moves along its box ramps (ceiling 1.11 to 1.58 with safety on). Why per frame and not per oversampled
+   sample: the two-stage glide moves at most 0.74 of a change per 10 ms, 0.15% of it per frame at 48 kHz.
+   Why the gliding curve has loops of its own (dap_clipper_run_shaping, out of line, the stage count a variable): a
+   first version glided a mutable copy of the module in every full loop, whose fields the output's float stores could
+   alias, so the compiler reloaded them every frame: safety on ran x1.09 / x1.03 slower and mix 0.5 with output -3 dB
+   x1.07 / x1.04 (Node / Bun, scripts/ab.mjs, 10 rounds); instances per stage count, unrolled, added 43 KB to the module
+   (88,102 -> 131,056 bytes); two instances with the stage count a variable add 12,886 bytes (100,988) and run only
+   while drive, ceiling or knee moves.
+   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/bits.ts of unit c-sat:
+   Object.is per sample through both builds' render()): the defaults; drive 12; drive 24, knee 0.4, ceiling -6; drive
+   18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling -3 at 8x; safety on at 1x and at 4x with drive 12; mix 0.5,
+   output -3, drive 12; delta with drive 6; safety, mix 0.5, output -3, drive 12, knee 0.3, ceiling -2; each at 44.1,
+   48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines with -0, a subnormal and a sample at +12 dBFS (132
+   renders).
+   VERIFIED (scripts/ab.mjs against 3d87fea's build, 2026-12-07, 20 rounds of 1 s after 20 s of warm-up, median ns per
+   sample, stereo, Node 26.13.1 / Bun 1.4.3, load average about 13): the defaults (4x) 20.48 -> 20.88 / 20.58 -> 21.15
+   (x1.02 / x1.03); drive 12 with safety on 25.66 -> 26.00 / 28.76 -> 28.13 (x1.01 / x0.98); drive 12, mix 0.5, output
+   -3 dB 22.43 -> 22.88 / 22.18 -> 23.05 (x1.02 / x1.04); drive 12 at 2x 8.70 -> 8.95 / 8.51 -> 8.74 (x1.03 / x1.03);
+   drive 12 at 1x (40 rounds of 2 s) 1.06 -> 1.15 / 1.14 -> 1.19 and 1.13 -> 1.17 (x1.09 / x1.04 and x1.04: 0.05 to
+   0.09 ns per sample); identical output. With an event every 4,800 samples toggling drive between 0 and 12 dB, so that
+   it glides most of the time, 19.39 -> 29.97 / 19.73 -> 28.05: two exp in double per frame and loops that do not
+   unroll.
    VERIFIED: per tests/effects/nonfinite.test.ts, one NaN and one infinite input sample leave the output finite again
    from the next process block on, at the clean render's level (fix of the 2026-12-05 review); tests/effects/
    clipper.test.ts checks the same with the safety stage, mix and delta (the stage's delay line takes such a sample as
@@ -154,6 +189,8 @@
    while the stage fills, holds the ceiling after the fade, returns to the plain output bit for bit after fading out,
    and keeps the largest second difference of a 220 Hz sine within 1.5 times the steady one across both crossfades;
    that output and mix (to 25% and 75% of their ranges), safety and delta score clicks below 3 (tests/click.ts);
+   that drive, ceiling, knee and output jumps and slow turns score below 3 with safety on and off at 1x, 2x, 4x and 8x
+   (jumpScores; this test fails against 3d87fea's build);
    that delta at drive 0 is exact silence and otherwise the mix-0 render minus the mix-1 render; that mix 0 keeps the
    driven level (within 0.01 dB), mix 0.5 is the mean of mix 0 and 1, and below the knee mix changes no bit; that output
    +6 dB scales by 10^(6/20); that below the knee the oversampled path's gain is cos(pi f / (F fs)) within 1e-4 dB to
@@ -214,7 +251,8 @@ typedef struct {
   float rel, step, u;      /* safety: release per sample, crossfade step, crossfade position */
   int32_t hold_n;          /* the hold in samples */
   float inv_hold;
-  dap_smooth mix_s, out_s, delta_s;
+  dap_smooth mix_s, delta_s;
+  dap_smooth2 out_s, drive_s, ceil_s, knee_s; /* output, drive and ceiling in dB, knee linearly */
   uint32_t stages, groups, safety, delta;
   uint32_t latency, hold, dmask, arm, running, fresh, dry_on;
   dap_clipper_group *group;
@@ -274,8 +312,11 @@ DAP_INLINE void dap_clipper_reset(dap_clipper *s) {
     s->group[g].prev = (dap_v4){ 0.0f, 0.0f, 0.0f, 0.0f };
   }
   dap_smooth_reset(&s->mix_s);
-  dap_smooth_reset(&s->out_s);
+  dap_smooth2_reset(&s->out_s);
   dap_smooth_reset(&s->delta_s);
+  dap_smooth2_reset(&s->drive_s);
+  dap_smooth2_reset(&s->ceil_s);
+  dap_smooth2_reset(&s->knee_s);
   s->fresh = 1;
   s->dry_on = 0;
   dap_clipper_safety_now(s);
@@ -283,9 +324,10 @@ DAP_INLINE void dap_clipper_reset(dap_clipper *s) {
 
 DAP_INLINE void dap_clipper_set(dap_clipper *s, uint32_t param, float value) {
   switch (param) {
-    case DAP_CLIPPER_DRIVE: s->drive_db = dap_clamp(value, 0.0f, 24.0f); break;
-    case DAP_CLIPPER_CEILING: s->ceiling_db = dap_clamp(value, -24.0f, 0.0f); break;
-    case DAP_CLIPPER_KNEE: s->knee = dap_clamp(value, 0.0f, 1.0f); break;
+    /* The curve's fields hold the targets (what the defaults' path runs); the full path glides toward them. */
+    case DAP_CLIPPER_DRIVE: dap_smooth2_set(&s->drive_s, s->drive_db = dap_clamp(value, 0.0f, 24.0f)); break;
+    case DAP_CLIPPER_CEILING: dap_smooth2_set(&s->ceil_s, s->ceiling_db = dap_clamp(value, -24.0f, 0.0f)); break;
+    case DAP_CLIPPER_KNEE: dap_smooth2_set(&s->knee_s, s->knee = dap_clamp(value, 0.0f, 1.0f)); break;
     case DAP_CLIPPER_OVERSAMPLING: {
       uint32_t stages = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 3.0f);
       if (stages != s->stages) {
@@ -312,7 +354,7 @@ DAP_INLINE void dap_clipper_set(dap_clipper *s, uint32_t param, float value) {
     case DAP_CLIPPER_OUTPUT:
       s->output_db = dap_clamp(value, -24.0f, 24.0f);
       s->out_gain = dap_clipper_db(s->output_db); /* 0 dB: exactly 1 */
-      dap_smooth_set(&s->out_s, s->output_db);
+      dap_smooth2_set(&s->out_s, s->output_db);
       return;
     case DAP_CLIPPER_MIX:
       s->mix = dap_clamp(value, 0.0f, 1.0f);
@@ -351,9 +393,13 @@ DAP_INLINE void dap_clipper_init(dap_clipper *s, float sample_rate, uint32_t cha
     grp->safe.box = p, p += s->hold;
   }
   float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
+  float a2 = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
   dap_smooth_init(&s->mix_s, 1.0f, a, 1e-6f);
-  dap_smooth_init(&s->out_s, 0.0f, a, 1e-4f);
+  dap_smooth2_init(&s->out_s, 0.0f, a2, 1e-4f);
   dap_smooth_init(&s->delta_s, 0.0f, a, 1e-6f);
+  dap_smooth2_init(&s->drive_s, 0.0f, a2, 1e-4f);
+  dap_smooth2_init(&s->ceil_s, 0.0f, a2, 1e-4f);
+  dap_smooth2_init(&s->knee_s, 0.0f, a2, 1e-6f);
   s->drive_db = 0.0f;
   s->ceiling_db = 0.0f;
   s->knee = 0.0f;
@@ -518,10 +564,20 @@ DAP_INLINE dap_v4 dap_clipper_safe_tick(const dap_clipper *s, dap_clipper_safe *
 /* What the full loops carry per call: copies of the shared smoothers and crossfade, advanced once per frame by every
    group alike, and which stages run. */
 typedef struct {
-  dap_smooth mix, out, delta;
+  dap_smooth mix, delta;
+  dap_smooth2 out, drive, ceil, knee;
   float u;
-  uint32_t arm, mixing, deltaing, gaining, dry, running;
+  uint32_t arm, mixing, deltaing, gaining, shaping, dry, running;
 } dap_clipper_ctl;
+
+/* One frame of the drive, ceiling and knee glides into the curve (`curve`: the full path's copy of the module). At a
+   glide's end the values are the targets as set, so the fields equal those dap_clipper_set computed, bit for bit. */
+DAP_INLINE void dap_clipper_shape(dap_clipper *curve, dap_clipper_ctl *k) {
+  curve->drive_db = dap_smooth2_next(&k->drive);
+  curve->ceiling_db = dap_smooth2_next(&k->ceil);
+  curve->knee = dap_smooth2_next(&k->knee);
+  dap_clipper_curve_update(curve);
+}
 
 /* After the curve: the blend with the dry path, the delta, the output gain and the safety stage (2x and above) or the
    clamp (1x). */
@@ -531,7 +587,7 @@ DAP_INLINE dap_v4 dap_clipper_post(const dap_clipper *s, dap_clipper_group *g, d
   if (k->mixing) z = dry + dap_smooth_next(&k->mix) * (wet - dry);
   if (k->deltaing) z += dap_smooth_next(&k->delta) * ((dry - z) - z);
   if (k->gaining) {
-    float db = dap_smooth_next(&k->out);
+    float db = dap_smooth2_next(&k->out);
     z *= db == s->output_db ? s->out_gain : dap_clipper_db(db);
   }
   if (stages == 0) return s->safety ? dap_clipper_clamp(z, -s->c, s->c) : z;
@@ -550,13 +606,19 @@ DAP_INLINE dap_v4 dap_clipper_post(const dap_clipper *s, dap_clipper_group *g, d
 }
 
 /* dap_clipper_run with the dry path (the oversampled input averaged as the ADAA averages it below the knee, through its
-   own decimator) and dap_clipper_post. */
-DAP_INLINE void dap_clipper_run_full(dap_clipper *s, const dap_clipper *curve, dap_clipper_group *g,
-                                     const float *const *in, float *const *out, uint32_t c0, uint32_t lanes,
-                                     uint32_t frames, uint32_t stages, dap_clipper_ctl *k) {
+   own decimator), the curve's glides and dap_clipper_post. `base`: the module's const copy for this call. With
+   `shaping` (a constant in each instance) the curve glides in a local copy; without, the loop reads the const copy, so
+   that the compiler keeps its fields in registers across the output's float stores. */
+DAP_INLINE void dap_clipper_run_full(const dap_clipper *base, dap_clipper_group *g, const float *const *in,
+                                     float *const *out, uint32_t c0, uint32_t lanes, uint32_t frames, uint32_t stages,
+                                     dap_clipper_ctl *k, const int shaping) {
   const uint32_t factor = 1u << stages;
+  dap_clipper glided;
+  if (shaping) glided = *base;
+  const dap_clipper *curve = shaping ? &glided : base;
   dap_v4 prev = g->prev;
   for (uint32_t i = 0; i < frames; i++) {
+    if (shaping) dap_clipper_shape(&glided, k);
     dap_v4 x = { 0.0f, 0.0f, 0.0f, 0.0f };
     for (uint32_t l = 0; l < lanes; l++) x[l] = in[c0 + l][i];
     x *= curve->gain;
@@ -575,19 +637,24 @@ DAP_INLINE void dap_clipper_run_full(dap_clipper *s, const dap_clipper *curve, d
       wet = dap_oversampler_down_n(&g->os, buf, stages);
       if (k->dry) dry = dap_oversampler_down_n(&g->dry, dbuf, stages);
     }
-    dap_v4 y = dap_clipper_post(s, g, k, wet, dry, stages);
+    dap_v4 y = dap_clipper_post(curve, g, k, wet, dry, stages);
     for (uint32_t l = 0; l < lanes; l++) out[c0 + l][i] = y[l];
   }
   g->prev = dap_clipper_finite(prev);
 }
 
-/* dap_clipper_run2 with the dry path and dap_clipper_post (lanes 2-3 repeat lanes 0-1 through the safety stage). */
-DAP_INLINE void dap_clipper_run2_full(dap_clipper *s, const dap_clipper *curve, dap_clipper_group *g,
-                                      const float *const *in, float *const *out, uint32_t c0, uint32_t lanes,
-                                      uint32_t frames, uint32_t stages, dap_clipper_ctl *k) {
+/* dap_clipper_run2 with the dry path, the curve's glides and dap_clipper_post (lanes 2-3 repeat lanes 0-1 through the
+   safety stage); `base` and `shaping` as in dap_clipper_run_full. */
+DAP_INLINE void dap_clipper_run2_full(const dap_clipper *base, dap_clipper_group *g, const float *const *in,
+                                      float *const *out, uint32_t c0, uint32_t lanes, uint32_t frames,
+                                      uint32_t stages, dap_clipper_ctl *k, const int shaping) {
   const uint32_t count = 1u << (stages - 1);
+  dap_clipper glided;
+  if (shaping) glided = *base;
+  const dap_clipper *curve = shaping ? &glided : base;
   dap_v4 prev = __builtin_shufflevector(g->prev, g->prev, 0, 1, 0, 1);
   for (uint32_t i = 0; i < frames; i++) {
+    if (shaping) dap_clipper_shape(&glided, k);
     dap_v4 x = { 0.0f, 0.0f, 0.0f, 0.0f };
     for (uint32_t l = 0; l < lanes; l++) x[l] = in[c0 + l][i];
     x *= curve->gain;
@@ -601,42 +668,56 @@ DAP_INLINE void dap_clipper_run2_full(dap_clipper *s, const dap_clipper *curve, 
     }
     dap_v4 wet = dap_oversampler_down2(&g->os, pairs, stages);
     dap_v4 dry = k->dry ? dap_oversampler_down2(&g->dry, dpairs, stages) : wet;
-    dap_v4 y = dap_clipper_post(s, g, k, wet, dry, stages);
+    dap_v4 y = dap_clipper_post(curve, g, k, wet, dry, stages);
     for (uint32_t l = 0; l < lanes; l++) out[c0 + l][i] = y[l];
   }
   g->prev = dap_clipper_finite(__builtin_shufflevector(prev, prev, 2, 3, 2, 3));
 }
 
+/* The full path's loops while drive, ceiling or knee glides, out of line and with the stage count a variable: a glide
+   is rare and short, so two instances serve every oversampling, at the price of loops that do not unroll. */
+static inline __attribute__((noinline)) void dap_clipper_run_shaping(const dap_clipper *curve, dap_clipper_group *g,
+                                                                      const float *const *in, float *const *out,
+                                                                      uint32_t c0, uint32_t lanes, uint32_t frames,
+                                                                      uint32_t stages, dap_clipper_ctl *k) {
+  if (lanes <= 2 && stages > 0) dap_clipper_run2_full(curve, g, in, out, c0, lanes, frames, stages, k, 1);
+  else dap_clipper_run_full(curve, g, in, out, c0, lanes, frames, stages, k, 1);
+}
+
 /* The full path for every group: each starts from the same smoothers and crossfade and advances them alike. */
 DAP_INLINE void dap_clipper_process_full(dap_clipper *s, const float *const *in, float *const *out, uint32_t channels,
                                          uint32_t frames) {
-  dap_clipper_ctl k0 = { s->mix_s, s->out_s, s->delta_s, s->u, s->arm, 0, 0, 0, 0, s->running };
+  dap_clipper_ctl k0 = { .mix = s->mix_s, .delta = s->delta_s, .out = s->out_s, .drive = s->drive_s, .ceil = s->ceil_s,
+                         .knee = s->knee_s, .u = s->u, .arm = s->arm, .running = s->running };
   k0.mixing = s->mix_s.value != 1.0f || s->mix_s.target != 1.0f;
   k0.deltaing = s->delta_s.value != 0.0f || s->delta_s.target != 0.0f;
-  k0.gaining = s->out_s.value != 0.0f || s->out_s.target != 0.0f;
+  k0.gaining = dap_smooth2_moving(&s->out_s) || s->out_s.value != 0.0f;
+  k0.shaping = dap_smooth2_moving(&s->drive_s) || dap_smooth2_moving(&s->ceil_s) || dap_smooth2_moving(&s->knee_s);
   k0.dry = (k0.mixing || k0.deltaing) && s->stages > 0;
   if (k0.dry && !s->dry_on) /* the dry decimator starts from the wet one's state: equal below the knee */
     for (uint32_t g = 0; g < s->groups; g++)
       for (uint32_t st = 0; st < DAP_OVERSAMPLER_MAX_STAGES; st++) s->group[g].dry.down[st] = s->group[g].os.down[st];
   s->dry_on = k0.dry;
-  const dap_clipper curve = *s;
+  const dap_clipper curve = *s; /* a local copy: the curve stays in registers, not reloaded after every store */
   dap_clipper_ctl k = k0;
   for (uint32_t grp = 0; grp < s->groups; grp++) {
     dap_clipper_group *g = &s->group[grp];
     uint32_t c0 = 4 * grp, lanes = channels - c0 < 4 ? channels - c0 : 4;
     k = k0;
-    if (lanes <= 2 && s->stages > 0) {
+    if (k0.shaping) /* drive, ceiling or knee glides: one loop per stage count, the curve recomputed per frame */
+      dap_clipper_run_shaping(&curve, g, in, out, c0, lanes, frames, s->stages, &k);
+    else if (lanes <= 2 && s->stages > 0) {
       switch (s->stages) {
-        case 1: dap_clipper_run2_full(s, &curve, g, in, out, c0, lanes, frames, 1, &k); break;
-        case 2: dap_clipper_run2_full(s, &curve, g, in, out, c0, lanes, frames, 2, &k); break;
-        default: dap_clipper_run2_full(s, &curve, g, in, out, c0, lanes, frames, 3, &k); break;
+        case 1: dap_clipper_run2_full(&curve, g, in, out, c0, lanes, frames, 1, &k, 0); break;
+        case 2: dap_clipper_run2_full(&curve, g, in, out, c0, lanes, frames, 2, &k, 0); break;
+        default: dap_clipper_run2_full(&curve, g, in, out, c0, lanes, frames, 3, &k, 0); break;
       }
     } else {
       switch (s->stages) {
-        case 0: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 0, &k); break;
-        case 1: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 1, &k); break;
-        case 2: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 2, &k); break;
-        default: dap_clipper_run_full(s, &curve, g, in, out, c0, lanes, frames, 3, &k); break;
+        case 0: dap_clipper_run_full(&curve, g, in, out, c0, lanes, frames, 0, &k, 0); break;
+        case 1: dap_clipper_run_full(&curve, g, in, out, c0, lanes, frames, 1, &k, 0); break;
+        case 2: dap_clipper_run_full(&curve, g, in, out, c0, lanes, frames, 2, &k, 0); break;
+        default: dap_clipper_run_full(&curve, g, in, out, c0, lanes, frames, 3, &k, 0); break;
       }
     }
     dap_oversampler_flush(&g->os);
@@ -645,6 +726,9 @@ DAP_INLINE void dap_clipper_process_full(dap_clipper *s, const float *const *in,
   s->mix_s = k.mix;
   s->out_s = k.out;
   s->delta_s = k.delta;
+  s->drive_s = k.drive;
+  s->ceil_s = k.ceil;
+  s->knee_s = k.knee;
   s->u = k.u;
   s->arm = k.arm;
   if (!s->safety && s->u == 0.0f) s->running = 0;
@@ -656,9 +740,10 @@ DAP_INLINE void dap_clipper_process(dap_clipper *s, const float *const *in, floa
   if (!frames) return;
   /* From the first sample on, a parameter change glides (or crossfades) instead of jumping. */
   s->fresh = 0;
-  s->mix_s.fresh = s->out_s.fresh = s->delta_s.fresh = 0;
+  s->mix_s.fresh = s->out_s.fresh = s->delta_s.fresh = s->drive_s.fresh = s->ceil_s.fresh = s->knee_s.fresh = 0;
   if (s->running || s->mix_s.value != 1.0f || s->mix_s.target != 1.0f || s->delta_s.value != 0.0f ||
-      s->delta_s.target != 0.0f || s->out_s.value != 0.0f || s->out_s.target != 0.0f) {
+      s->delta_s.target != 0.0f || s->out_s.value != 0.0f || dap_smooth2_moving(&s->out_s) ||
+      dap_smooth2_moving(&s->drive_s) || dap_smooth2_moving(&s->ceil_s) || dap_smooth2_moving(&s->knee_s)) {
     dap_clipper_process_full(s, in, out, channels, frames);
     return;
   }

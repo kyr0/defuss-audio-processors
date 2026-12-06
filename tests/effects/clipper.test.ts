@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { clipper, clipperLatency } from '../../src/effects/clipper.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { noise, response, rms, same, sine, SR } from '../dsp.ts';
 import { design, groupDelayDc, Oversampler, STAGES } from '../lib/halfband_reference.ts';
 import { aliasing as planAliasing, BINS } from './aliasing.ts';
@@ -230,6 +230,23 @@ describe('clipper', () => {
     ];
     // Measured 2026-12-06: 0.30 to 1.03.
     for (const [param, value, params] of jumps) expect({ param, value, score: (await clickScore(clipper, param, value, params)) < 3 }).toEqual({ param, value, score: true });
+  });
+
+  // plans/2026-12-06_22-30_clicks-everywhere.md: drive, ceiling and knee applied from their event's sample, a step of
+  // the curve at the test sine's peak (jump / slow turn in tests/click.ts' jumpScores: drive 44.5 / 6.3, ceiling 34.0 /
+  // 1.3, knee 41.9 / 5.0), and output's one-pole glide started at its steepest slope (13.0). All four now glide in two
+  // stages, also through the safety stage and at every oversampling.
+  test('drive, ceiling, knee and output: jumps and slow turns score below 3, with safety on and off', async () => {
+    const cases: [string, number, number, Record<string, number>][] = [
+      ['drive', 0, 6, {}], ['drive', 24, 0, { safety: 1 }], ['drive', 0, 24, { oversampling: 0, knee: 0.5 }],
+      ['ceiling', 0, -24, {}], ['ceiling', -24, 0, { safety: 1, drive: 12 }], ['ceiling', 0, -12, { oversampling: 3, drive: 24 }],
+      ['knee', 0, 1, {}], ['knee', 1, 0, { oversampling: 1, drive: 18 }], ['knee', 0, 1, { oversampling: 0, safety: 1, drive: 12 }],
+      ['output', 24, -24, {}], ['output', -24, 24, { safety: 1, mix: 0.5 }],
+    ];
+    for (const [param, from, to, params] of cases) {
+      const s = await jumpScores(clipper, param, from, to, { params });
+      expect({ param, from, to, params, jump: s.jump < 3, turn: s.turn < 3 }).toEqual({ param, from, to, params, jump: true, turn: true });
+    }
   });
 
   test('delta outputs what the clipping removes: silence below the knee, the driven input minus the output above it', async () => {

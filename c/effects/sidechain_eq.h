@@ -16,11 +16,12 @@
    (one lane loop, compiled with the detector on the key), and has the layout of sidechain_compressor and the vocoder,
    audio first and key second, which the docs site's keyed cards already play.
 
-   Parameters: dynamic_eq's twelve, with its ranges and defaults except frequency (default 100 Hz, where a kick's and a
-   bass's fundamentals meet; the detector follows it at detectorFrequency 0), then source (0 external key, 1 internal:
-   the audio itself; default 0), the parameter, values and default of sidechain_compressor. At source internal the
-   module is dynamic_eq on the stereo audio. A source change lets the detector's filter continue on the other signal,
-   a click only the detector hears. Gain, range, frequency, q, threshold and ratio glide as in dynamic_eq.h.
+   Parameters: dynamic_eq's twelve, with its ranges and defaults except frequency (default 100 Hz, where a kick's and
+   a bass's fundamentals meet; the detector follows it at detectorFrequency 0), then source (0 external key, 1
+   internal: the audio itself; default 0), the parameter, values and default of sidechain_compressor. At source
+   internal the module is dynamic_eq on the stereo audio. A source change lets the detector's filter continue on the
+   other signal, a click only the detector hears. Every other continuous parameter glides as in dynamic_eq.h, the
+   range through the band gain's offset.
 
    VERIFIED: tests/effects/sidechain_eq.test.ts at 48 kHz (2026-12-06): with 60 Hz kicks on the key (peak 0.9,
    decaying with 60 ms, every 0.5 s) and a steady 100 Hz bass at 0.25 on the audio (release 0.05 s), the band's gain
@@ -37,7 +38,12 @@
    2026-12-06, Apple M5 Max, load average 11 to 15, two runs each in Node 26.13.1 / Bun 1.4.3; a scratch script, since
    ab.mjs times builds of one module): per stereo frame against dynamic_eq on the stereo audio at frequency 100,
    source internal x0.98 and x0.96 / x0.90 and x0.93, source external x1.02 and x0.95 / x0.94 and x0.92: the same
-   cost. */
+   cost.
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores; measurements in dynamic_eq.h): q, gain, attack, release,
+   detectorQ and range, which scored 6.31, 3.90, 93.59 (turn), 47.15, 8.32 and 2.66 before, score at most 2.33 for
+   jump and turn, and every continuous parameter below 3; tests/effects/sidechain_eq.test.ts asserts it for those six.
+   Without events this build renders bit for bit what 3d87fea renders (540 output channels; see dynamic_eq.h), at the
+   same speed (scripts/ab.mjs, four inputs: x1.02 and x1.05 in Node, x0.95 and x0.94 in Bun). */
 #ifndef DAP_SIDECHAIN_EQ_H
 #define DAP_SIDECHAIN_EQ_H
 

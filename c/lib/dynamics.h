@@ -29,6 +29,21 @@
      a constant input until dap_flush zeroes it, so the follower reaches the input exactly; a = 0 returns the input.
    - DAP_DYN_CEILING: callers clamp a linear level to 1e9 (+180 dB) before following it, so an infinite sample cannot
      leave a follower at inf - inf = NaN for good.
+   - dap_dyn_glide_init(glide, coefficient, fs): a follower's coefficient as c/lib/smooth.h's two-stage glide
+     (dap_smooth2 over DAP_SMOOTH_SECONDS) on a itself, which takes its target within DAP_DYN_SNAP_COEFFICIENT (1e-7).
+     A module sets each new attack or release coefficient into its glide and reads the glide per sample while it moves;
+     at rest the glide returns the target, the coefficient dap_dyn_coefficient computed, so a constant time renders as
+     before. Why: a time constant that steps changes the follower's speed at once, and a time of 0 ("follow at once")
+     snaps the follower onto its input on the sample of the change. VERIFIED (2026-12-06, tests/click.ts' jumpScores, a
+     220 Hz sine at 0.5 changed at its crest): attack from its maximum to 0 scored 65.19 (sidechain_compressor), 89.85
+     (envelope_follower) and 8.42 against an 86.85 slow turn (gate), sidechain_eq's release from 0.08 s to 0 47.15 and
+     its attack turned to 0 93.59, other releases turned to 0 3.38 to 4.10, each the snap of the step to 0; with the
+     glide, 1.00 to 1.12. As a(n)
+     leaves a smoothly, the follower's distance to its input, multiplied by a(n) on every sample, shrinks faster
+     smoothly. Why a itself rather than the time: a time of 0 has a = 0 and no logarithm, and every a in [0, 1) is a
+     valid follower on the way. Why two stages: a one-pole glide of a would start the speed-up with a corner. A glide of
+     a from 1 to 0 takes its target after 4,589 samples at 48 kHz (95.6 ms), once both stages are within 1e-7; near
+     a = 1 the float steps (6e-8) stall it sooner, which also ends it (dap_smooth2_next).
    - dap_dyn_svf, dap_dyn_svf_set(f, hz, q, fs) and dap_dyn_svf_tick(f, ic, x, &low): a linear trapezoidal
      state-variable filter (A. Simper, "Linear Trapezoidal Integrated SVF", Cytomic 2013; the topology of
      c/filters/trapezoidal_svf.h) for detector filters, without the libm pow that trapezoidal_svf.h's gain needs. The
@@ -47,11 +62,14 @@
    NaN and negative values, +180 dB for infinity; dap_dyn_gain is within 1e-4 dB of 10^(db/20) from -120 to +48 dB,
    exactly 1 at +-0 dB, and clamped beyond +-240 dB; the follower's step response is L (1 - a^(n+1)) within 1e-6 of
    L, it reaches the input exactly, its release from 0.5 follows r^(k+1) within 5e-7, coefficients 0 return the input,
-   and on a moving input it stays within 2e-6 of the peak of the same recursion in double. */
+   and on a moving input it stays within 2e-6 of the peak of the same recursion in double; a coefficient glide set
+   while fresh jumps, and from 1 to 0 leaves a^n (1 + n (1 - a)) within 1e-6 (a = exp(-1 / (0.005 fs))), its first
+   step (1 - a)^2, and ends at 0 within 4,600 samples. */
 #ifndef DAP_LIB_DYNAMICS_H
 #define DAP_LIB_DYNAMICS_H
 
 #include "futils.h"
+#include "smooth.h"
 
 #define DAP_DYN_FLOOR_DB (-120.0f)
 #define DAP_DYN_FLOOR 1e-6f          /* 10^(-120 / 20) */
@@ -81,6 +99,14 @@ DAP_INLINE float dap_dyn_gain(float db) {
    rounding bound, half a float step over 1 - a, keeps a 5 s time constant within 0.8%. */
 DAP_INLINE float dap_dyn_coefficient(float seconds, float sample_rate) {
   return seconds > 0.0f ? (float)exp(-1.0 / ((double)seconds * (double)sample_rate)) : 0.0f;
+}
+
+#define DAP_DYN_SNAP_COEFFICIENT 1e-7f
+
+/* A follower coefficient's glide (see the header): starts fresh at `coefficient`, so the first set jumps. */
+DAP_INLINE void dap_dyn_glide_init(dap_smooth2 *glide, float coefficient, float sample_rate) {
+  dap_smooth2_init(glide, coefficient, dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate),
+                   DAP_DYN_SNAP_COEFFICIENT);
 }
 
 /* dap_flush that also zeroes what is not finite: the end-of-block flush of recursive state, so one NaN or infinite

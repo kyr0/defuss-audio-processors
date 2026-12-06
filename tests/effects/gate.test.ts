@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { gate } from '../../src/effects/gate.ts';
 import { createEngine } from '../../src/offline.ts';
+import { jumpScores } from '../click.ts';
 import { cookbook, noise, same, sine, SR } from '../dsp.ts';
 
 const f = Math.fround;
@@ -265,5 +266,31 @@ describe('gate: keyHighpass, a highpass on the detector only', () => {
     const back = await gate.render({ sampleRate: SR, input: [x], params: quiet,
       events: [{ frame: n, param: 'keyHighpass', value: 0 }, { frame: n + 100, param: 'keyHighpass', value: 200 }] });
     expect(same(back[0]!.subarray(n + 1), fresh[0]!.subarray(1))).toBe(true);
+  });
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no parameter jump or slow turn clicks. Before
+// the coefficient glides, attack from 1 s to 0 scored jump 8.42 and turn 86.85 in tests/click.ts' jumpScores: the
+// last step to 0 snapped the gain onto its target (measured 2026-12-06).
+describe('gate: attack and release glide their coefficients', () => {
+  test('attack jumped or turned from 1 s to 0 scores below 3', async () => {
+    const { jump, turn } = await jumpScores(gate, 'attack', 1, 0);
+    expect({ jump: jump < 3, turn: turn < 3 }).toEqual({ jump: true, turn: true });
+  });
+
+  test('release jumped from 10 s to 0 while the gate closes on a quiet tone moves the gain without a step', async () => {
+    // A 220 Hz tone at -6 dBFS that drops by 44 dB at 0.25 s, below the close level: the gate closes after the hold
+    // and the gain falls with a 10 s time constant. Release 0 at 0.5 s snapped the gain from 0.97 to the range on one
+    // sample, a second difference of 3.09e-3 against 2.59e-6 before (1,197 times; measured 2026-12-06 on 3d87fea);
+    // gliding, 2.97e-6.
+    const x = Float32Array.from({ length: SR }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / SR) * (i < 12_000 ? 1 : 10 ** (-44 / 20)));
+    const [y] = await gate.render({ sampleRate: SR, input: [x], params: { release: 10 }, events: [{ frame: 24_055, param: 'release', value: 0 }] });
+    const d2 = (from: number, to: number) => {
+      let m = 0;
+      for (let i = from; i < to; i++) m = Math.max(m, Math.abs(y![i]! - 2 * y![i - 1]! + y![i - 2]!));
+      return m;
+    };
+    expect(d2(24_000, 36_000)).toBeLessThan(3 * d2(20_000, 24_000));
+    expect(y![40_000]! / x[40_000]!).toBeCloseTo(dbGain(-80), 9); // and then it is closed at the range
   });
 });

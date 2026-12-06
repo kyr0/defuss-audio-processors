@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { reverb } from '../../src/effects/reverb.ts';
 import { defineProcessor } from '../../src/processor.ts';
 import { compileWasm } from '../cc.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { impulse, noise, same, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
@@ -53,8 +53,8 @@ describe('reverb (Vital port)', () => {
   // oscillator, decay gains, cutoffs and filter coefficients) round differently from the Apple libm the oracle
   // links, and the network carries those 1-ULP differences along; the same C core compiled natively with Apple's
   // libm equals all three recordings bit for bit.
-  // The cases run through the build that changes parameters as Vital does; those without size or chorus amount events
-  // through the shipped module too.
+  // The cases run through the build that changes parameters as Vital does; those whose events change only parameters the
+  // shipped module changes as Vital does (chorusFrequency) through the shipped module too.
   test('the test build compiles without warnings', () => expect(vitalBuild.stderr).toBe(''));
   for (const name of ['sweep', 'noise', 'burst'])
     test(`${name}: equals Vital's output within the libm differences`, async () => {
@@ -62,7 +62,7 @@ describe('reverb (Vital port)', () => {
       const tail = (f.json.frames - f.input![0]!.length) / SR;
       const options = { sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events, tail };
       await expectFixture(await vitalBuild.processor.render(options), f, 1e-6);
-      if (!f.json.events.some((e) => e.param === 'size' || e.param === 'chorusAmount'))
+      if (f.json.events.every((e) => e.param === 'chorusFrequency'))
         await expectFixture(await reverb.render(options), f, 1e-6);
     });
 
@@ -78,7 +78,7 @@ describe('reverb (Vital port)', () => {
   test('size and chorusAmount change smoothly: click scores below 3', async () => {
     // tests/click.ts: jumps to 25% and 75% of the range, then fully wet with a 10 s decay to both ends of the range.
     // Vital's changes scored size 8.2 and 31.3, chorusAmount 2.0 and 4.7 at the defaults; the size crossfade and the
-    // chorus glide measured at most 1.0 and 1.64 (chorusAmount to 1, fully wet, 10 s).
+    // chorus glide measured at most 1.0 and 1.0 (2026-12-06, the two-stage glide; 1.64 with the one-pole before it).
     for (const [params, targets] of [[{}, [0.25, 0.75]], [{ wet: 1, decay: 10 }, [0, 1]]] as const)
       for (const name of ['size', 'chorusAmount'])
         for (const target of targets) {
@@ -131,5 +131,64 @@ describe('reverb (Vital port)', () => {
     };
     expect(await peak(0)).toBeLessThan(1e-6);
     expect(await peak(64)).toBeGreaterThan(1e-2);
+  });
+});
+
+describe("reverb: this port's glides", () => {
+  // Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no parameter jump or slow turn clicks. Each case
+  // below clicked through 3d87fea's build, which took wet, decay, the high shelf and the chorus amount through Vital's
+  // ramp across one 64-sample block, stepped the pre-filters and the low shelf one block late and glided the predelay
+  // as Vital does (tests/click.ts' jumpScores, worst [jump, turn] of the six cases, measured on 2026-12-06): wet
+  // [25.75, 1.10] and at a 10 s decay [20.48, 1.42]; delay [5.70, 256.36] and fully wet [5.84, 1287.54]; preLowCutoff
+  // [18.34, 1.18] and fully wet [66.36, 2.28]; preHighCutoff [17.86, 1.25] and fully wet [62.60, 2.41]; lowGain [13.82,
+  // 1.30] and at lowCutoff 80 [22.80, 56.29]; lowCutoff at lowGain -24 [73.88, 2.56]; highCutoff at highGain -24 [14.63,
+  // 1.50]; highGain at highCutoff 40 [14.79, 1.65]; decay fully wet [4.06, 2.88] and at size 0 [4.03, 3.32];
+  // chorusAmount at a 10 s decay [5.09, 1.78] and at size 1 [14.43, 2.42]. tests/clicks.test.ts holds every parameter
+  // to the same bound at the defaults.
+  const WET = { wet: 1 }, cases = [
+    ['wet', {}], ['wet', { decay: 10 }], ['delay', {}], ['delay', WET], ['preLowCutoff', {}], ['preLowCutoff', WET],
+    ['preHighCutoff', {}], ['preHighCutoff', WET], ['lowGain', {}], ['lowGain', { lowCutoff: 80, wet: 1 }],
+    ['lowCutoff', { lowGain: -24, wet: 1 }], ['highCutoff', { highGain: -24, wet: 1 }],
+    ['highGain', { highCutoff: 40, wet: 1 }], ['decay', WET], ['decay', { wet: 1, size: 0 }],
+    ['chorusAmount', { wet: 1, decay: 10 }], ['chorusAmount', { wet: 1, decay: 10, size: 1 }],
+  ] as const;
+  for (const [name, params] of cases)
+    test(`${name} jumps and turns below 3 at ${JSON.stringify(params)}`, async () => {
+      const q = reverb.spec.params.find((p) => p.name === name)!, at = (f: number) => q.min + f * (q.max - q.min);
+      for (const [from, to] of [[q.default, at(0)], [q.default, at(0.25)], [q.default, at(0.75)], [q.default, at(1)], [at(0), at(1)], [at(1), at(0)]]) {
+        if (from === to) continue;
+        const { jump, turn } = await jumpScores(reverb, name, from!, to!, { params });
+        expect({ from, to, smooth: jump < 3 && turn < 3 }).toEqual({ from, to, smooth: true });
+      }
+    });
+
+  test('a predelay change crossfades from the gliding read to a read at the new length over 10 ms', async () => {
+    // Fully wet, so the output is the predelay's read (wet gain 1, dry 0). A change from 10 to 20 ms at frame 9600 (a
+    // block boundary), while Vital's glide from 3 samples toward 10 ms is still under way: from 9600 the output is
+    // old + g (new - old) in float, old the render held at 10 ms (its glide runs on), new a read 960 samples back (the
+    // render at the 3-sample minimum, 957 samples later), g the smoothstep 3 t^2 - 2 t^3 at t = (n - 9599) / 480; from
+    // 10080 on the read 960 samples back alone, bit for bit.
+    const x = noise(24000, 4, 0.5), f = Math.fround;
+    const render = async (delay: number, events: { frame: number; param: string; value: number }[] = []) =>
+      (await reverb.render({ sampleRate: SR, input: [x, x], params: { wet: 1, delay }, events }))[0]!;
+    const still = await render(0.01), base = await render(0);
+    const moved = await render(0.01, [{ frame: 9600, param: 'delay', value: 0.02 }]);
+    expect(same(moved.subarray(0, 9600), still.subarray(0, 9600))).toBe(true);
+    const model = Float32Array.from(moved.subarray(9600), (_, i) => {
+      const n = 9600 + i, t = f(Math.min(i + 1, 480) / 480), g = f(f(t * t) * f(3 - f(2 * t)));
+      return n < 10080 ? f(still[n]! + f(g * f(base[n - 957]! - still[n]!))) : base[n - 957]!;
+    });
+    expect(same(moved.subarray(9600), model)).toBe(true);
+  });
+
+  test('a predelay change during its crossfade waits for its end and the next block', async () => {
+    // The crossfade from 9600 runs through 10079; the next block begins at 10112. A change at 9700 or 10100 starts its
+    // crossfade there, one at 10113 a block later.
+    const x = noise(16000, 6, 0.5);
+    const render = async (frame: number) => (await reverb.render({ sampleRate: SR, input: [x, x], params: { wet: 1 }, events: [
+      { frame: 9600, param: 'delay', value: 0.01 }, { frame, param: 'delay', value: 0.02 }] }))[0]!;
+    const waited = await render(9700);
+    expect(same(waited, await render(10100))).toBe(true);
+    expect(same(waited, await render(10113))).toBe(false);
   });
 });

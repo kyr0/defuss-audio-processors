@@ -10,7 +10,8 @@ import { defineProcessor } from '../processor.ts';
  * oversampled output can overshoot the ceiling by the halfbands' ringing (measured up to +2.6 dB on a hot 5 kHz sine,
  * +0.07 dB at 110 Hz). `safety` on holds every output sample at or below the ceiling: at 2x and above with a smooth
  * lookahead gain that keeps the antialiasing and adds 1 ms of latency (`clipperLatency`), at 1x with a clamp. Without
- * the safety stage there is no integer latency: the oversampled path delays by 3.4 to 4.9 samples of phase. */
+ * the safety stage there is no integer latency: the oversampled path delays by 3.4 to 4.9 samples of phase. `drive`,
+ * `ceiling`, `knee`, `output` and `mix` glide over about 10 ms, `delta` and `safety` crossfade. */
 export const clipper = defineProcessor({
   name: 'clipper',
   wasm: new URL('../../wasm/effects/clipper.wasm', import.meta.url),

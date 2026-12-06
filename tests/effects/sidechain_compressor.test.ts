@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { sidechainCompressor } from '../../src/effects/sidechain_compressor.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { noise, rms, same, sine, SR } from '../dsp.ts';
 import { coefficient as coef, deviation, staticCurve } from '../lib/dynamics_reference.ts';
 
@@ -17,8 +17,10 @@ const DEFAULTS: Settings = {
   threshold: -24, ratio: 4, knee: 6, attack: 0.002, release: 0.15, keyHighpass: 20, source: 0, makeup: 0, mix: 1,
   lookahead: 0,
 };
-/** The parameter glides' one-pole coefficient: a 10 ms time constant (c/lib/smooth.h). */
-const GLIDE = Math.exp(-1 / (0.01 * SR));
+/** The parameter glides: c/lib/smooth.h's two-stage glide over 10 ms, two one-poles in series with a 5 ms time
+ * constant each. Of a jump, a^n (1 + n (1 - a)) remains after n samples (the cascade's step response). */
+const GLIDE = Math.exp(-1 / (0.005 * SR));
+const remains = (n: number) => GLIDE ** n * (1 + n * (1 - GLIDE));
 
 /** The compressor as c/effects/sidechain_compressor.h documents it, in double: the gain on every sample. */
 function reference(audio: Float32Array[], key: Float32Array[], s: Settings): Float64Array {
@@ -210,7 +212,7 @@ describe('sidechain_compressor', () => {
       }
   });
 
-  test('makeup glides in dB and mix linearly, each with a 10 ms time constant, and then hold their targets exactly', async () => {
+  test('makeup glides in dB and mix linearly, each through the two-stage 10 ms glide, and then hold their targets exactly', async () => {
     const length = SR / 2, at = 12_000, audio = dc(length);
     const loud = nyquist([length / SR, -6]); // a steady key the highpass passes unchanged: 13.5 dB of reduction
     const silent = new Float32Array(length);
@@ -218,15 +220,15 @@ describe('sidechain_compressor', () => {
       events: [{ frame: at, param: 'makeup', value: 12 }] });
     const [held] = await render([audio, audio], [silent, silent], { makeup: 12 });
     for (let k = 0; k < 2_000; k++)
-      expect(Math.abs(toDb(up![at + k]! / 0.25) - 12 * (1 - GLIDE ** (k + 1)))).toBeLessThan(2e-3);
-    // the glide takes its target once within 1e-4 dB: ln(12 / 1e-4) time constants, 117 ms
+      expect(Math.abs(toDb(up![at + k]! / 0.25) - 12 * (1 - remains(k + 1)))).toBeLessThan(2e-3);
+    // the glide takes its target once both stages are within 1e-4 dB: 12 a^n (1 + n (1 - a)) <= 1e-4 after 70 ms
     expect(same(up!.subarray(at + 0.12 * SR), held!.subarray(at + 0.12 * SR))).toBe(true);
     const s = { attack: 0, release: 0, knee: 0 };
     const [dry] = await sidechainCompressor.render({ sampleRate: SR, input: [audio, audio, loud, loud], params: s,
       events: [{ frame: at, param: 'mix', value: 0 }] });
     const g = dbGain(-0.75 * (-6 + 24));
     for (let k = 0; k < 2_000; k++)
-      expect(Math.abs(dry![at + k]! / 0.25 - (1 + GLIDE ** (k + 1) * (g - 1)))).toBeLessThan(1e-5);
+      expect(Math.abs(dry![at + k]! / 0.25 - (1 + remains(k + 1) * (g - 1)))).toBeLessThan(1e-5);
     expect(dry!.subarray(at + 0.12 * SR).every((v) => v === 0.25)).toBe(true);
   });
 
@@ -236,7 +238,7 @@ describe('sidechain_compressor', () => {
       params: { attack: 0, release: 0, knee: 0, ratio: 4 }, events: [{ frame: at, param: 'threshold', value: -36 }] });
     const level = toDb(f(dbGain(-6)));
     for (let k = 0; k < 3_000; k++) {
-      const t = -36 + 12 * GLIDE ** (k + 1);
+      const t = -36 + 12 * remains(k + 1);
       expect(Math.abs(-toDb(y![at + k]! / 0.25) - 0.75 * (level - t))).toBeLessThan(2e-3);
     }
   });
@@ -296,5 +298,17 @@ describe('sidechain_compressor', () => {
     const reset = await sidechainCompressor.render({ sampleRate: SR, input, params, events: [{ frame: n, reset: true }] });
     const fresh = await sidechainCompressor.render({ sampleRate: SR, input: input.map((c) => c.subarray(n)), params });
     reset.forEach((y, c) => expect(same(y.subarray(n), fresh[c]!)).toBe(true));
+  });
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no parameter jump or slow turn clicks. Before,
+// tests/click.ts' jumpScores measured attack 65.19 / 7.02 (jump / turn), release 1.00 / 3.38 and makeup 7.46 / 1.05 (2026-12-06): attack or release
+// stepped to 0 snapped the follower, and makeup's one-pole glide started with a corner.
+describe('sidechainCompressor: jumps and slow turns', () => {
+  test('the parameters that clicked jump and turn below 3', async () => {
+    for (const [param, from, to] of [['attack', 0.5, 0], ['release', 2, 0], ['makeup', 24, 0], ['makeup', 0, 24], ['mix', 0, 1]] as const) {
+      const { jump, turn } = await jumpScores(sidechainCompressor, param, from, to);
+      expect({ param, from, to, jump: jump < 3, turn: turn < 3 }).toEqual({ param, from, to, jump: true, turn: true });
+    }
   });
 });

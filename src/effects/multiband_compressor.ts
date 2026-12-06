@@ -14,8 +14,8 @@ const threshold = (band: string, kind: 'Upper' | 'Lower', value: number) =>
  * low split only (low and band settings), the high split only (band and high settings) or no split (band settings).
  * The crossovers are this port's: Vital fixes them at its defaults, 120 Hz and 2500 Hz. The high crossover applied is
  * max(highCrossover, 2 lowCrossover), so the band spans at least an octave, in every layout. Changes apply every 64
- * samples and glide: thresholds, gains and crossovers with a 30 ms one-pole (in dB and octaves), the others with
- * 10 ms; a crossover change keeps the filters' state. Defaults are Vital's. */
+ * samples and glide in two stages, which start flat: thresholds over 60 ms and gains over 30 ms (in dB), crossovers
+ * over 30 ms (in octaves), the others over 10 ms; a crossover change keeps the filters' state. Defaults are Vital's. */
 export const multibandCompressor = defineProcessor({
   name: 'multiband_compressor',
   wasm: new URL('../../wasm/effects/multiband_compressor.wasm', import.meta.url),

@@ -124,7 +124,9 @@ describe('dynamic_eq', () => {
   });
 
   // Measured worst: 1.8e-5 of the peak, the static model's own error at a 9 dB shelf gain (before the jump 1.1e-5).
-  test('jumps of gain, range, frequency, q, threshold and ratio glide: noise and tone bursts follow the model within 3e-5', async () => {
+  // Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): the glides take two stages, the detector and
+  // the follower's coefficients glide too, and a range change glides the band gain onto the new curve.
+  test('jumps of every continuous parameter glide: noise and tone bursts follow the model within 3e-5', async () => {
     const length = SR / 2;
     const bursts = (hz: number, gain: number) => sine(length, hz, gain).map((v, i) => ((i / (0.05 * SR)) & 1 ? v : 0.01 * v));
     const inputs = [[noise(length, 1, 0.5), noise(length, 2, 0.1)], [bursts(7000, 0.5), bursts(6500, 0.2)]];
@@ -132,6 +134,8 @@ describe('dynamic_eq', () => {
       [{}, { at: 6001, to: { gain: 6, range: -6, frequency: 3000, q: 4, threshold: -45, ratio: 8 } }],
       [{ type: 2, frequency: 6000, q: 0.707, gain: -3, range: 9, threshold: -40 }, { at: 12_345, to: { gain: 9, range: -18, frequency: 9000, q: 2, threshold: -20, ratio: 2 } }],
       [{ type: 1, frequency: 300, gain: 4, detectorFrequency: 5000 }, { at: 777, to: { gain: -6, range: 0, frequency: 120, q: 0.3, ratio: 20 } }],
+      [{ range: -18, threshold: -40 }, { at: 4321, to: { detectorFrequency: 3000, detectorQ: 0.5, attack: 0, release: 0.5 } }],
+      [{ detectorFrequency: 9000, attack: 0.05, release: 0 }, { at: 2222, to: { detectorFrequency: 0, detectorQ: 8, attack: 0.001, release: 0.2, range: 6 } }],
     ];
     for (const input of inputs)
       for (const [c, jump] of jumps) {

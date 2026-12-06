@@ -4,8 +4,9 @@ import { defineProcessor } from '../processor.ts';
 /** Dattorro plate reverb: mono in, stereo out. `decay` is the RT60 in seconds. `mix` blends the wet signal with the
  * input, sent to both channels: out = mix * wet + (1 - mix) * input. The input is not delayed: the plate has no
  * latency, and the gap before its first reflection (8.9 ms, plus `predelay`) is part of its sound. mix 1, the default,
- * is the wet signal alone; mix 0 passes the input to both channels bit for bit. A mix change glides with a 10 ms
- * one-pole. */
+ * is the wet signal alone; mix 0 passes the input to both channels bit for bit. Every change glides over 10 ms without
+ * a click: the coefficients through a two-stage glide (damping and bandwidth in octaves), a predelay change as a
+ * crossfade of two reads. */
 export const plate = defineProcessor({
   name: 'plate',
   wasm: new URL('../../wasm/effects/plate.wasm', import.meta.url),

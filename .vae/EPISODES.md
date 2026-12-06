@@ -231,3 +231,7 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T19:47:24Z s=4f09d0b7 FINDING clipper.drive, adaa_saturate.drive, chorus.wet, chorus.modDepth, limiter.ceiling learn=none: pre-existing; a fix is a follow-up the user decides
 2026-12-06T19:47:24Z s=4f09d0b7 FINDING README speed table learn=none: measurements; benches are not gated
 2026-12-06T19:47:24Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md learn=none: page
+2026-12-06T22:51:42Z s=4f09d0b7 FINDING c/filters/ladder_filter.h, c/lib/vital_filter.h, .vae/MEMORY.md learn=none: Housekeeping, no rule needed.
+2026-12-06T22:51:42Z s=4f09d0b7 FINDING docs/ (generated) learn=none: The existing e2e freshness check caught it.
+2026-12-06T22:51:42Z s=4f09d0b7 FINDING scripts/click-scores.ts:7 learn=none: A comment, no behavior change.
+2026-12-06T23:40:53Z s=4f09d0b7 FINDING README.md, c/effects/ARCH.md, c/lib/ARCH.md, c/modulators/ARCH.md learn=none: Docs follow the code.

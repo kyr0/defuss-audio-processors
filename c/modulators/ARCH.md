@@ -87,7 +87,11 @@ step_gate maps a step grid to samples by rounding positions computed from the st
 
 ## Envelope follower
 
-envelope_follower is the group's first modulator with inputs. It follows the louder channel's |x| (`detector` peak) or x² (rms) in the linear domain with the smooth branching follower of `c/lib/dynamics.h`, so its release falls at a constant rate in dB, and maps the level in dB linearly from `low` (0) to `high` (1); with `high` at or below `low` the map is a step at `low`, the limit of the linear map. `invert` outputs 1 minus the map, which ducks what the output multiplies. VERIFIED (`tests/modulators/envelope_follower.test.ts`): the checks in the table above, the rms reading with equal 50 ms times and the peak reading with attack 0 and a 0.5 s release. The float follower accumulates rounding with long releases: against a double model it differs by 1.1e-5 with rms and a 1 s release and by 2e-6 with the defaults, which the tests allow.
+envelope_follower is the group's first modulator with inputs. It follows the louder channel's |x| (`detector` peak) or x² (rms) in the linear domain with the smooth branching follower of `c/lib/dynamics.h`, so its release falls at a constant rate in dB, and maps the level in dB linearly from `low` (0) to `high` (1); with `high` at or below `low` the map is a step at `low`, the limit of the linear map. `invert` outputs 1 minus the map, which ducks what the output multiplies. VERIFIED (`tests/modulators/envelope_follower.test.ts`): the checks in the table above, the rms reading with equal 50 ms times and the peak reading with attack 0 and a 0.5 s release. The float follower accumulates rounding with long releases: against a double model it differs by 1.1e-5 with rms and a 1 s release and by 2e-6 with the defaults, which the tests allow. Attack and release glide their follower coefficient (c/lib/dynamics.h), and a change of low or high maps the level the
+new way at once while the output glides onto the new map: the old map's value minus the new one's falls to 0 through
+c/lib/smooth.h's two-stage 10 ms glide. VERIFIED (`tests/modulators/envelope_follower.test.ts`, 2026-12-06): jumps and
+slow turns of all four score below 3 in tests/click.ts' jumpScores (low scored 151.89 on a turn before), and the
+output after a low or high jump equals that model within 1e-6.
 
 ## Vital's behavior kept, and deviations
 

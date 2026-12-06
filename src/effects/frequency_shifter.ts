@@ -4,8 +4,8 @@ import { defineProcessor } from '../processor.ts';
 /** Frequency shifter: inputs left and right; out every frequency moved by `shift` Hz (up for positive, down for
  * negative), single sideband through O. Niemitalo's 90 degree allpass pair, or both sidebands in `mode` ring. The
  * right channel shifts by shift x (1 - 2 `spread`), so spread 1 mirrors it. `feedback` sends the output back into the
- * shifter for rising or falling barber-pole sweeps; `mix` 0 passes the input bit for bit. `mix` and `feedback` glide
- * to a new value over about 10 ms. No latency. */
+ * shifter for rising or falling barber-pole sweeps; `mix` 0 passes the input bit for bit. `shift`, `spread`, `mix`
+ * and `feedback` glide to a new value over about 10 ms. No latency. */
 export const frequencyShifter = defineProcessor({
   name: 'frequency_shifter',
   wasm: new URL('../../wasm/effects/frequency_shifter.wasm', import.meta.url),

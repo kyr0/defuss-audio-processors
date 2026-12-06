@@ -37,34 +37,64 @@
    default -30), ratio (1 to 20, default 4), range (dB, -24 to 24, default -12), attack (s, 0 to 0.5, default 0.002),
    release (s, 0 to 2, default 0.08), detectorFrequency (Hz, 0 to 20000, default 0; below 20 Hz the band's
    frequency), detectorQ (0.1 to 10, default 2), listen (0 off, 1 on; default 0). Changes apply from the next sample
-   and keep the filter states, so a type change clicks; gain, range, frequency, q, threshold and ratio glide (below).
-   Those set before the first sample or right after a reset apply at once. A reset clears both filters and the
-   follower and ends every glide at its target.
+   and keep the filter states, so a type change clicks; every other continuous parameter glides (below). Those set
+   before the first sample or right after a reset apply at once. A reset clears both filters and the follower and ends
+   every glide at its target.
 
-   Glides: gain, range and threshold glide in dB, frequency and q in octaves (log2), ratio as its slope 1 - 1/ratio
-   (the share of the overshoot removed, so the reduction glides linearly), each through c/lib/smooth.h's one-pole with
-   a 10 ms time constant (DAP_SMOOTH_SECONDS), shared by all channels. While frequency or q glides, the band's g =
-   tan(pi f / fs) and k = 1 / q are computed per sample (a tan in double and an exp2), and the band's coefficients with
-   them; at their targets the band takes the targets' own g and k again. The detector takes a new detectorFrequency,
-   detectorQ, or band frequency it follows, at once: it is heard only through the follower, whose attack smooths the
-   level it reads. Why: gain and range move G directly, so a jump stepped the band's output (a range jump steps it
-   wherever the cut is held at the range); frequency and q step the band's coefficients; threshold and ratio step the
-   gain computer, whose step the 2 ms attack follower turns into a ramp with a corner, still a click on a held tone.
+   Glides: gain and threshold glide in dB, frequency and q in octaves (log2), ratio as its slope 1 - 1/ratio (the
+   share of the overshoot removed, so the reduction glides linearly), each through c/lib/smooth.h's two-stage glide
+   (dap_smooth2), over 10 ms (DAP_SMOOTH_SECONDS), threshold and ratio over 30 ms (DAP_DYNAMIC_EQ_CURVE_GLIDE), shared
+   by all channels. While frequency or q glides, the band's g = tan(pi f / fs) and k = 1 / q are computed per sample
+   (a tan in double and an exp2), and the band's coefficients with them; at their targets the band takes the targets'
+   own g and k again. The detector's frequency and q glide in octaves over 10 ms the same way, its coefficients
+   computed per sample while they move; a detector that follows the band (detectorFrequency below 20 Hz) takes a new
+   band frequency at once, and a switch between following and a detectorFrequency of its own glides. Attack and
+   release glide their coefficients (c/lib/dynamics.h, dap_dyn_glide_init). A range change applies at once, and the
+   band gain glides from its value onto the new range's curve: on the sample of the change the old curve's dynamic
+   gain at the follower's value y minus the new one's goes into an offset in dB, added to G, which falls to 0 over 10
+   ms through the same two-stage glide. Why: gain and range move G directly, so a jump stepped the band's output (a
+   range jump steps it wherever the cut is held at the range); frequency and q step the band's coefficients; threshold
+   and ratio step the gain computer, whose step the 2 ms attack follower turns into a ramp with a corner, still a
+   click on a held tone; a one-pole glide starts at its steepest slope, itself a corner (the HYPOTHESIS below, now
+   VERIFIED); detectorQ stepped the detector's level, which the attack turned into such a corner, and attack or
+   release stepped to 0 snapped the follower. Why an offset for range rather than its glide: the dynamic gain is
+   capped at |range|, and a gliding range carries that cap across y at the glide's speed. Why the detector takes a
+   band frequency at once: gliding with the band, it swept across a loud tone on the way and engaged the cut there.
+   Why 30 ms for threshold and ratio: on each crest of a tone the follower's attack starts at its steepest slope
+   toward the reduction the threshold has moved to since the last crest, and a faster glide makes those steps larger.
+   Measurements below.
    Why the glides run in a loop of their own: a block that starts with every glide at rest takes the loop of the
    build before, without glide code; the first build, with the glide inside the one loop, cost x1.89 in Node and x1.49
-   in Bun at the defaults (the A/B below, 12 rounds), which the split brought back to the noise. Each band type's lane loop
-   now exists twice, which grew the Wasm module from 24.1 to 38.3 KB.
+   in Bun at the defaults (the A/B below, 12 rounds), which the split brought back to the noise. Each band type's lane
+   loop now exists twice, which grew the Wasm module from 24.1 to 38.3 KB. With the detector and coefficient glides
+   the blocks that start with a glide moving run in one function out of line (dap_dynamic_eq_run4_gliding,
+   dap_dynamic_eq_run_gliding) that reads the band type at run time. Inlined for each type and key, the glide code
+   grew the module to 66.7 KB; with only the glide step out of line (53.8 KB) V8 ran the defaults' stereo loop x1.08
+   to x1.14 slower (scripts/ab.mjs, Node, three runs of 40 rounds of 2 s, 2026-12-06), though that loop calls nothing.
+   With whole gliding blocks out of line the module is 42.9 KB (sidechain_eq 35.4 KB, from 35.9) at no cost.
    VERIFIED (tests/click.ts's probe, a 220 Hz sine at 0.5, a jump from the default to 25% / 75% of the range,
    2026-12-06): at the defaults, where the band at 7 kHz does not touch the tone, gain scored 48.9 / 61.2 before and
    0.99 / 1.00 after, every other parameter 1.00; with the band and the detector on the tone (frequency 220, a 12 dB
    cut held), frequency 211.4 / 310.0 -> 0.16 / 0.22, q 62.6 / 89.3 -> 1.17 / 1.37, gain 147.9 / 26.0 -> 0.77 / 0.33,
-   range 1.00 / 13.2 -> 1.00 / 0.11, the others at most 1.00. The probe jumps where the tone crosses zero; moved to its
-   worst phase (0 to 217 frames later, 7-frame steps) with the band on the tone, frequency scored 216 / 432 before and
-   0.29 / 0.40 after, gain 5596 / 904 -> 9.48 / 1.88, range 1.00 / 458 -> 1.00 / 1.01, q 2224 / 3129 -> 5.86 / 13.6;
-   with a cut that does not reach the range (range -24, threshold -20) threshold 49.6 / 0.68 -> 1.09 / 0.68 and ratio
-   3.63 / 7.55 -> 1.01 / 1.02. HYPOTHESIS: what stays of gain and q at the worst phase is the one-pole's corner (its
-   slope starts at once, 12 dB or 2.9 octaves per 10 ms) under a tone cut by 12 dB, plus for q the band's own ringing
-   at q 7.5; falsifier: a glide whose slope starts at 0 (two one-poles in series) scores below 3 there.
+   range 1.00 / 13.2 -> 1.00 / 0.11, the others at most 1.00. The probe jumps where the tone crosses zero; moved to
+   its worst phase (0 to 217 frames later, 7-frame steps) with the band on the tone, frequency scored 216 / 432 before
+   and 0.29 / 0.40 after, gain 5596 / 904 -> 9.48 / 1.88, range 1.00 / 458 -> 1.00 / 1.01, q 2224 / 3129 -> 5.86 /
+   13.6; with a cut that does not reach the range (range -24, threshold -20) threshold 49.6 / 0.68 -> 1.09 / 0.68 and
+   ratio 3.63 / 7.55 -> 1.01 / 1.02. VERIFIED (2026-12-06, the same probe at the worst phase, rerun on 3d87fea's build
+   and this one): what stayed of gain and q was the one-pole's corner (its slope starts at once, 12 dB or 2.9 octaves
+   per 10 ms) under a tone cut by 12 dB: with the two-stage glides gain scores 1.07 / 0.27 (9.48 / 1.88 before), q
+   1.05 / 1.11 (5.86 / 13.62), frequency 0.25 / 0.25 and range 1.00 / 0.07.
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores, which changes a parameter at the sine's crest and scores the jump
+   against a 100 ms turn and the turn against the settings held; sidechain_eq, whose band at 100 Hz and detector hear
+   the tone; worst of 16 phases of the sine, the change moved 0 to 210 frames past the crest in 14-frame steps):
+   before, q scored 6.31 / 1.00 (jump / turn), gain 3.90 / 1.02, attack 1.52 / 93.59, release 47.15 / 3.65, detectorQ
+   8.32 / 1.00, range 2.66 / 1.02 (4.21 at the worst phase). Every continuous parameter of both modules now scores
+   below 3: q 1.06 / 1.00, gain 1.06 / 1.00, attack 1.02 / 1.00, release 1.00 / 1.00, detectorQ 2.33 / 1.10 (2.82 at
+   the worst phase, the cap of the cut crossed as the detector's level rises), range 1.02 / 1.00; threshold 2.46 /
+   1.17 and frequency 2.22 / 1.04 (2.48 and 2.31 before). Alternatives measured on the way: range gliding through the
+   two-stage glide scored 3.86 (5.61 at the worst phase); a detector gliding with the band frequency scored frequency
+   20 kHz -> 20 Hz 1.54 / 2.83 (3.67 / 4.43 at the worst phase, 1.04 / 1.00 before); threshold -30 -> -60 dB over 10
+   ms 3.97 at the worst phase, over 30 ms 2.37.
    VERIFIED (scripts/ab.mjs against the build without the glides, 2026-12-06, Apple M5 Max, load average 11 to 15, 30
    rounds of 1 s after 20 s of warm-up, median ns per sample, two runs, Node 26.13.1 / Bun 1.4.3, identical output):
    stereo noise at the defaults 5.02 -> 5.25 and 7.19 -> 7.06 / 6.05 -> 5.32 and 5.10 -> 5.95 (x1.05 and x0.98 /
@@ -76,6 +106,24 @@
    NaN, infinities, a subnormal and -0; the defaults, every continuous parameter held at four values across its range,
    type and listen at their other values and two combinations; with and without a reset (3,588 output channels, NaN
    compared as NaN). Parameter events now glide, so renders with them differ by design.
+   VERIFIED: tests/effects/dynamic_eq.test.ts, glides (2026-12-06): the model of tests/effects/dynamic_eq_reference.ts
+   now glides as above (two stages; the detector, the coefficients and the range's offset included), and five jump
+   cases, among them detectorFrequency and detectorQ jumps, attack and release jumps (to 0 and from 0) and a range
+   jump from -12 to 6 dB as the detector switches to following the band, follow it within 3e-5 of the peak on noise
+   and tone bursts.
+   3d87fea's build fails this test, and tests/effects/sidechain_eq.test.ts' jumps of q, gain, attack, release,
+   detectorQ and range, which score below 3 here.
+   VERIFIED (2026-12-06): without events this build renders bit for bit what 3d87fea renders (compiled into tmp/):
+   44.1, 48 and 96 kHz; 1, 2, 4 and 6 channels; noise and kick-like bursts with NaN, infinities, a subnormal and -0;
+   the defaults, every parameter held at 0, 25, 75 and 100% of its range (type and listen at each value) and two
+   combinations; with and without a reset (3,432 output channels, compared with Object.is); sidechain_eq likewise (540
+   output channels).
+   VERIFIED (scripts/ab.mjs against 3d87fea's build in tmp/, 2026-12-06, Apple M5 Max under other agents' load (load
+   average 8 to 10), two runs of 40 rounds of 2 s after 20 s of warm-up, noise at the defaults, median ns per sample,
+   Node 26.13.1 / Bun 1.4.3, identical output): stereo 5.64 -> 6.16 and 5.84 -> 5.92 / 4.88 -> 4.84 and 5.3 -> 5.37
+   (x1.09 and x1.01 / x0.99 and x1.01; three more Node runs x1.00, x1.01 and x0.97); six channels 7.21 -> 7.1 and 7.23
+   -> 7.1 / 7.58 -> 7.6 and 7.63 -> 7.53 (x0.98 and x0.98 / x1.00 and x0.99); sidechain_eq, four inputs, 5.06 -> 5.14
+   and 5.48 -> 5.75 / 5.74 -> 5.45 and 5.98 -> 5.65 (x1.02 and x1.05 / x0.95 and x0.94): no cost above the noise.
 
    Key input: dap_dynamic_eq_process_keyed runs the lane loop with the detector lanes on key[c] instead of in[c], for
    up to four channels; everything else is this module's. effects/sidechain_eq (c/effects/sidechain_eq.h) is that
@@ -130,15 +178,19 @@ enum { DAP_DYNAMIC_EQ_BELL = 0, DAP_DYNAMIC_EQ_LOW_SHELF = 1, DAP_DYNAMIC_EQ_HIG
 
 #define DAP_DYNAMIC_EQ_CHANNELS 32u
 
-/* The glides, each toward its parameter's target: gain and range in dB, frequency and q in octaves (log2), threshold
-   in dB and the slope 1 - 1/ratio. */
+/* The glides, each toward its parameter's target: gain in dB, frequency and q in octaves (log2), threshold in dB and
+   the slope 1 - 1/ratio; the detector's frequency (detectorFrequency, or the band's at 0) and q in octaves; the
+   follower's attack and release coefficients (c/lib/dynamics.h). The offset is the band gain's distance in dB to the
+   range's curve after a range change, gliding to 0. */
 enum {
-  DAP_DYNAMIC_EQ_GLIDE_GAIN, DAP_DYNAMIC_EQ_GLIDE_RANGE, DAP_DYNAMIC_EQ_GLIDE_FREQUENCY, DAP_DYNAMIC_EQ_GLIDE_Q,
-  DAP_DYNAMIC_EQ_GLIDE_THRESHOLD, DAP_DYNAMIC_EQ_GLIDE_SLOPE, DAP_DYNAMIC_EQ_GLIDES
+  DAP_DYNAMIC_EQ_GLIDE_GAIN, DAP_DYNAMIC_EQ_GLIDE_OFFSET, DAP_DYNAMIC_EQ_GLIDE_FREQUENCY, DAP_DYNAMIC_EQ_GLIDE_Q,
+  DAP_DYNAMIC_EQ_GLIDE_THRESHOLD, DAP_DYNAMIC_EQ_GLIDE_SLOPE, DAP_DYNAMIC_EQ_GLIDE_DETECTOR_FREQUENCY,
+  DAP_DYNAMIC_EQ_GLIDE_DETECTOR_Q, DAP_DYNAMIC_EQ_GLIDE_ATTACK, DAP_DYNAMIC_EQ_GLIDE_RELEASE, DAP_DYNAMIC_EQ_GLIDES
 };
-#define DAP_DYNAMIC_EQ_SNAP_DB 1e-4f     /* gain, range and threshold take their targets this close, in dB */
+#define DAP_DYNAMIC_EQ_SNAP_DB 1e-4f     /* gain, the offset and threshold take their targets this close, in dB */
 #define DAP_DYNAMIC_EQ_SNAP_OCTAVE 1e-5f /* frequency and q, in octaves */
 #define DAP_DYNAMIC_EQ_SNAP_SLOPE 1e-6f
+#define DAP_DYNAMIC_EQ_CURVE_GLIDE (3.0f * DAP_SMOOTH_SECONDS) /* s: threshold and ratio (see the header) */
 
 typedef struct {
   float sample_rate;
@@ -148,8 +200,9 @@ typedef struct {
   float attack, release;    /* follower coefficients */
   float g, k;               /* the band's tan(pi f / fs) and 1 / q */
   float sign, depth;        /* range = sign * depth */
+  float sign_now, depth_now; /* the range the band gain follows as of the last sample */
   dap_dyn_svf detector;
-  dap_smooth glide[DAP_DYNAMIC_EQ_GLIDES];
+  dap_smooth2 glide[DAP_DYNAMIC_EQ_GLIDES];
   dap_dyn_follower reduction; /* the followed reduction, dB */
   float band[DAP_DYNAMIC_EQ_CHANNELS][2], detect[DAP_DYNAMIC_EQ_CHANNELS][2];
 } dap_dynamic_eq;
@@ -160,14 +213,16 @@ DAP_INLINE void dap_dynamic_eq_update(dap_dynamic_eq *e) {
   e->k = (float)(1.0 / (double)e->q);
   float df = e->detector_frequency >= 20.0f ? e->detector_frequency : f;
   dap_dyn_svf_set(&e->detector, df, e->detector_q, e->sample_rate);
+  dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_DETECTOR_FREQUENCY], log2f(df));
+  dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_DETECTOR_Q], log2f(e->detector_q));
   dap_dyn_curve_set(&e->curve, e->threshold, e->ratio, 0.0f);
   e->sign = e->range < 0.0f ? -1.0f : 1.0f;
   e->depth = fabsf(e->range);
-  dap_smooth_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_RANGE], e->range);
-  dap_smooth_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_FREQUENCY], log2f(f));
-  dap_smooth_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_Q], log2f(e->q));
-  dap_smooth_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_THRESHOLD], e->curve.threshold);
-  dap_smooth_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_SLOPE], e->curve.slope);
+  if (e->glide[DAP_DYNAMIC_EQ_GLIDE_OFFSET].fresh) e->sign_now = e->sign, e->depth_now = e->depth;
+  dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_FREQUENCY], log2f(f));
+  dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_Q], log2f(e->q));
+  dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_THRESHOLD], e->curve.threshold);
+  dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_SLOPE], e->curve.slope);
 }
 
 DAP_INLINE void dap_dynamic_eq_set(dap_dynamic_eq *e, uint32_t param, float value) {
@@ -177,16 +232,18 @@ DAP_INLINE void dap_dynamic_eq_set(dap_dynamic_eq *e, uint32_t param, float valu
     case DAP_DYNAMIC_EQ_Q: e->q = dap_clamp(value, 0.1f, 10.0f); break;
     case DAP_DYNAMIC_EQ_GAIN:
       e->gain = dap_clamp(value, -24.0f, 24.0f);
-      dap_smooth_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_GAIN], e->gain);
+      dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_GAIN], e->gain);
       return;
     case DAP_DYNAMIC_EQ_THRESHOLD: e->threshold = dap_clamp(value, -60.0f, 0.0f); break;
     case DAP_DYNAMIC_EQ_RATIO: e->ratio = dap_clamp(value, 1.0f, 20.0f); break;
     case DAP_DYNAMIC_EQ_RANGE: e->range = dap_clamp(value, -24.0f, 24.0f); break;
     case DAP_DYNAMIC_EQ_ATTACK:
       e->attack = dap_dyn_coefficient(dap_clamp(value, 0.0f, 0.5f), e->sample_rate);
+      dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_ATTACK], e->attack);
       return;
     case DAP_DYNAMIC_EQ_RELEASE:
       e->release = dap_dyn_coefficient(dap_clamp(value, 0.0f, 2.0f), e->sample_rate);
+      dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_RELEASE], e->release);
       return;
     case DAP_DYNAMIC_EQ_DETECTOR_FREQUENCY: e->detector_frequency = dap_clamp(value, 0.0f, 20000.0f); break;
     case DAP_DYNAMIC_EQ_DETECTOR_Q: e->detector_q = dap_clamp(value, 0.1f, 10.0f); break;
@@ -194,13 +251,18 @@ DAP_INLINE void dap_dynamic_eq_set(dap_dynamic_eq *e, uint32_t param, float valu
     default: return;
   }
   dap_dynamic_eq_update(e);
+  if (param == DAP_DYNAMIC_EQ_FREQUENCY && e->detector_frequency < 20.0f) { /* the detector follows the band at once */
+    dap_smooth2 *d = &e->glide[DAP_DYNAMIC_EQ_GLIDE_DETECTOR_FREQUENCY];
+    d->value = d->mid = d->target;
+  }
 }
 
 DAP_INLINE void dap_dynamic_eq_reset(dap_dynamic_eq *e) {
   for (uint32_t c = 0; c < DAP_DYNAMIC_EQ_CHANNELS; c++)
     e->band[c][0] = e->band[c][1] = e->detect[c][0] = e->detect[c][1] = 0.0f;
   e->reduction.input = e->reduction.distance = 0.0f;
-  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) dap_smooth_reset(&e->glide[k]);
+  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) dap_smooth2_reset(&e->glide[k]);
+  e->sign_now = e->sign, e->depth_now = e->depth;
 }
 
 DAP_INLINE void dap_dynamic_eq_init(dap_dynamic_eq *e, float sample_rate) {
@@ -215,76 +277,103 @@ DAP_INLINE void dap_dynamic_eq_init(dap_dynamic_eq *e, float sample_rate) {
   e->range = -12.0f;
   e->detector_frequency = 0.0f;
   e->detector_q = 2.0f;
-  float a = dap_smooth_coefficient(DAP_SMOOTH_SECONDS, sample_rate);
+  float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
   static const float snap[DAP_DYNAMIC_EQ_GLIDES] = {DAP_DYNAMIC_EQ_SNAP_DB, DAP_DYNAMIC_EQ_SNAP_DB,
-    DAP_DYNAMIC_EQ_SNAP_OCTAVE, DAP_DYNAMIC_EQ_SNAP_OCTAVE, DAP_DYNAMIC_EQ_SNAP_DB, DAP_DYNAMIC_EQ_SNAP_SLOPE};
-  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) dap_smooth_init(&e->glide[k], 0.0f, a, snap[k]);
-  dap_smooth_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_GAIN], e->gain);
+    DAP_DYNAMIC_EQ_SNAP_OCTAVE, DAP_DYNAMIC_EQ_SNAP_OCTAVE, DAP_DYNAMIC_EQ_SNAP_DB, DAP_DYNAMIC_EQ_SNAP_SLOPE,
+    DAP_DYNAMIC_EQ_SNAP_OCTAVE, DAP_DYNAMIC_EQ_SNAP_OCTAVE, DAP_DYN_SNAP_COEFFICIENT, DAP_DYN_SNAP_COEFFICIENT};
+  float slow = dap_smooth_coefficient2(DAP_DYNAMIC_EQ_CURVE_GLIDE, sample_rate);
+  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) {
+    int curve = k == DAP_DYNAMIC_EQ_GLIDE_THRESHOLD || k == DAP_DYNAMIC_EQ_GLIDE_SLOPE;
+    dap_smooth2_init(&e->glide[k], 0.0f, curve ? slow : a, snap[k]);
+  }
+  dap_smooth2_set(&e->glide[DAP_DYNAMIC_EQ_GLIDE_GAIN], e->gain);
   dap_dynamic_eq_set(e, DAP_DYNAMIC_EQ_ATTACK, 0.002f);
   dap_dynamic_eq_set(e, DAP_DYNAMIC_EQ_RELEASE, 0.08f);
   dap_dynamic_eq_update(e);
   dap_dynamic_eq_reset(e);
 }
 
-/* What the glides set on each sample: the static gain, the range as sign and depth, the band's g and k, and the gain
-   computer. At their targets these are the values dap_dynamic_eq_update computed from the targets, bit for bit. */
+/* What the glides set on each sample: the static gain, the band gain's offset, the band's g and k, the gain computer,
+   the detector and the follower's coefficients. At their targets these are the values dap_dynamic_eq_update and
+   dap_dynamic_eq_set computed from the targets, bit for bit, and the offset is 0. */
 typedef struct {
-  float gain, sign, depth, g, k;
+  float gain, offset, g, k, attack, release;
   dap_dyn_curve curve;
+  dap_dyn_svf detector;
 } dap_dynamic_eq_now;
 
 DAP_INLINE dap_dynamic_eq_now dap_dynamic_eq_targets(const dap_dynamic_eq *e) {
-  dap_dynamic_eq_now now = {e->gain, e->sign, e->depth, e->g, e->k, e->curve};
+  dap_dynamic_eq_now now = {e->gain, 0.0f, e->g, e->k, e->attack, e->release, e->curve, e->detector};
   return now;
+}
+
+/* A range changed since the last sample: the band gain keeps its value at the follower's y and glides onto the new
+   range's curve. Returns the offset added, old curve minus new curve at y. */
+DAP_INLINE float dap_dynamic_eq_range_change(dap_dynamic_eq *e, dap_smooth2 *glide, float y) {
+  float d = e->sign_now * (y < e->depth_now ? y : e->depth_now) - e->sign * (y < e->depth ? y : e->depth);
+  dap_smooth2 *o = &glide[DAP_DYNAMIC_EQ_GLIDE_OFFSET];
+  o->value += d, o->mid += d;
+  e->sign_now = e->sign, e->depth_now = e->depth;
+  return d;
 }
 
 /* One sample of every glide into `now`; returns whether any still moves. Frequency and q cost a tan and an exp2 per
    sample, and only while they glide: at their targets the band takes the targets' own g and k. */
-DAP_INLINE int dap_dynamic_eq_glide(const dap_dynamic_eq *e, dap_smooth *glide, dap_dynamic_eq_now *now) {
-  now->gain = dap_smooth_next(&glide[DAP_DYNAMIC_EQ_GLIDE_GAIN]);
-  float range = dap_smooth_next(&glide[DAP_DYNAMIC_EQ_GLIDE_RANGE]);
-  now->sign = range < 0.0f ? -1.0f : 1.0f;
-  now->depth = fabsf(range);
-  float octave = dap_smooth_next(&glide[DAP_DYNAMIC_EQ_GLIDE_FREQUENCY]);
-  now->g = dap_smooth_moving(&glide[DAP_DYNAMIC_EQ_GLIDE_FREQUENCY]) ? (float)dap_prewarp(exp2f(octave), e->sample_rate)
+DAP_INLINE int dap_dynamic_eq_glide(const dap_dynamic_eq *e, dap_smooth2 *glide, dap_dynamic_eq_now *now) {
+  now->gain = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_GAIN]);
+  now->offset = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_OFFSET]);
+  float octave = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_FREQUENCY]);
+  now->g = dap_smooth2_moving(&glide[DAP_DYNAMIC_EQ_GLIDE_FREQUENCY]) ? (float)dap_prewarp(exp2f(octave), e->sample_rate)
                                                                     : e->g;
-  float q = dap_smooth_next(&glide[DAP_DYNAMIC_EQ_GLIDE_Q]);
-  now->k = dap_smooth_moving(&glide[DAP_DYNAMIC_EQ_GLIDE_Q]) ? exp2f(-q) : e->k;
-  now->curve.threshold = dap_smooth_next(&glide[DAP_DYNAMIC_EQ_GLIDE_THRESHOLD]);
-  now->curve.slope = dap_smooth_next(&glide[DAP_DYNAMIC_EQ_GLIDE_SLOPE]);
+  float q = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_Q]);
+  now->k = dap_smooth2_moving(&glide[DAP_DYNAMIC_EQ_GLIDE_Q]) ? exp2f(-q) : e->k;
+  now->curve.threshold = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_THRESHOLD]);
+  now->curve.slope = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_SLOPE]);
+  float df = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_DETECTOR_FREQUENCY]);
+  float dq = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_DETECTOR_Q]);
+  if (dap_smooth2_moving(&glide[DAP_DYNAMIC_EQ_GLIDE_DETECTOR_FREQUENCY]) |
+      dap_smooth2_moving(&glide[DAP_DYNAMIC_EQ_GLIDE_DETECTOR_Q]))
+    dap_dyn_svf_set(&now->detector, exp2f(df), exp2f(dq), e->sample_rate);
+  else
+    now->detector = e->detector;
+  now->attack = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_ATTACK]);
+  now->release = dap_smooth2_next(&glide[DAP_DYNAMIC_EQ_GLIDE_RELEASE]);
   int moving = 0;
-  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) moving |= dap_smooth_moving(&glide[k]);
+  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) moving |= dap_smooth2_moving(&glide[k]);
   return moving;
 }
 
 /* The glides at the start of a block: whether any moves. Only dap_smooth_next ends a smoother's freshness (a set
    while fresh jumps); on one at rest it returns the value unchanged, so calling it once per block makes every later
    set glide. */
-DAP_INLINE int dap_dynamic_eq_gliding(dap_smooth *glide, uint32_t frames) {
+DAP_INLINE int dap_dynamic_eq_gliding(dap_smooth2 *glide, uint32_t frames) {
   int moving = 0;
   for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) {
-    if (dap_smooth_moving(&glide[k])) moving = 1;
-    else if (frames) (void)dap_smooth_next(&glide[k]);
+    if (dap_smooth2_moving(&glide[k])) moving = 1;
+    else if (frames) (void)dap_smooth2_next(&glide[k]);
   }
   return moving;
 }
 
 /* `type` is a constant at each call site, so each type compiles to its own loop. */
 DAP_INLINE void dap_dynamic_eq_run(dap_dynamic_eq *e, const float *const *in, float *const *out, uint32_t channels,
-                                   uint32_t frames, uint32_t type) {
-  const dap_dyn_svf det = e->detector;
+                                   uint32_t frames, uint32_t type, int glides) {
   dap_dynamic_eq_now now = dap_dynamic_eq_targets(e);
-  dap_smooth glide[DAP_DYNAMIC_EQ_GLIDES];
+  dap_smooth2 glide[DAP_DYNAMIC_EQ_GLIDES];
   for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) glide[k] = e->glide[k];
   int gliding = dap_dynamic_eq_gliding(glide, frames);
-  const float attack = e->attack, release = e->release;
+  int ranged = glides && (e->sign_now != e->sign || e->depth_now != e->depth); /* applied on the first sample */
+  const float sign = e->sign, depth = e->depth;
+  gliding |= ranged;
   const uint32_t listen = e->listen;
   dap_dyn_follower follower = e->reduction;
   float bp[DAP_DYNAMIC_EQ_CHANNELS];
   for (uint32_t i = 0; i < frames; i++) {
-    if (gliding) gliding = dap_dynamic_eq_glide(e, glide, &now);
+    if (glides && gliding) gliding = dap_dynamic_eq_glide(e, glide, &now);
+    const dap_dyn_svf det = now.detector;
+    const float attack = now.attack, release = now.release;
     const dap_dyn_curve curve = now.curve;
-    const float g0 = now.g, k0 = now.k, gain = now.gain, sign = now.sign, depth = now.depth;
+    const float g0 = now.g, k0 = now.k, gain = now.gain;
     float level = 0.0f;
     for (uint32_t c = 0; c < channels; c++) {
       float low;
@@ -294,7 +383,9 @@ DAP_INLINE void dap_dynamic_eq_run(dap_dynamic_eq *e, const float *const *in, fl
       bp[c] = b;
     }
     float y = dap_dyn_follow(&follower, dap_dyn_reduction(&curve, dap_dyn_db(level)), attack, release);
+    if (glides && ranged) now.offset += dap_dynamic_eq_range_change(e, glide, y), ranged = 0, gliding = 1;
     float db = gain + sign * (y < depth ? y : depth);
+    if (glides) db += now.offset; /* 0 at rest */
     float a = dap_dyn_gain(0.5f * db), a2 = a * a; /* A = 10^(db / 40) */
     dap_dyn_svf band;
     float m0 = 1.0f, m1, m2 = 0.0f, g = g0, k = k0;
@@ -360,12 +451,13 @@ DAP_INLINE dap_v4 dap_dynamic_eq_tick4(const dap_dyn_svf *f, dap_v4 *ic1, dap_v4
 DAP_INLINE void dap_dynamic_eq_run4(dap_dynamic_eq *e, const float *const *in, const float *const *key,
                                     float *const *out, uint32_t channels, uint32_t frames, uint32_t type, int keyed,
                                     int glides) {
-  const dap_dyn_svf det = e->detector;
   dap_dynamic_eq_now now = dap_dynamic_eq_targets(e);
-  dap_smooth glide[DAP_DYNAMIC_EQ_GLIDES];
+  dap_smooth2 glide[DAP_DYNAMIC_EQ_GLIDES];
   for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) glide[k] = e->glide[k];
   int gliding = dap_dynamic_eq_gliding(glide, frames);
-  const float attack = e->attack, release = e->release;
+  int ranged = glides && (e->sign_now != e->sign || e->depth_now != e->depth); /* applied on the first sample */
+  const float sign = e->sign, depth = e->depth;
+  gliding |= ranged;
   const uint32_t listen = e->listen;
   dap_dyn_follower follower = e->reduction;
   dap_dyn_svf band = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -379,8 +471,10 @@ DAP_INLINE void dap_dynamic_eq_run4(dap_dynamic_eq *e, const float *const *in, c
   for (uint32_t i = 0; i < frames; i++) {
     int moved = glides && gliding; /* this sample's glides change the gain computer and the band */
     if (moved) gliding = dap_dynamic_eq_glide(e, glide, &now);
+    const dap_dyn_svf det = now.detector;
+    const float attack = now.attack, release = now.release;
     const dap_dyn_curve curve = now.curve;
-    const float g0 = now.g, k0 = now.k, gain = now.gain, sign = now.sign, depth = now.depth;
+    const float g0 = now.g, k0 = now.k, gain = now.gain;
     dap_v4 x = { 0.0f, 0.0f, 0.0f, 0.0f }, xd = x;
     for (uint32_t c = 0; c < channels; c++) x[c] = in[c][i];
     if (keyed)
@@ -394,7 +488,9 @@ DAP_INLINE void dap_dynamic_eq_run4(dap_dynamic_eq *e, const float *const *in, c
     float m01 = v[1] > v[0] ? v[1] : v[0], m23 = v[3] > v[2] ? v[3] : v[2];
     float level = m23 > m01 ? m23 : m01;
     float y = dap_dyn_follow(&follower, dap_dyn_reduction(&curve, dap_dyn_db(level)), attack, release);
+    if (glides && ranged) now.offset += dap_dynamic_eq_range_change(e, glide, y), ranged = 0, gliding = moved = 1;
     float db = gain + sign * (y < depth ? y : depth);
+    if (glides) db += now.offset; /* 0 at rest */
     if (fresh || db != last || moved) { /* the same gain gives the same coefficients: skip the divisions and the exp2 */
       fresh = 0;
       last = db;
@@ -432,24 +528,41 @@ DAP_INLINE void dap_dynamic_eq_run4(dap_dynamic_eq *e, const float *const *in, c
   }
 }
 
+/* Whether a glide moves or a range change waits: the block then runs the glides. */
+DAP_INLINE int dap_dynamic_eq_moving(const dap_dynamic_eq *e) {
+  int g = e->sign_now != e->sign || e->depth_now != e->depth;
+  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) g |= dap_smooth2_moving(&e->glide[k]);
+  return g;
+}
+
+/* The blocks with a glide, out of line and with the band type and the key read at run time: they run only while a
+   glide moves, and the loops of a block at rest then keep the surroundings of the build before (see the header). */
+static __attribute__((noinline)) void dap_dynamic_eq_run4_gliding(dap_dynamic_eq *e, const float *const *in,
+                                                                  const float *const *key, float *const *out,
+                                                                  uint32_t channels, uint32_t frames, int keyed) {
+  dap_dynamic_eq_run4(e, in, key, out, channels, frames, e->type, keyed, 1);
+}
+static __attribute__((noinline)) void dap_dynamic_eq_run_gliding(dap_dynamic_eq *e, const float *const *in,
+                                                                 float *const *out, uint32_t channels,
+                                                                 uint32_t frames) {
+  dap_dynamic_eq_run(e, in, out, channels, frames, e->type, 1);
+}
+
 /* dap_dynamic_eq_run4 for the band type, with the glides only in a block that starts with one moving. */
 DAP_INLINE void dap_dynamic_eq_lanes(dap_dynamic_eq *e, const float *const *in, const float *const *key,
                                      float *const *out, uint32_t channels, uint32_t frames, int keyed) {
-  int g = 0;
-  for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) g |= dap_smooth_moving(&e->glide[k]);
+  if (dap_dynamic_eq_moving(e)) {
+    dap_dynamic_eq_run4_gliding(e, in, key, out, channels, frames, keyed);
+    return;
+  }
   switch (e->type) {
     case DAP_DYNAMIC_EQ_BELL:
-      if (g) dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_BELL, keyed, 1);
-      else dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_BELL, keyed, 0);
+      dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_BELL, keyed, 0);
       break;
     case DAP_DYNAMIC_EQ_LOW_SHELF:
-      if (g) dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, keyed, 1);
-      else dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, keyed, 0);
+      dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, keyed, 0);
       break;
-    default:
-      if (g) dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, keyed, 1);
-      else dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, keyed, 0);
-      break;
+    default: dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, keyed, 0); break;
   }
 }
 
@@ -462,10 +575,14 @@ DAP_INLINE void dap_dynamic_eq_process(dap_dynamic_eq *e, const float *const *in
     dap_dynamic_eq_lanes(e, in, in, out, channels, frames, 0);
     return;
   }
+  if (dap_dynamic_eq_moving(e)) {
+    dap_dynamic_eq_run_gliding(e, in, out, channels, frames);
+    return;
+  }
   switch (e->type) {
-    case DAP_DYNAMIC_EQ_BELL: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_BELL); break;
-    case DAP_DYNAMIC_EQ_LOW_SHELF: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF); break;
-    default: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF); break;
+    case DAP_DYNAMIC_EQ_BELL: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_BELL, 0); break;
+    case DAP_DYNAMIC_EQ_LOW_SHELF: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, 0); break;
+    default: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, 0); break;
   }
 }
 

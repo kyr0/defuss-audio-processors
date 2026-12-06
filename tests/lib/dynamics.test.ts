@@ -7,7 +7,8 @@ import { staticCurve } from './dynamics_reference.ts';
 const { wasm, stderr } = compileWasm('tests/lib/dynamics.c');
 const ex = new WebAssembly.Instance(new WebAssembly.Module(await Bun.file(wasm).arrayBuffer()), {}).exports as unknown as
   Record<'db' | 'power_db' | 'gain' | 'coefficient', (x: number, y?: number) => number> &
-  { follow: (x: number, a: number, r: number) => number; follow_reset: () => void; reduction: (l: number, t: number, r: number, w: number) => number };
+  { follow: (x: number, a: number, r: number) => number; follow_reset: () => void; reduction: (l: number, t: number, r: number, w: number) => number } &
+  { glide_init: (c: number, fs: number) => void; glide_set: (c: number) => void; glide_next: () => number };
 const f = Math.fround;
 
 test('the test module compiles without warnings', () => expect(stderr).toBe(''));
@@ -89,4 +90,25 @@ test('the smooth branching follower: step response, exact settling, branch choic
     peak = Math.max(peak, x);
   }
   expect(err / peak).toBeLessThan(2e-6);
+});
+
+// Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): a follower's coefficient glides, so a time
+// constant changed to 0 ("follow at once") no longer snaps the follower in one sample.
+test('a coefficient glide: the first set jumps, later ones take two stages over 10 ms and end on the target', () => {
+  const fs = 48000, a = f(Math.exp(f(-1 / f(0.005 * fs))));
+  ex.glide_init(0, fs);
+  ex.glide_set(0.25);
+  expect(ex.glide_next()).toBe(0.25); // set while fresh: at once
+  // From 1 to 0: a^n (1 + n (1 - a)) of the way remains after n samples, within 1e-6; the first step is (1 - a)^2.
+  ex.glide_init(1, fs);
+  ex.glide_next();
+  ex.glide_set(0);
+  let v = ex.glide_next(), worst = 0, n = 1;
+  expect(Math.abs(1 - v - (1 - a) ** 2)).toBeLessThan(1e-7);
+  for (; v !== 0 && n < 10000; n++, v = ex.glide_next()) worst = Math.max(worst, Math.abs(v - a ** n * (1 + n * (1 - a))));
+  expect(worst).toBeLessThan(1e-6);
+  // it ends once both stages are within 1e-7: e^-u (1 + u) < 1e-7 at u = 19.1 time constants of a stage, 4,590
+  // samples (95.6 ms; 4,589 measured)
+  expect(v).toBe(0);
+  expect(n).toBeLessThan(4600);
 });

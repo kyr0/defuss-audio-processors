@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { adaaSaturate } from '../../src/effects/adaa_saturate.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { design, groupDelayDc, Oversampler, STAGES } from '../lib/halfband_reference.ts';
 import { aliasing as planAliasing, BINS } from './aliasing.ts';
@@ -111,19 +111,22 @@ describe('saturate: output and mix', () => {
     }
   });
 
-  // Since 2026-12-06 the mix glides (10 ms one-pole, plan P1) instead of jumping; once the glide has reached 1 the
-  // output is the curve's alone again, bit for bit, because the curve kept following the input at mix 0.
+  // Since 2026-12-06 the mix glides (plan P1, a 10 ms one-pole; since plans/2026-12-06_22-30_clicks-everywhere.md the
+  // two-stage glide of c/lib/smooth.h) instead of jumping; once the glide has reached 1 the output is the curve's alone
+  // again, bit for bit, because the curve kept following the input at mix 0.
   test('at mix 0 the curve keeps following the input: raising the mix glides to the curve alone', async () => {
     const long = noise(16000, 3, 0.8);
     const events = [{ frame: 0, param: 'mix', value: 0 }, { frame: 1001, param: 'mix', value: 1 }];
     const [wet] = await adaaSaturate.render({ sampleRate: SR, input: [long], params: { drive: 12 } });
     const [y] = await adaaSaturate.render({ sampleRate: SR, input: [long], params: { drive: 12 }, events });
     expect(same(y!.subarray(0, 1001), long.subarray(0, 1001))).toBe(true);
-    // the glide snaps to 1 within 1e-6 of it, after 14 time constants (6,631 samples at 48 kHz)
-    expect(same(y!.subarray(1001 + 7000), wet!.subarray(1001 + 7000))).toBe(true);
-    // half way: 1 - e^-1 of the way after 480 samples
-    const at = 1001 + 480, mix = (y![at]! - long[at]!) / (wet![at]! - long[at]!);
-    expect(mix).toBeCloseTo(1 - Math.exp(-481 / 480), 2);
+    // the glide snaps to 1 within 1e-6 of it, after e^-x (1 + x) <= 1e-6, x = 16.7 stage time constants of 240
+    // samples (about 4,010 samples at 48 kHz)
+    expect(same(y!.subarray(1001 + 4500), wet!.subarray(1001 + 4500))).toBe(true);
+    // two stages of half the time constant each: 1 - a^k (1 + k (1 - a)) of the way after k samples, a = e^(-1/240),
+    // 59% after 10 ms (a one-pole: 63%)
+    const at = 1001 + 480, mix = (y![at]! - long[at]!) / (wet![at]! - long[at]!), a = Math.exp(-1 / 240);
+    expect(mix).toBeCloseTo(1 - a ** 481 * (1 + 481 * (1 - a)), 3);
   });
 });
 
@@ -216,5 +219,20 @@ describe('saturate: oversampling', () => {
     for (const oversampling of [0, 2])
       for (const [param, value] of [['output', -12], ['output', 12], ['mix', 0.25], ['mix', 0.75]] as const)
         expect({ oversampling, param, value, score: (await clickScore(adaaSaturate, param, value, { oversampling })) < 3 }).toEqual({ oversampling, param, value, score: true });
+  });
+
+  // plans/2026-12-06_22-30_clicks-everywhere.md: drive stepped (jump 66.2, slow turn 17.1 in tests/click.ts' jumpScores,
+  // a step of the curve's input gain at the test sine's peak), and the one-pole glides of output and mix started at
+  // their steepest slope (output 14.8, mix 3.58 at output +24 dB). Drive now glides in dB, all three in two stages.
+  test('drive, output and mix: jumps and slow turns score below 3 at 1x, 2x and 4x', async () => {
+    const cases: [string, number, number, Record<string, number>][] = [
+      ['drive', 0, -24, {}], ['drive', 0, -6, {}], ['drive', -24, 48, { oversampling: 2 }], ['drive', 48, -24, { oversampling: 1, shape: 1 }],
+      ['drive', 0, 30, { shape: 2, mix: 0.5 }], ['output', 24, -24, {}], ['output', -24, 24, { oversampling: 2 }],
+      ['mix', 1, 0, { output: 24 }], ['mix', 0, 1, { output: -24, oversampling: 1 }],
+    ];
+    for (const [param, from, to, params] of cases) {
+      const s = await jumpScores(adaaSaturate, param, from, to, { params });
+      expect({ param, from, to, params, jump: s.jump < 3, turn: s.turn < 3 }).toEqual({ param, from, to, params, jump: true, turn: true });
+    }
   });
 });

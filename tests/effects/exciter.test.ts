@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { exciter } from '../../src/effects/exciter.ts';
-import { clickScore } from '../click.ts';
+import { clickScore, jumpScores } from '../click.ts';
 import { biquadResponse, cookbook, dft, noise, response, same, sine, SR } from '../dsp.ts';
 import { Oversampler } from '../lib/halfband_reference.ts';
 import { aliasing as planAliasing, BINS } from './aliasing.ts';
@@ -204,5 +204,20 @@ describe('exciter', () => {
     // Measured 2026-12-06: 0.15 to 1.00.
     const jumps: [string, number, Record<string, number>][] = [['listen', 1, {}], ['listen', 0, { listen: 1 }], ['tone', 5750, {}], ['tone', 15250, {}], ['tone', 20000, { tone: 5750 }]];
     for (const [param, value, params] of jumps) expect({ param, value, score: (await clickScore(exciter, param, value, params)) < 3 }).toEqual({ param, value, score: true });
+  });
+
+  // plans/2026-12-06_22-30_clicks-everywhere.md: drive and frequency applied from their event's sample. With the band at
+  // 1 kHz and amount 1 a drive jump stepped the added signal (tests/click.ts' jumpScores up to 164 at 1x, 117 at 2x) and
+  // a frequency jump moved both highpasses at once (up to 9.3). Both now glide in two stages, drive in dB and frequency
+  // in octaves, with the highpasses' coefficients per sample while it moves.
+  test('drive and frequency: jumps and slow turns score below 3 at 1x and 2x', async () => {
+    const cases: [string, number, number, Record<string, number>][] = [
+      ['drive', 12, 0, {}], ['drive', 24, 0, { frequency: 1000, amount: 1 }], ['drive', 12, 0, { frequency: 1000, amount: 1, oversampling: 0 }],
+      ['frequency', 1000, 16000, {}], ['frequency', 1000, 12250, { amount: 1 }], ['frequency', 1000, 12250, { amount: 1, oversampling: 0 }],
+    ];
+    for (const [param, from, to, params] of cases) {
+      const s = await jumpScores(exciter, param, from, to, { params });
+      expect({ param, from, to, params, jump: s.jump < 3, turn: s.turn < 3 }).toEqual({ param, from, to, params, jump: true, turn: true });
+    }
   });
 });
