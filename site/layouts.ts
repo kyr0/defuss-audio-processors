@@ -18,7 +18,7 @@ const PREFIXES: Record<string, Record<string, string>> = {
 
 const steps = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => `step${from + k}`);
 const vitalFilter = (extra: readonly string[] = []): [string, readonly string[]][] =>
-  [['Filter', ['style', 'cutoff', 'resonance', 'blend', ...extra]], ['Drive', ['drive']]];
+  [['Filter', ['style', 'cutoff', 'resonance', 'blend', ...extra]], ['Drive', ['drive']], ['Quality', ['oversampling']]];
 const band = (prefix: string, title: string): [string, readonly string[]] =>
   [title, [`${prefix}UpperThreshold`, `${prefix}UpperRatio`, `${prefix}LowerThreshold`, `${prefix}LowerRatio`, `${prefix}Gain`]];
 const eqBand = (prefix: string, title: string): [string, readonly string[]] =>

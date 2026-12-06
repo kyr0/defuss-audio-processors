@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { diodeFilter } from '../../src/filters/diode_filter.ts';
-import { compileWasm } from '../cc.ts';
 import { db, impulse, response, SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase } from '../vital.ts';
+import { clickTests } from './clicks.ts';
+import { at1x, coreBuild, movesCutoff } from './vital_filter.ts';
 
 const { spec } = diodeFilter;
 /** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). The modulation
@@ -16,12 +17,15 @@ const MODULATION_RESET = 3584;
 const maxError = (a: Float32Array[], b: Float32Array[], end: number) =>
   Math.max(...a.map((x, c) => x.subarray(0, end).reduce((m, v, i) => Math.max(m, Math.abs(v - b[c]![i]!)), 0)));
 
-/** A test build of the module that exports its coefficient table (DAP_TEST_TABLE). */
-const testBuild = compileWasm('wasm/filters/diode_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE']);
+/** A test build of the module that exports its coefficient table and steps its cutoff as Vital's oracle does
+ * (tests/filters/vital_filter.ts). */
+const testBuild = coreBuild('diode_filter');
 
-/** The response to a 1e-3 impulse at frame 128 (two control blocks in), scaled to a unit impulse. */
+/** The response to a 1e-3 impulse at frame 128 (two control blocks in), scaled to a unit impulse; at 1x, the core
+ * alone. */
 async function impulseResponse(params: Record<string, number>): Promise<Float32Array> {
-  const [y] = await diodeFilter.render({ sampleRate: SR, input: [impulse(16384, 128).map((v) => v * 1e-3)], params });
+  const input = [impulse(16384, 128).map((v) => v * 1e-3)];
+  const [y] = await diodeFilter.render({ sampleRate: SR, input, params: { ...params, oversampling: 0 } });
   return y!.subarray(128).map((v) => v * 1e3);
 }
 
@@ -36,24 +40,27 @@ describe('diode_filter (Vital port)', () => {
   // cutoff of MIDI 82.55 leans on one of them (entry 42): measured 3.3e-8 at worst (frame 3093); 0 elsewhere.
   for (const [name, tolerance] of Object.entries(TOLERANCE))
     test(`${name}: matches Vital's output within ${tolerance}`, async () => {
-      const f = fixture('filters/diode_filter', name);
-      await expectFixture(runCase(spec, await diodeFilter.load(), f), f, tolerance);
+      // At 1x, the recordings' rate; a case that moves the cutoff through the core build, which steps it as Vital's
+      // oracle does, where the shipped module glides it (c/lib/vital_filter.h).
+      const f = at1x(fixture('filters/diode_filter', name));
+      const module = movesCutoff(f) ? await testBuild.module() : await diodeFilter.load();
+      await expectFixture(runCase(spec, module, f), f, tolerance);
     });
 
   test("modulation: matches Vital's output within 1e-7 up to the reset", async () => {
-    const f = fixture('filters/diode_filter', 'modulation');
+    const f = at1x(fixture('filters/diode_filter', 'modulation'));
     expect(f.json.events.at(-1)).toEqual({ frame: MODULATION_RESET, param: 'reset', value: 0 });
-    expect(maxError(runCase(spec, await diodeFilter.load(), f), f.output, MODULATION_RESET)).toBeLessThanOrEqual(1e-7);
+    expect(maxError(runCase(spec, await testBuild.module(), f), f.output, MODULATION_RESET)).toBeLessThanOrEqual(1e-7);
   });
 
   test("with Vital's recorded coefficient table, every case equals Vital's output bit for bit", async () => {
     const table = fixture('lib/one_pole_filter_coefficient', 'grid').output[1]!;
-    const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
+    const module = await testBuild.module();
     for (const name of Object.keys(TOLERANCE)) {
-      const f = fixture('filters/diode_filter', name);
+      const f = at1x(fixture('filters/diode_filter', name));
       await expectFixture(runCase(spec, module, f, table), f, 0);
     }
-    const f = fixture('filters/diode_filter', 'modulation');
+    const f = at1x(fixture('filters/diode_filter', 'modulation'));
     expect(maxError(runCase(spec, module, f, table), f.output, MODULATION_RESET)).toBe(0);
   });
 
@@ -61,7 +68,7 @@ describe('diode_filter (Vital port)', () => {
   // it, so a reset followed by silence gives a fresh instance's silence (tests/runtime.test.ts) where Vital's filter
   // goes on sounding.
   test("reset_silence: Vital's reset leaves the feedback highpass sounding; the port's output is 0 after it", async () => {
-    const f = fixture('filters/diode_filter', 'reset_silence');
+    const f = at1x(fixture('filters/diode_filter', 'reset_silence'));
     const reset = f.json.events[0]!.frame;
     const out = runCase(spec, await diodeFilter.load(), f);
     expect(maxError(out, f.output, reset)).toBe(0);
@@ -87,3 +94,9 @@ describe('diode_filter (Vital port)', () => {
     expect(loss(250) - loss(125)).toBeLessThan(-10); // still rising 12 dB per octave below
   });
 });
+
+// The cutoff glides as Vital's audio-rate SmoothValue (c/lib/vital_filter.h); Vital creates resonance, drive and blend
+// (and the svf's gain) unsmoothed and glides them linearly over each 64-sample call, which the port keeps; at every
+// oversampling the glide spans the same 64 base samples, so its score does not grow with the factor.
+describe('diode_filter: parameter jumps', () =>
+  clickTests(diodeFilter, ['cutoff', 'resonance', 'blend'], { drive: 5.27 }, [{}, { oversampling: 0 }, { oversampling: 2 }]));

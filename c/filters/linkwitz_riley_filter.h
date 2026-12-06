@@ -27,6 +27,7 @@
 #ifndef DAP_LINKWITZ_RILEY_FILTER_H
 #define DAP_LINKWITZ_RILEY_FILTER_H
 
+#include "../lib/smooth.h"
 #include "../lib/utils.h"
 
 enum { DAP_LINKWITZ_RILEY_FILTER_CUTOFF = 0, DAP_LINKWITZ_RILEY_FILTER_PARAMS = 1 };
@@ -248,5 +249,123 @@ DAP_INLINE void dap_linkwitz_riley_filter4_process(dap_linkwitz_riley_filter *f0
   *f1 = s1;
 }
 #endif
+
+/* ---- the module (wasm/filters/linkwitz_riley_filter.c): both channels' crossovers and one cutoff glide ----
+   A cutoff set takes effect at the next 64-sample boundary, as before, and from there glides in octaves, a one-pole of
+   DAP_SMOOTH_SECONDS (c/lib/smooth.h), instead of jumping: a jump from 1 kHz to 15 kHz stepped both bands (click
+   score 782, tests/click.ts). Why 10 ms and octaves: the library's default, an even sweep in pitch; Vital fixes this
+   filter's cutoff, so there is no Vital behaviour to follow. While it glides, both crossovers get the coefficients of
+   the gliding cutoff on every sample (one tanf, computed once for both); once it lands, the cutoff is the one set and
+   the coefficients those an unsmoothed change computes, bit for bit, so a cutoff that never moves renders as before.
+   Why per-sample coefficients in Vital's direct form: the form is the port's; a 10 ms glide moves the poles slowly
+   enough that the form's sensitivity to fast coefficient changes does not show (the glide's click score is below 3).
+   The two crossovers share their coefficients, their cutoffs and their phase; the core functions above stay as the
+   compressor (c/effects/compressor.h) uses them. DAP_TEST_UNSMOOTHED_CUTOFF (test builds only) makes the cutoff step
+   at the boundary as before, for a test that compares stepped crossovers.
+   VERIFIED (2026-12-06): the module renders bit for bit what 5c848f2 renders with the defaults and the cutoff held at
+   non-default values, no events (Object.is per sample, 5 renders), and a build with DAP_TEST_UNSMOOTHED_CUTOFF renders
+   5c848f2's stepped cutoff changes bit for bit. The cutoff's click score (jump from the default to 25% / 75% of the
+   range, the worse) went 781.75 -> 1.16; tests/filters/linkwitz_riley_filter.test.ts holds it below 3 and follows both
+   bands with Vital's direct-form biquads in double precision on the glide within 1e-4 (measured 2.2e-6).
+   VERIFIED (2026-12-06, scripts/ab.mjs, Apple M5 Max, 30 interleaved rounds, median ns per sample, Node 26.13.1 / Bun
+   1.4.3): held 1.98 -> 2.02 / 2.04 -> 1.96 (run per 64-sample stretch, it measured x1.08 to x1.12 on Node, hence the
+   one-piece run without a pending change); a cutoff that keeps gliding (a jump every 50 ms) 5.9 / 8.3 ns per
+   channel-sample. */
+#ifdef DAP_TEST_UNSMOOTHED_CUTOFF
+#define DAP_LINKWITZ_RILEY_GLIDE_SECONDS 0.0f
+#else
+#define DAP_LINKWITZ_RILEY_GLIDE_SECONDS DAP_SMOOTH_SECONDS
+#endif
+typedef struct {
+  dap_linkwitz_riley_filter f[2];
+  float next;         /* the cutoff set (clamped), applied at the next boundary */
+  dap_smooth octaves; /* log2 of the cutoff */
+} dap_linkwitz_riley_module;
+
+DAP_INLINE void dap_linkwitz_riley_module_init(dap_linkwitz_riley_module *m, float sample_rate) {
+  for (int c = 0; c < 2; c++) dap_linkwitz_riley_filter_init(&m->f[c], sample_rate, 1000.0f);
+  m->next = m->f[0].cutoff;
+  float a = dap_smooth_coefficient(DAP_LINKWITZ_RILEY_GLIDE_SECONDS, sample_rate);
+  dap_smooth_init(&m->octaves, log2f(m->next), a, 1e-4f);
+}
+
+DAP_INLINE void dap_linkwitz_riley_module_set(dap_linkwitz_riley_module *m, uint32_t param, float value) {
+  if (param == DAP_LINKWITZ_RILEY_FILTER_CUTOFF) m->next = dap_hz(value, 20.0f, 20000.0f, m->f[0].sample_rate);
+}
+
+DAP_INLINE void dap_linkwitz_riley_module_reset(dap_linkwitz_riley_module *m) {
+  for (int c = 0; c < 2; c++) dap_linkwitz_riley_filter_reset(&m->f[c]);
+  dap_smooth_reset(&m->octaves); /* a glide under way lands at once */
+  if (m->f[0].cutoff != m->f[0].next_cutoff)
+    for (int c = 0; c < 2; c++) {
+      m->f[c].cutoff = m->f[c].next_cutoff;
+      dap_linkwitz_riley_filter_coefficients(&m->f[c]);
+    }
+}
+
+/* A block boundary: the cutoff set since the last one becomes the glide's target (a fresh glide jumps there). The
+   crossovers' own next_cutoff holds the target, so their control step changes nothing unless the glide has landed. */
+DAP_INLINE void dap_linkwitz_riley_module_boundary(dap_linkwitz_riley_module *m) {
+  if (m->next == m->f[0].next_cutoff) return;
+  for (int c = 0; c < 2; c++) m->f[c].next_cutoff = m->next;
+  dap_smooth_set(&m->octaves, log2f(m->next));
+}
+
+/* One sample of the glide: both crossovers' cutoff and coefficients, the target's own once it has landed. */
+DAP_INLINE void dap_linkwitz_riley_module_glide(dap_linkwitz_riley_module *m) {
+  float octaves = dap_smooth_next(&m->octaves);
+  dap_linkwitz_riley_filter *f = &m->f[0];
+  f->cutoff = dap_smooth_moving(&m->octaves) ? exp2f(octaves) : f->next_cutoff;
+  dap_linkwitz_riley_filter_coefficients(f);
+  m->f[1].cutoff = f->cutoff;
+  m->f[1].low_in_0 = f->low_in_0, m->f[1].low_in_1 = f->low_in_1, m->f[1].low_in_2 = f->low_in_2;
+  m->f[1].out_1 = f->out_1, m->f[1].out_2 = f->out_2;
+  m->f[1].high_in_0 = f->high_in_0, m->f[1].high_in_1 = f->high_in_1, m->f[1].high_in_2 = f->high_in_2;
+}
+
+/* Frames of channel c from in[c] into low[c] and high[c]: stretches up to each boundary, gliding ones sample by
+   sample, settled ones through dap_linkwitz_riley_filter4_process (or the scalar process without SIMD128). */
+DAP_INLINE void dap_linkwitz_riley_module_process(dap_linkwitz_riley_module *m, const float *const *in,
+                                                  float *const *low, float *const *high, uint32_t frames) {
+  for (uint32_t i = 0; i < frames;) {
+    uint32_t phase = m->f[0].phase, n = DAP_LINKWITZ_RILEY_FILTER_BLOCK - phase;
+    n = n < frames - i ? n : frames - i;
+    if (phase == 0) dap_linkwitz_riley_module_boundary(m);
+    if (!dap_smooth_moving(&m->octaves)) {
+      (void)dap_smooth_next(&m->octaves); /* settled: only ends the freshness, so the next change glides */
+      /* No change pending: nothing moves before the call ends (sets come between calls), so the rest runs in one
+         piece, as on 5c848f2; the cores' own boundaries then change nothing. */
+      if (m->next == m->f[0].next_cutoff) n = frames - i;
+#ifdef __wasm_simd128__
+      dap_linkwitz_riley_filter4_process(&m->f[0], &m->f[1], in[0] + i, in[1] + i, low[0] + i, high[0] + i,
+                                         low[1] + i, high[1] + i, n);
+#else
+      for (int c = 0; c < 2; c++) dap_linkwitz_riley_filter_process(&m->f[c], in[c] + i, low[c] + i, high[c] + i, n);
+#endif
+      i += n;
+      continue;
+    }
+#ifdef __wasm_simd128__
+    dap_linkwitz_riley_filter4 v;
+    dap_linkwitz_riley_filter4_load(&v, &m->f[0], &m->f[1]);
+    for (uint32_t end = i + n; i < end; i++) {
+      dap_linkwitz_riley_module_glide(m);
+      dap_linkwitz_riley_filter4_coefficients(&v, &m->f[0], &m->f[1]);
+      dap_f32x4 y = dap_linkwitz_riley_filter4_split(&v, dap_lib4_make(in[0][i], in[0][i], in[1][i], in[1][i]));
+      low[0][i] = dap_lib4_lane(y, 0);
+      high[0][i] = dap_lib4_lane(y, 1);
+      low[1][i] = dap_lib4_lane(y, 2);
+      high[1][i] = dap_lib4_lane(y, 3);
+    }
+    dap_linkwitz_riley_filter4_store(&v, &m->f[0], &m->f[1]);
+#else
+    for (uint32_t end = i + n; i < end; i++) {
+      dap_linkwitz_riley_module_glide(m);
+      for (int c = 0; c < 2; c++) dap_linkwitz_riley_filter_split(&m->f[c], in[c][i], &low[c][i], &high[c][i]);
+    }
+#endif
+    for (int c = 0; c < 2; c++) m->f[c].phase = (phase + n) % DAP_LINKWITZ_RILEY_FILTER_BLOCK;
+  }
+}
 
 #endif

@@ -1,19 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import { dirtyFilter } from '../../src/filters/dirty_filter.ts';
-import { compileWasm } from '../cc.ts';
 import { db, impulse, response, SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase } from '../vital.ts';
+import { clickTests } from './clicks.ts';
+import { at1x, coreBuild, movesCutoff } from './vital_filter.ts';
 
 const { spec } = dirtyFilter;
 /** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). */
 const TOLERANCE: Record<string, number> = { styles: 0, resonance: 0, modulation: 3e-6 };
 
-/** A test build of the module that exports its coefficient table (DAP_TEST_TABLE). */
-const testBuild = compileWasm('wasm/filters/dirty_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE']);
+/** A test build of the module that exports its coefficient table and steps its cutoff as Vital's oracle does
+ * (tests/filters/vital_filter.ts). */
+const testBuild = coreBuild('dirty_filter');
 
-/** The response to a 1e-3 impulse at frame 128 (two control blocks in), scaled to a unit impulse. */
+/** The response to a 1e-3 impulse at frame 128 (two control blocks in), scaled to a unit impulse; at 1x, the core
+ * alone. */
 async function impulseResponse(params: Record<string, number>): Promise<Float32Array> {
-  const [y] = await dirtyFilter.render({ sampleRate: SR, input: [impulse(16384, 128).map((v) => v * 1e-3)], params });
+  const input = [impulse(16384, 128).map((v) => v * 1e-3)];
+  const [y] = await dirtyFilter.render({ sampleRate: SR, input, params: { ...params, oversampling: 0 } });
   return y!.subarray(128).map((v) => v * 1e3);
 }
 
@@ -29,15 +33,18 @@ describe('dirty_filter (Vital port)', () => {
   // the difference most); 0 elsewhere.
   for (const [name, tolerance] of Object.entries(TOLERANCE))
     test(`${name}: matches Vital's output within ${tolerance}`, async () => {
-      const f = fixture('filters/dirty_filter', name);
-      await expectFixture(runCase(spec, await dirtyFilter.load(), f), f, tolerance);
+      // At 1x, the recordings' rate; a case that moves the cutoff through the core build, which steps it as Vital's
+      // oracle does, where the shipped module glides it (c/lib/vital_filter.h).
+      const f = at1x(fixture('filters/dirty_filter', name));
+      const module = movesCutoff(f) ? await testBuild.module() : await dirtyFilter.load();
+      await expectFixture(runCase(spec, module, f), f, tolerance);
     });
 
   test("with Vital's recorded coefficient table, every case equals Vital's output bit for bit", async () => {
     const table = fixture('lib/one_pole_filter_coefficient', 'grid').output[1]!;
-    const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
+    const module = await testBuild.module();
     for (const name of Object.keys(TOLERANCE)) {
-      const f = fixture('filters/dirty_filter', name);
+      const f = at1x(fixture('filters/dirty_filter', name));
       await expectFixture(runCase(spec, module, f, table), f, 0);
     }
   });
@@ -49,3 +56,9 @@ describe('dirty_filter (Vital port)', () => {
       expect(Math.abs(gainDb(ir, 4000) - gainDb(ir, 2000) + 6 * poles)).toBeLessThan(1);
     });
 });
+
+// The cutoff glides as Vital's audio-rate SmoothValue (c/lib/vital_filter.h); Vital creates resonance, drive and blend
+// (and the svf's gain) unsmoothed and glides them linearly over each 64-sample call, which the port keeps; at every
+// oversampling the glide spans the same 64 base samples, so its score does not grow with the factor.
+describe('dirty_filter: parameter jumps', () =>
+  clickTests(dirtyFilter, ['cutoff', 'resonance', 'drive'], { blend: 5.98 }, [{}, { oversampling: 0 }, { oversampling: 2 }]));

@@ -24,8 +24,11 @@
    and modulation adds to the stored value unclamped (cr::VariableAdd).
 
    Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): Vital's glide of
-   resonance, drive, output gain and the blend weights across each 64-sample block counted from the stream start, a
-   stepped cutoff, a reset that clears the state at its sample and makes the next boundary jump to the parameters.
+   resonance, drive, output gain and the blend weights across each 64-sample block counted from the stream start, the
+   cutoff gliding from the boundary as Vital's FilterModule smooths it (5 Hz in MIDI notes, the coefficient per sample;
+   c/lib/vital_filter.h), a reset that clears the state at its sample and makes the next boundary jump to the
+   parameters, and the `oversampling` parameter (1x, 2x default, 4x: the core between IIR halfbands, its glides over the
+   same audio time).
 
    VERIFIED: per tests/filters/sallen_key_filter.test.ts, with Vital's recorded coefficient table written into a test
    build, the port equals Vital's output bit for bit on all five styles, parameter glides, a reset and a
@@ -35,12 +38,28 @@
    VERIFIED: per the same test, at low level the 12 dB lowpass is the transfer function of the linearized Sallen-Key
    pair (each one-pole stage the bilinear transform of 1 / (1 + s) with gain c / (1 - c), the feedback resolved without
    delay, the input tanh's slope 1.0043 inside the loop) within 1e-5, and the 24 dB lowpass a k = 1 pair times the
-   resonant one within 1e-4. */
+   resonant one within 1e-4.
+   VERIFIED (2026-12-06): at oversampling 1x the module renders bit for bit what 5c848f2 renders: the defaults and every
+   parameter held at four non-default values (each style), 1, 2 and 5 channels, 6,000 frames of noise, no events
+   (Object.is per sample, 69 renders). The default is 2x (plan decision 2), which changes the output; the recorded tests
+   run at 1x.
+   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse; 5c848f2
+   -> 2x default, 1x, 4x): cutoff 1062.27 -> 1.02, 1.01, 1.02; resonance 0.98 -> 1.00; drive 13.11 -> 8.52, 13.11, 8.69;
+   blend 25.66 -> 16.17, 25.66, 16.51. tests/filters/sallen_key_filter.test.ts holds the cutoff and resonance below 3
+   and drive and blend (Vital's per-call glides) at most 1.05 times 5c848f2's, at each factor.
+   VERIFIED (2026-12-06, the plan's aliasing figure: a 5000.2 / 999.8 Hz sine at 0.5, cutoff 18 kHz, power outside the
+   harmonics over the fundamental, 1x (= 5c848f2), 2x, 4x): drive 18 dB -31.4 / -105.3, -63.1 / -133.0, -86.9 / -134.9;
+   drive 0 -90.7 / -136.9, -127.0 / -135.4, -131.7 / -135.0.
+   VERIFIED (2026-12-06, scripts/ab.mjs against 5c848f2's build, Apple M5 Max, 30 to 40 interleaved rounds of 1 s,
+   median ns per sample, Node 26.13.1 / Bun 1.4.3): stereo 7.43 / 7.58 at 5c848f2; 1x 7.56 / 7.53, 2x 19.36 / 19.06, 4x
+   36.93 / 37.64; mono at 1x 14.11 -> 13.93 / 14.50 -> 14.79. A cutoff that keeps gliding (a jump every 50 ms) costs
+   10.5 / 8.7 against 7.4 / 7.5 held at 1x: the table lookup per sample, as in Vital. */
 #ifndef DAP_SALLEN_KEY_FILTER_H
 #define DAP_SALLEN_KEY_FILTER_H
 
 #include "../lib/filter_state.h"
 #include "../lib/one_pole.h"
+#include "../lib/vital_filter.h"
 
 enum {
   DAP_SALLEN_KEY_FILTER_CUTOFF = 0,
@@ -48,7 +67,8 @@ enum {
   DAP_SALLEN_KEY_FILTER_DRIVE = 2,
   DAP_SALLEN_KEY_FILTER_BLEND = 3,
   DAP_SALLEN_KEY_FILTER_STYLE = 4,
-  DAP_SALLEN_KEY_FILTER_PARAMS = 5
+  DAP_SALLEN_KEY_FILTER_OVERSAMPLING = 5, /* the module's (wasm/filters/sallen_key_filter.c); the core ignores it */
+  DAP_SALLEN_KEY_FILTER_PARAMS = 6
 };
 #define DAP_SALLEN_KEY_FILTER_BLOCK 64u
 #define DAP_SALLEN_KEY_FILTER_INCREMENT (1.0f / 64.0f)
@@ -66,7 +86,11 @@ typedef struct {
   dap_sallen_key_filter_params next;
   float target[DAP_SK_VALUES], cur[DAP_SK_VALUES], delta[DAP_SK_VALUES];
   int32_t style;
-  float coefficient;
+  float coefficient; /* this sample's: the block's, or the gliding cutoff's */
+  float base_ratio;  /* the block's cutoff / rate */
+  dap_vital_cutoff cutoff;
+  uint32_t block;    /* 64 << stages samples at the core's rate */
+  float increment;   /* 1 / block: Vital's 1 / num_samples */
   float stage1_input;
   dap_lib_one_pole pre_stage1, pre_stage2, stage1, stage2;
   uint32_t phase, reset;
@@ -99,7 +123,19 @@ DAP_INLINE void dap_sallen_key_filter_reset(dap_sallen_key_filter *s) {
 DAP_INLINE void dap_sallen_key_filter_init(dap_sallen_key_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
   *s = (dap_sallen_key_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
   s->next = (dap_sallen_key_filter_params){ .cutoff = 261.62557983398438f, .resonance = 0.5f }; /* note 60 */
+  dap_vital_cutoff_init(&s->cutoff, 60.0f, sample_rate);
+  s->block = DAP_SALLEN_KEY_FILTER_BLOCK;
+  s->increment = DAP_SALLEN_KEY_FILTER_INCREMENT;
   dap_sallen_key_filter_reset(s);
+}
+
+/* The core's rate: sample_rate times 2^stages, with a block of 64 << stages samples there. At a block boundary. */
+DAP_INLINE void dap_sallen_key_filter_rate(dap_sallen_key_filter *s, float sample_rate, uint32_t stages) {
+  float rate = sample_rate * (float)(1u << stages);
+  s->inv_sample_rate = 1.0f / rate;
+  dap_vital_cutoff_rate(&s->cutoff, rate);
+  s->block = DAP_SALLEN_KEY_FILTER_BLOCK << stages;
+  s->increment = 1.0f / (float)s->block;
 }
 
 /* SallenKeyFilter::setupFilter: the targets of the block. */
@@ -153,10 +189,19 @@ DAP_INLINE void dap_sallen_key_filter_control(dap_sallen_key_filter *s) {
   dap_sallen_key_filter_setup(s, &fs);
   for (int i = 0; i < DAP_SK_VALUES; i++) {
     if (s->reset) s->cur[i] = s->target[i];
-    s->delta[i] = (s->target[i] - s->cur[i]) * DAP_SALLEN_KEY_FILTER_INCREMENT;
+    s->delta[i] = (s->target[i] - s->cur[i]) * s->increment;
   }
+  s->base_ratio = p->cutoff * s->inv_sample_rate;
+  s->coefficient = dap_lib_coefficient_lookup(&s->lookup, dap_lib_min(s->base_ratio, 1.0f));
+  dap_vital_cutoff_begin_hz(&s->cutoff, p->cutoff, (int)s->reset);
   s->reset = 0;
-  s->coefficient = dap_lib_coefficient_lookup(&s->lookup, dap_lib_min(p->cutoff * s->inv_sample_rate, 1.0f));
+}
+
+/* One sample of a gliding cutoff: the coefficient of the smoothed note, as SallenKeyFilter's process loops compute
+   it. */
+DAP_INLINE void dap_sallen_key_filter_glide(dap_sallen_key_filter *s) {
+  float frequency = dap_lib_min(dap_vital_cutoff_ratio(&s->cutoff, s->base_ratio), 1.0f);
+  s->coefficient = dap_lib_coefficient_lookup(&s->lookup, frequency);
 }
 
 DAP_INLINE void dap_sallen_key_filter_block(dap_sallen_key_filter *s) {
@@ -176,6 +221,7 @@ typedef struct {
 
 /* The glides step one sample and the gains of Vital's process12, process24 or processDual loop body follow. */
 DAP_INLINE void dap_sallen_key_filter_step(dap_sallen_key_filter *s, dap_sallen_key_filter_gains *g) {
+  if (dap_vital_cutoff_moving(&s->cutoff)) dap_sallen_key_filter_glide(s);
   float *c = s->cur;
   const float *d = s->delta;
   int dual = s->style == DAP_LIB_FILTER_DUAL_NOTCH_BAND;
@@ -256,7 +302,7 @@ DAP_INLINE float dap_sallen_key_filter_sample(dap_sallen_key_filter *s, float x)
 
 DAP_INLINE float dap_sallen_key_filter_tick(dap_sallen_key_filter *s, float x) {
   if (s->phase == 0) dap_sallen_key_filter_block(s);
-  s->phase = (s->phase + 1u) & (DAP_SALLEN_KEY_FILTER_BLOCK - 1u);
+  s->phase = (s->phase + 1u) & (s->block - 1u);
   return dap_sallen_key_filter_sample(s, x);
 }
 
@@ -367,7 +413,7 @@ DAP_INLINE void dap_sallen_key_filter4_process(dap_sallen_key_filter4 *v, const 
   dap_sallen_key_filter4 st = *v;
   for (uint32_t i = 0; i < frames; i++) {
     if (st.s.phase == 0) dap_sallen_key_filter4_block(&st);
-    st.s.phase = (st.s.phase + 1u) & (DAP_SALLEN_KEY_FILTER_BLOCK - 1u);
+    st.s.phase = (st.s.phase + 1u) & (st.s.block - 1u);
     dap_f32x4 x = dap_lib4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
                                   lanes > 3 ? in[3][i] : 0.0f);
     dap_f32x4 y = dap_sallen_key_filter4_sample(&st, x);

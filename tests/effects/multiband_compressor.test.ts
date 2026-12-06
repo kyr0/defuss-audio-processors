@@ -1,12 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { multibandCompressor as compressor } from '../../src/effects/multiband_compressor.ts';
-import { linkwitzRileyFilter } from '../../src/filters/linkwitz_riley_filter.ts';
+import { pathToFileURL } from 'node:url';
+import { defineProcessor } from '../../src/processor.ts';
+import { linkwitzRileyFilter as glidingLr } from '../../src/filters/linkwitz_riley_filter.ts';
+import { compileWasm } from '../cc.ts';
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
 import { compressorCurve as staticCurve, type BandCurve as Curve } from '../../site/curves.ts';
 
 const db = (x: number) => 20 * Math.log10(x);
+// The compressor's crossovers step at the 64-sample boundary as Vital's do, while the linkwitz_riley_filter module
+// glides its cutoff (2026-12-06, plans/2026-12-06_17-57_sound-controls-speed.md): the references below render through
+// its stepped test build, which renders bit for bit what 5c848f2's module rendered (c/filters/linkwitz_riley_filter.h).
+const stepped = compileWasm('wasm/filters/linkwitz_riley_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_UNSMOOTHED_CUTOFF']);
+const linkwitzRileyFilter = defineProcessor({ ...glidingLr.spec, wasm: pathToFileURL(stepped.wasm) });
 
 describe('multiband_compressor (Vital port)', () => {
   // Vital's arithmetic in Vital's order with the futils polynomials, and the crossovers' tanf coefficients equal

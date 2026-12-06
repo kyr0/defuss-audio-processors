@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { combFilter } from '../../src/filters/comb_filter.ts';
 import { noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture, type Fixture } from '../vital.ts';
+import { clickTests } from './clicks.ts';
 
 /** Renders a fixture case; its "reset" events become render() reset events. */
 const renderCase = (f: Fixture) => renderWithResets(f.input!, f.json.params,
@@ -97,3 +98,8 @@ describe('comb_filter (Vital port)', () => {
     expect(late![128]).not.toBe(plain![128]!);
   });
 });
+
+// Unchanged on 5c848f2: Vital creates the comb's resonance unsmoothed and glides it over each 64-sample call (bounded
+// by its score then); the cutoff, blend and transpose jumps already score below 3 (2.07, 2.10, 1.03, measured
+// 2026-12-06).
+describe('comb_filter: parameter jumps', () => clickTests(combFilter, ['cutoff', 'blend', 'transpose'], { resonance: 3.12 }));

@@ -12,7 +12,8 @@ const diodeFilter = defineProcessor({
     { name: "resonance", default: 0.5, min: 0, max: 1 },
     { name: "drive", default: 0, min: 0, max: 36, unit: "dB" },
     { name: "blend", default: 0, min: 0, max: 2 },
-    { name: "style", default: 0, min: 0, max: 1, values: ["highpass fade", "highpass sweep"] }
+    { name: "style", default: 0, min: 0, max: 1, values: ["highpass fade", "highpass sweep"] },
+    { name: "oversampling", default: 1, min: 0, max: 2, values: ["1x", "2x", "4x"] }
   ]
 });
 const { spec, load, render, live } = diodeFilter;

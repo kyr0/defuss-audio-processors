@@ -1,15 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { sallenKeyFilter } from '../../src/filters/sallen_key_filter.ts';
-import { compileWasm } from '../cc.ts';
 import { impulse, response, SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase } from '../vital.ts';
+import { clickTests } from './clicks.ts';
+import { at1x, coreBuild, movesCutoff } from './vital_filter.ts';
 
 const { spec } = sallenKeyFilter;
 /** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). */
 const TOLERANCE: Record<string, number> = { styles: 0, resonance: 0, modulation: 4e-7 };
 
-/** A test build of the module that exports its coefficient table (DAP_TEST_TABLE). */
-const testBuild = compileWasm('wasm/filters/sallen_key_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE']);
+/** A test build of the module that exports its coefficient table and steps its cutoff as Vital's oracle does
+ * (tests/filters/vital_filter.ts). */
+const testBuild = coreBuild('sallen_key_filter');
 
 /** Vital's one-pole coefficient at `hz`: c = tan(w / (w + 1)), w = pi hz / fs, read by a table lookup that evaluates
  * its function at ratio * 2048 / 2047 (lookup_table.h). */
@@ -44,9 +46,11 @@ function pair(c: number, k: number, t: number, hz: number): Complex {
 /** Small-signal slope of Vital's rational tanh at 0 (futils::tanh): 2.45550750702956 / 2.44506634652299. */
 const TANH_SLOPE = 2.45550750702956 / 2.44506634652299;
 
-/** The response to a 1e-3 impulse at frame 128 (two control blocks in), scaled to a unit impulse. */
+/** The response to a 1e-3 impulse at frame 128 (two control blocks in), scaled to a unit impulse; at 1x, the core
+ * alone. */
 async function impulseResponse(params: Record<string, number>): Promise<Float32Array> {
-  const [y] = await sallenKeyFilter.render({ sampleRate: SR, input: [impulse(16384, 128).map((v) => v * 1e-3)], params });
+  const input = [impulse(16384, 128).map((v) => v * 1e-3)];
+  const [y] = await sallenKeyFilter.render({ sampleRate: SR, input, params: { ...params, oversampling: 0 } });
   return y!.subarray(128).map((v) => v * 1e3);
 }
 
@@ -66,15 +70,18 @@ describe('sallen_key_filter (Vital port)', () => {
   // cutoff of MIDI 82.55 leans on one of them (entry 42): measured 2.7e-7 at worst (frame 3101); 0 elsewhere.
   for (const [name, tolerance] of Object.entries(TOLERANCE))
     test(`${name}: matches Vital's output within ${tolerance}`, async () => {
-      const f = fixture('filters/sallen_key_filter', name);
-      await expectFixture(runCase(spec, await sallenKeyFilter.load(), f), f, tolerance);
+      // At 1x, the recordings' rate; a case that moves the cutoff through the core build, which steps it as Vital's
+      // oracle does, where the shipped module glides it (c/lib/vital_filter.h).
+      const f = at1x(fixture('filters/sallen_key_filter', name));
+      const module = movesCutoff(f) ? await testBuild.module() : await sallenKeyFilter.load();
+      await expectFixture(runCase(spec, module, f), f, tolerance);
     });
 
   test("with Vital's recorded coefficient table, every case equals Vital's output bit for bit", async () => {
     const table = fixture('lib/one_pole_filter_coefficient', 'grid').output[1]!;
-    const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
+    const module = await testBuild.module();
     for (const name of Object.keys(TOLERANCE)) {
-      const f = fixture('filters/sallen_key_filter', name);
+      const f = at1x(fixture('filters/sallen_key_filter', name));
       await expectFixture(runCase(spec, module, f, table), f, 0);
     }
   });
@@ -99,3 +106,9 @@ describe('sallen_key_filter (Vital port)', () => {
     expect(worst(ir, expected, [10, 50, 300, 500, 700, 2000])).toBeLessThan(1e-4);
   });
 });
+
+// The cutoff glides as Vital's audio-rate SmoothValue (c/lib/vital_filter.h); Vital creates resonance, drive and blend
+// (and the svf's gain) unsmoothed and glides them linearly over each 64-sample call, which the port keeps; at every
+// oversampling the glide spans the same 64 base samples, so its score does not grow with the factor.
+describe('sallen_key_filter: parameter jumps', () =>
+  clickTests(sallenKeyFilter, ['cutoff', 'resonance'], { blend: 25.66, drive: 13.11 }, [{}, { oversampling: 0 }, { oversampling: 2 }]));

@@ -1,7 +1,8 @@
 // VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
 import { defineProcessor } from '../processor.ts';
 
-/** Second-order state-variable filter with the eight RBJ cookbook responses; stable under per-sample modulation. */
+/** Second-order state-variable filter with the eight RBJ cookbook responses; stable under per-sample modulation.
+ * `cutoff` and `q` glide in octaves, `gain` in dB (10 ms one-poles), the coefficients per sample. */
 export const trapezoidalSvf = defineProcessor({
   name: 'trapezoidal_svf',
   wasm: new URL('../../wasm/filters/trapezoidal_svf.wasm', import.meta.url),

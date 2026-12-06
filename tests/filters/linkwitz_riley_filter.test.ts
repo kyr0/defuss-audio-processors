@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { linkwitzRileyFilter } from '../../src/filters/linkwitz_riley_filter.ts';
 import { biquadResponse, impulse, noise, response, same, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
+import { clickTests } from './clicks.ts';
+import { glide } from './glide.ts';
 
 type Complex = [number, number];
 const mul = ([a, b]: Complex, [c, d]: Complex): Complex => [a * c - b * d, a * d + b * c];
@@ -49,7 +51,7 @@ describe('linkwitz_riley_filter (Vital port)', () => {
       expect(Math.abs(abs(response(high!, cutoff)) - 0.5)).toBeLessThan(tolerance);
     });
 
-  test('a cutoff event takes effect at the next 64-sample boundary', async () => {
+  test('a cutoff event starts its glide at the next 64-sample boundary', async () => {
     const x = noise(512, 3, 0.5);
     const base = await linkwitzRileyFilter.render({ sampleRate: SR, input: [x, x] });
     const moved = await linkwitzRileyFilter.render({
@@ -58,4 +60,37 @@ describe('linkwitz_riley_filter (Vital port)', () => {
     expect(same(moved[0]!.subarray(0, 128), base[0]!.subarray(0, 128))).toBe(true);
     expect(moved[0]![128]).not.toBe(base[0]![128]);
   });
+
+  // From the boundary the cutoff glides in octaves, a one-pole of 10 ms (c/filters/linkwitz_riley_filter.h), and both
+  // bands get Vital's coefficients of the gliding cutoff per sample. Vital's direct-form biquads in double precision,
+  // with the values of c/lib/smooth.h's float glide, follow both bands within 1e-4 of their peak (measured 2.2e-6).
+  test('a cutoff jump glides in octaves with a 10 ms time constant, both bands per sample', async () => {
+    const x = noise(8192, 8, 0.5), at = 1024, from = 1000, to = 4000;
+    const [low, , high] = await linkwitzRileyFilter.render({ sampleRate: SR, input: [x, x], params: { cutoff: from },
+      events: [{ frame: 1000, param: 'cutoff', value: to }] });
+    const octaves = glide(Math.log2(from), Math.log2(to), 0.01, 1e-4, x.length - at);
+    const state = () => ({ x1: 0, x2: 0, y1: 0, y2: 0 });
+    const stages = [state(), state(), state(), state()];
+    const tick = (s: ReturnType<typeof state>, v: number, b: number[], a: number[]) => {
+      const y = b[0]! * v + b[1]! * s.x1 + b[2]! * s.x2 + a[0]! * s.y1 + a[1]! * s.y2;
+      s.x2 = s.x1;
+      s.x1 = v;
+      s.y2 = s.y1;
+      s.y1 = y;
+      return y;
+    };
+    let worst = 0, peak = 0;
+    for (let i = 0; i < x.length; i++) {
+      const hz = i < at ? from : 2 ** octaves[i - at]!;
+      const w = 1 / Math.tan((Math.PI * hz) / SR), m = 1 / (1 + Math.SQRT2 * w + w * w);
+      const a = [-2 * (1 - w * w) * m, -(1 - Math.SQRT2 * w + w * w) * m];
+      const l = tick(stages[1]!, tick(stages[0]!, x[i]!, [m, 2 * m, m], a), [m, 2 * m, m], a);
+      const h = tick(stages[3]!, tick(stages[2]!, x[i]!, [w * w * m, -2 * w * w * m, w * w * m], a), [w * w * m, -2 * w * w * m, w * w * m], a);
+      worst = Math.max(worst, Math.abs(low![i]! - l), Math.abs(high![i]! - h));
+      peak = Math.max(peak, Math.abs(l), Math.abs(h));
+    }
+    expect(worst / peak).toBeLessThan(1e-4);
+  });
 });
+
+describe('linkwitz_riley_filter: parameter jumps', () => clickTests(linkwitzRileyFilter, ['cutoff']));

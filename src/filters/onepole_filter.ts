@@ -2,7 +2,7 @@
 import { defineProcessor } from '../processor.ts';
 
 /** First-order lowpass or highpass (6 dB/octave), exact bilinear response up to Nyquist. A highpass at 5 to 20 Hz is a
- * DC blocker. */
+ * DC blocker. A `cutoff` change glides in octaves (10 ms one-pole), the coefficient per sample. */
 export const onepoleFilter = defineProcessor({
   name: 'onepole_filter',
   wasm: new URL('../../wasm/filters/onepole_filter.wasm', import.meta.url),

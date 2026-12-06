@@ -2,6 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { phaserFilter } from '../../src/filters/phaser_filter.ts';
 import { db, impulse, response, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
+import { defineProcessor } from '../../src/processor.ts';
+import { pathToFileURL } from 'node:url';
+import { clickTests } from './clicks.ts';
+import { at1x, coreBuild, movesCutoff } from './vital_filter.ts';
+
+/** The module stepping its cutoff as Vital's oracle does (tests/filters/vital_filter.ts). */
+const testBuild = coreBuild('phaser_filter');
+const stepped = defineProcessor({ ...phaserFilter.spec, wasm: pathToFileURL(testBuild.wasm) });
 
 /** g of the bilinear one-pole behind Vital's coefficient c = tan(w / (w + 1)), w = pi f / rate: its trapezoidal step
  * delta = c (x - s) is the TPT form with c = g / (1 + g). Vital's coefficient table spaces its points 1 / 2047 apart
@@ -24,24 +32,28 @@ function crossings(n: number, g: number, odd: boolean, sampleRate = SR): number[
 }
 
 describe('phaser_filter (Vital port)', () => {
-  // Vital's arithmetic in Vital's order; the coefficient table (musl tanf here, Apple's in the oracle) and powf agree
-  // on these cutoffs, so the outputs are equal bit for bit.
+  test('the test build compiles', () => expect(testBuild.stderr).toBe(''));
+
+  // Vital's arithmetic in Vital's order, at 1x, the recordings' rate; the coefficient table (musl tanf here, Apple's in
+  // the oracle) and powf agree on these cutoffs, so the outputs are equal bit for bit. The shipped module glides a
+  // cutoff change (c/lib/vital_filter.h), so a case that moves the cutoff runs through the test build, which steps it.
   for (const name of ['noise', 'sweep'])
     test(`${name}: equals Vital's output`, async () => {
-      const f = fixture('filters/phaser_filter', name);
-      await expectFixture(await phaserFilter.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 0);
+      const f = at1x(fixture('filters/phaser_filter', name));
+      const p = movesCutoff(f) ? stepped : phaserFilter;
+      await expectFixture(await p.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 0);
     });
 
   test("impulse: equals Vital's output down to the flushed tail", async () => {
     // The port zeroes recursive state below 1e-20 at each block's end (Wasm has no flush-to-zero mode); Vital keeps
     // it. Measured: the outputs agree exactly up to frame 1222, then differ by at most 1.1e-19.
-    const f = fixture('filters/phaser_filter', 'impulse');
+    const f = at1x(fixture('filters/phaser_filter', 'impulse'));
     await expectFixture(await phaserFilter.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 1e-18);
   });
 
-  // Linear settings (clean on, no resonance, no drive), an impulse after the first block's ramp.
+  // Linear settings (clean on, no resonance, no drive), an impulse after the first block's ramp, the core at 1x.
   const ir = async (params: Record<string, number>) => {
-    const [y] = await phaserFilter.render({ sampleRate: SR, input: [impulse(16384, 256)], params: { clean: 1, resonance: 0, ...params } });
+    const [y] = await phaserFilter.render({ sampleRate: SR, input: [impulse(16384, 256)], params: { clean: 1, resonance: 0, oversampling: 0, ...params } });
     return y!.subarray(256);
   };
   const level = (h: Float32Array, hz: number) => db(...response(h, hz));
@@ -69,3 +81,9 @@ describe('phaser_filter (Vital port)', () => {
     for (const hz of crossings(8, g, true)) expect(Math.abs(level(h, hz))).toBeLessThan(0.01);
   });
 });
+
+// The cutoff glides as Vital's audio-rate SmoothValue (c/lib/vital_filter.h); Vital creates resonance, drive and blend
+// (and the svf's gain) unsmoothed and glides them linearly over each 64-sample call, which the port keeps; at every
+// oversampling the glide spans the same 64 base samples, so its score does not grow with the factor.
+describe('phaser_filter: parameter jumps', () =>
+  clickTests(phaserFilter, ['cutoff', 'drive', 'blend'], { resonance: 3.06 }, [{}, { oversampling: 0 }, { oversampling: 2 }]));

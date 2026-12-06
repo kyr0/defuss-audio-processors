@@ -36,7 +36,7 @@
    Vital's PhaserFilter reads its cutoff: a base note per block and futils::midiOffsetToRatio of each sample's offset
    from it (dap_phaser_filter_coefficient). A note parameter keeps one unit for this core in both modules, matches the
    effect's `center` and `modDepth`, and replays the recordings, which drive notes, without converting them. The
-   stand-alone filter holds its cutoff for a block, so Hz would serve it equally well; it was not chosen because it
+   stand-alone filter would serve Hz equally well (its cutoff glides in notes either way); Hz was not chosen because it
    would split the core's unit between the two modules, not for accuracy.
 
    Vital ramps resonance, drive and the three tap gains linearly across each process() call and reads the cutoff per
@@ -45,18 +45,37 @@
    ramps in over that block. The first block ramps in from zero, as in Vital after construction. A reset clears the
    stages and the ramp targets (Vital's hardReset), so the next block ramps in from zero again. Recursive state below
    1e-20 becomes 0 at each block's end. The phaser effect (c/effects/phaser.h) drives the block functions with a
-   per-sample cutoff from its LFO.
+   per-sample cutoff from its LFO. The stand-alone module (below) puts Vital's FilterModule in front: the cutoff glides
+   from each boundary as a 5 Hz one-pole in notes, the coefficient per sample (c/lib/vital_filter.h); resonance, drive
+   and blend keep Vital's per-call ramps, which Vital creates unsmoothed (filter_module.cpp:67-69); and `oversampling`
+   (1x, 2x default, 4x) runs the core between IIR halfbands with its ramps over the same audio time.
    VERIFIED: per tests/filters/phaser_filter.test.ts, the port equals Vital's output bit for bit on noise (clean
    off, 12 dB drive, parameter steps) and a sweep (clean on, negative style, steps of every parameter), and on an
    impulse up to the flushed tail (at most 1.1e-19 apart after frame 1222).
    VERIFIED: per the same tests, with resonance 0 the notches of all three taps at notes 69 and 100 lie within 2.3e-7
    of the frequencies the stage phase predicts and are 120 to 137 dB deep there; the peaks between them are 0 dB
-   within 0.01 dB. */
+   within 0.01 dB.
+   VERIFIED (2026-12-06): at oversampling 1x the module renders bit for bit what 5c848f2 renders: the defaults and every
+   parameter held at four non-default values (each style, clean on and off), 1, 2 and 5 channels, 6,000 frames of noise,
+   no events (Object.is per sample, 63 renders); the phaser effect (c/effects/phaser.h) compiles to the same bytes. The
+   default is 2x (plan decision 2), which changes the output; the recorded tests run at 1x.
+   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse; 5c848f2
+   -> 2x default, 1x, 4x): cutoff 140.38 -> 0.98, 0.97, 0.98; resonance 3.06 -> 2.11, 3.06, 2.16; drive 0.23 -> 0.22;
+   blend 2.47 -> 2.01, 2.47, 1.83. tests/filters/phaser_filter.test.ts holds cutoff, drive and blend below 3 and the
+   resonance (Vital's per-call ramp) at most 1.05 times 5c848f2's, at each factor.
+   VERIFIED (2026-12-06, the plan's aliasing figure: a 5000.2 / 999.8 Hz sine at 0.5, cutoff note 133.27 (18 kHz), power
+   outside the harmonics over the fundamental, 1x (= 5c848f2), 2x, 4x): drive 18 dB -14.6 / -45.3, -36.9 / -79.3, -53.9
+   / -101.5; drive 0 -133.9 / -88.8, -130.5 / -114.4, -128.2 / -128.0.
+   VERIFIED (2026-12-06, scripts/ab.mjs against 5c848f2's build, Apple M5 Max, 30 interleaved rounds of 1 s, median ns
+   per sample, Node 26.13.1 / Bun 1.4.3, stereo): 26.37 / 27.30 at 5c848f2; 1x 27.43 / 27.26, 2x 59.51 / 58.62, 4x
+   126.39 / 114.68. A cutoff that keeps gliding (a jump every 50 ms) costs 28.2 / 27.8 against 27.9 / 27.0 held at 1x:
+   one coefficient per sample beside twelve stages. */
 #ifndef DAP_PHASER_FILTER_H
 #define DAP_PHASER_FILTER_H
 
 #include "../lib/filter_state.h"
 #include "../lib/one_pole.h"
+#include "../lib/vital_filter.h"
 
 enum {
   DAP_PHASER_FILTER_CUTOFF = 0,    /* MIDI note */
@@ -65,7 +84,8 @@ enum {
   DAP_PHASER_FILTER_BLEND = 3,     /* 0 to 2: one, three or five notches */
   DAP_PHASER_FILTER_STYLE = 4,     /* 0 positive, 1 negative */
   DAP_PHASER_FILTER_CLEAN = 5,     /* 0 saturated input (synth filter), 1 saturated resonance (phaser effect) */
-  DAP_PHASER_FILTER_PARAMS = 6
+  DAP_PHASER_FILTER_OVERSAMPLING = 6, /* the module's (wasm/filters/phaser_filter.c): 0 1x, 1 2x, 2 4x */
+  DAP_PHASER_FILTER_PARAMS = 7
 };
 #define DAP_PHASER_FILTER_BLOCK 64u
 #define DAP_PHASER_FILTER_PEAK_STAGE 4  /* PhaserFilter::kPeakStage */
@@ -225,28 +245,75 @@ DAP_INLINE void dap_phaser_filter_end(dap_phaser_filter *f) {
   f->allpass_output = dap_flush(f->allpass_output);
 }
 
-/* The stand-alone filter's block start: the parameters latched now, and the coefficient of their cutoff. */
-DAP_INLINE void dap_phaser_filter_block(dap_phaser_filter *f) {
-  const dap_phaser_filter_params *n = &f->next;
-  dap_phaser_filter_begin(f, n->resonance, n->drive, n->blend, n->style, n->clean, n->cutoff);
-  f->coefficient = dap_phaser_filter_coefficient(f, n->cutoff);
+/* ---- the stand-alone module (wasm/filters/phaser_filter.c); the phaser effect drives the functions above itself ----
+   The module puts Vital's FilterModule in front of the core (c/lib/vital_filter.h): the cutoff glides as Vital's
+   audio-rate SmoothValue, in MIDI notes, its target taken at each block boundary, and the core runs at 2^stages times
+   the rate with a block of 64 << stages samples, over which the ramps take 1 / (64 << stages) steps. */
+typedef struct {
+  dap_vital_cutoff cutoff;
+  uint32_t block;    /* 64 << stages */
+  float glide_scale; /* 1 / (1 << stages) */
+  uint32_t reset;    /* a reset since the last boundary: the cutoff lands on its target there */
+} dap_phaser_filter_control;
+
+DAP_INLINE void dap_phaser_filter_control_init(dap_phaser_filter_control *k, float sample_rate) {
+  dap_vital_cutoff_init(&k->cutoff, 60.0f, sample_rate);
+  k->block = DAP_PHASER_FILTER_BLOCK;
+  k->glide_scale = 1.0f;
+  k->reset = 0;
 }
 
-/* One sample of the stand-alone filter, whose cutoff is a parameter and so constant across a block. */
-DAP_INLINE float dap_phaser_filter_tick(dap_phaser_filter *f, float x) {
-  if (f->phase == 0) dap_phaser_filter_block(f);
+/* The core's rate: sample_rate times 2^stages. At a block boundary. */
+DAP_INLINE void dap_phaser_filter_rate(dap_phaser_filter *f, dap_phaser_filter_control *k, float sample_rate,
+                                       uint32_t stages) {
+  f->sample_rate = sample_rate * (float)(1u << stages);
+  dap_vital_cutoff_rate(&k->cutoff, f->sample_rate);
+  k->block = DAP_PHASER_FILTER_BLOCK << stages;
+  k->glide_scale = 1.0f / (float)(1u << stages);
+}
+
+/* The stand-alone filter's block start: the parameters latched now, the ramps over the block (exactly 1 / block: the
+   scale is a power of two), the coefficient of their cutoff and the cutoff's glide toward it. */
+DAP_INLINE void dap_phaser_filter_block(dap_phaser_filter *f, dap_phaser_filter_control *k) {
+  const dap_phaser_filter_params *n = &f->next;
+  dap_phaser_filter_begin(f, n->resonance, n->drive, n->blend, n->style, n->clean, n->cutoff);
+  if (k->glide_scale != 1.0f) {
+    float g = k->glide_scale;
+    f->d_resonance *= g, f->d_drive *= g, f->d_peak1 *= g, f->d_peak3 *= g, f->d_peak5 *= g;
+  }
+  f->coefficient = dap_phaser_filter_coefficient(f, n->cutoff);
+  dap_vital_cutoff_begin(&k->cutoff, n->cutoff, (int)k->reset);
+  k->reset = 0;
+}
+
+/* One sample of a gliding cutoff: the coefficient of the smoothed note against the block's (Vital's loop). */
+DAP_INLINE void dap_phaser_filter_glide(dap_phaser_filter *f, dap_phaser_filter_control *k) {
+  f->coefficient = dap_phaser_filter_coefficient(f, dap_smooth_next(&k->cutoff.note));
+}
+
+/* One sample of the stand-alone filter. */
+DAP_INLINE float dap_phaser_filter_tick(dap_phaser_filter *f, dap_phaser_filter_control *k, float x) {
+  if (f->phase == 0) dap_phaser_filter_block(f, k);
+  if (dap_vital_cutoff_moving(&k->cutoff)) dap_phaser_filter_glide(f, k);
   float y = dap_phaser_filter_sample(f, x, f->coefficient);
-  if (++f->phase == DAP_PHASER_FILTER_BLOCK) {
+  if (++f->phase == k->block) {
     dap_phaser_filter_end(f);
     f->phase = 0;
   }
   return y;
 }
 
-DAP_INLINE void dap_phaser_filter_process(dap_phaser_filter *f, const float *in, float *out, uint32_t frames) {
+DAP_INLINE void dap_phaser_filter_process(dap_phaser_filter *f, dap_phaser_filter_control *k, const float *in,
+                                          float *out, uint32_t frames) {
   dap_phaser_filter s = *f;
-  for (uint32_t i = 0; i < frames; i++) out[i] = dap_phaser_filter_tick(&s, in[i]);
+  for (uint32_t i = 0; i < frames; i++) out[i] = dap_phaser_filter_tick(&s, k, in[i]);
   *f = s;
+}
+
+/* A module's reset: the core's hardReset, and the cutoff lands at the next boundary. */
+DAP_INLINE void dap_phaser_filter_module_reset(dap_phaser_filter *f, dap_phaser_filter_control *k) {
+  dap_phaser_filter_reset(f);
+  k->reset = 1;
 }
 
 #ifdef __wasm_simd128__
@@ -341,16 +408,18 @@ DAP_INLINE dap_f32x4 dap_phaser_filter4_coefficient(const dap_lib_lookup *lookup
    group's parameters, ramps and coefficient; its audio state stays unused. */
 typedef struct {
   dap_phaser_filter s;
+  dap_phaser_filter_control k;
   dap_phaser_filter4_lanes lanes;
 } dap_phaser_filter4;
 
 DAP_INLINE void dap_phaser_filter4_init(dap_phaser_filter4 *v, float sample_rate, dap_lib_lookup lookup) {
   dap_phaser_filter_init(&v->s, sample_rate, lookup);
+  dap_phaser_filter_control_init(&v->k, sample_rate);
   dap_phaser_filter4_clear(&v->lanes);
 }
 
 DAP_INLINE void dap_phaser_filter4_reset(dap_phaser_filter4 *v) {
-  dap_phaser_filter_reset(&v->s);
+  dap_phaser_filter_module_reset(&v->s, &v->k);
   dap_phaser_filter4_clear(&v->lanes);
 }
 
@@ -363,14 +432,15 @@ DAP_INLINE void dap_phaser_filter4_process(dap_phaser_filter4 *v, const float *c
      25.9 ns per sample, stereo) and no faster in V8. */
   dap_phaser_filter s = v->s;
   for (uint32_t i = 0; i < frames; i++) {
-    if (s.phase == 0) dap_phaser_filter_block(&s);
+    if (s.phase == 0) dap_phaser_filter_block(&s, &v->k);
+    if (dap_vital_cutoff_moving(&v->k.cutoff)) dap_phaser_filter_glide(&s, &v->k);
     dap_f32x4 x = dap_lib4_make(in[0][i], in[1][i], in[2][i], in[3][i]);
     dap_f32x4 y = dap_phaser_filter4_sample(&s, &v->lanes, x, dap_lib4_splat(s.coefficient));
     out[0][i] = dap_lib4_lane(y, 0);
     out[1][i] = dap_lib4_lane(y, 1);
     out[2][i] = dap_lib4_lane(y, 2);
     out[3][i] = dap_lib4_lane(y, 3);
-    if (++s.phase == DAP_PHASER_FILTER_BLOCK) {
+    if (++s.phase == v->k.block) {
       dap_phaser_filter4_end(&v->lanes);
       s.phase = 0;
     }

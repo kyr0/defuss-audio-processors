@@ -19,7 +19,8 @@
 | [dynamics.h](dynamics.h) | The feed-forward dynamics toolkit: level in dB with a -120 dB floor, dB to gain, the soft-knee gain computer, the smooth branching follower, a TPT SVF for detector filters | Giannoulis, Massberg and Reiss, JAES 60(6) 2012; Simper, Cytomic 2013 | sidechain_compressor, transient_shaper, dynamic_eq, envelope_follower |
 | [matched_biquad.h](matched_biquad.h) | M. Vicanek's matched bell and two-pole shelves, the exact mapping of a stable biquad onto a TPT SVF, and an f32x4 SVF section | Vicanek, "Matched Second Order Digital Filters" (2016) and "Matched Two-Pole Digital Shelving Filters" (2025) | parametric_eq, exciter |
 | [halfband.h](halfband.h) | L. de Soras' HIIR design procedure and polyphase IIR halfband up- and downsamplers on f32x4 lanes (for one or two channels with both paths in one vector), cascaded to oversample by 2, 4 or 8 | HIIR (WTFPL), `PolyphaseIir2Designer` and the 2x up- and downsamplers | clipper |
-| [smooth.h](smooth.h) | A one-pole parameter smoother: glides a parameter toward each new value, jumps while fresh (initial parameters and those set right after a reset), takes its target once within a snap distance or once a float step stalls, and returns a constant value bit for bit | Vital's `utilities/smooth_value.cpp` (the same one-pole; DAP_SMOOTH_VITAL is its 5 Hz audio-rate time constant) | none yet; the modules of plans/2026-12-06_17-57_sound-controls-speed.md |
+| [smooth.h](smooth.h) | A one-pole parameter smoother: glides a parameter toward each new value, jumps while fresh (initial parameters and those set right after a reset), takes its target once within a snap distance or once a float step stalls, and returns a constant value bit for bit | Vital's `utilities/smooth_value.cpp` (the same one-pole; DAP_SMOOTH_VITAL is its 5 Hz audio-rate time constant) | vital_filter.h, onepole_filter, trapezoidal_svf, linkwitz_riley_filter and the effects of plans/2026-12-06_17-57_sound-controls-speed.md (clipper, exciter, adaa_saturate, frequency_shifter, vocoder, pitch_shifter, sidechain_compressor, transient_shaper, dynamic_eq, sidechain_eq, stereo_imager, volume_shaper) |
+| [vital_filter.h](vital_filter.h) | What Vital's FilterModule and engine put in front of a filter model: the cutoff's 5 Hz audio-rate smoother in MIDI notes, and 1x/2x/4x oversampling through halfband.h on the 64-sample grid | Vital `modules/filter_module.cpp`, `utilities/smooth_value.cpp`, `synth_engine/sound_engine.cpp` (behaviour only, no code) | svf_filter, sallen_key_filter, ladder_filter, diode_filter, dirty_filter, phaser_filter |
 
 The "Used by" column lists the headers that call each helper's functions (`grep` of `c/*/*.h` for the helper's prefix, 2026-12-04, and 2026-12-05 for the EDM helpers: `dap_kw_` and `dap_k_weighting` for k_weighting.h, `dap_true_peak` for true_peak.h, `dap_dyn_` for dynamics.h, `dap_matched`, `dap_svf_coefs` and `dap_svf4` for matched_biquad.h, `dap_halfband` and `dap_oversampler` for halfband.h). The helpers build on each other:
 
@@ -38,6 +39,8 @@ flowchart LR
   DAP --> MB["matched_biquad.h"]
   DAP --> HB["halfband.h"]
   DAP --> SM["smooth.h"]
+  HB --> VF["vital_filter.h"]
+  SM --> VF
   LT --> FS
   F --> S["simd.h"]
   OP --> S
@@ -67,6 +70,7 @@ The three EDM helpers have no Vital original either. VERIFIED:
 - halfband.h (`tests/lib/halfband.test.ts`, through `tests/lib/halfband.c`): the design within 1e-14 of an independent port of HIIR, the passband within 1e-6 dB, the stopband within 0.5 dB of the formula, the cascades within 2e-6 of a double polyphase model, and the DC group delays, 3.114, 4.356 and 4.881 base samples at 2x, 4x and 8x for up plus down.
 - matched_biquad.h through `tests/effects/parametric_eq.test.ts`: the module's impulse responses within 2e-6 of the matched biquads computed in double from the papers.
 - smooth.h (`tests/lib/smooth.test.ts`, through `tests/lib/smooth.c`): the glide within 1e-5 of the jump of t + (v0 - t) a^n in double, its end within the snap or the float stall distance ulp(t) / (2 (1 - a)), a jump while fresh, a constant value bit for bit for a million samples, the coefficient within 1e-7 of exp(-1 / (seconds fs)), and the end of glides that a snap of 0 never reached before the stall fix.
+- vital_filter.h (`tests/filters/vital_oversampling.test.ts` and the six filter tests): the halfband delay of 3.114 and 4.356 samples, aliasing bounds, oversampling switches on the 64-sample grid in any block split, click scores at 1x, 2x and 4x, and Vital's models through its SmoothValue within 7.2e-6 of the ports.
 
 ## Shared decisions
 

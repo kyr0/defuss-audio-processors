@@ -26,7 +26,10 @@
 
    Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): Vital's glide of
    resonance, drive, output gain and the five stage weights across each 64-sample block counted from the stream start,
-   a stepped cutoff, a reset that clears the state at its sample and makes the next boundary jump to the parameters.
+   the cutoff gliding from the boundary as Vital's FilterModule smooths it (5 Hz in MIDI notes, the coefficient per
+   sample; c/lib/vital_filter.h), a reset that clears the state at its sample and makes the next boundary jump to the
+   parameters, and the `oversampling` parameter (1x, 2x default, 4x: the core between IIR halfbands, its glides over the
+   same audio time).
 
    VERIFIED: per tests/filters/ladder_filter.test.ts, with Vital's recorded coefficient table written into a test
    build, the port equals Vital's output bit for bit on all five styles, parameter glides, a reset and a
@@ -34,12 +37,45 @@
    recording's) by 1 ULP on 258 of 2,052 entries; a cutoff that leans on one of them gave 1.7e-7 at worst, the other
    cases 0. Styles other than 0 also call sinf, where musl and Apple agreed on the recorded resonances.
    VERIFIED: per the same test, at low level the 12 and 24 dB lowpasses match the transfer function of the linearized
-   ladder (stage outputs 2 and 4, feedback of the predicted stage states) within 1e-4. */
+   ladder (stage outputs 2 and 4, feedback of the predicted stage states) within 1e-4.
+   VERIFIED (2026-12-06): at oversampling 1x the module renders bit for bit what 5c848f2 renders: the defaults and every
+   parameter held at four non-default values (each style), 1, 2 and 5 channels, 6,000 frames of noise, no events
+   (Object.is per sample, 69 renders). The default is 2x (plan decision 2), which changes the output; the recorded tests
+   run at 1x.
+   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse; 5c848f2
+   -> 2x default, 1x, 4x): cutoff 1427.70 -> 1.11, 1.07, 1.11; resonance 0.96 -> 0.95; drive 11.19 -> 7.25, 11.19, 7.41;
+   blend 20.21 -> 12.70, 20.21, 13.00. tests/filters/ladder_filter.test.ts holds the cutoff and resonance below 3 and
+   drive and blend (Vital's per-call glides) at most 1.05 times 5c848f2's, at each factor; with the core's block left at
+   64 oversampled samples, the blend at 4x scored 24.77 and failed it.
+   VERIFIED (2026-12-06, the plan's aliasing figure: a 5000.2 / 999.8 Hz sine at 0.5, cutoff 18 kHz, power outside the
+   harmonics over the fundamental, 1x (= 5c848f2), 2x, 4x): drive 18 dB -3.2 / -4.3, -51.8 / -128.3, -83.9 / -107.8;
+   drive 0 -21.3 / -63.5, -126.4 / -128.5, -125.3 / -130.8.
+   VERIFIED (2026-12-06, scripts/ab.mjs against 5c848f2's build, Apple M5 Max, 30 to 40 interleaved rounds of 1 s,
+   median ns per sample, Node 26.13.1 / Bun 1.4.3): stereo 17.97 / 20.42 at 5c848f2; 1x 18.00 / 18.80, 2x 40.69 / 41.93,
+   4x 76.86 / 80.61; mono at 1x 34.80 -> 34.92 / 38.76 -> 35.24. A cutoff that keeps gliding costs about nothing more
+   (18.1 / 18.5 against 17.7 / 18.2 held at 1x): one table lookup per sample beside four saturating stages.
+
+   The ladder at drive 18 (the anomaly of the plan's aliasing table: -3.2 / -4.3 dB at 1x). VERIFIED (2026-12-06,
+   tmp/probe/ladder_*.ts and vprobe.cpp of the q-filters worktree, Vital's LadderFilter linked from the oracle's
+   objects): it is Vital's behaviour, not the port's: on the 999.76 Hz sine at drive 18, resonance 0 and 0.5, cutoffs 2
+   to 18 kHz, the port equals Vital within 7.1e-27 (subnormal leftovers). The cause: the linearized ladder (the model of
+   tests/filters/ladder_filter.test.ts) has a pole outside the unit circle, at Nyquist, once the cutoff passes 10 to 11
+   kHz at drive 18 (feedback 3.30 at resonance 0.5: |z| 1.20 at 11 kHz, 8.08 at 18 kHz) or 12 to 14 kHz at drive 0
+   (feedback 2.05: |z| 1.97 at 14 kHz). The saturators bound the growth, and the output carries a near-Nyquist
+   oscillation that intermodulates with the input: at 1x, drive 18 and cutoff 16 kHz, lines off the harmonics at -6.4 dB
+   against the sine, and a change of 1e-6 in one input sample changes the output by an rms 0.1 for the rest of the
+   second (chaotic); at 12 kHz the filter keeps oscillating on silence after the sine (rms 1.3e-2). At 96 kHz every pole
+   of the linearized ladder stays inside (|z| <= 0.9975 up to 18 kHz), and Vital's own ladder at 2x (lines off the
+   harmonics -136 dB at 16 kHz) and the port at 2x (-130 dB) show none of it, and both fall silent after the sine. Vital
+   renders at 2x by default, as the port now does; at 1x the ladder above 10 kHz is unstable at these settings, as in
+   Vital, and the port keeps it. No defect to fix, so no regression test; tests/filters/vital_oversampling.test.ts
+   bounds the aliasing at each factor. */
 #ifndef DAP_LADDER_FILTER_H
 #define DAP_LADDER_FILTER_H
 
 #include "../lib/filter_state.h"
 #include "../lib/one_pole.h"
+#include "../lib/vital_filter.h"
 
 enum {
   DAP_LADDER_FILTER_CUTOFF = 0,
@@ -47,7 +83,8 @@ enum {
   DAP_LADDER_FILTER_DRIVE = 2,
   DAP_LADDER_FILTER_BLEND = 3,
   DAP_LADDER_FILTER_STYLE = 4,
-  DAP_LADDER_FILTER_PARAMS = 5
+  DAP_LADDER_FILTER_OVERSAMPLING = 5, /* the module's (wasm/filters/ladder_filter.c); the core ignores it */
+  DAP_LADDER_FILTER_PARAMS = 6
 };
 #define DAP_LADDER_FILTER_BLOCK 64u
 #define DAP_LADDER_FILTER_INCREMENT (1.0f / 64.0f)
@@ -65,7 +102,11 @@ typedef struct {
   float inv_sample_rate, max_frequency;
   dap_ladder_filter_params next;
   float target[DAP_LADDER_VALUES], cur[DAP_LADDER_VALUES], delta[DAP_LADDER_VALUES];
-  float coefficient;
+  float coefficient; /* this sample's: the block's, or the gliding cutoff's */
+  float base_ratio;  /* the block's cutoff / rate */
+  dap_vital_cutoff cutoff;
+  uint32_t block;    /* 64 << stages samples at the core's rate */
+  float increment;   /* 1 / block: Vital's 1 / num_samples */
   float filter_input;
   dap_lib_one_pole stages[DAP_LADDER_FILTER_STAGES];
   uint32_t phase, reset;
@@ -96,7 +137,21 @@ DAP_INLINE void dap_ladder_filter_init(dap_ladder_filter *s, float sample_rate, 
   *s = (dap_ladder_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
   s->max_frequency = 20000.0f / sample_rate; /* kMaxCutoff / getSampleRate() */
   s->next = (dap_ladder_filter_params){ .cutoff = 261.62557983398438f, .resonance = 0.5f }; /* note 60 */
+  dap_vital_cutoff_init(&s->cutoff, 60.0f, sample_rate);
+  s->block = DAP_LADDER_FILTER_BLOCK;
+  s->increment = DAP_LADDER_FILTER_INCREMENT;
   dap_ladder_filter_reset(s);
+}
+
+/* The core's rate: sample_rate times 2^stages, with a block of 64 << stages samples there (Vital's getSampleRate()
+   and num_samples at that oversampling). Call at a block boundary. */
+DAP_INLINE void dap_ladder_filter_rate(dap_ladder_filter *s, float sample_rate, uint32_t stages) {
+  float rate = sample_rate * (float)(1u << stages);
+  s->inv_sample_rate = 1.0f / rate;
+  s->max_frequency = 20000.0f / rate; /* kMaxCutoff / getSampleRate() */
+  dap_vital_cutoff_rate(&s->cutoff, rate);
+  s->block = DAP_LADDER_FILTER_BLOCK << stages;
+  s->increment = 1.0f / (float)s->block;
 }
 
 /* LadderFilter::setupFilter and setStageScales: the targets of the block. */
@@ -181,10 +236,18 @@ DAP_INLINE void dap_ladder_filter_control(dap_ladder_filter *s) {
   dap_ladder_filter_setup(s, &fs);
   for (int i = 0; i < DAP_LADDER_VALUES; i++) {
     if (s->reset) s->cur[i] = s->target[i];
-    s->delta[i] = (s->target[i] - s->cur[i]) * DAP_LADDER_FILTER_INCREMENT;
+    s->delta[i] = (s->target[i] - s->cur[i]) * s->increment;
   }
+  s->base_ratio = p->cutoff * s->inv_sample_rate;
+  float frequency = dap_lib_min(s->base_ratio, s->max_frequency);
+  s->coefficient = dap_lib_coefficient_lookup(&s->lookup, frequency);
+  dap_vital_cutoff_begin_hz(&s->cutoff, p->cutoff, (int)s->reset);
   s->reset = 0;
-  float frequency = dap_lib_min(p->cutoff * s->inv_sample_rate, s->max_frequency);
+}
+
+/* One sample of a gliding cutoff: the coefficient of the smoothed note, as LadderFilter::process computes it. */
+DAP_INLINE void dap_ladder_filter_glide(dap_ladder_filter *s) {
+  float frequency = dap_lib_min(dap_vital_cutoff_ratio(&s->cutoff, s->base_ratio), s->max_frequency);
   s->coefficient = dap_lib_coefficient_lookup(&s->lookup, frequency);
 }
 
@@ -196,6 +259,7 @@ DAP_INLINE void dap_ladder_filter_block(dap_ladder_filter *s) {
 
 /* One sample of LadderFilter::process: the glides step, LadderFilter::tick, then the weighted sum. */
 DAP_INLINE float dap_ladder_filter_sample(dap_ladder_filter *s, float audio_in) {
+  if (dap_vital_cutoff_moving(&s->cutoff)) dap_ladder_filter_glide(s);
   float *c = s->cur;
   for (int i = 0; i < DAP_LADDER_VALUES; i++) c[i] += s->delta[i];
   float coefficient = s->coefficient;
@@ -220,7 +284,7 @@ DAP_INLINE float dap_ladder_filter_sample(dap_ladder_filter *s, float audio_in) 
 
 DAP_INLINE float dap_ladder_filter_tick(dap_ladder_filter *s, float x) {
   if (s->phase == 0) dap_ladder_filter_block(s);
-  s->phase = (s->phase + 1u) & (DAP_LADDER_FILTER_BLOCK - 1u);
+  s->phase = (s->phase + 1u) & (s->block - 1u);
   return dap_ladder_filter_sample(s, x);
 }
 
@@ -265,6 +329,7 @@ DAP_INLINE void dap_ladder_filter4_init(dap_ladder_filter4 *v, float sample_rate
 
 DAP_INLINE dap_f32x4 dap_ladder_filter4_sample(dap_ladder_filter4 *v, dap_f32x4 audio_in) {
   dap_ladder_filter *s = &v->s;
+  if (dap_vital_cutoff_moving(&s->cutoff)) dap_ladder_filter_glide(s);
   float *c = s->cur;
   for (int i = 0; i < DAP_LADDER_VALUES; i++) c[i] += s->delta[i];
   float coefficient = s->coefficient;
@@ -299,7 +364,7 @@ DAP_INLINE void dap_ladder_filter4_process(dap_ladder_filter4 *v, const float *c
       st.filter_input = dap_lib4_flush(st.filter_input);
       for (int k = 0; k < DAP_LADDER_FILTER_STAGES; k++) dap_lib4_one_pole_flush(&st.stages[k]);
     }
-    st.s.phase = (st.s.phase + 1u) & (DAP_LADDER_FILTER_BLOCK - 1u);
+    st.s.phase = (st.s.phase + 1u) & (st.s.block - 1u);
     dap_f32x4 x = dap_lib4_make(in[0][i], lanes > 1 ? in[1][i] : 0.0f, lanes > 2 ? in[2][i] : 0.0f,
                                   lanes > 3 ? in[3][i] : 0.0f);
     dap_f32x4 y = dap_ladder_filter4_sample(&st, x);

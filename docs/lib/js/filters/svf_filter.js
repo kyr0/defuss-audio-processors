@@ -19,7 +19,8 @@ const svfFilter = defineProcessor({
       max: 5,
       values: ["12db", "24db", "notch swap", "dual notch band", "band peak notch", "shelving"]
     },
-    { name: "gain", default: 0, min: -15, max: 15, unit: "dB" }
+    { name: "gain", default: 0, min: -15, max: 15, unit: "dB" },
+    { name: "oversampling", default: 1, min: 0, max: 2, values: ["1x", "2x", "4x"] }
   ]
 });
 const { spec, load, render, live } = svfFilter;

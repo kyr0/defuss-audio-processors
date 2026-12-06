@@ -36,6 +36,7 @@
 #define DAP_ONEPOLE_FILTER_H
 
 #include "../lib/one_pole.h"
+#include "../lib/smooth.h"
 
 enum { DAP_ONEPOLE_FILTER_LOWPASS = 0, DAP_ONEPOLE_FILTER_HIGHPASS = 1 };
 enum { DAP_ONEPOLE_FILTER_MODE = 0, DAP_ONEPOLE_FILTER_CUTOFF = 1, DAP_ONEPOLE_FILTER_PARAMS = 2 };
@@ -87,6 +88,74 @@ DAP_INLINE void dap_onepole_filter_process(dap_onepole_filter *f, const float *i
     for (uint32_t i = 0; i < n; i++) out[i] = dap_onepole_filter_lowpass(&s, in[i]);
   dap_lib_one_pole_flush(&s.stage);
   f->stage = s.stage;
+}
+
+/* dap_onepole_filter_process with a coefficient per sample (a gliding cutoff); the core keeps the last one. */
+DAP_INLINE void dap_onepole_filter_process_glide(dap_onepole_filter *f, const float *in, float *out, const float *g,
+                                                 uint32_t n) {
+  dap_onepole_filter s = *f;
+  if (s.mode == DAP_ONEPOLE_FILTER_HIGHPASS)
+    for (uint32_t i = 0; i < n; i++) {
+      s.g = g[i];
+      out[i] = dap_onepole_filter_highpass(&s, in[i]);
+    }
+  else
+    for (uint32_t i = 0; i < n; i++) {
+      s.g = g[i];
+      out[i] = dap_onepole_filter_lowpass(&s, in[i]);
+    }
+  dap_lib_one_pole_flush(&s.stage);
+  f->stage = s.stage;
+  f->g = s.g;
+}
+
+/* ---- the module's cutoff glide, one for all channels ----
+   A cutoff change glides in octaves, a one-pole of DAP_SMOOTH_SECONDS (c/lib/smooth.h), so a jump of the knob or of
+   an automation reaches the coefficient as a 10 ms exponential sweep instead of a step (a jump from 1 kHz to 15 kHz
+   stepped the output: click score 145, tests/click.ts). Why 10 ms and octaves: the library's default, and an even
+   sweep in pitch; this is not one of Vital's filter-module filters, whose cutoff glides at Vital's 5 Hz
+   (c/lib/vital_filter.h), but a building block. While it glides, the coefficient follows per sample, one tanf each,
+   computed once for all channels; once it lands, the coefficient is the cutoff's as set, bit for bit, so a cutoff that
+   never moves renders as before. DAP_TEST_UNSMOOTHED_CUTOFF (test builds only) makes every change a step, as the
+   recording of a per-sample modulated cutoff (tests/fixtures/filters/onepole_filter/modulated) feeds it.
+   VERIFIED (2026-12-06): the module renders bit for bit what 5c848f2 renders with the defaults and every parameter held
+   at non-default values, 1, 2 and 5 channels, no events (Object.is per sample, 18 renders). The cutoff's click score
+   (jump from the default to 25% / 75% of the range, the worse) went 145.09 -> 1.05; tests/filters/onepole_filter.test.ts
+   holds it below 3 and follows the module with a double-precision model of the glide within 1e-4 (measured 2.5e-7).
+   VERIFIED (2026-12-06, scripts/ab.mjs, Apple M5 Max, 30 interleaved rounds, median ns per sample, Node 26.13.1 / Bun
+   1.4.3, stereo): held 2.34 -> 2.27 / 2.30 -> 2.29; a cutoff that keeps gliding (a jump every 50 ms) 5.0 / 6.1 ns per
+   channel-sample, the tanf per sample. */
+#ifdef DAP_TEST_UNSMOOTHED_CUTOFF
+#define DAP_ONEPOLE_FILTER_GLIDE_SECONDS 0.0f
+#else
+#define DAP_ONEPOLE_FILTER_GLIDE_SECONDS DAP_SMOOTH_SECONDS
+#endif
+
+typedef struct {
+  float sample_rate, hz; /* the cutoff as set */
+  dap_smooth octaves;    /* log2 of the clamped cutoff */
+} dap_onepole_filter_glide;
+
+DAP_INLINE void dap_onepole_filter_glide_init(dap_onepole_filter_glide *g, float sample_rate) {
+  g->sample_rate = sample_rate;
+  g->hz = 1000.0f;
+  dap_smooth_init(&g->octaves, log2f(1000.0f), dap_smooth_coefficient(DAP_ONEPOLE_FILTER_GLIDE_SECONDS, sample_rate),
+                  1e-4f);
+}
+
+/* A new cutoff; returns 1 if it glides, 0 if it applies at once (the module then sets it on the cores). */
+DAP_INLINE int dap_onepole_filter_glide_set(dap_onepole_filter_glide *g, float hz) {
+  g->hz = hz;
+  dap_smooth_set(&g->octaves, log2f(dap_hz(hz, 1.0f, 20000.0f, g->sample_rate)));
+  return dap_smooth_moving(&g->octaves);
+}
+
+/* The coefficients of the next n samples into out; the last is the cutoff's own once the glide has landed. */
+DAP_INLINE void dap_onepole_filter_glide_run(dap_onepole_filter_glide *g, float *out, uint32_t n) {
+  for (uint32_t i = 0; i < n; i++) {
+    float octaves = dap_smooth_next(&g->octaves);
+    out[i] = dap_onepole_filter_coefficient(dap_smooth_moving(&g->octaves) ? exp2f(octaves) : g->hz, g->sample_rate);
+  }
 }
 
 #endif
