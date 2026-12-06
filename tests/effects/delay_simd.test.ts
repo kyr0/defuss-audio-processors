@@ -133,13 +133,16 @@ describe('the SIMD builds equal the scalar builds bit for bit', () => {
       { frame: 24000, param: 'feedback', value: -0.95 }, { frame: 26000, param: 'wet', value: 1 },
       { frame: 30000, param: 'reset', value: 0 }, { frame: 32000, param: 'voices', value: 4 },
     ]],
+    // Center and phaseOffset changes crossfade (the scalar path in both builds): one waits for the end of another, one
+    // ends in a reset.
     ['flanger', flanger, [
       { frame: 0, param: 'feedback', value: 0.95 }, { frame: 3000, param: 'frequency', value: 0.5 },
-      { frame: 6000, param: 'center', value: 100 }, { frame: 9000, param: 'modDepth', value: 1 },
+      { frame: 6000, param: 'center', value: 100 }, { frame: 6130, param: 'center', value: 70 },
+      { frame: 9000, param: 'modDepth', value: 1 }, { frame: 10007, param: 'phaseOffset', value: 0.9 },
       { frame: 12000, param: 'phaseOffset', value: 0.25 }, { frame: 15013, param: 'reset', value: 0 },
       { frame: 18000, param: 'feedback', value: -1 }, { frame: 21000, param: 'wet', value: 0 },
       { frame: 24000, param: 'wet', value: 0.5 }, { frame: 27000, param: 'center', value: 20 },
-      { frame: 30000, param: 'reset', value: 0 },
+      { frame: 27201, param: 'reset', value: 0 }, { frame: 30000, param: 'reset', value: 0 },
     ]],
   ];
   for (const [name, processor, events, capacity] of stereoCases)
@@ -163,7 +166,9 @@ describe('the SIMD builds equal the scalar builds bit for bit', () => {
       { frame: 7000, param: 'transpose', value: -24 }, { frame: 9031, param: 'reset', value: 0 },
       { frame: 12000, param: 'cutoff', value: 5000 }, { frame: 14000, param: 'resonance', value: 0 },
       { frame: 17000, param: 'resonance', value: 1 }, { frame: 20000, param: 'reset', value: 0 },
+      { frame: 17000, param: 'blend', value: 0.4 }, { frame: 18000, param: 'cutoff', value: 2000 },
       { frame: 23000, param: 'cutoff', value: 12.978272438049316 }, { frame: 27000, param: 'transpose', value: 84 },
+      { frame: 28030, param: 'blend', value: 1.8 }, { frame: 28100, param: 'cutoff', value: 900 },
       { frame: 33000, param: 'style', value: 0 }, { frame: 36000, param: 'cutoff', value: 300 },
     ];
     const module = await combFilter.load();

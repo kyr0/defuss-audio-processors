@@ -1,7 +1,9 @@
-/** What the tests of the Vital filter ports (svf, ladder, sallen_key, dirty, diode and phaser filters) share about
- * the parts c/lib/vital_filter.h puts in front of their cores: Vital's recordings run at oversampling 1x and feed the
- * cores a cutoff that steps per call, so a recorded case runs at 1x, and a case that moves the cutoff runs through a
- * test build compiled with DAP_TEST_UNSMOOTHED_CUTOFF, which steps it as the recording does. */
+/** What the tests of the Vital filter ports (svf, ladder, sallen_key, dirty, diode, phaser and formant filters) share
+ * about the parts c/lib/vital_filter.h puts in front of their cores: Vital's recordings run at oversampling 1x and feed
+ * the cores controls that step per call, so a recorded case runs at 1x, and a case that moves a control the shipped
+ * module glides runs through a test build compiled with DAP_TEST_UNSMOOTHED_CUTOFF and DAP_TEST_UNSMOOTHED_CONTROLS,
+ * which steps the cutoff (and the formant filter's x, y and transpose) and hands every other change to Vital's per-call
+ * glide alone, as the recording does. */
 import type { Processor } from '../../src/processor.ts';
 import { create } from '../../src/analysis/fft.ts';
 import { compileWasm } from '../cc.ts';
@@ -10,14 +12,19 @@ import type { Fixture } from '../vital.ts';
 /** A recorded case at oversampling 1x, the rate Vital recorded it at. */
 export const at1x = (f: Fixture): Fixture => ({ ...f, json: { ...f.json, params: { ...f.json.params, oversampling: 0 } } });
 
-/** Whether a recorded case moves the cutoff after its start: the shipped module glides that change. */
-export const movesCutoff = (f: Fixture) => f.json.events.some((e) => e.param === 'cutoff');
+/** Events of a recorded case that the shipped module does not glide: a reset, and the choices, which apply at the next
+ * boundary as in Vital. */
+const STEPPED = new Set(['reset', 'style', 'clean', 'oversampling']);
 
-/** A test build of wasm/filters/<name>.c that exports its coefficient table (DAP_TEST_TABLE) and steps its cutoff
- * (DAP_TEST_UNSMOOTHED_CUTOFF), as the core Vital's oracle drives. */
+/** Whether a recorded case moves a control after its start that the shipped module glides. */
+export const glides = (f: Fixture) => f.json.events.some((e) => !STEPPED.has(e.param));
+
+/** A test build of wasm/filters/<name>.c that exports its coefficient table (DAP_TEST_TABLE) and drives its core as
+ * Vital's oracle does: the cutoff steps (DAP_TEST_UNSMOOTHED_CUTOFF) and resonance, drive, blend and gain take Vital's
+ * per-call glide alone (DAP_TEST_UNSMOOTHED_CONTROLS). */
 export function coreBuild(name: string) {
-  const build = compileWasm(`wasm/filters/${name}.c`,
-    ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE', '-DDAP_TEST_UNSMOOTHED_CUTOFF']);
+  const build = compileWasm(`wasm/filters/${name}.c`, ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE',
+    '-DDAP_TEST_UNSMOOTHED_CUTOFF', '-DDAP_TEST_UNSMOOTHED_CONTROLS']);
   return { ...build, module: async () => new WebAssembly.Module(await Bun.file(build.wasm).arrayBuffer()) };
 }
 

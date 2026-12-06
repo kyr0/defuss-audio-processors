@@ -33,11 +33,16 @@
    splits process() calls; a change lands at the next 64-sample boundary. The cutoff glides from that boundary as
    Vital's FilterModule smooths it, a 5 Hz one-pole in MIDI notes, and the integrator gain follows per sample while it
    moves, as DigitalSvf reads its audio-rate cutoff (c/lib/vital_filter.h has the reading of Vital). Resonance, drive,
-   blend and gain keep the per-call glides, because Vital creates them unsmoothed (filter_module.cpp:67-69; the
-   equalizer's gains, the only plugged gain input, equalizer_module.cpp:73-75), so the port sounds as Vital does on a
-   jump and Vital's recorded glides remain its test. A reset clears the filter state at its sample, and the next
-   boundary applies the parameters without a glide, the cutoff included, as Vital does on a voice's note-on; a new
-   instance starts that way too.
+   blend and gain, which Vital creates unsmoothed (filter_module.cpp:67-69; the equalizer's gains, the only plugged
+   gain input, equalizer_module.cpp:73-75), keep the per-call glides behind a two-stage glide of 10 ms (20 ms for the
+   blend) in their own units, dB for drive and gain, stepped once per block (c/lib/vital_filter.h, dap_vital_controls):
+   each block's per-call glide runs from one point of it to the next. This deviates from Vital during a change: Vital
+   reaches the new value within the block; the port moves 59% of the way in 10 ms and 99.9% in 46 ms (the blend in 20
+   and 92 ms), because Vital's glide alone bends by the whole jump at both ends of its block, which clicked (below). A
+   held setting renders as before, and Vital's recordings, which step their controls between calls, run through a
+   test build without the two-stage glide (DAP_TEST_UNSMOOTHED_CONTROLS). A reset clears the filter state at its sample,
+   and the next boundary applies the parameters without a glide, the cutoff included, as Vital does on a voice's
+   note-on; a new instance starts that way too.
 
    Oversampling (`oversampling` 1x, 2x, 4x, default 2x as Vital's engine; wasm/filters/svf_filter.c): the module runs
    the core at 2 or 4 times the rate between the IIR halfbands of c/lib/halfband.h, with a block of 128 or 256 samples
@@ -49,10 +54,19 @@
    parameter held at four non-default values (each style), 1, 2 and 5 channels, 6,000 frames of noise, no events
    (Object.is per sample, 84 renders). The default is 2x (plan decision 2), which changes the output; the recorded tests
    run at 1x.
-   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse of the
-   two; 5c848f2 -> 2x default, 1x, 4x): cutoff 971.8 -> 1.22, 1.29, 1.20; resonance 1.16 -> 1.00; drive 0.80 -> 0.56;
-   blend 25.54 -> 16.19, 25.54, 16.56; gain 8.07 -> 5.45, 8.07, 5.56. tests/filters/svf_filter.test.ts holds the cutoff,
-   resonance and drive below 3 and blend and gain at most 1.05 times 5c848f2's, at each factor.
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores, the worst jump and turn of tests/clicks.test.ts' six changes at the
+   defaults (2x); 3d87fea -> now): blend 9.38, 1.94 -> 1.47, 1.05; gain 7.98, 1.21 -> 1.75, 1.00; drive 6.54, 1.00 ->
+   1.13, 1.00; resonance 1.35, 2.55 -> 1.41, 2.54; the cutoff 1.26, 4.18 as before (a resonant sweep across the test
+   tone, c/lib/vital_filter.h). tests/filters/svf_filter.test.ts holds every change of resonance, drive, blend and gain
+   below 3, jump and turn, and the cutoff's jumps, at 1x, 2x and 4x, and a gain jump within 1.4e-5 of the two-stage
+   glide's points joined linearly per block, which Vital's own glide misses by 2.94. In the other styles the slow turns
+   of resonance and drive score up to 5.0, their jumps below 1.9: they pass settings whose held output has larger second
+   differences than either end's (drive 12 dB in the 24 dB style: 6.5e-3 against 1.1e-3 and 2.0e-3 at 0 and 36 dB;
+   resonance 0.7 in the band peak notch style: 3.0e-3 against 3.9e-4 and 8.5e-4 at 0 and 1).
+   VERIFIED (2026-12-06): with no events the module renders bit for bit what 3d87fea renders: the defaults, every
+   parameter held at four non-default values and at each style and factor, and the continuous ones at 60% of their range
+   together at each factor in styles 0 and 1, 1, 2 and 5 channels, 6,000 frames of noise (Object.is per sample, 102
+   renders).
    VERIFIED (2026-12-06, aliasing as the plan measures it: a 5000.2 / 999.8 Hz sine at 0.5, cutoff 18 kHz, power outside
    the harmonics over the fundamental): drive 18 dB: 1x -17.4 / -52.1 dB, 2x -38.3 / -88.3, 4x -65.0 / -109.1; drive 0:
    -135.7 / -136.4, -133.2 / -134.5, -132.6 / -133.9 (the halfbands' own floor).
@@ -61,6 +75,9 @@
    17.09 / 17.32; mono at 1x 4.79 -> 4.97 / 5.21 -> 5.28. The halfbands cost more than this cheap filter, hence x3.5 at
    2x. A cutoff that keeps gliding (a jump every 50 ms) costs 7.9 / 7.6 ns per channel-sample at 1x against 2.8 / 2.7
    held: the table lookup per sample, as in Vital.
+   VERIFIED (2026-12-06, the same A/B against 3d87fea's build under other agents' load, 40 rounds, stereo at 2x, two
+   runs): 9.30 -> 9.55 and 11.42 -> 11.41 / 10.32 -> 10.35 and 11.58 -> 11.51 (x0.99 to x1.03, a copy of 3d87fea's
+   build x0.98 to x1.01): the control glides cost nothing measurable at rest (c/lib/vital_filter.h).
 
    Why this design: the cores keep Vital's arithmetic (operation order, its fast approximations, its coefficient
    table) instead of computing tan() per block, because then a port can be tested against the original sample by
@@ -274,13 +291,14 @@ DAP_INLINE float dap_digital_svf_tick(dap_digital_svf *s, float audio_in, float 
 /* ---- the svf_filter module core: one DigitalSvf per channel ---- */
 
 typedef struct {
-  float cutoff, resonance, drive, blend, style, gain;
+  float cutoff, style;
 } dap_svf_filter_params;
 
 typedef struct {
   dap_lib_lookup lookup; /* the SVF table, shared */
   float inv_sample_rate;
   dap_svf_filter_params next; /* set since the last boundary */
+  dap_vital_controls *controls; /* resonance, drive, blend and gain behind their two-stage glide; the module's */
   dap_digital_svf svf;
   float coefficient; /* this sample's integrator gain: the block's, or the gliding cutoff's */
   float base_ratio;  /* the block's cutoff / rate */
@@ -294,25 +312,29 @@ DAP_INLINE void dap_svf_filter_set(dap_svf_filter *s, uint32_t param, float valu
   dap_svf_filter_params *n = &s->next;
   switch (param) {
     case DAP_SVF_FILTER_CUTOFF: n->cutoff = dap_clamp(value, DAP_SVF_FILTER_MIN_CUTOFF, DAP_SVF_FILTER_MAX_CUTOFF); break;
-    case DAP_SVF_FILTER_RESONANCE: n->resonance = dap_clamp(value, 0.0f, 1.0f); break;
-    case DAP_SVF_FILTER_DRIVE: n->drive = dap_clamp(value, 0.0f, 36.0f); break;
-    case DAP_SVF_FILTER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
+    case DAP_SVF_FILTER_RESONANCE: dap_smooth2_set(&s->controls->resonance, dap_clamp(value, 0.0f, 1.0f)); break;
+    case DAP_SVF_FILTER_DRIVE: dap_smooth2_set(&s->controls->drive, dap_clamp(value, 0.0f, 36.0f)); break;
+    case DAP_SVF_FILTER_BLEND: dap_smooth2_set(&s->controls->blend, dap_clamp(value, 0.0f, 2.0f)); break;
     case DAP_SVF_FILTER_STYLE: n->style = dap_clamp(value, 0.0f, 5.0f); break;
-    case DAP_SVF_FILTER_GAIN: n->gain = dap_clamp(value, -15.0f, 15.0f); break;
+    case DAP_SVF_FILTER_GAIN: dap_smooth2_set(&s->controls->gain, dap_clamp(value, -15.0f, 15.0f)); break;
     default: break;
   }
 }
 
 DAP_INLINE void dap_svf_filter_reset(dap_svf_filter *s) {
   dap_digital_svf_reset(&s->svf);
+  dap_vital_controls_reset(s->controls);
   s->reset = 1;
 }
 
 /* lookup: filled by dap_svf_filter_lookup_init; its table must outlive the core. */
-DAP_INLINE void dap_svf_filter_init(dap_svf_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
+DAP_INLINE void dap_svf_filter_init(dap_svf_filter *s, float sample_rate, const dap_lib_lookup *lookup,
+                                    dap_vital_controls *controls) {
   s->lookup = *lookup;
   s->inv_sample_rate = 1.0f / sample_rate;
-  s->next = (dap_svf_filter_params){ .cutoff = DAP_SVF_FILTER_DEFAULT_CUTOFF, .resonance = 0.5f };
+  s->next = (dap_svf_filter_params){ .cutoff = DAP_SVF_FILTER_DEFAULT_CUTOFF };
+  s->controls = controls;
+  dap_vital_controls_init(controls, sample_rate, 0.5f);
   dap_digital_svf_init(&s->svf, 0.5f, 16.0f); /* DigitalSvf::kDefaultMinResonance, kDefaultMaxResonance */
   s->coefficient = s->base_ratio = 0.0f;
   dap_vital_cutoff_init(&s->cutoff, 60.0f, sample_rate);
@@ -333,9 +355,12 @@ DAP_INLINE void dap_svf_filter_rate(dap_svf_filter *s, float sample_rate, uint32
 
 DAP_INLINE void dap_svf_filter_block(dap_svf_filter *s) {
   const dap_svf_filter_params *p = &s->next;
+  dap_vital_controls *c = s->controls;
+  dap_vital_controls_next(c);
   dap_lib_filter_state fs;
   dap_lib_filter_state_init(&fs);
-  dap_lib_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, p->gain, p->style, p->blend, 0.5f, 0.5f, 0.0f);
+  dap_lib_filter_state_load(&fs, 0.0f, 0, c->resonance.value, c->drive.value, c->gain.value, p->style,
+                            c->blend.value, 0.5f, 0.5f, 0.0f);
   dap_digital_svf_begin(&s->svf, &fs, (int)s->reset);
   if (s->glide_scale != 1.0f) { /* exact: a power of two */
     dap_digital_svf *v = &s->svf;
@@ -502,8 +527,9 @@ DAP_INLINE void dap_svf_filter4_reset(dap_svf_filter4 *v) {
   v->ic1eq_pre = v->ic2eq_pre = v->ic1eq = v->ic2eq = dap_lib4_splat(0.0f);
 }
 
-DAP_INLINE void dap_svf_filter4_init(dap_svf_filter4 *v, float sample_rate, const dap_lib_lookup *lookup) {
-  dap_svf_filter_init(&v->s, sample_rate, lookup);
+DAP_INLINE void dap_svf_filter4_init(dap_svf_filter4 *v, float sample_rate, const dap_lib_lookup *lookup,
+                                     dap_vital_controls *controls) {
+  dap_svf_filter_init(&v->s, sample_rate, lookup, controls);
   dap_svf_filter4_reset(v);
 }
 

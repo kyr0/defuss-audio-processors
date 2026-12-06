@@ -3,8 +3,9 @@ import { defineProcessor } from '../processor.ts';
 
 /** Vital's flanger, stereo in and out: a delay of 1 / f(center) (a MIDI note, f = 8.1758 * 2^(note / 12) Hz), swept
  * by a triangle LFO at `frequency` to (1 +- modDepth) times its length above 0.5 ms, the channels' LFOs `phaseOffset`
- * of a cycle apart, with hard-clipped feedback; `wet` is an equal-power crossfade, 0.5 an equal mix. Changes apply
- * every 64 samples. */
+ * of a cycle apart, with hard-clipped feedback; `wet` is an equal-power crossfade, 0.5 an equal mix. Changes start
+ * every 64 samples: `wet` and `feedback` glide over 10 ms, and a `center` or `phaseOffset` change crossfades the delay
+ * over 10 ms. */
 export const flanger = defineProcessor({
   name: 'flanger',
   wasm: new URL('../../wasm/effects/flanger.wasm', import.meta.url),

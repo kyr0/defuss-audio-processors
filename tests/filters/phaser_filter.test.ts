@@ -4,8 +4,8 @@ import { db, impulse, response, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 import { defineProcessor } from '../../src/processor.ts';
 import { pathToFileURL } from 'node:url';
-import { clickTests } from './clicks.ts';
-import { at1x, coreBuild, movesCutoff } from './vital_filter.ts';
+import { jumpTests } from './clicks.ts';
+import { at1x, coreBuild, glides } from './vital_filter.ts';
 
 /** The module stepping its cutoff as Vital's oracle does (tests/filters/vital_filter.ts). */
 const testBuild = coreBuild('phaser_filter');
@@ -40,7 +40,7 @@ describe('phaser_filter (Vital port)', () => {
   for (const name of ['noise', 'sweep'])
     test(`${name}: equals Vital's output`, async () => {
       const f = at1x(fixture('filters/phaser_filter', name));
-      const p = movesCutoff(f) ? stepped : phaserFilter;
+      const p = glides(f) ? stepped : phaserFilter;
       await expectFixture(await p.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 0);
     });
 
@@ -82,8 +82,10 @@ describe('phaser_filter (Vital port)', () => {
   });
 });
 
-// The cutoff glides as Vital's audio-rate SmoothValue (c/lib/vital_filter.h); Vital creates resonance, drive and blend
-// (and the svf's gain) unsmoothed and glides them linearly over each 64-sample call, which the port keeps; at every
-// oversampling the glide spans the same 64 base samples, so its score does not grow with the factor.
+// tests/click.ts' jumpScores at 2x (the default), 1x and 4x. The cutoff glides as Vital's audio-rate SmoothValue; Vital
+// glides resonance, drive and blend (and the svf's gain) linearly over each 64-sample call, and the port puts a
+// two-stage glide in front of that (c/lib/vital_filter.h), at every factor over the same audio time. A turn of the
+// cutoff across its range sweeps a resonance across the test tone, loud either way: for it the jump alone must stay
+// below 3.
 describe('phaser_filter: parameter jumps', () =>
-  clickTests(phaserFilter, ['cutoff', 'drive', 'blend'], { resonance: 3.06 }, [{}, { oversampling: 0 }, { oversampling: 2 }]));
+  jumpTests(phaserFilter, ['resonance', 'drive', 'blend'], ['cutoff'], [{}, { oversampling: 0 }, { oversampling: 2 }]));

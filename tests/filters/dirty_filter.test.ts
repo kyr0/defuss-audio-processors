@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { dirtyFilter } from '../../src/filters/dirty_filter.ts';
 import { db, impulse, response, SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase } from '../vital.ts';
-import { clickTests } from './clicks.ts';
-import { at1x, coreBuild, movesCutoff } from './vital_filter.ts';
+import { jumpTests } from './clicks.ts';
+import { at1x, coreBuild, glides } from './vital_filter.ts';
 
 const { spec } = dirtyFilter;
 /** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). */
@@ -36,7 +36,7 @@ describe('dirty_filter (Vital port)', () => {
       // At 1x, the recordings' rate; a case that moves the cutoff through the core build, which steps it as Vital's
       // oracle does, where the shipped module glides it (c/lib/vital_filter.h).
       const f = at1x(fixture('filters/dirty_filter', name));
-      const module = movesCutoff(f) ? await testBuild.module() : await dirtyFilter.load();
+      const module = glides(f) ? await testBuild.module() : await dirtyFilter.load();
       await expectFixture(runCase(spec, module, f), f, tolerance);
     });
 
@@ -57,8 +57,10 @@ describe('dirty_filter (Vital port)', () => {
     });
 });
 
-// The cutoff glides as Vital's audio-rate SmoothValue (c/lib/vital_filter.h); Vital creates resonance, drive and blend
-// (and the svf's gain) unsmoothed and glides them linearly over each 64-sample call, which the port keeps; at every
-// oversampling the glide spans the same 64 base samples, so its score does not grow with the factor.
+// tests/click.ts' jumpScores at 2x (the default), 1x and 4x. The cutoff glides as Vital's audio-rate SmoothValue; Vital
+// glides resonance, drive and blend (and the svf's gain) linearly over each 64-sample call, and the port puts a
+// two-stage glide in front of that (c/lib/vital_filter.h), at every factor over the same audio time. A turn of the
+// cutoff across its range sweeps a resonance across the test tone, loud either way: for it the jump alone must stay
+// below 3.
 describe('dirty_filter: parameter jumps', () =>
-  clickTests(dirtyFilter, ['cutoff', 'resonance', 'drive'], { blend: 5.98 }, [{}, { oversampling: 0 }, { oversampling: 2 }]));
+  jumpTests(dirtyFilter, ['resonance', 'drive', 'blend'], ['cutoff'], [{}, { oversampling: 0 }, { oversampling: 2 }]));

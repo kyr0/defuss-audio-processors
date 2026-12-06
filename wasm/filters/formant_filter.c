@@ -33,11 +33,12 @@ DAP_EXPORT(dap_test_table) float *dap_test_table(void) { return table; }
 
 static int module_init(float sample_rate, uint32_t channels, float capacity) {
   (void)capacity;
-  if (!(st = dap_alloc(channels * sizeof(core)))) return DAP_E_MEMORY;
+  dap_formant_filter_glides *glides = dap_alloc(channels * sizeof *glides);
+  if (!glides || !(st = dap_alloc(channels * sizeof(core)))) return DAP_E_MEMORY;
   ch = channels;
   dap_lib_lookup lookup;
   dap_svf_filter_lookup_init(&lookup, table);
-  for (uint32_t c = 0; c < channels; c++) core_init(&st[c], sample_rate, &lookup);
+  for (uint32_t c = 0; c < channels; c++) core_init(&st[c], sample_rate, &lookup, &glides[c]);
   return DAP_OK;
 }
 static void module_set(uint32_t param, float value) {

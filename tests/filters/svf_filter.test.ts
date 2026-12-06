@@ -4,9 +4,9 @@ import { RESET } from '../../src/spec.ts';
 import { svfFilter } from '../../src/filters/svf_filter.ts';
 import { biquadResponse, cookbook, impulse, noise, response, SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase, type Exports } from '../vital.ts';
-import { clickTests } from './clicks.ts';
+import { jumpTests } from './clicks.ts';
 import { glide, VITAL_SECONDS } from './glide.ts';
-import { at1x, coreBuild, movesCutoff } from './vital_filter.ts';
+import { at1x, coreBuild, glides } from './vital_filter.ts';
 
 const { spec } = svfFilter;
 /** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). */
@@ -36,7 +36,7 @@ describe('svf_filter (Vital port)', () => {
   for (const [name, tolerance] of Object.entries(TOLERANCE))
     test(`${name}: matches Vital's output within ${tolerance}`, async () => {
       const f = at1x(fixture('filters/svf_filter', name));
-      const module = movesCutoff(f) ? await testBuild.module() : await svfFilter.load();
+      const module = glides(f) ? await testBuild.module() : await svfFilter.load();
       await expectFixture(runCase(spec, module, f), f, tolerance);
     });
 
@@ -118,6 +118,33 @@ describe('svf_filter (Vital port)', () => {
     expect(worst / peak).toBeLessThan(1e-4);
   });
 
+  // Vital glides the gain (and resonance, drive and blend) linearly across one call; the port puts a two-stage 10 ms
+  // glide in front (c/lib/vital_filter.h): two one-poles of 5 ms in series, in dB, sampled every 64 samples, each
+  // block's per-call ramp running from one point of it to the next. At 0 dB drive the gain is the output's factor
+  // 10^(dB / 20) after the hard tanh, so the jump's output over the output held at 0 dB is that factor per sample. With
+  // c = exp(-1 / (0.005 s 48 kHz)), A = c^64 and B = 64 (1 - c) A, block k after the jump ends at
+  // 12 - 12 A^k (A + (k + 1) B) dB. Measured: the module follows the model within 1.4e-5 (the per-call ramp adds its
+  // step in float 64 times); Vital's own glide, all 12 dB across the first block, misses the model by 2.94.
+  test('a gain jump glides along the two-stage 10 ms glide, linearly within each block', async () => {
+    const x = noise(8192, 4, 1e-3), at = 1024, params = { oversampling: 0 };
+    const [held] = await svfFilter.render({ sampleRate: SR, input: [x], params });
+    const [y] = await svfFilter.render({ sampleRate: SR, input: [x], params, events: [{ frame: at, param: 'gain', value: 12 }] });
+    const c = Math.exp(-1 / (0.005 * SR)), A = c ** 64, B = 64 * (1 - c) * A;
+    const factor = (k: number) => (k < 0 ? 1 : 10 ** ((12 - 12 * A ** k * (A + (k + 1) * B)) / 20));
+    let worst = 0, vital = 0;
+    for (let n = at; n < x.length; n++) {
+      const k = Math.floor((n - at) / 64), t = ((n - at) % 64 + 1) / 64;
+      const model = factor(k - 1) + t * (factor(k) - factor(k - 1));
+      const ramp = k === 0 ? 1 + t * (10 ** 0.6 - 1) : 10 ** 0.6;
+      if (Math.abs(held![n]!) > 1e-5) {
+        worst = Math.max(worst, Math.abs(y![n]! / held![n]! - model));
+        vital = Math.max(vital, Math.abs(ramp - model));
+      }
+    }
+    expect(worst).toBeLessThan(1e-4);
+    expect(vital).toBeGreaterThan(1);
+  });
+
   test('a parameter event takes effect at the next 64-sample boundary', async () => {
     const input = [noise(512, 3, 0.5)];
     const [base] = await svfFilter.render({ sampleRate: SR, input });
@@ -137,8 +164,10 @@ describe('svf_filter (Vital port)', () => {
   });
 });
 
-// The cutoff glides as Vital's audio-rate SmoothValue (c/lib/vital_filter.h); Vital creates resonance, drive and blend
-// (and the svf's gain) unsmoothed and glides them linearly over each 64-sample call, which the port keeps; at every
-// oversampling the glide spans the same 64 base samples, so its score does not grow with the factor.
+// tests/click.ts' jumpScores at 2x (the default), 1x and 4x. The cutoff glides as Vital's audio-rate SmoothValue; Vital
+// glides resonance, drive and blend (and the svf's gain) linearly over each 64-sample call, and the port puts a
+// two-stage glide in front of that (c/lib/vital_filter.h), at every factor over the same audio time. A turn of the
+// cutoff across its range sweeps a resonance across the test tone, loud either way: for it the jump alone must stay
+// below 3.
 describe('svf_filter: parameter jumps', () =>
-  clickTests(svfFilter, ['cutoff', 'resonance', 'drive'], { blend: 25.54, gain: 8.07 }, [{}, { oversampling: 0 }, { oversampling: 2 }]));
+  jumpTests(svfFilter, ['resonance', 'drive', 'blend', 'gain'], ['cutoff'], [{}, { oversampling: 0 }, { oversampling: 2 }]));

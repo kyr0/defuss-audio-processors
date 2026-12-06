@@ -1,7 +1,8 @@
 /* What Vital puts in front of its filter models, and the ports of them take from it (c/filters/svf_filter.h,
    ladder_filter.h, sallen_key_filter.h, dirty_filter.h, diode_filter.h, phaser_filter.h): the cutoff's audio-rate
-   smoother and the oversampled rate. It describes the behaviour of Vital (vendor/vital, GPL-3.0-or-later, Copyright
-   2013-2019 Matt Tytel) and carries no code of it.
+   smoother and the oversampled rate; and what the ports add in front of Vital's per-call glides of the other controls,
+   a two-stage glide (formant_filter.h and c/effects/phaser.h use it too). It describes the behaviour of Vital
+   (vendor/vital, GPL-3.0-or-later, Copyright 2013-2019 Matt Tytel) and carries no code of it.
 
    VERIFIED: tests/filters/vital_oversampling.test.ts and the six filter tests check the halfband delay (3.114 and
    4.356 samples), the aliasing bounds, switches on the 64-sample grid in any block split and the click scores at
@@ -32,6 +33,58 @@
    a vital::SmoothValue, against the shipped modules at 1x, on noise with the cutoff note 60 -> 84 -> 48 at drive 0 and
    12: every module within 7.2e-6 of Vital's output (peaks 0.05 to 1.3), where Vital's unsmoothed models differ from
    the smoothed ones by 0.06 to 1.13.
+   The cutoff's slow turn. VERIFIED (2026-12-06, tests/click.ts' jumpScores at the defaults, 2x, and the probe
+   tmp/sweep.ts of the c-vfilt worktree): turned across its whole range over 100 ms at resonance 0.5, the cutoff scores
+   4.18 (svf), 8.57 (ladder) and 3.22 (dirty) against the renders held at either end, its jump 1.19 to 1.26 against
+   the turn. The jump and the turn peak alike (svf 1.42e-3 and 1.39e-3, ladder 9.6e-4 and 8.7e-4, dirty 7.6e-4 and
+   6.9e-4), 900 to 1,600 samples in, where the gliding cutoff has just passed the 220 Hz test tone: the resonance lifts
+   the tone (svf: 0.86 there against 0.40 held at the top) and rings near the passing cutoff (second differences 1.9 to
+   2.1 times a pure 220 Hz sine's at that level). At resonance 0 the same turns score 1.01 to 1.15. A resonant sweep
+   across the tone is loud whether turned or jumped, in Vital as here, and the cutoff keeps Vital's glide, so those
+   three turns stay bounded in tests/clicks.test.ts; tests/filters/<model>.test.ts hold the cutoff's jumps below 3.
+
+   The other controls. VERIFIED (vendor/vital, read 2026-12-06): FilterModule creates resonance, drive and blend
+   unsmoothed (filter_module.cpp:67-69), and each model glides them, with the outputs it derives from them, linearly
+   from the last call's values to the new ones across one process() call; the ports did the same per 64-sample block.
+   VERIFIED (2026-12-06, the click survey of plans/2026-12-06_22-30_clicks-everywhere.md, jumpScores at 2x): that glide
+   leaves a corner at both ends of its block, a change of slope of the whole jump over 64 samples, which scored up to
+   14.3 on a jump: sallen_key drive 14.22 and blend 14.03, diode drive 14.29, ladder blend 10.32 and drive 8.40, svf
+   blend 9.38, gain 7.98 and drive 6.54, phaser_filter blend 9.38 and resonance 4.59, dirty resonance 5.74 and blend
+   4.94. The ports now put a two-stage glide in front (dap_vital_controls below): dap_smooth2's law (c/lib/smooth.h),
+   10 ms, 20 ms for the blend, stepped once per block, so each per-call glide runs from one point of it to the next.
+   Its points bend by at most 4.1% of a jump from one block to the next (the second difference of the points; 1.4% at
+   20 ms), where the per-call glide alone bent by 100%. VERIFIED (same date and scores, 2x): every one of those
+   parameters now scores below 1.8 (diode drive 1.61, svf gain 1.75, svf blend 1.47), and tests/filters/<model>.test.ts
+   hold all six changes of each below 3 at 1x, 2x and 4x.
+   How the ports now deviate from Vital, and why: Vital moves such a control to its new value within one call (1.3 ms at
+   48 kHz); the ports take 10 ms to move 59% of the way and 46 ms to 99.9% (the blend 20 and 92 ms), with the same
+   per-call glide between the points. A held setting sounds as before, bit for bit (each model's header), and test
+   builds with DAP_TEST_UNSMOOTHED_CONTROLS, where a change reaches the per-call glide whole, still replay Vital's
+   recordings bit for bit. The ports give up Vital's exact output for 46 ms after a change (the blend 92 ms), where
+   Vital's output clicks.
+   Why this design beats three others. A per-sample glide of the controls would run the models' setupFilter (square
+   roots, a sine, divisions, the dB conversion) every sample instead of every 64, to remove corners that the block
+   points already shrink to 4%. A one-pole starts at its steepest slope: its first block takes 12.5% of a jump, a
+   corner three times the two-stage one's. Gliding the models' targets instead of the controls (the pass weights, the
+   drive gain, the output compensation) would avoid any bend of the mapping, but the targets would glide apart: with
+   the svf's drive gain and its compensation 1 / sqrt(gain) each gliding linearly from 36 dB to 0 dB, their product
+   halfway is 18 where a setting with that drive gain gives 5.7, 10 dB more (arithmetic); the controls glide in their
+   own units and every block's targets stay consistent.
+   Why the blend takes 20 ms: in the 12 and 24 dB styles Vital weighs the band output by sqrt(1 - b^2), b = blend - 1,
+   whose slope is infinite at blend 0 and 2, so a glide leaving either end starts the band weight with a corner however
+   flat the glide starts. VERIFIED (2026-12-06, jumpScores of blend 2 -> 0, oversampling 1x / 2x): svf 3.72 / 2.51 and
+   sallen_key 3.20 / 2.12 at 10 ms; 2.05 / 1.47 and 1.67 / 1.14 at 20 ms. The other models' blend scored below 1.5
+   at 2x with 10 ms, and at 1x, 2x and 4x with 20 ms.
+   Speed. VERIFIED (2026-12-06, scripts/ab.mjs against 3d87fea's builds, Apple M5 Max under other agents' load (load
+   average 8 to 9), 40 interleaved rounds of 1 s of audio, stereo, defaults (2x), two runs each, Node 26.13.1 / Bun
+   1.4.3): at rest the glides cost one comparison per control per block, and the six models ran at x0.96 to x1.03 of
+   3d87fea's builds, where a copy of 3d87fea's own build ran at x0.97 to x1.02 (each header gives its ns). Where the
+   controls live mattered. Kept inside the core, which the process loops copy into locals, they slowed the settled
+   loops: x1.34 and x1.36 (ladder, Bun) and x1.11 and x1.12 (sallen_key, Node) with their step inlined, x1.07 to x1.14
+   (svf, Bun) and x1.06 and x1.07 (diode, Node) with it in a function given the copy's address. Kept outside, behind a
+   pointer the module allocates, they cost nothing measurable, with the step inlined in svf, sallen_key, diode and
+   dirty (in a function of its own, diode and dirty ran x1.06 to x1.09 in Node) and in a function of its own in ladder
+   (dap_vital_controls_next_call; inlined it ran x1.07 in Node).
 
    Oversampling. VERIFIED (vendor/vital, read 2026-12-06): the oversampling setting defaults to index 1 of 0 to 3
    (common/synth_parameters.cpp:339) and the engine runs its voices at 1 << oversampling times the rate
@@ -114,6 +167,95 @@ DAP_INLINE int dap_vital_cutoff_moving(const dap_vital_cutoff *c) { return dap_s
    compute it from the smoothed note. */
 DAP_INLINE float dap_vital_cutoff_ratio(dap_vital_cutoff *c, float base_ratio) {
   return base_ratio * dap_lib_f_midi_offset_to_ratio(dap_smooth_next(&c->note) - c->target);
+}
+
+/* ---- the controls Vital leaves unsmoothed: a two-stage glide in front of its per-call glides ----
+   A core keeps one dap_smooth2 (c/lib/smooth.h) per such control, in the control's own unit (resonance and blend
+   linear, drive and gain in dB), sets its target in the core's set function and steps it at each 64-sample boundary
+   by one whole block at the base rate: dap_vital_glide_next is 64 steps of dap_smooth2_next in closed form. A block
+   leaves of the stages' errors e_mid' = a e_mid and e_value' = a e_value + b e_mid, with a = c^64 and
+   b = 64 (1 - c) c^64, c the per-sample decay of each stage (dap_smooth_coefficient2). The core loads the value where
+   it loaded the parameter before, so its per-call glide runs linearly from one block's point of the two-stage glide
+   to the next. The glide lands as dap_smooth2's does: both stages within the snap, stalled in float, or not a number.
+   While nothing moves the value is the target, the parameter as set, and the core computes what it computed without
+   the glide. DAP_TEST_UNSMOOTHED_CONTROLS (test builds only) sets the time constant to 0: a change lands whole at the
+   next boundary and only Vital's per-call glide moves it, as Vital's oracle drives the models. */
+#ifdef DAP_TEST_UNSMOOTHED_CONTROLS
+#define DAP_VITAL_GLIDE_SECONDS 0.0f
+#else
+#define DAP_VITAL_GLIDE_SECONDS DAP_SMOOTH_SECONDS
+#endif
+
+typedef struct {
+  float a, b; /* one block of the two-stage glide (above) */
+} dap_vital_glide;
+
+/* The block step of a two-stage glide over `seconds` at the base rate `sample_rate`; a jump for seconds <= 0. */
+DAP_INLINE dap_vital_glide dap_vital_glide_block(float seconds, float sample_rate) {
+  double c = (double)dap_smooth_coefficient2(seconds, sample_rate), a = 1.0;
+  for (uint32_t i = 0; i < DAP_VITAL_FILTER_BLOCK; i++) a *= c;
+  return (dap_vital_glide){ (float)a, (float)((double)DAP_VITAL_FILTER_BLOCK * (1.0 - c) * a) };
+}
+
+/* A control at `value`; dap_smooth2_set, _reset and _moving serve it as any two-stage glide. */
+DAP_INLINE void dap_vital_glide_init(dap_smooth2 *s, const dap_vital_glide *g, float value, float snap) {
+  dap_smooth2_init(s, value, g->a, snap);
+}
+
+/* A block boundary: the control's value one block on. */
+DAP_INLINE float dap_vital_glide_next(dap_smooth2 *s, const dap_vital_glide *g) {
+  s->fresh = 0;
+  if (s->value == s->target && s->mid == s->target) return s->value;
+  const float t = s->target, em = s->mid - t;
+  float m = t + g->a * em, v = t + (g->a * (s->value - t) + g->b * em);
+  if ((fabsf(v - t) <= s->snap && fabsf(m - t) <= s->snap) || (v == s->value && m == s->mid) || !(v == v) || !(m == m))
+    v = m = t;
+  s->mid = m;
+  s->value = v;
+  return v;
+}
+
+/* The controls of a filter model that Vital's FilterModule creates unsmoothed (filter_module.cpp:67-69) and the
+   models glide per call: resonance, drive (dB) and pass blend, and the svf's output gain (dB; 0 in the others). The
+   glide lands within 1e-5 of the control's unit. */
+#define DAP_VITAL_GLIDE_SNAP 1e-5f
+typedef struct {
+  dap_vital_glide glide, blend_glide; /* DAP_VITAL_GLIDE_SECONDS; twice that for the blend (above) */
+  dap_smooth2 resonance, drive, blend, gain;
+} dap_vital_controls;
+
+/* sample_rate: the base rate; resonance: the model's default (drive, blend and gain start at 0). */
+DAP_INLINE void dap_vital_controls_init(dap_vital_controls *c, float sample_rate, float resonance) {
+  c->glide = dap_vital_glide_block(DAP_VITAL_GLIDE_SECONDS, sample_rate);
+  c->blend_glide = dap_vital_glide_block(2.0f * DAP_VITAL_GLIDE_SECONDS, sample_rate);
+  dap_vital_glide_init(&c->resonance, &c->glide, resonance, DAP_VITAL_GLIDE_SNAP);
+  dap_vital_glide_init(&c->drive, &c->glide, 0.0f, DAP_VITAL_GLIDE_SNAP);
+  dap_vital_glide_init(&c->blend, &c->blend_glide, 0.0f, DAP_VITAL_GLIDE_SNAP);
+  dap_vital_glide_init(&c->gain, &c->glide, 0.0f, DAP_VITAL_GLIDE_SNAP);
+}
+
+/* A reset: every control lands on its target, and one set before the next boundary jumps. */
+DAP_INLINE void dap_vital_controls_reset(dap_vital_controls *c) {
+  dap_smooth2_reset(&c->resonance);
+  dap_smooth2_reset(&c->drive);
+  dap_smooth2_reset(&c->blend);
+  dap_smooth2_reset(&c->gain);
+}
+
+/* A block boundary: every control one block on; the values are in resonance.value, drive.value, and so on. The
+   controls live outside the core, which holds a pointer to them (the module allocates them): the cores' process loops
+   work on a copy of their core in locals, and a struct of glides inside that copy, stepped there or handed to a call
+   by address, slowed the settled loops by up to x1.16 (the speed note at the top). */
+DAP_INLINE void dap_vital_controls_next(dap_vital_controls *c) {
+  (void)dap_vital_glide_next(&c->resonance, &c->glide);
+  (void)dap_vital_glide_next(&c->drive, &c->glide);
+  (void)dap_vital_glide_next(&c->blend, &c->blend_glide);
+  (void)dap_vital_glide_next(&c->gain, &c->glide);
+}
+
+/* The same in a function of its own, for the cores whose settled loops run faster that way (ladder_filter). */
+static inline __attribute__((noinline)) void dap_vital_controls_next_call(dap_vital_controls *c) {
+  dap_vital_controls_next(c);
 }
 
 /* ---- oversampling: up to four channels between halfbands ---- */

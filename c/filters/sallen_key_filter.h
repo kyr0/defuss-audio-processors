@@ -23,8 +23,10 @@
    FilterState::loadSettings clamps the drive to [0, 36] dB (kMinDriveGain, kMaxDriveGain) and scales it over that span,
    and modulation adds to the stored value unclamped (cr::VariableAdd).
 
-   Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): Vital's glide of
-   resonance, drive, output gain and the blend weights across each 64-sample block counted from the stream start, the
+   Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): resonance, drive and
+   blend behind a two-stage glide of 10 ms (the blend 20 ms) stepped once per block, which deviates from Vital during a
+   change to remove its click (c/lib/vital_filter.h), Vital's glide of resonance, drive, output gain and the blend
+   weights across each 64-sample block counted from the stream start, from one point of that glide to the next, the
    cutoff gliding from the boundary as Vital's FilterModule smooths it (5 Hz in MIDI notes, the coefficient per sample;
    c/lib/vital_filter.h), a reset that clears the state at its sample and makes the next boundary jump to the
    parameters, and the `oversampling` parameter (1x, 2x default, 4x: the core between IIR halfbands, its glides over the
@@ -43,17 +45,25 @@
    parameter held at four non-default values (each style), 1, 2 and 5 channels, 6,000 frames of noise, no events
    (Object.is per sample, 69 renders). The default is 2x (plan decision 2), which changes the output; the recorded tests
    run at 1x.
-   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse; 5c848f2
-   -> 2x default, 1x, 4x): cutoff 1062.27 -> 1.02, 1.01, 1.02; resonance 0.98 -> 1.00; drive 13.11 -> 8.52, 13.11, 8.69;
-   blend 25.66 -> 16.17, 25.66, 16.51. tests/filters/sallen_key_filter.test.ts holds the cutoff and resonance below 3
-   and drive and blend (Vital's per-call glides) at most 1.05 times 5c848f2's, at each factor.
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores, the worst jump and turn of tests/clicks.test.ts' six changes at the
+   defaults (2x); 3d87fea -> now): drive 14.22, 1.44 -> 1.09, 1.29; blend 14.03, 1.67 -> 1.14, 1.05; resonance 1.14,
+   1.03 -> 1.02, 1.02; the cutoff 1.21, 2.16 as before. tests/filters/sallen_key_filter.test.ts holds every change of
+   resonance, drive and blend below 3, jump and turn, and the cutoff's jumps, at 1x, 2x and 4x (the blend's jump from 2
+   to 0 at 1x: 3.20 with a 10 ms glide, 1.67 with its 20 ms; c/lib/vital_filter.h).
+   VERIFIED (2026-12-06): with no events the module renders bit for bit what 3d87fea renders: the defaults, every
+   parameter held at four non-default values and at each style and factor, and the continuous ones at 60% of their range
+   together at each factor in styles 0 and 1, 1, 2 and 5 channels, 6,000 frames of noise (Object.is per sample, 87
+   renders).
    VERIFIED (2026-12-06, the plan's aliasing figure: a 5000.2 / 999.8 Hz sine at 0.5, cutoff 18 kHz, power outside the
    harmonics over the fundamental, 1x (= 5c848f2), 2x, 4x): drive 18 dB -31.4 / -105.3, -63.1 / -133.0, -86.9 / -134.9;
    drive 0 -90.7 / -136.9, -127.0 / -135.4, -131.7 / -135.0.
    VERIFIED (2026-12-06, scripts/ab.mjs against 5c848f2's build, Apple M5 Max, 30 to 40 interleaved rounds of 1 s,
    median ns per sample, Node 26.13.1 / Bun 1.4.3): stereo 7.43 / 7.58 at 5c848f2; 1x 7.56 / 7.53, 2x 19.36 / 19.06, 4x
    36.93 / 37.64; mono at 1x 14.11 -> 13.93 / 14.50 -> 14.79. A cutoff that keeps gliding (a jump every 50 ms) costs
-   10.5 / 8.7 against 7.4 / 7.5 held at 1x: the table lookup per sample, as in Vital. */
+   10.5 / 8.7 against 7.4 / 7.5 held at 1x: the table lookup per sample, as in Vital.
+   VERIFIED (2026-12-06, the same A/B against 3d87fea's build under other agents' load, 40 rounds, stereo at 2x, two
+   runs): 19.98 -> 19.53 and 20.68 -> 20.67 / 19.38 -> 19.30 and 19.75 -> 18.93 (x0.96 to x1.00, a copy of 3d87fea's
+   build x0.98 to x1.00): the control glides cost nothing measurable at rest (c/lib/vital_filter.h). */
 #ifndef DAP_SALLEN_KEY_FILTER_H
 #define DAP_SALLEN_KEY_FILTER_H
 
@@ -74,7 +84,7 @@ enum {
 #define DAP_SALLEN_KEY_FILTER_INCREMENT (1.0f / 64.0f)
 
 typedef struct {
-  float cutoff, resonance, drive, blend, style;
+  float cutoff, style;
 } dap_sallen_key_filter_params;
 
 /* The values that glide across a block: Vital's resonance_, drive_, post_multiply_ and the three pass amounts. */
@@ -84,6 +94,7 @@ typedef struct {
   dap_lib_lookup lookup; /* SynthFilter's coefficient table, shared */
   float inv_sample_rate;
   dap_sallen_key_filter_params next;
+  dap_vital_controls *controls; /* resonance, drive and blend behind their two-stage glide; the module's */
   float target[DAP_SK_VALUES], cur[DAP_SK_VALUES], delta[DAP_SK_VALUES];
   int32_t style;
   float coefficient; /* this sample's: the block's, or the gliding cutoff's */
@@ -102,9 +113,9 @@ DAP_INLINE void dap_sallen_key_filter_set(dap_sallen_key_filter *s, uint32_t par
     case DAP_SALLEN_KEY_FILTER_CUTOFF:
       n->cutoff = dap_clamp(value, 12.978272438049316f, 21096.16015625f); /* Vital's notes 8 and 136 */
       break;
-    case DAP_SALLEN_KEY_FILTER_RESONANCE: n->resonance = dap_clamp(value, 0.0f, 1.0f); break;
-    case DAP_SALLEN_KEY_FILTER_DRIVE: n->drive = dap_clamp(value, 0.0f, 36.0f); break;
-    case DAP_SALLEN_KEY_FILTER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
+    case DAP_SALLEN_KEY_FILTER_RESONANCE: dap_smooth2_set(&s->controls->resonance, dap_clamp(value, 0.0f, 1.0f)); break;
+    case DAP_SALLEN_KEY_FILTER_DRIVE: dap_smooth2_set(&s->controls->drive, dap_clamp(value, 0.0f, 36.0f)); break;
+    case DAP_SALLEN_KEY_FILTER_BLEND: dap_smooth2_set(&s->controls->blend, dap_clamp(value, 0.0f, 2.0f)); break;
     case DAP_SALLEN_KEY_FILTER_STYLE: n->style = dap_clamp(value, 0.0f, 4.0f); break;
     default: break;
   }
@@ -116,13 +127,17 @@ DAP_INLINE void dap_sallen_key_filter_reset(dap_sallen_key_filter *s) {
   dap_lib_one_pole_reset(&s->pre_stage2);
   dap_lib_one_pole_reset(&s->stage1);
   dap_lib_one_pole_reset(&s->stage2);
+  dap_vital_controls_reset(s->controls);
   s->reset = 1;
 }
 
 /* lookup: filled by dap_lib_coefficient_lookup_init; its table must outlive the core. */
-DAP_INLINE void dap_sallen_key_filter_init(dap_sallen_key_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
+DAP_INLINE void dap_sallen_key_filter_init(dap_sallen_key_filter *s, float sample_rate, const dap_lib_lookup *lookup,
+                                           dap_vital_controls *controls) {
   *s = (dap_sallen_key_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
-  s->next = (dap_sallen_key_filter_params){ .cutoff = 261.62557983398438f, .resonance = 0.5f }; /* note 60 */
+  s->next = (dap_sallen_key_filter_params){ .cutoff = 261.62557983398438f }; /* note 60 */
+  s->controls = controls;
+  dap_vital_controls_init(controls, sample_rate, 0.5f);
   dap_vital_cutoff_init(&s->cutoff, 60.0f, sample_rate);
   s->block = DAP_SALLEN_KEY_FILTER_BLOCK;
   s->increment = DAP_SALLEN_KEY_FILTER_INCREMENT;
@@ -182,9 +197,12 @@ DAP_INLINE void dap_sallen_key_filter_setup(dap_sallen_key_filter *s, const dap_
 /* The next 64-sample block's targets, glides and coefficient. */
 DAP_INLINE void dap_sallen_key_filter_control(dap_sallen_key_filter *s) {
   const dap_sallen_key_filter_params *p = &s->next;
+  dap_vital_controls_next(s->controls);
   dap_lib_filter_state fs;
   dap_lib_filter_state_init(&fs);
-  dap_lib_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, 0.0f, p->style, p->blend, 0.5f, 0.5f, 0.0f);
+  const dap_vital_controls *c = s->controls;
+  dap_lib_filter_state_load(&fs, 0.0f, 0, c->resonance.value, c->drive.value, 0.0f, p->style, c->blend.value, 0.5f,
+                            0.5f, 0.0f);
   for (int i = 0; i < DAP_SK_VALUES; i++) s->cur[i] = s->target[i];
   dap_sallen_key_filter_setup(s, &fs);
   for (int i = 0; i < DAP_SK_VALUES; i++) {
@@ -344,9 +362,9 @@ DAP_INLINE void dap_sallen_key_filter4_reset(dap_sallen_key_filter4 *v) {
   dap_lib4_one_pole_reset(&v->stage2);
 }
 
-DAP_INLINE void dap_sallen_key_filter4_init(dap_sallen_key_filter4 *v, float sample_rate,
-                                            const dap_lib_lookup *lookup) {
-  dap_sallen_key_filter_init(&v->s, sample_rate, lookup);
+DAP_INLINE void dap_sallen_key_filter4_init(dap_sallen_key_filter4 *v, float sample_rate, const dap_lib_lookup *lookup,
+                                            dap_vital_controls *controls) {
+  dap_sallen_key_filter_init(&v->s, sample_rate, lookup, controls);
   dap_sallen_key_filter4_reset(v);
 }
 

@@ -24,10 +24,12 @@
    FilterState::loadSettings clamps the drive to [0, 36] dB (kMinDriveGain, kMaxDriveGain) and scales it over that span,
    and modulation adds to the stored value unclamped (cr::VariableAdd).
 
-   Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): Vital's glide of
-   resonance, drive, output gain and the five stage weights across each 64-sample block counted from the stream start,
-   the cutoff gliding from the boundary as Vital's FilterModule smooths it (5 Hz in MIDI notes, the coefficient per
-   sample; c/lib/vital_filter.h), a reset that clears the state at its sample and makes the next boundary jump to the
+   Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): resonance, drive and
+   blend behind a two-stage glide of 10 ms (the blend 20 ms) stepped once per block, which deviates from Vital during a
+   change to remove its click (c/lib/vital_filter.h), Vital's glide of resonance, drive, output gain and the five stage
+   weights across each 64-sample block counted from the stream start, from one point of that glide to the next, the
+   cutoff gliding from the boundary as Vital's FilterModule smooths it (5 Hz in MIDI notes, the coefficient per sample;
+   c/lib/vital_filter.h), a reset that clears the state at its sample and makes the next boundary jump to the
    parameters, and the `oversampling` parameter (1x, 2x default, 4x: the core between IIR halfbands, its glides over the
    same audio time).
 
@@ -42,11 +44,16 @@
    parameter held at four non-default values (each style), 1, 2 and 5 channels, 6,000 frames of noise, no events
    (Object.is per sample, 69 renders). The default is 2x (plan decision 2), which changes the output; the recorded tests
    run at 1x.
-   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse; 5c848f2
-   -> 2x default, 1x, 4x): cutoff 1427.70 -> 1.11, 1.07, 1.11; resonance 0.96 -> 0.95; drive 11.19 -> 7.25, 11.19, 7.41;
-   blend 20.21 -> 12.70, 20.21, 13.00. tests/filters/ladder_filter.test.ts holds the cutoff and resonance below 3 and
-   drive and blend (Vital's per-call glides) at most 1.05 times 5c848f2's, at each factor; with the core's block left at
-   64 oversampled samples, the blend at 4x scored 24.77 and failed it.
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores, the worst jump and turn of tests/clicks.test.ts' six changes at the
+   defaults (2x); 3d87fea -> now): blend 10.32, 1.25 -> 1.00, 1.25; drive 8.40, 1.23 -> 1.12, 1.13; resonance 1.00, 1.00
+   as before; the cutoff 1.19, 8.57 as before (a resonant sweep across the test tone, c/lib/vital_filter.h).
+   tests/filters/ladder_filter.test.ts holds every change of resonance, drive and blend below 3, jump and turn, and the
+   cutoff's jumps, at 1x, 2x and 4x. At 1x the cutoff's turn scores 857 and in styles 1 and 2 its jump 7.65: the
+   linearized ladder's pole outside the unit circle above 10 kHz (below), as in Vital.
+   VERIFIED (2026-12-06): with no events the module renders bit for bit what 3d87fea renders: the defaults, every
+   parameter held at four non-default values and at each style and factor, and the continuous ones at 60% of their range
+   together at each factor in styles 0 and 1, 1, 2 and 5 channels, 6,000 frames of noise (Object.is per sample, 87
+   renders).
    VERIFIED (2026-12-06, the plan's aliasing figure: a 5000.2 / 999.8 Hz sine at 0.5, cutoff 18 kHz, power outside the
    harmonics over the fundamental, 1x (= 5c848f2), 2x, 4x): drive 18 dB -3.2 / -4.3, -51.8 / -128.3, -83.9 / -107.8;
    drive 0 -21.3 / -63.5, -126.4 / -128.5, -125.3 / -130.8.
@@ -54,6 +61,10 @@
    median ns per sample, Node 26.13.1 / Bun 1.4.3): stereo 17.97 / 20.42 at 5c848f2; 1x 18.00 / 18.80, 2x 40.69 / 41.93,
    4x 76.86 / 80.61; mono at 1x 34.80 -> 34.92 / 38.76 -> 35.24. A cutoff that keeps gliding costs about nothing more
    (18.1 / 18.5 against 17.7 / 18.2 held at 1x): one table lookup per sample beside four saturating stages.
+   VERIFIED (2026-12-06, the same A/B against 3d87fea's build under other agents' load, 40 rounds, stereo at 2x, two
+   runs): 40.83 -> 41.40 and 43.77 -> 43.69 / 41.77 -> 42.08 and 43.45 -> 44.63 (x1.00 to x1.03, a copy of 3d87fea's
+   build x0.98 to x1.01): the control glides cost nothing measurable at rest, stepped in a function of their own
+   (c/lib/vital_filter.h).
 
    The ladder at drive 18 (the anomaly of the plan's aliasing table: -3.2 / -4.3 dB at 1x). VERIFIED (2026-12-06,
    tmp/wt-archive/q-filters/probe/ladder_*.ts and vprobe.cpp (the q-filters worktree's scratch), Vital's LadderFilter linked from the oracle's
@@ -91,7 +102,7 @@ enum {
 #define DAP_LADDER_FILTER_STAGES 4
 
 typedef struct {
-  float cutoff, resonance, drive, blend, style;
+  float cutoff, style;
 } dap_ladder_filter_params;
 
 /* Gliding values: resonance, drive, post multiply, then the five stage scales. */
@@ -101,6 +112,7 @@ typedef struct {
   dap_lib_lookup lookup; /* SynthFilter's coefficient table, shared */
   float inv_sample_rate, max_frequency;
   dap_ladder_filter_params next;
+  dap_vital_controls *controls; /* resonance, drive and blend behind their two-stage glide; the module's */
   float target[DAP_LADDER_VALUES], cur[DAP_LADDER_VALUES], delta[DAP_LADDER_VALUES];
   float coefficient; /* this sample's: the block's, or the gliding cutoff's */
   float base_ratio;  /* the block's cutoff / rate */
@@ -118,9 +130,9 @@ DAP_INLINE void dap_ladder_filter_set(dap_ladder_filter *s, uint32_t param, floa
     case DAP_LADDER_FILTER_CUTOFF:
       n->cutoff = dap_clamp(value, 12.978272438049316f, 21096.16015625f); /* Vital's notes 8 and 136 */
       break;
-    case DAP_LADDER_FILTER_RESONANCE: n->resonance = dap_clamp(value, 0.0f, 1.0f); break;
-    case DAP_LADDER_FILTER_DRIVE: n->drive = dap_clamp(value, 0.0f, 36.0f); break;
-    case DAP_LADDER_FILTER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
+    case DAP_LADDER_FILTER_RESONANCE: dap_smooth2_set(&s->controls->resonance, dap_clamp(value, 0.0f, 1.0f)); break;
+    case DAP_LADDER_FILTER_DRIVE: dap_smooth2_set(&s->controls->drive, dap_clamp(value, 0.0f, 36.0f)); break;
+    case DAP_LADDER_FILTER_BLEND: dap_smooth2_set(&s->controls->blend, dap_clamp(value, 0.0f, 2.0f)); break;
     case DAP_LADDER_FILTER_STYLE: n->style = dap_clamp(value, 0.0f, 4.0f); break;
     default: break;
   }
@@ -129,14 +141,18 @@ DAP_INLINE void dap_ladder_filter_set(dap_ladder_filter *s, uint32_t param, floa
 DAP_INLINE void dap_ladder_filter_reset(dap_ladder_filter *s) {
   s->filter_input = 0.0f;
   for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_lib_one_pole_reset(&s->stages[i]);
+  dap_vital_controls_reset(s->controls);
   s->reset = 1;
 }
 
 /* lookup: filled by dap_lib_coefficient_lookup_init; its table must outlive the core. */
-DAP_INLINE void dap_ladder_filter_init(dap_ladder_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
+DAP_INLINE void dap_ladder_filter_init(dap_ladder_filter *s, float sample_rate, const dap_lib_lookup *lookup,
+                                       dap_vital_controls *controls) {
   *s = (dap_ladder_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
   s->max_frequency = 20000.0f / sample_rate; /* kMaxCutoff / getSampleRate() */
-  s->next = (dap_ladder_filter_params){ .cutoff = 261.62557983398438f, .resonance = 0.5f }; /* note 60 */
+  s->next = (dap_ladder_filter_params){ .cutoff = 261.62557983398438f }; /* note 60 */
+  s->controls = controls;
+  dap_vital_controls_init(controls, sample_rate, 0.5f);
   dap_vital_cutoff_init(&s->cutoff, 60.0f, sample_rate);
   s->block = DAP_LADDER_FILTER_BLOCK;
   s->increment = DAP_LADDER_FILTER_INCREMENT;
@@ -229,9 +245,12 @@ DAP_INLINE void dap_ladder_filter_setup(dap_ladder_filter *s, const dap_lib_filt
 /* The next 64-sample block's targets, glides and coefficient. */
 DAP_INLINE void dap_ladder_filter_control(dap_ladder_filter *s) {
   const dap_ladder_filter_params *p = &s->next;
+  dap_vital_controls_next_call(s->controls);
   dap_lib_filter_state fs;
   dap_lib_filter_state_init(&fs);
-  dap_lib_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, 0.0f, p->style, p->blend, 0.5f, 0.5f, 0.0f);
+  const dap_vital_controls *c = s->controls;
+  dap_lib_filter_state_load(&fs, 0.0f, 0, c->resonance.value, c->drive.value, 0.0f, p->style, c->blend.value, 0.5f,
+                            0.5f, 0.0f);
   for (int i = 0; i < DAP_LADDER_VALUES; i++) s->cur[i] = s->target[i];
   dap_ladder_filter_setup(s, &fs);
   for (int i = 0; i < DAP_LADDER_VALUES; i++) {
@@ -322,8 +341,9 @@ DAP_INLINE void dap_ladder_filter4_reset(dap_ladder_filter4 *v) {
   for (int i = 0; i < DAP_LADDER_FILTER_STAGES; i++) dap_lib4_one_pole_reset(&v->stages[i]);
 }
 
-DAP_INLINE void dap_ladder_filter4_init(dap_ladder_filter4 *v, float sample_rate, const dap_lib_lookup *lookup) {
-  dap_ladder_filter_init(&v->s, sample_rate, lookup);
+DAP_INLINE void dap_ladder_filter4_init(dap_ladder_filter4 *v, float sample_rate, const dap_lib_lookup *lookup,
+                                        dap_vital_controls *controls) {
+  dap_ladder_filter_init(&v->s, sample_rate, lookup, controls);
   dap_ladder_filter4_reset(v);
 }
 

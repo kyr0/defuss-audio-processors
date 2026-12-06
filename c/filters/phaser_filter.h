@@ -47,8 +47,11 @@
    1e-20 becomes 0 at each block's end. The phaser effect (c/effects/phaser.h) drives the block functions with a
    per-sample cutoff from its LFO. The stand-alone module (below) puts Vital's FilterModule in front: the cutoff glides
    from each boundary as a 5 Hz one-pole in notes, the coefficient per sample (c/lib/vital_filter.h); resonance, drive
-   and blend keep Vital's per-call ramps, which Vital creates unsmoothed (filter_module.cpp:67-69); and `oversampling`
-   (1x, 2x default, 4x) runs the core between IIR halfbands with its ramps over the same audio time.
+   and blend, which Vital creates unsmoothed (filter_module.cpp:67-69), keep Vital's per-call ramps behind a two-stage
+   glide of 10 ms (the blend 20 ms) stepped once per block, so each ramp runs from one point of it to the next: during
+   a change this deviates from Vital, which ramps to the new value within one block and clicks doing so
+   (c/lib/vital_filter.h); and `oversampling` (1x, 2x default, 4x) runs the core between IIR halfbands with its ramps
+   over the same audio time. The phaser effect (c/effects/phaser.h) drives the core with glides of its own.
    VERIFIED: per tests/filters/phaser_filter.test.ts, the port equals Vital's output bit for bit on noise (clean
    off, 12 dB drive, parameter steps) and a sweep (clean on, negative style, steps of every parameter), and on an
    impulse up to the flushed tail (at most 1.1e-19 apart after frame 1222).
@@ -59,17 +62,26 @@
    parameter held at four non-default values (each style, clean on and off), 1, 2 and 5 channels, 6,000 frames of noise,
    no events (Object.is per sample, 63 renders); the phaser effect (c/effects/phaser.h) compiles to the same bytes. The
    default is 2x (plan decision 2), which changes the output; the recorded tests run at 1x.
-   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse; 5c848f2
-   -> 2x default, 1x, 4x): cutoff 140.38 -> 0.98, 0.97, 0.98; resonance 3.06 -> 2.11, 3.06, 2.16; drive 0.23 -> 0.22;
-   blend 2.47 -> 2.01, 2.47, 1.83. tests/filters/phaser_filter.test.ts holds cutoff, drive and blend below 3 and the
-   resonance (Vital's per-call ramp) at most 1.05 times 5c848f2's, at each factor.
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores, the worst jump and turn of tests/clicks.test.ts' six changes at the
+   defaults (2x); 3d87fea -> now): blend 9.38, 1.01 -> 1.04, 1.00; resonance 4.59, 1.36 -> 1.46, 1.21; drive 1.00, 1.00
+   as before; the cutoff 1.02, 1.59 as before. tests/filters/phaser_filter.test.ts holds every change of every parameter
+   below 3, jump and turn (the cutoff's jumps), at 1x, 2x and 4x. In the negative style the cutoff's turn scores 11.1 to
+   11.2, its jump 1.13: the notches pass the test tone.
+   VERIFIED (2026-12-06): with no events the module renders bit for bit what 3d87fea renders: the defaults, every
+   parameter held at four non-default values and at each style, clean mode and factor, and the continuous ones at 60% of
+   their range together at each factor in styles 0 and 1, 1, 2 and 5 channels, 6,000 frames of noise (Object.is per
+   sample, 81 renders).
    VERIFIED (2026-12-06, the plan's aliasing figure: a 5000.2 / 999.8 Hz sine at 0.5, cutoff note 133.27 (18 kHz), power
    outside the harmonics over the fundamental, 1x (= 5c848f2), 2x, 4x): drive 18 dB -14.6 / -45.3, -36.9 / -79.3, -53.9
    / -101.5; drive 0 -133.9 / -88.8, -130.5 / -114.4, -128.2 / -128.0.
    VERIFIED (2026-12-06, scripts/ab.mjs against 5c848f2's build, Apple M5 Max, 30 interleaved rounds of 1 s, median ns
    per sample, Node 26.13.1 / Bun 1.4.3, stereo): 26.37 / 27.30 at 5c848f2; 1x 27.43 / 27.26, 2x 59.51 / 58.62, 4x
    126.39 / 114.68. A cutoff that keeps gliding (a jump every 50 ms) costs 28.2 / 27.8 against 27.9 / 27.0 held at 1x:
-   one coefficient per sample beside twelve stages. */
+   one coefficient per sample beside twelve stages.
+   VERIFIED (2026-12-06, the same A/B against 3d87fea's build under other agents' load, 40 rounds, stereo at 2x, two
+   runs): 61.93 -> 62.30 and 65.21 -> 65.50 / 59.55 -> 59.70 and 62.83 -> 62.10 (x0.99 to x1.01, a copy of 3d87fea's
+   build x0.97 to x1.01): the control glides, in the module's control struct, which the process loop reads through a
+   pointer, cost nothing measurable at rest. */
 #ifndef DAP_PHASER_FILTER_H
 #define DAP_PHASER_FILTER_H
 
@@ -251,16 +263,31 @@ DAP_INLINE void dap_phaser_filter_end(dap_phaser_filter *f) {
    the rate with a block of 64 << stages samples, over which the ramps take 1 / (64 << stages) steps. */
 typedef struct {
   dap_vital_cutoff cutoff;
+  dap_vital_controls controls; /* resonance, drive and blend behind their two-stage glide (the core's next holds the
+                                  rest) */
   uint32_t block;    /* 64 << stages */
   float glide_scale; /* 1 / (1 << stages) */
   uint32_t reset;    /* a reset since the last boundary: the cutoff lands on its target there */
 } dap_phaser_filter_control;
 
+/* sample_rate: the base rate. */
 DAP_INLINE void dap_phaser_filter_control_init(dap_phaser_filter_control *k, float sample_rate) {
   dap_vital_cutoff_init(&k->cutoff, 60.0f, sample_rate);
+  dap_vital_controls_init(&k->controls, sample_rate, 0.5f);
   k->block = DAP_PHASER_FILTER_BLOCK;
   k->glide_scale = 1.0f;
   k->reset = 0;
+}
+
+/* The stand-alone module's parameters: resonance, drive and blend to their glides, the others to the core. */
+DAP_INLINE void dap_phaser_filter_module_set(dap_phaser_filter *f, dap_phaser_filter_control *k, uint32_t param,
+                                             float value) {
+  switch (param) {
+    case DAP_PHASER_FILTER_RESONANCE: dap_smooth2_set(&k->controls.resonance, dap_clamp(value, 0.0f, 1.0f)); break;
+    case DAP_PHASER_FILTER_DRIVE: dap_smooth2_set(&k->controls.drive, dap_clamp(value, 0.0f, 36.0f)); break;
+    case DAP_PHASER_FILTER_BLEND: dap_smooth2_set(&k->controls.blend, dap_clamp(value, 0.0f, 2.0f)); break;
+    default: dap_phaser_filter_set(f, param, value); break;
+  }
 }
 
 /* The core's rate: sample_rate times 2^stages. At a block boundary. */
@@ -276,7 +303,9 @@ DAP_INLINE void dap_phaser_filter_rate(dap_phaser_filter *f, dap_phaser_filter_c
    scale is a power of two), the coefficient of their cutoff and the cutoff's glide toward it. */
 DAP_INLINE void dap_phaser_filter_block(dap_phaser_filter *f, dap_phaser_filter_control *k) {
   const dap_phaser_filter_params *n = &f->next;
-  dap_phaser_filter_begin(f, n->resonance, n->drive, n->blend, n->style, n->clean, n->cutoff);
+  dap_vital_controls *c = &k->controls;
+  dap_vital_controls_next(c);
+  dap_phaser_filter_begin(f, c->resonance.value, c->drive.value, c->blend.value, n->style, n->clean, n->cutoff);
   if (k->glide_scale != 1.0f) {
     float g = k->glide_scale;
     f->d_resonance *= g, f->d_drive *= g, f->d_peak1 *= g, f->d_peak3 *= g, f->d_peak5 *= g;
@@ -313,6 +342,7 @@ DAP_INLINE void dap_phaser_filter_process(dap_phaser_filter *f, dap_phaser_filte
 /* A module's reset: the core's hardReset, and the cutoff lands at the next boundary. */
 DAP_INLINE void dap_phaser_filter_module_reset(dap_phaser_filter *f, dap_phaser_filter_control *k) {
   dap_phaser_filter_reset(f);
+  dap_vital_controls_reset(&k->controls);
   k->reset = 1;
 }
 

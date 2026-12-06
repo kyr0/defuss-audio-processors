@@ -4,9 +4,9 @@ import { pathToFileURL } from 'node:url';
 import { phaser } from '../../src/effects/phaser.ts';
 import { defineProcessor } from '../../src/processor.ts';
 import { compileWasm } from '../cc.ts';
-import { clickScore } from '../click.ts';
 import { db, impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
+import { jumpTests } from '../filters/clicks.ts';
 
 /** The module without its smoothers (every glide 0): a change jumps at the next block, as Vital's recordings feed the
  * phaser. Copied to its own file, as render() caches modules by URL. */
@@ -65,30 +65,21 @@ describe('phaser (Vital port)', () => {
     }
   });
 
-  test('every continuous parameter changes smoothly: click scores below 3, to 25%, 75% and both ends of its range', async () => {
-    // tests/click.ts. Unsmoothed, center scored 7.2 and 12.6 (25% and 75%), blend 14.0 and 8.9, phaseOffset 5.3 (75%),
-    // mix 8.9 and 3.9; jumps to the ends scored feedback 3.4 (to 0) and 4.2 (to 1), and blend 4.0 (to 0) with a 10 ms
-    // glide, 2.4 with the 20 ms it has.
-    for (const q of phaser.spec.params)
-      for (const target of [q.min + 0.25 * (q.max - q.min), q.min + 0.75 * (q.max - q.min), q.min, q.max]) {
-        const score = await clickScore(phaser, q.name, target);
-        expect({ name: q.name, target, ok: score < 3 }).toEqual({ name: q.name, target, ok: true });
-      }
-  });
-
-  test('mix glides from block to block along the 10 ms one-pole, linearly within each block', async () => {
+  test('mix glides from block to block along the 10 ms two-stage glide, linearly within each block', async () => {
     // y = x + m (wet - x), and the wet path does not depend on the mix: m per sample from a render at mix 1. The block
-    // after the event ramps from the old mix to the glide's first point, m1 = t + (m0 - t) a, a = exp(-64 / (0.01 s
-    // 48 kHz)), and so on: m at the end of block k is t + (m0 - t) a^(k + 1).
+    // after the event ramps from the old mix to the glide's first point, and so on: two one-poles in series, each of
+    // 5 ms (c/lib/smooth.h, dap_smooth2), sampled every 64 samples (c/lib/vital_filter.h, dap_vital_glide_next). With
+    // c = exp(-1 / (0.005 s 48 kHz)), A = c^64 and B = 64 (1 - c) A, m at the end of block k is
+    // t + (m0 - t) A^k (A + (k + 1) B).
     const at = 6400, x = sine(at + 6400, 440, 0.5);
     const params = { mix: 1, rate: 0, modDepth: 0, center: 69 };
     const [wet] = await phaser.render({ sampleRate: SR, input: [x, x], params });
     const [y] = await phaser.render({ sampleRate: SR, input: [x, x], params, events: [{ frame: at, param: 'mix', value: 0.2 }] });
-    const a = Math.exp(-64 / (0.01 * SR));
+    const c = Math.exp(-1 / (0.005 * SR)), A = c ** 64, B = 64 * (1 - c) * A;
     let worst = 0;
     for (let n = at; n < x.length; n++) {
       const k = Math.floor((n - at) / 64), t = ((n - at) % 64 + 1) / 64;
-      const end = (j: number) => 0.2 + 0.8 * a ** (j + 1);
+      const end = (j: number) => 0.2 + 0.8 * A ** j * (A + (j + 1) * B);
       const model = (k === 0 ? 1 : end(k - 1)) + t * (end(k) - (k === 0 ? 1 : end(k - 1)));
       if (Math.abs(wet![n]! - x[n]!) > 0.1) worst = Math.max(worst, Math.abs((y![n]! - x[n]!) / (wet![n]! - x[n]!) - model));
     }
@@ -130,3 +121,9 @@ describe('phaser (Vital port)', () => {
     expect([l![300], r![300], l![301]]).toEqual([1, 1, 0]);
   });
 });
+
+// tests/click.ts' jumpScores at the defaults. Mix, phaseOffset, feedback and modDepth glide 10 ms, blend 20 ms
+// (two-stage glides stepped per block, c/effects/phaser.h), center as Vital's 5 Hz SmoothValue. A change of center,
+// modDepth or phaseOffset moves the right channel's notches off the test tone, which grows from 0.14 to 0.6 to 0.8
+// whether the knob jumps or turns (c/effects/phaser.h): for them the jump alone must stay below 3.
+describe('phaser: parameter jumps', () => jumpTests(phaser, ['mix', 'rate', 'feedback', 'blend'], ['center', 'modDepth', 'phaseOffset']));

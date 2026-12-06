@@ -5,7 +5,7 @@ import { defineProcessor } from '../processor.ts';
  * `delay2` (second voice, half an LFO cycle later), spread toward their mean across the pairs, plus modDepth * 30 ms
  * times 0.5 to 1.5 of a sine LFO at `frequency`; the right lanes run a quarter cycle behind. The delays' feedback is
  * saturated and band-filtered around `filterCutoff` (a MIDI note) by +-96 `filterSpread` notes; `wet` is an
- * equal-power crossfade. Changes apply every 64 samples. */
+ * equal-power crossfade. Changes start every 64 samples; all but `frequency` and `voices` glide over 10 ms. */
 export const chorus = defineProcessor({
   name: 'chorus',
   wasm: new URL('../../wasm/effects/chorus.wasm', import.meta.url),

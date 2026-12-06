@@ -2,12 +2,30 @@ import { describe, expect, test } from 'bun:test';
 import { linkwitzRileyFilter } from '../../src/filters/linkwitz_riley_filter.ts';
 import { biquadResponse, impulse, noise, response, same, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
+import { jumpScores } from '../click.ts';
 import { clickTests } from './clicks.ts';
-import { glide } from './glide.ts';
 
 type Complex = [number, number];
 const mul = ([a, b]: Complex, [c, d]: Complex): Complex => [a * c - b * d, a * d + b * c];
 const abs = ([a, b]: Complex) => Math.hypot(a, b);
+
+/** The values of c/lib/smooth.h's two-stage glide (dap_smooth2) after a jump from `from` to `to`, in its float
+ * arithmetic: per stage a = expf(-1 / (seconds / 2 * rate)), then m = t + a (m - t) and v = m + a (v - m) each sample,
+ * both snapped to t together once within `snap` or once a step no longer changes them. */
+function glide2(from: number, to: number, seconds: number, snap: number, frames: number, rate = SR): Float64Array {
+  const f = Math.fround, a = f(Math.exp(f(-1 / f(f(0.5 * f(seconds)) * rate)))), t = f(to), s = f(snap);
+  const out = new Float64Array(frames);
+  let m = f(from), v = f(from);
+  for (let i = 0; i < frames; i++) {
+    if (v !== t || m !== t) {
+      const m2 = f(t + f(a * f(m - t))), v2 = f(m2 + f(a * f(v - m2)));
+      const land = (Math.abs(f(v2 - t)) <= s && Math.abs(f(m2 - t)) <= s) || (v2 === v && m2 === m);
+      [m, v] = land ? [t, t] : [m2, v2];
+    }
+    out[i] = v;
+  }
+  return out;
+}
 
 /** The bilinear transform of the second-order Butterworth low- and highpass at `hz`, in double: [b, a] each. */
 function butterworth(hz: number): { low: [number[], number[]]; high: [number[], number[]] } {
@@ -61,14 +79,15 @@ describe('linkwitz_riley_filter (Vital port)', () => {
     expect(moved[0]![128]).not.toBe(base[0]![128]);
   });
 
-  // From the boundary the cutoff glides in octaves, a one-pole of 10 ms (c/filters/linkwitz_riley_filter.h), and both
-  // bands get Vital's coefficients of the gliding cutoff per sample. Vital's direct-form biquads in double precision,
-  // with the values of c/lib/smooth.h's float glide, follow both bands within 1e-4 of their peak (measured 2.2e-6).
-  test('a cutoff jump glides in octaves with a 10 ms time constant, both bands per sample', async () => {
+  // From the boundary the cutoff glides in octaves, two one-poles of 5 ms in series (c/lib/smooth.h's dap_smooth2 over
+  // 10 ms, c/filters/linkwitz_riley_filter.h), and both bands get Vital's coefficients of the gliding cutoff per sample.
+  // Vital's direct-form biquads in double precision, with the values of that float glide, follow both bands within 1e-4
+  // of their peak (measured 2.2e-6 on 2026-12-07).
+  test('a cutoff jump glides in octaves over 10 ms in two stages, both bands per sample', async () => {
     const x = noise(8192, 8, 0.5), at = 1024, from = 1000, to = 4000;
     const [low, , high] = await linkwitzRileyFilter.render({ sampleRate: SR, input: [x, x], params: { cutoff: from },
       events: [{ frame: 1000, param: 'cutoff', value: to }] });
-    const octaves = glide(Math.log2(from), Math.log2(to), 0.01, 1e-4, x.length - at);
+    const octaves = glide2(Math.log2(from), Math.log2(to), 0.01, 1e-4, x.length - at);
     const state = () => ({ x1: 0, x2: 0, y1: 0, y2: 0 });
     const stages = [state(), state(), state(), state()];
     const tick = (s: ReturnType<typeof state>, v: number, b: number[], a: number[]) => {
@@ -90,6 +109,17 @@ describe('linkwitz_riley_filter (Vital port)', () => {
       peak = Math.max(peak, Math.abs(l), Math.abs(h));
     }
     expect(worst / peak).toBeLessThan(1e-4);
+  });
+
+  // The one-pole glide this replaced started at its steepest slope, which stepped the high band: a jump from the default
+  // to 20 kHz scored 7.45 on output 2 (tests/clicks.test.ts, 2026-12-06); the two-stage glide starts flat (1.69 measured
+  // 2026-12-07). Every case of tests/clicks.test.ts, as jumpScores scores them.
+  test('cutoff jumps and 100 ms turns score below 3 on all four outputs (jumpScores)', async () => {
+    const at = (u: number) => 20 + u * (20000 - 20);
+    for (const [from, to] of [[1000, at(0)], [1000, at(0.25)], [1000, at(0.75)], [1000, at(1)], [at(0), at(1)], [at(1), at(0)]]) {
+      const { jump, turn } = await jumpScores(linkwitzRileyFilter, 'cutoff', from!, to!);
+      expect({ from, to, jump: jump < 3, turn: turn < 3 }).toEqual({ from, to, jump: true, turn: true });
+    }
   });
 });
 

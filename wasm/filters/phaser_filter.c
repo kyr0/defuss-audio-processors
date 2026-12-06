@@ -26,7 +26,9 @@ static int init_cores(float sample_rate, uint32_t channels, dap_lib_lookup looku
   return DAP_OK;
 }
 static void rate_group(uint32_t g, uint32_t s) { dap_phaser_filter_rate(&groups[g].s, &groups[g].k, base_rate, s); }
-static void set_group(uint32_t g, uint32_t param, float value) { dap_phaser_filter_set(&groups[g].s, param, value); }
+static void set_group(uint32_t g, uint32_t param, float value) {
+  dap_phaser_filter_module_set(&groups[g].s, &groups[g].k, param, value);
+}
 static void reset_group(uint32_t g) { dap_phaser_filter4_reset(&groups[g]); }
 /* The lanes of the last group that have no channel. */
 static float silence[DAP_BLOCK << DAP_VITAL_FILTER_MAX_STAGES], scratch[DAP_BLOCK << DAP_VITAL_FILTER_MAX_STAGES];
@@ -61,7 +63,7 @@ static void rate_group(uint32_t g, uint32_t s) {
 }
 static void set_group(uint32_t g, uint32_t param, float value) {
   for (uint32_t c = 4u * g; c < 4u * g + dap_vital_filter_os_lanes(&os, g); c++)
-    dap_phaser_filter_set(&st[c].s, param, value);
+    dap_phaser_filter_module_set(&st[c].s, &st[c].k, param, value);
 }
 static void reset_group(uint32_t g) {
   for (uint32_t c = 4u * g; c < 4u * g + dap_vital_filter_os_lanes(&os, g); c++)

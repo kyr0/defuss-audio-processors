@@ -4,7 +4,9 @@ import { defineProcessor } from '../processor.ts';
 /** Vital's formant filter: four resonant bandpasses tuned to vowel formants. `x` and `y` move between four vowels
  * (style 0: A, I at x 0, 1 for y 0, U, O for y 1; style 1: A, O, then I, E), `transpose` shifts the formants in
  * semitones, `spread` pulls them toward 831 Hz (MIDI note 80), or below 0 away from it, `resonance` scales their Q.
- * Parameter changes apply at the next 64-sample boundary and glide across that block, as in Vital. */
+ * Parameter changes reach the filters one 64-sample block after the next boundary, as in Vital: `x`, `y` and
+ * `transpose` glide from there as Vital smooths them (a 5 Hz one-pole), `resonance` and `spread` across the block
+ * behind a 10 ms two-stage glide that keeps a jump from clicking. */
 export const formantFilter = defineProcessor({
   name: 'formant_filter',
   wasm: new URL('../../wasm/filters/formant_filter.wasm', import.meta.url),

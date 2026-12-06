@@ -23,16 +23,18 @@
    FilterState::loadSettings clamps the drive to [0, 36] dB (kMinDriveGain, kMaxDriveGain) and scales it over that span,
    and modulation adds to the stored value unclamped (cr::VariableAdd).
 
-   Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): Vital's glide of
-   resonance, drive, output gain and the highpass ratio and amount across each 64-sample block counted from the stream
-   start, the cutoff gliding from the boundary as Vital's FilterModule smooths it (5 Hz in MIDI notes, the coefficient
-   per sample; c/lib/vital_filter.h), a reset that clears the state at its sample and makes the next boundary jump to
-   the parameters, and the `oversampling` parameter (1x, 2x default, 4x: the core between IIR halfbands, its glides over
-   the same audio time). The state a reset clears is all of it: the input highpass, the four stages and the 20 Hz
-   feedback highpass. The glides' targets, the coefficients and the 64-sample grid are control state and stay, as in
-   Vital. A deliberate deviation from Vital: DiodeFilter::reset skips the feedback highpass, whose state holds a lowpass
-   of the past signal, so Vital's filter goes on sounding on silence after a reset (a new instance starts it at 0); here
-   a reset erases all past input, so after it silence gives a fresh instance's silence.
+   Control rate, resets and the design choice are those of svf_filter (c/filters/svf_filter.h): resonance, drive and
+   blend behind a two-stage glide of 10 ms (the blend 20 ms) stepped once per block, which deviates from Vital during a
+   change to remove its click (c/lib/vital_filter.h), Vital's glide of resonance, drive, output gain and the highpass
+   ratio and amount across each 64-sample block counted from the stream start, from one point of that glide to the next,
+   the cutoff gliding from the boundary as Vital's FilterModule smooths it (5 Hz in MIDI notes, the coefficient per
+   sample; c/lib/vital_filter.h), a reset that clears the state at its sample and makes the next boundary jump to the
+   parameters, and the `oversampling` parameter (1x, 2x default, 4x: the core between IIR halfbands, its glides over the
+   same audio time). The state a reset clears is all of it: the input highpass, the four stages and the 20 Hz feedback
+   highpass. The glides' targets, the coefficients and the 64-sample grid are control state and stay, as in Vital. A
+   deliberate deviation from Vital: DiodeFilter::reset skips the feedback highpass, whose state holds a lowpass of the
+   past signal, so Vital's filter goes on sounding on silence after a reset (a new instance starts it at 0); here a
+   reset erases all past input, so after it silence gives a fresh instance's silence.
 
    VERIFIED: per tests/filters/diode_filter.test.ts, with Vital's recorded coefficient table written into a test build,
    the port equals Vital's output bit for bit on both styles, blend changes, parameter glides and a self-oscillating
@@ -49,17 +51,24 @@
    parameter held at four non-default values (each style), 1, 2 and 5 channels, 6,000 frames of noise, no events
    (Object.is per sample, 60 renders). The default is 2x (plan decision 2), which changes the output; the recorded tests
    run at 1x.
-   VERIFIED (2026-12-06, tests/click.ts's score of a jump from the default to 25% / 75% of the range, the worse; 5c848f2
-   -> 2x default, 1x, 4x): cutoff 119.78 -> 0.15, 0.15, 0.15; resonance 0.86 -> 0.85; drive 5.27 -> 3.60, 5.27, 3.70;
-   blend 1.00 -> 1.00. tests/filters/diode_filter.test.ts holds the cutoff, resonance and blend below 3 and the drive
-   (Vital's per-call glide) at most 1.05 times 5c848f2's, at each factor.
+   VERIFIED (2026-12-06, tests/click.ts' jumpScores, the worst jump and turn of tests/clicks.test.ts' six changes at the
+   defaults (2x); 3d87fea -> now): drive 14.29, 1.34 -> 1.61, 1.10; resonance 1.04, 1.00 -> 1.00, 1.00; blend 1.03, 1.00
+   -> 1.00, 1.00; the cutoff 1.11, 1.47 as before. tests/filters/diode_filter.test.ts holds every change of every
+   parameter below 3, jump and turn (the cutoff's jumps), at 1x, 2x and 4x.
+   VERIFIED (2026-12-06): with no events the module renders bit for bit what 3d87fea renders: the defaults, every
+   parameter held at four non-default values and at each style and factor, and the continuous ones at 60% of their range
+   together at each factor in styles 0 and 1, 1, 2 and 5 channels, 6,000 frames of noise (Object.is per sample, 78
+   renders).
    VERIFIED (2026-12-06, the plan's aliasing figure: a 5000.2 / 999.8 Hz sine at 0.5, cutoff 18 kHz, power outside the
    harmonics over the fundamental, 1x (= 5c848f2), 2x, 4x): drive 18 dB -20.1 / -70.7, -38.4 / -105.5, -81.1 / -121.4;
    drive 0 -52.1 / -136.1, -93.2 / -135.1, -117.9 / -134.8.
    VERIFIED (2026-12-06, scripts/ab.mjs against 5c848f2's build, Apple M5 Max, 30 to 40 interleaved rounds of 1 s,
    median ns per sample, Node 26.13.1 / Bun 1.4.3): at 1x, stereo 16.62 -> 16.44 / 18.32 -> 15.82, mono 31.16 -> 35.08 /
    31.89 -> 32.48 (40 rounds); stereo 2x 32.91 / 35.18, 4x 65.38 / 69.07 (30 rounds, against 14.8 / 17.9 for 5c848f2 in
-   the same runs). A cutoff that keeps gliding (a jump every 50 ms) costs 17.7 / 17.2 against 15.3 / 15.3 held at 1x. */
+   the same runs). A cutoff that keeps gliding (a jump every 50 ms) costs 17.7 / 17.2 against 15.3 / 15.3 held at 1x.
+   VERIFIED (2026-12-06, the same A/B against 3d87fea's build under other agents' load, 40 rounds, stereo at 2x, two
+   runs): 37.76 -> 38.03 and 37.40 -> 37.30 / 35.44 -> 34.83 and 37.28 -> 38.55 (x0.98 to x1.03, a copy of 3d87fea's
+   build x0.99 to x1.02): the control glides cost nothing measurable at rest (c/lib/vital_filter.h). */
 #ifndef DAP_DIODE_FILTER_H
 #define DAP_DIODE_FILTER_H
 
@@ -80,7 +89,7 @@ enum {
 #define DAP_DIODE_FILTER_INCREMENT (1.0f / 64.0f)
 
 typedef struct {
-  float cutoff, resonance, drive, blend, style;
+  float cutoff, style;
 } dap_diode_filter_params;
 
 enum { DAP_DIODE_RESONANCE, DAP_DIODE_DRIVE, DAP_DIODE_POST, DAP_DIODE_HP_RATIO, DAP_DIODE_HP_AMOUNT, DAP_DIODE_VALUES };
@@ -89,6 +98,7 @@ typedef struct {
   dap_lib_lookup lookup; /* SynthFilter's coefficient table, shared */
   float inv_sample_rate;
   dap_diode_filter_params next;
+  dap_vital_controls *controls; /* resonance, drive and blend behind their two-stage glide; the module's */
   float target[DAP_DIODE_VALUES], cur[DAP_DIODE_VALUES], delta[DAP_DIODE_VALUES];
   float coefficient, high_pass_feedback_coefficient; /* coefficient: the block's, or the gliding cutoff's */
   float base_ratio;  /* the block's cutoff / rate */
@@ -108,9 +118,9 @@ DAP_INLINE void dap_diode_filter_set(dap_diode_filter *s, uint32_t param, float 
     case DAP_DIODE_FILTER_CUTOFF:
       n->cutoff = dap_clamp(value, 12.978272438049316f, 21096.16015625f); /* Vital's notes 8 and 136 */
       break;
-    case DAP_DIODE_FILTER_RESONANCE: n->resonance = dap_clamp(value, 0.0f, 1.0f); break;
-    case DAP_DIODE_FILTER_DRIVE: n->drive = dap_clamp(value, 0.0f, 36.0f); break;
-    case DAP_DIODE_FILTER_BLEND: n->blend = dap_clamp(value, 0.0f, 2.0f); break;
+    case DAP_DIODE_FILTER_RESONANCE: dap_smooth2_set(&s->controls->resonance, dap_clamp(value, 0.0f, 1.0f)); break;
+    case DAP_DIODE_FILTER_DRIVE: dap_smooth2_set(&s->controls->drive, dap_clamp(value, 0.0f, 36.0f)); break;
+    case DAP_DIODE_FILTER_BLEND: dap_smooth2_set(&s->controls->blend, dap_clamp(value, 0.0f, 2.0f)); break;
     case DAP_DIODE_FILTER_STYLE: n->style = dap_clamp(value, 0.0f, 1.0f); break;
     default: break;
   }
@@ -125,13 +135,17 @@ DAP_INLINE void dap_diode_filter_reset(dap_diode_filter *s) {
   dap_lib_one_pole_reset(&s->stage2);
   dap_lib_one_pole_reset(&s->stage3);
   dap_lib_one_pole_reset(&s->stage4);
+  dap_vital_controls_reset(s->controls);
   s->reset = 1;
 }
 
 /* lookup: filled by dap_lib_coefficient_lookup_init; its table must outlive the core. */
-DAP_INLINE void dap_diode_filter_init(dap_diode_filter *s, float sample_rate, const dap_lib_lookup *lookup) {
+DAP_INLINE void dap_diode_filter_init(dap_diode_filter *s, float sample_rate, const dap_lib_lookup *lookup,
+                                      dap_vital_controls *controls) {
   *s = (dap_diode_filter){ .lookup = *lookup, .inv_sample_rate = 1.0f / sample_rate };
-  s->next = (dap_diode_filter_params){ .cutoff = 261.62557983398438f, .resonance = 0.5f }; /* note 60 */
+  s->next = (dap_diode_filter_params){ .cutoff = 261.62557983398438f }; /* note 60 */
+  s->controls = controls;
+  dap_vital_controls_init(controls, sample_rate, 0.5f);
   dap_vital_cutoff_init(&s->cutoff, 60.0f, sample_rate);
   s->block = DAP_DIODE_FILTER_BLOCK;
   s->increment = DAP_DIODE_FILTER_INCREMENT;
@@ -169,9 +183,12 @@ DAP_INLINE void dap_diode_filter_setup(dap_diode_filter *s, const dap_lib_filter
 /* The next 64-sample block's targets, glides and coefficients. */
 DAP_INLINE void dap_diode_filter_control(dap_diode_filter *s) {
   const dap_diode_filter_params *p = &s->next;
+  dap_vital_controls_next(s->controls);
   dap_lib_filter_state fs;
   dap_lib_filter_state_init(&fs);
-  dap_lib_filter_state_load(&fs, 0.0f, 0, p->resonance, p->drive, 0.0f, p->style, p->blend, 0.5f, 0.5f, 0.0f);
+  const dap_vital_controls *c = s->controls;
+  dap_lib_filter_state_load(&fs, 0.0f, 0, c->resonance.value, c->drive.value, 0.0f, p->style, c->blend.value, 0.5f,
+                            0.5f, 0.0f);
   for (int i = 0; i < DAP_DIODE_VALUES; i++) s->cur[i] = s->target[i];
   dap_diode_filter_setup(s, &fs);
   for (int i = 0; i < DAP_DIODE_VALUES; i++) {
@@ -321,8 +338,9 @@ DAP_INLINE void dap_diode_filter4_reset(dap_diode_filter4 *v) {
   dap_lib4_one_pole_reset(&v->stage4);
 }
 
-DAP_INLINE void dap_diode_filter4_init(dap_diode_filter4 *v, float sample_rate, const dap_lib_lookup *lookup) {
-  dap_diode_filter_init(&v->s, sample_rate, lookup);
+DAP_INLINE void dap_diode_filter4_init(dap_diode_filter4 *v, float sample_rate, const dap_lib_lookup *lookup,
+                                       dap_vital_controls *controls) {
+  dap_diode_filter_init(&v->s, sample_rate, lookup, controls);
   dap_diode_filter4_reset(v);
 }
 

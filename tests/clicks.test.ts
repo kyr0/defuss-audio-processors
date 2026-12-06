@@ -23,26 +23,18 @@ const BOUNDS: Record<string, [number, number]> = {
   // the gate opens on the tone where the threshold passes its crest level: the attack's corner, as with a held
   // threshold (c/effects/gate.h)
   'gate.threshold': [1.11, 22.32],
+  // sweeps that are loud either way: the turn is high and the jump low, and jump and turn peak alike where the sweep
+  // crosses the 220 Hz test tone (a resonant cutoff, a phaser notch, a formant into the hard tanh; at resonance 0 the
+  // same turns score below 3: c/lib/vital_filter.h, c/filters/formant_filter.h, c/effects/phaser.h)
+  'svf_filter.cutoff': [1.26, 4.18], 'ladder_filter.cutoff': [1.19, 8.57], 'dirty_filter.cutoff': [1.22, 3.22],
+  'phaser.center': [1.29, 6.67], 'phaser.modDepth': [1.27, 5.37], 'phaser.phaseOffset': [1.91, 6.63],
+  'formant_filter.transpose': [1.01, 3.70], 'formant_filter.spread': [1.05, 5.06],
+  // a slow depth turn passes through louder settings: held at depth 0.15 the right output's largest second difference
+  // is 3.7 times the ends' (c/effects/chorus.h)
+  'chorus.modDepth': [2.77, 4.82],
   // open (plans/2026-12-06_22-30_clicks-everywhere.md)
-  'chorus.wet': [29.23, 1.16], 'chorus.feedback': [9.03, 1.03], 'chorus.filterSpread': [7.90, 1.00],
-  'chorus.modDepth': [13.18, 4.79], 'chorus.delay1': [7.83, 1.79], 'chorus.delay2': [4.65, 1.38],
-  'comb_filter.cutoff': [3.98, 5.00], 'comb_filter.resonance': [6.45, 1.47], 'comb_filter.blend': [14.78, 1.47],
-  'comb_filter.transpose': [22.45, 1.01],
-  'diode_filter.drive': [14.29, 1.34],
-  'dirty_filter.cutoff': [1.22, 3.22], 'dirty_filter.resonance': [5.74, 1.02], 'dirty_filter.blend': [4.94, 1.18],
   'envelope.delay': [1.00, 46.89], 'envelope.attack': [1.02, 1123.64], 'envelope.sustain': [12.91, 1.09],
-  'flanger.wet': [12.29, 1.00], 'flanger.feedback': [3.37, 1.00], 'flanger.center': [67.42, 10.76],
-  'formant_filter.x': [4.16, 1.01], 'formant_filter.y': [4.38, 1.00], 'formant_filter.transpose': [18.03, 2.95],
-  'formant_filter.resonance': [3.64, 1.00], 'formant_filter.spread': [3.72, 4.79],
-  'ladder_filter.cutoff': [1.19, 8.57], 'ladder_filter.drive': [8.40, 1.23], 'ladder_filter.blend': [10.32, 1.25],
-  'linkwitz_riley_filter.cutoff': [7.45, 1.48],
-  'phaser.center': [1.29, 6.67], 'phaser.modDepth': [6.20, 5.37], 'phaser.phaseOffset': [1.60, 6.64],
-  'phaser.blend': [3.62, 1.02],
-  'phaser_filter.resonance': [4.59, 1.36], 'phaser_filter.blend': [9.38, 1.01],
-  'sallen_key_filter.drive': [14.22, 1.44], 'sallen_key_filter.blend': [14.03, 1.67],
   'sine.level': [15.38, 19.75], 'sine.phase': [77.50, 13.85],
-  'svf_filter.cutoff': [1.26, 4.18], 'svf_filter.drive': [6.54, 1.00], 'svf_filter.blend': [9.38, 1.94],
-  'svf_filter.gain': [7.98, 1.21],
   'synth_lfo.smoothTime': [1.44, 769.03],
   'triangle.phase': [11.36, 1.37],
 };

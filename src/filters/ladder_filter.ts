@@ -5,10 +5,11 @@ import { defineProcessor } from '../processor.ts';
  * per style and pass blend (`blend` 0 low, 1 band, 2 high) into 12 and 24 dB passes and notches. `cutoff` is in Hz
  * (Vital takes the MIDI note of the same frequency, 8.1757989156 * 2^(note / 12) Hz), `drive` in dB. Parameter changes
  * apply at the next 64-sample boundary: the cutoff glides from there as Vital's FilterModule smooths it (a 5 Hz
- * one-pole in MIDI notes), the other parameters glide across that block, as in Vital. `oversampling` (1x, 2x default,
- * 4x, as Vital's engine) runs the filter at 2 or 4 times the rate between IIR halfbands, so a hard drive folds less
- * back: no integer latency, the oversampled path delays by 3.1 (2x) or 4.4 (4x) samples of phase; 1x is the filter
- * alone, as in Vital's recordings, at 0.3 to 0.5 times the cost of 2x. */
+ * one-pole in MIDI notes), resonance, drive and blend glide across each block as in Vital, behind a 10 ms two-stage
+ * glide (20 ms for blend) that keeps a jump from clicking. `oversampling` (1x, 2x default, 4x, as Vital's engine) runs
+ * the filter at 2 or 4 times the rate between IIR halfbands, so a hard drive folds less back: no integer latency, the
+ * oversampled path delays by 3.1 (2x) or 4.4 (4x) samples of phase; 1x is the filter alone, as in Vital's recordings,
+ * at 0.3 to 0.5 times the cost of 2x. */
 export const ladderFilter = defineProcessor({
   name: 'ladder_filter',
   wasm: new URL('../../wasm/filters/ladder_filter.wasm', import.meta.url),

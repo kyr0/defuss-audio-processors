@@ -1,18 +1,46 @@
 import { describe, expect, test } from 'bun:test';
+import { copyFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { combFilter } from '../../src/filters/comb_filter.ts';
+import { defineProcessor, type Processor } from '../../src/processor.ts';
+import { compileWasm } from '../cc.ts';
+import { jumpScores } from '../click.ts';
 import { noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture, type Fixture } from '../vital.ts';
 import { clickTests } from './clicks.ts';
 
+/** The module with every parameter stepping at the next boundary, as in Vital's recordings (DAP_COMB_FILTER_VITAL_CHANGES),
+ * copied to its own file, as render() caches modules by URL. */
+const vitalBuild = (() => {
+  const { wasm, stderr } = compileWasm('wasm/filters/comb_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG',
+    '-DDAP_COMB_FILTER_VITAL_CHANGES=1']);
+  const file = wasm.replace(/comb_filter\.wasm$/, 'comb_filter-vital.wasm');
+  copyFileSync(wasm, file);
+  return { stderr, processor: defineProcessor({ ...combFilter.spec, wasm: pathToFileURL(file) }) };
+})();
+
+/** Whether a case changes a parameter that glides in the shipped module. */
+const glides = (f: Fixture) => f.json.events.some((e) => /^(cutoff|resonance|blend|transpose)$/.test(e.param));
+
 /** Renders a fixture case; its "reset" events become render() reset events. */
-const renderCase = (f: Fixture) => renderWithResets(f.input!, f.json.params,
-  f.json.events.filter((e) => e.param === 'reset').map((e) => e.frame), f.json.events.filter((e) => e.param !== 'reset'));
+const renderCase = (f: Fixture, p: Processor = combFilter) => renderWithResets(f.input!, f.json.params,
+  f.json.events.filter((e) => e.param === 'reset').map((e) => e.frame), f.json.events.filter((e) => e.param !== 'reset'), p);
 
 const renderWithResets = (input: Float32Array[], params: Record<string, number>, resets: number[],
-  events: { frame: number; param: string; value: number }[] = []) =>
-  combFilter.render({ sampleRate: SR, input, params, events: [...events, ...resets.map((frame) => ({ frame, reset: true as const }))] });
+  events: { frame: number; param: string; value: number }[] = [], p: Processor = combFilter) =>
+  p.render({ sampleRate: SR, input, params, events: [...events, ...resets.map((frame) => ({ frame, reset: true as const }))] });
+
+/** The cases of tests/clicks.test.ts for one parameter: from the default to 0, 25, 75 and 100% of its range, and from
+ * each end to the other. */
+const cases = (name: string) => {
+  const q = combFilter.spec.params.find((x) => x.name === name)!, at = (u: number) => q.min + u * (q.max - q.min);
+  return [[q.default, at(0)], [q.default, at(0.25)], [q.default, at(0.75)], [q.default, at(1)], [at(0), at(1)], [at(1), at(0)]]
+    .filter(([from, to]) => from !== to) as [number, number][];
+};
 
 describe('comb_filter (Vital port)', () => {
+  test('the test build compiles without warnings', () => expect(vitalBuild.stderr).toBe(''));
+
   // Vital's arithmetic in Vital's order. Where a case differs, the cause is libm: musl's tanf rounds the band-spread
   // feedback filter's coefficient 1 ULP away from Apple's (at 800 Hz and 2 kHz in these cases; a probe compared every
   // libm-derived setup value), and the measured error stays at the rounding level of the output.
@@ -23,8 +51,11 @@ describe('comb_filter (Vital port)', () => {
   for (const name of ['comb_noise', 'comb_negative', 'positive_flange', 'negative_flange', 'band_spread_comb',
     'band_spread_positive_flange', 'band_spread_negative_flange', 'changes', 'reset'])
     test(`${name}: equals Vital's output${tolerance[name] ? ` within ${tolerance[name]}` : ''}`, async () => {
+      // A case that changes a gliding parameter replays through the build with Vital's steps; the others run through
+      // the shipped module as well.
       const f = fixture('filters/comb_filter', name);
-      await expectFixture(await renderCase(f), f, tolerance[name] ?? 0);
+      await expectFixture(await renderCase(f, vitalBuild.processor), f, tolerance[name] ?? 0);
+      if (!glides(f)) await expectFixture(await renderCase(f), f, tolerance[name] ?? 0);
     });
 
   test('the response is scale HP / (1 - feedback HP z^-(P + 1)), P = rate / cutoff: the peak sits below the cutoff', async () => {
@@ -78,7 +109,7 @@ describe('comb_filter (Vital port)', () => {
   // (measured 3.0e-7; the same core compiled natively with Apple's libm equals the recording bit for bit).
   test("reset_period: Vital's reset leaves old input that a longer period reads; the port's leaves none", async () => {
     const f = fixture('filters/comb_filter', 'reset_period');
-    const out = await renderCase(f);
+    const out = await renderCase(f, vitalBuild.processor); // its cutoff steps from 2 kHz to 30 Hz, as Vital's does
     out.forEach((y, c) => {
       const vital = f.output[c]!;
       let before = 0;
@@ -90,16 +121,47 @@ describe('comb_filter (Vital port)', () => {
     });
   });
 
-  test('a parameter event takes effect at the next 64-sample boundary', async () => {
+  test('a parameter event starts its glide at the next 64-sample boundary', async () => {
+    // The glide's first samples move the output by less than a float step, so the test looks for the first change.
     const input = [noise(512, 3, 0.5)];
     const [plain] = await combFilter.render({ sampleRate: SR, input });
-    const [late] = await combFilter.render({ sampleRate: SR, input, events: [{ frame: 100, param: 'cutoff', value: 3000 }] });
-    expect(same(late!.subarray(0, 128), plain!.subarray(0, 128))).toBe(true);
-    expect(late![128]).not.toBe(plain![128]!);
+    for (const [param, value] of [['cutoff', 3000], ['resonance', 0.9], ['blend', 1.5], ['transpose', 0]] as const) {
+      const [late] = await combFilter.render({ sampleRate: SR, input, events: [{ frame: 100, param, value }] });
+      expect({ param, before: same(late!.subarray(0, 128), plain!.subarray(0, 128)) }).toEqual({ param, before: true });
+      expect({ param, within: !same(late!.subarray(128, 192), plain!.subarray(128, 192)) }).toEqual({ param, within: true });
+    }
   });
 });
 
-// Unchanged on 5c848f2: Vital creates the comb's resonance unsmoothed and glides it over each 64-sample call (bounded
-// by its score then); the cutoff, blend and transpose jumps already score below 3 (2.07, 2.10, 1.03, measured
-// 2026-12-06).
-describe('comb_filter: parameter jumps', () => clickTests(combFilter, ['cutoff', 'blend', 'transpose'], { resonance: 3.12 }));
+// The cutoff glides over Vital's 31.8 ms in two stages and the delay line reads it per sample; resonance, blend and
+// transpose glide in two stages over 10 ms, fed into Vital's per-block ramps; in the band-spread styles the filter gain
+// follows the blend per sample (c/filters/comb_filter.h). Measured 2026-12-07 at the defaults: cutoff 1.01 / 1.84,
+// resonance 1.30 / 1.45, blend 1.59 / 1.09, transpose 1.13 / 1.01 (jump / turn, the worst case of each).
+describe('comb_filter: parameter jumps', () => clickTests(combFilter, ['cutoff', 'resonance', 'blend', 'transpose']));
+
+describe('comb_filter: jumps and 100 ms turns (tests/click.ts, jumpScores)', () => {
+  const below3 = async (name: string, params: Record<string, number>, which: [number, number][] = cases(name)) => {
+    for (const [from, to] of which) {
+      const { jump, turn } = await jumpScores(combFilter, name, from, to, { params });
+      expect({ name, params, from, to, jump: jump < 3 ? 'below 3' : jump, turn: turn < 3 ? 'below 3' : turn })
+        .toEqual({ name, params, from, to, jump: 'below 3', turn: 'below 3' });
+    }
+  };
+  test('every parameter at the defaults', async () => {
+    for (const name of ['cutoff', 'resonance', 'blend', 'transpose']) await below3(name, {});
+  });
+  // On 3d87fea the band-spread comb's blend jumped from 0 to 0.5 scored 35.86: its filter gain, 1 + the ratio of the
+  // band's corners, falls by a quarter of its range over the first 3% of the blend, and Vital ramps it per block. The
+  // gain now follows the blend per sample (measured 1.04 at worst, 2026-12-07).
+  test('blend in the band-spread styles, also with feedback', async () => {
+    for (const style of [3, 4, 5]) for (const resonance of [0.1, 0.5, 0.9]) await below3('blend', { style, resonance });
+  });
+  // On 3d87fea the period held still within each block and stepped at its end, so with feedback a cutoff turned over
+  // 100 ms zippered: 382 to 641 in the positive band-spread flange (style 4) from the default to 25%, 75% and 100%. Now
+  // the line is read per sample (measured 1.08 to 1.10). A turn across the whole range (13 Hz to 21 kHz in 100 ms) is
+  // left out: the period shrinks from 3,698 samples to 3 and reads the line several times faster than it is written,
+  // which pitches the loop's content up on every pass, as Vital's comb does (turn 21.1, jump 1.32).
+  test('cutoff turns in a flange style read the line per sample', async () => {
+    await below3('cutoff', { style: 4 }, cases('cutoff').slice(0, 4));
+  });
+});

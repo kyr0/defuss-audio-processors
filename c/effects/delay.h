@@ -60,8 +60,9 @@
    gentler glide: the times span 50 us to 100 s, and a glide that reads the line at a musical speed (an octave up
    reads it twice as fast) takes at least as long as the change itself, seconds for a tempo-synced switch from a
    quarter to an eighth note at a slow tempo, while a crossfade reaches any time in 10 ms without bending the echoes'
-   pitch. The tape-like bend is the cost; chorus and flanger, whose delays run through dap_multi_delay below, keep
-   Vital's glides untouched (their modules compile to the same bytes as before this change). Why the amplitude-
+   pitch. The tape-like bend is the cost; chorus and flanger run their delays through dap_multi_delay below, whose
+   glides follow their LFOs; the flanger crossfades there too when its center or phase offset changes
+   (dap_multi_delay_fade). Why the amplitude-
    complementary fade: the read is fed back, and old + g (new - old) never exceeds the larger read, so the loop gain
    stays at or below Vital's. While a crossfade runs, its samples take the scalar path (dap_delay_sample), which
    computes the same bits as the vector one; a reset ends a crossfade.
@@ -81,6 +82,9 @@
    1.4.3): 5.46 -> 5.75 / 5.10 -> 5.12 (x1.05 / x1.00; an earlier run of the same code but one per-block
    line gave x0.96 / x1.05, so within the runs' noise). With the crossfade's scalar stretch inline in
    dap_delay_process Bun ran x1.23 to x1.26; in a noinline function (dap_delay_fade_run) x1.00 to x1.05.
+   VERIFIED (2026-12-07): wasm/effects/delay.wasm compiles to the same bytes as 3d87fea's (cmp) after the chorus's and
+   flanger's glides and crossfades were added to this header: dap_delay is unchanged. Its click scores stay below 3
+   (scripts/click-scores.ts: wet 2.96, the rest 1.01 at most).
    VERIFIED: per tests/effects/delay.test.ts, the port equals Vital's output bit for bit on noise, a burst and a sine
    across all seven styles with parameter steps, and on an impulse through a frequency glide up to the flushed tail (at
    most 6.7e-22 apart).
@@ -96,11 +100,18 @@
 #include "../lib/one_pole.h"
 #include "../lib/smooth.h"
 
-/* Test builds set DAP_DELAY_VITAL_CHANGES to 1: a time change then glides as in Vital's recordings, to replay them. */
+/* Test builds set DAP_DELAY_VITAL_CHANGES to 1: parameter changes then apply as in Vital's recordings, to replay them:
+   a time change of the delay glides, the chorus's and flanger's parameter glides take no time (DAP_DELAY_GLIDE_SECONDS)
+   and the flanger's time changes glide instead of crossfading. */
 #ifndef DAP_DELAY_VITAL_CHANGES
 #define DAP_DELAY_VITAL_CHANGES 0
 #endif
 #define DAP_DELAY_FADE DAP_SMOOTH_SECONDS /* s: the crossfade from the old read positions to the new ones */
+#if DAP_DELAY_VITAL_CHANGES
+#define DAP_DELAY_GLIDE_SECONDS 0.0f
+#else
+#define DAP_DELAY_GLIDE_SECONDS DAP_SMOOTH_SECONDS /* the two-stage glides of chorus and flanger parameters */
+#endif
 
 enum {
   DAP_DELAY_WET = 0,           /* 0 to 1 */
@@ -147,6 +158,15 @@ typedef struct {
 DAP_INLINE int32_t dap_delay_request(float sample_rate, float capacity) {
   int32_t size = (int32_t)(dap_clamp(capacity, 0.0f, 600.0f) * sample_rate);
   return size > DAP_DELAY_MIN_SAMPLES ? size : DAP_DELAY_MIN_SAMPLES;
+}
+
+/* A two-stage glide (c/lib/smooth.h) stepped per sample and read once per 64-sample block of a Vital port: its value
+   after the block's samples, which the port's per-block ramp then reaches at the block's end. At rest it costs one
+   dap_smooth2_next and gives the target itself. */
+DAP_INLINE float dap_delay_glide_block(dap_smooth2 *s) {
+  float v = dap_smooth2_next(s);
+  for (uint32_t i = 1; i < DAP_DELAY_BLOCK && dap_smooth2_moving(s); ++i) v = dap_smooth2_next(s);
+  return v;
 }
 
 /* Floats of caller memory dap_delay_init needs: both channels' memories. */
@@ -562,7 +582,13 @@ DAP_INLINE void dap_delay_process(dap_delay *d, const float *in_l, const float *
    VERIFIED: the chorus and flanger, which run their delays through this core, equal Vital's MultiDelays and
    StereoDelay driven as the modules drive them bit for bit on all six recorded cases (tests/effects/chorus.test.ts,
    tests/effects/flanger.test.ts). dap_delay above is unchanged: wasm/effects/delay.wasm compiled to the same bytes
-   with and without this addition (2026-12-04). */
+   with and without this addition (2026-12-04).
+   A crossfade, this port's (dap_multi_delay_fade, called by the flanger when its center or phase offset changes): the
+   lanes' glide state is kept as the old reads' and run on toward the old targets (dap_multi_delay_begin_old, each block
+   of the crossfade), the new reads start from it scaled by the change of the clamped target periods, and each lane's
+   read is old + g (new - old) for DAP_DELAY_FADE, g = 3 t^2 - 2 t^3, its samples through dap_multi_delay_tick_fade.
+   The old reads move on rather than hold still, as dap_delay's do, because the modules' LFOs sweep the delay all the
+   time; see flanger.h for why and for the measurements. A reset ends a crossfade. */
 #define DAP_MULTI_DELAY_LANES 4u
 enum { DAP_MULTI_DELAY_FILTERED, DAP_MULTI_DELAY_CLAMPED_UNFILTERED };
 
@@ -578,6 +604,11 @@ typedef struct {
   float cur_period[DAP_MULTI_DELAY_LANES], d_period[DAP_MULTI_DELAY_LANES];
   float cur_feedback, cur_wet, cur_dry, cur_filter_gain, cur_low, cur_high;
   float d_feedback, d_wet, d_dry, d_filter_gain, d_low, d_high;
+  /* A crossfade (dap_multi_delay_fade): the glide state the reads had when it started, run on toward the old targets,
+     its samples left and its length. */
+  float old_last_frequency[DAP_MULTI_DELAY_LANES], old_period[DAP_MULTI_DELAY_LANES];
+  float old_cur_period[DAP_MULTI_DELAY_LANES], old_d_period[DAP_MULTI_DELAY_LANES];
+  uint32_t fade, fade_length;
 } dap_multi_delay;
 
 /* Floats between one lane's memory and the next: one 64-byte cache line. The memories are powers of two and every lane
@@ -602,6 +633,7 @@ DAP_INLINE void dap_multi_delay_reset(dap_multi_delay *d) {
     dap_lib_one_pole_reset(&d->high_pass[l]);
   }
   d->filter_gain = 0.0f;
+  d->fade = 0; /* a crossfade between two reads of a cleared memory would add nothing */
 }
 
 /* mem: dap_multi_delay_floats(size, lanes) floats; lanes 1 to 4; style DAP_MULTI_DELAY_FILTERED or
@@ -609,12 +641,59 @@ DAP_INLINE void dap_multi_delay_reset(dap_multi_delay *d) {
 DAP_INLINE void dap_multi_delay_init(dap_multi_delay *d, float sample_rate, float *mem, int32_t size, uint32_t lanes,
                                      uint32_t style) {
   *d = (dap_multi_delay){ .sample_rate = sample_rate, .lanes = lanes, .style = style };
+  d->fade_length = (uint32_t)lroundf(DAP_DELAY_FADE * sample_rate);
+  if (d->fade_length < 1u) d->fade_length = 1u;
   for (uint32_t l = 0; l < lanes; ++l) {
     dap_lib_memory_init(&d->memory[l], mem + l * dap_multi_delay_lane_floats(size), size);
     d->last_frequency[l] = 2.0f;
     d->period[l] = dap_lib_min(100.0f, (float)(size - 1)); /* kDefaultPeriod */
   }
   dap_multi_delay_reset(d);
+}
+
+/* The period glide of Delay::processWithInput for one block, on one set of glide states: the frequency moves toward
+   frequency[l] with a 20 ms half-life, the period half the remaining way, and the block ramps it there. */
+DAP_INLINE void dap_multi_delay_glide(const dap_multi_delay *d, const float *frequency, float *last_frequency,
+                                      float *period, float *cur_period, float *d_period) {
+  const float tick_increment = 1.0f / (float)DAP_DELAY_BLOCK;
+  const float sample_rate = d->sample_rate;
+  float decay = dap_lib_f_exp_half((float)DAP_DELAY_BLOCK / (0.02f * sample_rate)); /* kDelayHalfLife */
+  float max_period = (float)dap_lib_memory_max_period(&d->memory[0]);
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    cur_period[l] = period[l];
+    last_frequency[l] = dap_lib_interpolate(frequency[l], last_frequency[l], decay);
+    float samples = sample_rate / last_frequency[l];
+    period[l] = dap_lib_clamp(samples, 3.0f, max_period);
+    period[l] = dap_lib_interpolate(cur_period[l], period[l], 0.5f);
+    d_period[l] = (period[l] - cur_period[l]) * tick_increment;
+  }
+}
+
+/* A time change's crossfade, this port's (Vital glides the period, which for a large change reads the memory many
+   times faster than it is written; see flanger.h): before dap_multi_delay_begin of a block, with the lanes' targets
+   before the change (old_frequency) and after it (frequency). The reads go on as they were, their glide state run on
+   toward the old targets (dap_multi_delay_begin_old, every block of the crossfade); new reads start from that state
+   scaled by the change of the targets, so they keep the glide's lag behind the targets, and each lane's read is
+   old + g (new - old) for DAP_DELAY_FADE, g a smoothstep, 3 t^2 - 2 t^3, which starts and ends with zero slope. The
+   faded read is what is fed back and what is heard; the crossfade's samples take dap_multi_delay_tick_fade. */
+DAP_INLINE void dap_multi_delay_fade(dap_multi_delay *d, const float *old_frequency, const float *frequency) {
+  const float sample_rate = d->sample_rate;
+  float max_period = (float)dap_lib_memory_max_period(&d->memory[0]);
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    d->old_last_frequency[l] = d->last_frequency[l];
+    d->old_period[l] = d->period[l];
+    /* The periods scale by the clamped targets' ratio, so a period held at the clamp maps onto the new target. */
+    float from = dap_lib_clamp(sample_rate / old_frequency[l], 3.0f, max_period);
+    float to = dap_lib_clamp(sample_rate / frequency[l], 3.0f, max_period);
+    d->last_frequency[l] *= frequency[l] / old_frequency[l];
+    d->period[l] = dap_lib_clamp(d->period[l] * (to / from), 3.0f, max_period);
+  }
+  d->fade = d->fade_length;
+}
+
+/* The old reads' glide for one block of a crossfade, toward old_frequency. */
+DAP_INLINE void dap_multi_delay_begin_old(dap_multi_delay *d, const float *old_frequency) {
+  dap_multi_delay_glide(d, old_frequency, d->old_last_frequency, d->old_period, d->old_cur_period, d->old_d_period);
 }
 
 /* The prologue of Delay::processWithInput for one 64-sample block: frequency[l] is lane l's target in Hz. The filter
@@ -630,16 +709,7 @@ DAP_INLINE void dap_multi_delay_begin(dap_multi_delay *d, const float *frequency
   d->cur_low = d->low_coefficient;
   d->cur_high = d->high_coefficient;
 
-  float decay = dap_lib_f_exp_half((float)DAP_DELAY_BLOCK / (0.02f * sample_rate)); /* kDelayHalfLife */
-  float max_period = (float)dap_lib_memory_max_period(&d->memory[0]);
-  for (uint32_t l = 0; l < d->lanes; ++l) {
-    d->cur_period[l] = d->period[l];
-    d->last_frequency[l] = dap_lib_interpolate(frequency[l], d->last_frequency[l], decay);
-    float samples = sample_rate / d->last_frequency[l];
-    d->period[l] = dap_lib_clamp(samples, 3.0f, max_period);
-    d->period[l] = dap_lib_interpolate(d->cur_period[l], d->period[l], 0.5f);
-    d->d_period[l] = (d->period[l] - d->cur_period[l]) * tick_increment;
-  }
+  dap_multi_delay_glide(d, frequency, d->last_frequency, d->period, d->cur_period, d->d_period);
   float w = dap_lib_clamp(wet, 0.0f, 1.0f);
   d->wet = dap_lib_f_equal_power_fade(w);
   d->dry = dap_lib_f_equal_power_fade_inverse(w);
@@ -674,6 +744,42 @@ DAP_INLINE void dap_multi_delay_tick(dap_multi_delay *d, const float *in, float 
   if (filtered) d->cur_filter_gain += d->d_filter_gain, d->cur_low += d->d_low, d->cur_high += d->d_high;
   for (uint32_t l = 0; l < d->lanes; ++l) {
     float read = dap_lib_memory_get(&d->memory[l], d->cur_period[l]);
+    float write;
+    if (filtered) {
+      float write_raw = dap_delay_saturate_large(in[l] + read * d->cur_feedback);
+      float low_pass_result = dap_lib_one_pole_tick_basic(&d->low_pass[l], write_raw * d->cur_filter_gain, d->cur_low);
+      float second_pass_result = dap_lib_one_pole_tick_basic(&d->high_pass[l], low_pass_result, d->cur_high);
+      write = low_pass_result - second_pass_result;
+    } else {
+      write = dap_lib_f_hard_tanh(in[l] + read * d->cur_feedback);
+    }
+    dap_lib_memory_push(&d->memory[l], dap_flush(write));
+    out[l] = d->cur_dry * in[l] + d->cur_wet * read;
+    d->cur_period[l] += d->d_period[l];
+  }
+}
+
+/* dap_multi_delay_tick during a crossfade, and on to the end of its block once it is over: each lane's read is
+   old + g (new - old) while the crossfade lasts. */
+DAP_INLINE void dap_multi_delay_tick_fade(dap_multi_delay *d, const float *in, float *out) {
+  int filtered = d->style == DAP_MULTI_DELAY_FILTERED, fading = d->fade != 0;
+  float g = 1.0f;
+  if (fading) {
+    float t = (float)(d->fade_length - d->fade + 1u) / (float)d->fade_length;
+    g = t * t * (3.0f - 2.0f * t);
+    d->fade--;
+  }
+  d->cur_feedback += d->d_feedback;
+  d->cur_wet += d->d_wet;
+  d->cur_dry += d->d_dry;
+  if (filtered) d->cur_filter_gain += d->d_filter_gain, d->cur_low += d->d_low, d->cur_high += d->d_high;
+  for (uint32_t l = 0; l < d->lanes; ++l) {
+    float read = dap_lib_memory_get(&d->memory[l], d->cur_period[l]);
+    if (fading) {
+      float old = dap_lib_memory_get(&d->memory[l], d->old_cur_period[l]);
+      read = old + g * (read - old);
+      d->old_cur_period[l] += d->old_d_period[l];
+    }
     float write;
     if (filtered) {
       float write_raw = dap_delay_saturate_large(in[l] + read * d->cur_feedback);

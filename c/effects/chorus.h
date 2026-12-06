@@ -31,20 +31,40 @@
    VERIFIED: the ranges and defaults above are those rows of synth_parameters.cpp; ChorusModule::init plugs them
    (createMonoModControl applies the exponential scale) and kValueOne into each delay's wet input.
 
-   Control rate: everything above is read at the start of each 64-sample block counted from the stream start; the
-   delays ramp wet, dry, feedback, period and filter across the block and the module ramps its own wet and dry, as
-   Vital does across a 64-sample process() call. Pairs switched off keep their state, as in Vital (getNextNumVoicePairs
-   calls a reset that the Delay does not implement). The state after init is Vital's after construction: LFO phase 0,
-   the chorus's wet and dry gains 0 (the first block fades in from silence), each delay at its construction state
-   (frequency 2 Hz, period 100 samples), so the delay times sweep in with the 20 ms half-life over roughly the first
-   0.15 s. A reset is what Vital's ChorusModule::enable(true) does: every delay's hardReset, and the wet and dry gains
-   restart from 0 (a 64-sample fade-in); the LFO and the period glides keep running. Vital's enable also processes one
-   sample first, which the port leaves out.
+   Control rate: everything above is read at the start of each 64-sample block counted from the stream start; the delays
+   ramp wet, dry, feedback, period and filter across the block and the module ramps its own wet and dry, as Vital does
+   across a 64-sample process() call. Pairs switched off keep their state, as in Vital (getNextNumVoicePairs calls a
+   reset that the Delay does not implement). The state after init is Vital's after construction: LFO phase 0, the
+   chorus's wet and dry gains 0 (the first block fades in from silence), each delay at its construction state (frequency
+   2 Hz, period 100 samples), so the delay times sweep in with the 20 ms half-life over roughly the first 0.15 s. A
+   reset is what Vital's ChorusModule::enable(true) does: every delay's hardReset, and the wet and dry gains restart
+   from 0 (a 64-sample fade-in); the LFO and the period glides keep running. Vital's enable also processes one sample
+   first, which the port leaves out.
+   Glides, this port's: wet, feedback, filterCutoff, filterSpread, modDepth, delay1 and delay2 move toward a new value
+   in two stages over 10 ms (c/lib/smooth.h's dap_smooth2, DAP_SMOOTH_SECONDS), stepped per sample and read once per
+   block (dap_delay_glide_block in delay.h): each block's ramp then ends where the glide is at the block's end. Each
+   glides in its own unit, linearly: the mix and the feedback (which changes sign, so no dB), the band's notes, the
+   delay times in seconds. The LFO rate keeps Vital's step (its jumps and turns score 1.03 and 1.37 at worst), and
+   voices too (an integer count: switching pairs re-voices the module, scored 64.92 / 663.60). Why: a jump reached the
+   output as one block's linear ramp, whose corners at the block's edges clicked: on 3d87fea tests/clicks.test.ts scored
+   wet 29.23 / 1.16 (jump / turn), feedback 9.03 / 1.03, filterSpread 7.90 / 1.00, modDepth 13.18 / 4.79, delay1 7.83 /
+   1.79 and delay2 4.65 / 1.38. Why read once per block rather than per sample: Vital computes the LFO, the delays'
+   targets and the band's coefficients per block, and the vector loop keeps that; along a two-stage glide the ramps'
+   corners are about a thirtieth of a jump's (the first block's slope is 3% of the jump over 64 samples instead of
+   100%), which already scores below 3.
+   VERIFIED (2026-12-07, bun scripts/click-scores.ts '^chorus$', jump / turn at worst): wet 1.68 / 1.07, feedback 1.04 /
+   1.00, filterCutoff 1.03 / 1.03, filterSpread 1.02 / 1.00, modDepth 2.77 / 4.82, delay1 1.45 / 1.78, delay2 1.93 /
+   1.39. A slow modDepth turn stays above 3 because the settings it passes through are louder than either end: the
+   sixteen lanes' delays set the phases in which the test tone's copies add up, and held at depth 0.15 the right
+   output's largest second difference is 1.48e-3, 3.7 times that of depth 0.5 or 0 (3.98e-4, 2.42e-4); the turn's own
+   peak, 1.92e-3, is 1.3 times the loudest held setting. With feedback 0.9 a modDepth turn from 1 to 0 scores 33.5 (29.6
+   on 3d87fea), its jump 1.14 against it: a delay time that changes inside a loop of gain 0.9 pitches the loop's content
+   on every pass, 24 times above the loudest held depth.
    Sample rate: ChorusModule never passes the host rate to its delays (idle processors, which
-   ProcessorRouter::setSampleRate skips; the module has no setSampleRate override, unlike DelayModule), so in Vital
-   they compute periods for 44,100 Hz times the oversampling, and at 48 kHz every delay time is 0.919 of its value.
-   The port runs them at the true rate, as the phaser port does with its filter; the oracle sets the delays' rate to
-   the recording's, which is what makes the recordings comparable. VERIFIED: the code path (processor_router.cpp
+   ProcessorRouter::setSampleRate skips; the module has no setSampleRate override, unlike DelayModule), so in Vital they
+   compute periods for 44,100 Hz times the oversampling, and at 48 kHz every delay time is 0.919 of its value. The port
+   runs them at the true rate, as the phaser port does with its filter; the oracle sets the delays' rate to the
+   recording's, which is what makes the recordings comparable. VERIFIED: the code path (processor_router.cpp
    setSampleRate iterates local_order_ only; addIdleProcessor does not add to it) and a probe on 2026-12-04 that built a
    ProcessorRouter with an idle MultiDelay, set the router to 48,000 Hz and read 44,100 from the delay.
    Memory: Vital's 4 delays of 15,361 samples (kMaxChorusDelay * kMaxSampleRate + 1) per lane, rounded to 16,384: 2 MiB
@@ -53,10 +73,20 @@
 
    VERIFIED: per tests/effects/chorus.test.ts, the port equals Vital's MultiDelays driven as ChorusModule drives them
    (tools/vital-oracle/cases/effects_composites.cpp) bit for bit on noise, a sine and a burst, with voice-pair changes
-   and a reset. With one pair, no feedback and clicks across one 0.25 Hz LFO cycle (modDepth 0.25, delays 1 and 10
-   ms), a sine fit of each lane's echo delay gives centers 409.19 and 841.26 samples (409 and 841 expected),
-   amplitudes 179.8 (180), a residual of 0.3 samples (30 to 42 for a fit at 0.2 or 0.3 Hz), a lag of 0.046 rad (the
-   20 ms glide), the right lane a quarter cycle ahead and the second voice half a cycle off within 3.1e-4 rad. */
+   and a reset; cases that change a gliding parameter replay through a build with DAP_DELAY_VITAL_CHANGES 1 (the glides
+   take no time), noise through the shipped module as well. With one pair, no feedback and clicks across one 0.25 Hz LFO
+   cycle (modDepth 0.25, delays 1 and 10 ms), a sine fit of each lane's echo delay gives centers 409.19 and 841.26
+   samples (409 and 841 expected), amplitudes 179.8 (180), a residual of 0.3 samples (30 to 42 for a fit at 0.2 or 0.3
+   Hz), a lag of 0.046 rad (the 20 ms glide), the right lane a quarter cycle ahead and the second voice half a cycle off
+   within 3.1e-4 rad.
+   VERIFIED (2026-12-07): this build renders bit for bit what 3d87fea renders with no events (Object.is per sample,
+   stereo noise at 0.7 with a 0.25 s tail, 3 s): at the defaults and with each parameter held at 0, 25, 75 and 100% of
+   its range, 37 renders, 11.5 million samples, through 3d87fea's wasm/effects/chorus.wasm (render() with the spec's
+   wasm overridden).
+   VERIFIED (scripts/ab.mjs against 3d87fea's build, 2026-12-07, Apple M5 Max under other agents' load (load average 8
+   to 15), 40 interleaved rounds of 1 s, median ns per sample, stereo noise, no events, Node 26.13.1 / Bun 1.4.3): 23.91
+   -> 24.40 / 22.78 -> 23.50 (x1.02 / x1.03; an earlier run of 20 rounds gave x0.95 / x0.95, so within the noise). At
+   rest each glide costs one dap_smooth2_next per block. The module grows from 16.0 to 17.6 KB. */
 #ifndef DAP_CHORUS_H
 #define DAP_CHORUS_H
 
@@ -80,13 +110,16 @@ enum {
 #define DAP_CHORUS_MAX_DELAY 0.02f         /* 2^-5.64386 s */
 
 typedef struct {
-  float wet, frequency, feedback, filter_cutoff, filter_spread, mod_depth, delay_1, delay_2;
+  float frequency;
   uint32_t voices;
 } dap_chorus_params;
+enum { DAP_CHORUS_GLIDE_WET, DAP_CHORUS_GLIDE_FEEDBACK, DAP_CHORUS_GLIDE_CUTOFF, DAP_CHORUS_GLIDE_SPREAD,
+       DAP_CHORUS_GLIDE_DEPTH, DAP_CHORUS_GLIDE_DELAY_1, DAP_CHORUS_GLIDE_DELAY_2, DAP_CHORUS_GLIDES };
 
 typedef struct {
   float sample_rate;
   dap_chorus_params next; /* set since the last block boundary */
+  dap_smooth2 glide[DAP_CHORUS_GLIDES]; /* the continuous parameters but the LFO rate */
   float phase;            /* the LFO, cycles in [0, 1) */
   float wet, dry;         /* ChorusModule's wet_ and dry_: the latest block's targets */
   float cur_wet, cur_dry, d_wet, d_dry;
@@ -102,16 +135,21 @@ DAP_INLINE uint32_t dap_chorus_floats(void) {
 
 DAP_INLINE void dap_chorus_set(dap_chorus *c, uint32_t param, float value) {
   dap_chorus_params *n = &c->next;
+  dap_smooth2 *g = c->glide;
   switch (param) {
-    case DAP_CHORUS_WET: n->wet = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_CHORUS_WET: dap_smooth2_set(&g[DAP_CHORUS_GLIDE_WET], dap_clamp(value, 0.0f, 1.0f)); break;
     case DAP_CHORUS_FREQUENCY: n->frequency = dap_clamp(value, 0.015625f, 8.0f); break;
-    case DAP_CHORUS_FEEDBACK: n->feedback = dap_clamp(value, -0.95f, 0.95f); break;
-    case DAP_CHORUS_FILTER_CUTOFF: n->filter_cutoff = dap_clamp(value, 8.0f, 136.0f); break;
-    case DAP_CHORUS_FILTER_SPREAD: n->filter_spread = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_CHORUS_FEEDBACK: dap_smooth2_set(&g[DAP_CHORUS_GLIDE_FEEDBACK], dap_clamp(value, -0.95f, 0.95f)); break;
+    case DAP_CHORUS_FILTER_CUTOFF: dap_smooth2_set(&g[DAP_CHORUS_GLIDE_CUTOFF], dap_clamp(value, 8.0f, 136.0f)); break;
+    case DAP_CHORUS_FILTER_SPREAD: dap_smooth2_set(&g[DAP_CHORUS_GLIDE_SPREAD], dap_clamp(value, 0.0f, 1.0f)); break;
     case DAP_CHORUS_VOICES: n->voices = (uint32_t)(dap_clamp(value, 1.0f, (float)DAP_CHORUS_PAIRS) + 0.5f); break;
-    case DAP_CHORUS_MOD_DEPTH: n->mod_depth = dap_clamp(value, 0.0f, 1.0f); break;
-    case DAP_CHORUS_DELAY_1: n->delay_1 = dap_clamp(value, DAP_CHORUS_MIN_DELAY, DAP_CHORUS_MAX_DELAY); break;
-    case DAP_CHORUS_DELAY_2: n->delay_2 = dap_clamp(value, DAP_CHORUS_MIN_DELAY, DAP_CHORUS_MAX_DELAY); break;
+    case DAP_CHORUS_MOD_DEPTH: dap_smooth2_set(&g[DAP_CHORUS_GLIDE_DEPTH], dap_clamp(value, 0.0f, 1.0f)); break;
+    case DAP_CHORUS_DELAY_1:
+      dap_smooth2_set(&g[DAP_CHORUS_GLIDE_DELAY_1], dap_clamp(value, DAP_CHORUS_MIN_DELAY, DAP_CHORUS_MAX_DELAY));
+      break;
+    case DAP_CHORUS_DELAY_2:
+      dap_smooth2_set(&g[DAP_CHORUS_GLIDE_DELAY_2], dap_clamp(value, DAP_CHORUS_MIN_DELAY, DAP_CHORUS_MAX_DELAY));
+      break;
     default: break;
   }
 }
@@ -120,14 +158,17 @@ DAP_INLINE void dap_chorus_set(dap_chorus *c, uint32_t param, float value) {
 DAP_INLINE void dap_chorus_reset(dap_chorus *c) {
   c->wet = c->dry = 0.0f;
   for (uint32_t i = 0; i < DAP_CHORUS_PAIRS; ++i) dap_multi_delay_reset(&c->delays[i]);
+  for (int k = 0; k < DAP_CHORUS_GLIDES; ++k) dap_smooth2_reset(&c->glide[k]);
 }
 
 /* mem: dap_chorus_floats() floats. */
 DAP_INLINE void dap_chorus_init(dap_chorus *c, float sample_rate, float *mem) {
   *c = (dap_chorus){ .sample_rate = sample_rate };
-  c->next = (dap_chorus_params){ .wet = 0.5f, .frequency = 0.125f, .feedback = 0.4f, .filter_cutoff = 60.0f,
-                                 .filter_spread = 1.0f, .mod_depth = 0.5f, .delay_1 = 0.001953125f,
-                                 .delay_2 = 0.0078125f, .voices = DAP_CHORUS_PAIRS };
+  c->next = (dap_chorus_params){ .frequency = 0.125f, .voices = DAP_CHORUS_PAIRS };
+  static const float initial[DAP_CHORUS_GLIDES] = { 0.5f, 0.4f, 60.0f, 1.0f, 0.5f, 0.001953125f, 0.0078125f };
+  static const float snap[DAP_CHORUS_GLIDES] = { 1e-6f, 1e-6f, 1e-4f, 1e-6f, 1e-6f, 1e-9f, 1e-9f };
+  float a = dap_smooth_coefficient2(DAP_DELAY_GLIDE_SECONDS, sample_rate);
+  for (int k = 0; k < DAP_CHORUS_GLIDES; ++k) dap_smooth2_init(&c->glide[k], initial[k], a, snap[k]);
   uint32_t floats = dap_multi_delay_floats(DAP_CHORUS_DELAY_SAMPLES, DAP_MULTI_DELAY_LANES);
   for (uint32_t i = 0; i < DAP_CHORUS_PAIRS; ++i)
     dap_multi_delay_init(&c->delays[i], sample_rate, mem + i * floats, DAP_CHORUS_DELAY_SAMPLES, DAP_MULTI_DELAY_LANES,
@@ -138,14 +179,17 @@ DAP_INLINE void dap_chorus_init(dap_chorus *c, float sample_rate, float *mem) {
 DAP_INLINE void dap_chorus_begin(dap_chorus *c) {
   static const float right_offset[4] = { 0.0f, 0.25f, 0.0f, 0.25f }, voice_offset[4] = { 0.0f, 0.0f, 0.5f, 0.5f };
   const dap_chorus_params *n = &c->next;
+  float glide[DAP_CHORUS_GLIDES];
+  for (int k = 0; k < DAP_CHORUS_GLIDES; ++k) glide[k] = dap_delay_glide_block(&c->glide[k]);
+  const float delay_1 = glide[DAP_CHORUS_GLIDE_DELAY_1], delay_2 = glide[DAP_CHORUS_GLIDE_DELAY_2];
   float delta_phase = (n->frequency * (float)DAP_DELAY_BLOCK) * (1.0f / c->sample_rate);
   c->phase = dap_lib_mod(c->phase + delta_phase);
 
   uint32_t voices = n->voices;
   c->voices = voices;
-  const float delay_time[4] = { n->delay_1, n->delay_1, n->delay_2, n->delay_2 };
-  float average_delay = (n->delay_1 + n->delay_2) * 0.5f;
-  float mod_depth = n->mod_depth * 0.03f; /* kMaxChorusModulation */
+  const float delay_time[4] = { delay_1, delay_1, delay_2, delay_2 };
+  float average_delay = (delay_1 + delay_2) * 0.5f;
+  float mod_depth = glide[DAP_CHORUS_GLIDE_DEPTH] * 0.03f; /* kMaxChorusModulation */
   for (uint32_t i = 0; i < voices; ++i) {
     float pair_offset = (float)i * 0.25f / (float)voices;
     float delay_t = i > 0 ? (float)i / ((float)voices - 1.0f) : 0.0f;
@@ -156,13 +200,14 @@ DAP_INLINE void dap_chorus_begin(dap_chorus *c) {
       float delay = mod * mod_depth + dap_lib_interpolate(delay_time[l], average_delay, delay_t);
       frequency[l] = 1.0f / dap_lib_max(0.00001f, delay);
     }
-    dap_multi_delay_begin(&c->delays[i], frequency, 1.0f, n->feedback, n->filter_cutoff, n->filter_spread);
+    dap_multi_delay_begin(&c->delays[i], frequency, 1.0f, glide[DAP_CHORUS_GLIDE_FEEDBACK],
+                          glide[DAP_CHORUS_GLIDE_CUTOFF], glide[DAP_CHORUS_GLIDE_SPREAD]);
   }
 
   const float tick_increment = 1.0f / (float)DAP_DELAY_BLOCK;
   c->cur_wet = c->wet;
   c->cur_dry = c->dry;
-  float wet_value = dap_lib_clamp(n->wet, 0.0f, 1.0f);
+  float wet_value = dap_lib_clamp(glide[DAP_CHORUS_GLIDE_WET], 0.0f, 1.0f);
   c->wet = dap_lib_f_equal_power_fade(wet_value);
   c->dry = dap_lib_f_equal_power_fade_inverse(wet_value);
   c->d_wet = (c->wet - c->cur_wet) * tick_increment;

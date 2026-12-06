@@ -27,8 +27,9 @@ static dap_svf_filter4 *groups;
 
 static int init_cores(float sample_rate, uint32_t channels, const dap_lib_lookup *lookup) {
   uint32_t count = (channels + 3u) / 4u;
-  if (!(groups = dap_alloc(count * sizeof(dap_svf_filter4)))) return DAP_E_MEMORY;
-  for (uint32_t g = 0; g < count; g++) dap_svf_filter4_init(&groups[g], sample_rate, lookup);
+  dap_vital_controls *controls = dap_alloc(count * sizeof *controls);
+  if (!controls || !(groups = dap_alloc(count * sizeof(dap_svf_filter4)))) return DAP_E_MEMORY;
+  for (uint32_t g = 0; g < count; g++) dap_svf_filter4_init(&groups[g], sample_rate, lookup, &controls[g]);
   return DAP_OK;
 }
 static void rate_group(uint32_t g, uint32_t s) { dap_svf_filter_rate(&groups[g].s, base_rate, s); }
@@ -47,8 +48,9 @@ static dap_svf_filter *st;
 #define CORE0 (&st[0])
 
 static int init_cores(float sample_rate, uint32_t channels, const dap_lib_lookup *lookup) {
-  if (!(st = dap_alloc(channels * sizeof(dap_svf_filter)))) return DAP_E_MEMORY;
-  for (uint32_t c = 0; c < channels; c++) dap_svf_filter_init(&st[c], sample_rate, lookup);
+  dap_vital_controls *controls = dap_alloc(channels * sizeof *controls);
+  if (!controls || !(st = dap_alloc(channels * sizeof(dap_svf_filter)))) return DAP_E_MEMORY;
+  for (uint32_t c = 0; c < channels; c++) dap_svf_filter_init(&st[c], sample_rate, lookup, &controls[c]);
   return DAP_OK;
 }
 static void rate_group(uint32_t g, uint32_t s) {

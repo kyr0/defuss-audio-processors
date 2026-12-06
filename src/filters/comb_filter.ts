@@ -4,7 +4,8 @@ import { defineProcessor } from '../processor.ts';
 /** Comb and flanger filter ported from Vital: a delay of one period of `cutoff` (Hz) fed back through a lowpass/highpass
  * blend or a band around the cutoff. `style` picks feedback (comb, positive or negative flange) and filter shape;
  * `resonance` sets the feedback (for the comb styles 0.5 is none), `blend` (0 to 2) the filter mix or band width and
- * `transpose` (semitones) shifts the filters against the cutoff. Changes apply every 64 samples. */
+ * `transpose` (semitones) shifts the filters against the cutoff. Changes start every 64 samples and glide: `cutoff`
+ * over 31.8 ms, as Vital smooths a filter cutoff, `resonance`, `blend` and `transpose` over 10 ms. */
 export const combFilter = defineProcessor({
   name: 'comb_filter',
   wasm: new URL('../../wasm/filters/comb_filter.wasm', import.meta.url),

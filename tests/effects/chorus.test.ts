@@ -1,14 +1,34 @@
 import { describe, expect, test } from 'bun:test';
+import { copyFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { chorus } from '../../src/effects/chorus.ts';
+import { defineProcessor } from '../../src/processor.ts';
+import { compileWasm } from '../cc.ts';
+import { jumpScores } from '../click.ts';
 import { SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase } from '../vital.ts';
 
 const { spec } = chorus;
 
+/** The module with parameter changes applied at the next block as in Vital's recordings (DAP_DELAY_VITAL_CHANGES: the
+ * glides take no time), copied to its own file, as render() caches modules by URL. */
+const vitalBuild = (() => {
+  const { wasm, stderr } = compileWasm('wasm/effects/chorus.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG',
+    '-DDAP_DELAY_VITAL_CHANGES=1']);
+  const file = wasm.replace(/chorus\.wasm$/, 'chorus-vital.wasm');
+  copyFileSync(wasm, file);
+  return { stderr, processor: defineProcessor({ ...spec, wasm: pathToFileURL(file) }) };
+})();
+const GLIDES = /^(wet|feedback|filterCutoff|filterSpread|modDepth|delay1|delay2)$/;
+
+/** A recorded case through the build with Vital's changes, and through the shipped module when it changes no gliding
+ * parameter. */
 const replay = async (name: string) => {
   const f = fixture('effects/chorus', name);
   const tail = (f.json.frames - f.input![0]!.length) / SR;
-  return { f, out: await chorus.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events, tail }) };
+  const options = { sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events, tail };
+  const glided = f.json.events.some((e) => GLIDES.test(e.param));
+  return { f, out: await vitalBuild.processor.render(options), shipped: glided ? null : await chorus.render(options) };
 };
 
 /** Least-squares fit of c + a sin(2 pi hz t + phi) to (t, y): [c, a, phi, rms residual]. */
@@ -30,19 +50,44 @@ function fitSine(t: number[], y: number[], hz: number): [number, number, number,
 }
 
 describe('chorus (Vital port)', () => {
+  test('the test build compiles without warnings', () => expect(vitalBuild.stderr).toBe(''));
+
   // Vital's arithmetic in Vital's order on Vital's delays; libm only in sinf (the LFO) and powf, tanf (the band's
-  // coefficients), which agree on these cases: equal bit for bit, voice-pair changes included.
+  // coefficients), which agree on these cases: equal bit for bit, voice-pair changes included. The sine case changes
+  // gliding parameters, so it replays through the build with Vital's changes only; noise runs through both builds.
   for (const name of ['noise', 'sine'])
     test(`${name}: equals Vital's output`, async () => {
-      const { f, out } = await replay(name);
+      const { f, out, shipped } = await replay(name);
       await expectFixture(out, f, 0);
+      if (name === 'noise') await expectFixture(shipped!, f, 0);
     });
 
   test("burst: equals Vital's output through a reset", async () => {
-    // render() takes no reset event, so the case runs on the module's exports in the oracle's 64-sample blocks.
+    // render() takes no reset event, so the case runs on the module's exports in the oracle's 64-sample blocks, through
+    // the build with Vital's changes (the case changes modDepth).
     const f = fixture('effects/chorus', 'burst');
     const input = f.input!.map((c) => Float32Array.from({ length: f.json.frames }, (_, i) => c[i] ?? 0));
-    await expectFixture(runCase(spec, await chorus.load(), { ...f, input }), f, 0);
+    await expectFixture(runCase(spec, await vitalBuild.processor.load(), { ...f, input }), f, 0);
+  });
+
+  // Requested 2026-12-06 (plans/2026-12-06_22-30_clicks-everywhere.md): no click when a parameter jumps or turns. Vital
+  // ramps wet, feedback and the band filter linearly across each 64-sample block and reads the delay times once per
+  // block, so a jump left corners at the block's edges: on 3d87fea wet scored 29.23, feedback 9.03, filterSpread 7.90,
+  // delay1 7.83, delay2 4.65 and modDepth 13.18 (tests/clicks.test.ts). Each now glides in two stages over 10 ms, read
+  // once per block (c/effects/chorus.h). Measured 2026-12-07, jump / turn at worst: wet 1.68 / 1.07, feedback 1.04 / 1.00,
+  // filterCutoff 1.03 / 1.03, filterSpread 1.02 / 1.00, delay1 1.45 / 1.78, delay2 1.93 / 1.39, modDepth 2.77 / 4.82.
+  // A slow modDepth turn passes through settings louder than either end (held at depth 0.15 the right output's largest
+  // second difference is 3.7 times the ends'), so only its jump is held below 3 here.
+  test('jumps and 100 ms turns of every continuous parameter but voices score below 3 (jumpScores)', async () => {
+    for (const q of spec.params) {
+      if (q.name === 'voices') continue;
+      const at = (u: number) => q.min + u * (q.max - q.min);
+      for (const [from, to] of [[q.default, at(0)], [q.default, at(0.25)], [q.default, at(0.75)], [q.default, at(1)], [at(0), at(1)], [at(1), at(0)]]) {
+        const { jump, turn } = await jumpScores(chorus, q.name, from!, to!);
+        const ok = { jump: jump < 3, turn: q.name === 'modDepth' || turn < 3 };
+        expect({ param: q.name, from, to, ...ok }).toEqual({ param: q.name, from, to, jump: true, turn: true });
+      }
+    }
   });
 
   // One voice pair, no feedback, fully wet: each lane is the input delayed by D (1 + sin(2 pi p) / 2) + base, D =

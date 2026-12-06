@@ -4,7 +4,8 @@ import { defineProcessor } from '../processor.ts';
 /** Vital's phaser effect, stereo in and out: its phaser filter swept by an internal triangle LFO around `center` (a
  * MIDI note, Hz = 8.1758 * 2^(note / 12)) by +-`modDepth` semitones at `rate` Hz, the channels' LFOs `phaseOffset`
  * of a cycle apart, crossfaded with the dry signal by `mix`. Changes apply every 64 samples; `center` glides as Vital
- * smooths it (a 5 Hz one-pole in notes), `mix`, `phaseOffset` and `feedback` with a 10 ms one-pole, `blend` with 20 ms. */
+ * smooths it (a 5 Hz one-pole in notes), `mix`, `phaseOffset`, `feedback` and `modDepth` with a 10 ms two-stage glide
+ * that starts and ends without a corner, `blend` with 20 ms. */
 export const phaser = defineProcessor({
   name: 'phaser',
   wasm: new URL('../../wasm/effects/phaser.wasm', import.meta.url),
