@@ -210,3 +210,12 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T14:22:21Z s=b1183a63 FINDING site/index.html, THIRD_PARTY.txt learn=none: license record kept with the asset
 2026-12-06T16:16:23Z s=b1183a63 FINDING c/effects/exciter.h:dap_exciter_process, follower mean square learn=none: derived from the decay rate; subnormal cost depends on the CPU, not observable in these tests
 2026-12-06T16:16:23Z s=b1183a63 FINDING site/catalog.ts PRESETS exciter, CARD_INPUTS learn=none: demo settings by the user's choice; recorded in the preset's comment
+2026-12-06T18:08:40Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:25-27 T06 learn=none: plan prose reviewed against PROSE.md and the probe outputs; no mechanical check for a claim's wording
+2026-12-06T18:08:40Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 6 B01/P learn=none: plan prose reviewed against PROSE.md and the probe outputs; no mechanical check for a claim's wording
+2026-12-06T18:08:40Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 2 B01 learn=none: plan prose reviewed against PROSE.md and the probe outputs; no mechanical check for a claim's wording
+2026-12-06T18:08:40Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 1 P learn=none: plan prose reviewed against PROSE.md and the probe outputs; no mechanical check for a claim's wording
+2026-12-06T18:08:40Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 3 R/P learn=none: plan prose reviewed against PROSE.md and the probe outputs; no mechanical check for a claim's wording
+2026-12-06T18:22:35Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 1 L04 learn=none: a page table against a probe log; no mechanical check
+2026-12-06T18:22:35Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 1 P03/B03 learn=none: page precision
+2026-12-06T18:22:35Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:P1/M1 against decision 2 L03 learn=none: plan logic; M1's test will encode it
+2026-12-06T18:22:35Z s=4f09d0b7 FINDING plans/2026-12-06_17-57_sound-controls-speed.md:section 5 P02/B03 learn=none: page precision
