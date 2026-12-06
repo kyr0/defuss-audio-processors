@@ -13,6 +13,8 @@ import { transferMarkup } from './transfer.ts';
 import { stepsMarkup, xyMarkup } from './pads.ts';
 import { resonanceDb } from './units.ts';
 import { highlighter } from './highlight.ts';
+import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
+import { OSCILLATORS } from './pulse.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
@@ -262,6 +264,9 @@ export function controls(card: Card): { rack: string; events: string } {
     const buffer = knob(id, { name: c.name, default: c.default, min: 0, max: c.max, unit: 's' }, size, 'data-capacity title="Buffer size, fixed when a run starts"');
     rack.push(rack.some((g) => g.startsWith('<fieldset')) ? `<fieldset class="dap-group"><legend>Buffer</legend>${buffer}</fieldset>` : buffer);
   }
+  // The oscillators play a pulsed note pattern by default, a steady tone with this switch off (site/pulse.ts).
+  if (OSCILLATORS.has(spec.name))
+    events.push(`<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${id}-auto" data-auto checked /><label for="${id}-auto">pattern pulsed</label></div>`);
   // Live, these cards play Render's event pattern too, until this switch stops it (site/processor-card.ts).
   if (events.length && PATTERNED.has(spec.name))
     events.push(`<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${id}-auto" data-auto checked /><label for="${id}-auto">play the pattern live</label></div>`);
@@ -453,34 +458,21 @@ export function renderCard(card: Card): string {
   const { rack, events } = spec ? controls(card) : { rack: toolControls(card), events: '' };
 
   return `<article class="card dap-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}"${spec ? ` data-inputs="${spec.inputs ?? 2}" data-outputs="${spec.outputs ?? 2}"` : ''}>
-<div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title"><h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions"><button class="btn" data-variant="outline" data-size="sm" type="button" data-action="offline">${ICON('cpu')} <span>Render offline demo</span></button><button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
+<div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title">${moduleIcon(card, 'dap-module-icon dap-card-icon')}<h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions"><button class="btn" data-variant="outline" data-size="sm" type="button" data-action="offline">${ICON('cpu')} <span>Render offline demo</span></button><button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
 <div class="card-content dap-card-body">${screens(card)}${routing(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
 <div class="card-footer dap-card-foot"><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;
 }
 
 /** The sections of the page and the index links of the header. */
-/** The sections' pictures: line drawings in the theme's colours, 64 units square. */
-const SECTION_ICONS: Record<string, string> = {
-  // a sine and the same wave clipped
-  effects: '<path d="M4 32c6-20 14-20 20 0s14 20 20 0 14-20 16-8" class="dap-icon-a"/><path d="M4 40h6l4-14h12l4 14h12l4-14h12l2 8" class="dap-icon-b"/>',
-  // a lowpass response with its resonance, over a frequency axis
-  filters: '<path d="M6 54h52M6 10v44" class="dap-icon-axis"/><path d="M8 26h22c6 0 8-10 12-10s6 14 8 22 4 14 6 16" class="dap-icon-a"/><circle cx="42" cy="16" r="3" class="dap-icon-b"/>',
-  // an envelope's attack, decay, sustain and release over an LFO
-  modulators: '<path d="M6 52l10-38 10 16h14l12 22" class="dap-icon-a"/><path d="M6 40c5-8 9-8 13 0s8 8 13 0 8-8 13 0 8 8 13 0" class="dap-icon-b"/>',
-  // a saw and a square, the oscillators' waves
-  producers: '<path d="M6 28l14-14v14l14-14v14l14-14v14l10-10" class="dap-icon-a"/><path d="M6 50V38h12v12h12V38h12v12h12V38" class="dap-icon-b"/>',
-  // three faders
-  utilities: '<path d="M16 8v48M32 8v48M48 8v48" class="dap-icon-axis"/><rect x="10" y="34" width="12" height="7" rx="2" class="dap-icon-a"/><rect x="26" y="16" width="12" height="7" rx="2" class="dap-icon-b"/><rect x="42" y="40" width="12" height="7" rx="2" class="dap-icon-a"/>',
-  // a spectrum and its peak line
-  analysis: '<path d="M8 56V40M16 56V28M24 56V34M32 56V18M40 56V30M48 56V42M56 56V48" class="dap-icon-a"/><path d="M6 36l10-12 8 6 8-16 8 12 8 8 8 6" class="dap-icon-b"/>',
-};
-const sectionIcon = (id: string) => `<svg class="dap-section-icon" viewBox="0 0 64 64" aria-hidden="true">${SECTION_ICONS[id] ?? ''}</svg>`;
+const sectionIcon = (id: string) => icon(SECTION_ICONS[id] ?? '', 'dap-section-icon');
+/** A module's picture (site/icons.ts), at the size `cls` gives it. */
+const moduleIcon = (card: Card, cls: string) => icon(MODULE_ICONS[card.path] ?? '', cls);
 
 /** A module's card in its section's list: name, channels, a Demo button top right (requested 2026-12-06), what it
  * does and its import line, all one link; the button is a span, as a link holds no button. */
 function moduleLink(card: Card): string {
-  return `<a class="card dap-module-link" href="#/${card.path}" data-router-link><span class="dap-module-head"><span class="dap-card-title"><span class="card-title">${card.name}</span><span class="badge" data-variant="outline">${channels(card)}</span></span><span class="btn dap-demo" data-size="sm" aria-hidden="true">Demo ${ICON('arrow-right')}</span></span><span class="card-description">${esc(card.description)}</span><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></a>`;
+  return `<a class="card dap-module-link" href="#/${card.path}" data-router-link>${moduleIcon(card, 'dap-module-icon')}<span class="dap-module-text"><span class="dap-module-head"><span class="dap-card-title"><span class="card-title">${card.name}</span><span class="badge" data-variant="outline">${channels(card)}</span></span><span class="btn dap-demo" data-size="sm" aria-hidden="true">Demo ${ICON('arrow-right')}</span></span><span class="card-description">${esc(card.description)}</span><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></span></a>`;
 }
 
 /** The module browser under the hero (requested 2026-12-06): the sections as big links, a section as its modules'

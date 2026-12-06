@@ -4,6 +4,8 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { catalog, controls, renderBrowser, renderCard } from '../../site/catalog.ts';
+import { MODULE_ICONS } from '../../site/icons.ts';
+import { OSCILLATORS } from '../../site/pulse.ts';
 import { grouped } from '../../site/layouts.ts';
 
 const root = join(import.meta.dir, '../..');
@@ -162,6 +164,13 @@ describe('docs catalog', () => {
     const home = browser.slice(0, browser.indexOf('<template'));
     for (const g of new Set(cards.map((c) => c.group))) expect(home).toContain(`class="btn dap-see-all" data-size="sm" href="#/${g}"`);
     for (const card of cards) expect(home).toContain(`<a class="badge" data-variant="secondary" href="#/${card.path}" data-router-link>`);
+    // each module has its own picture, in front of its link and its card's title (requested 2026-12-06)
+    for (const card of cards) expect(`${card.path} ${(MODULE_ICONS[card.path] ?? '').length > 0}`).toBe(`${card.path} true`);
+    expect(new Set(cards.map((c) => MODULE_ICONS[c.path])).size).toBe(cards.length);
+    expect(browser.match(/class="dap-module-icon"/g)!.length).toBe(cards.length);
+    // the oscillators' cards have the pattern switch, on by default
+    for (const card of cards.filter((c) => c.group === 'producers' && OSCILLATORS.has(c.name)))
+      expect(renderCard(card)).toContain('data-auto checked /><label for="producers-' + card.name + '-auto">pattern pulsed</label>');
     // each module link carries a Demo button (requested 2026-12-06)
     expect(browser.match(/class="btn dap-demo"/g)!.length).toBe(cards.length);
     // the page starts on the sections: no card's controls outside a template

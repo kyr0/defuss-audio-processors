@@ -205,3 +205,6 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T13:56:48Z s=b1183a63 FINDING site/site.css:filled buttons, .dap-card-actions live pressed rule learn=none: a colour, not a requirement a test should pin; probed in the browser
 2026-12-06T13:56:48Z s=b1183a63 FINDING site/index.html, site/app.ts:data-scroll-modules learn=none: scroll target probed; e2e covers the routes it no longer uses
 2026-12-06T13:56:48Z s=b1183a63 FINDING site/catalog.ts:renderCard learn=none: layout request; e2e exercises every card's buttons
+2026-12-06T14:22:21Z s=b1183a63 FINDING site/processor-card.ts:live, oscillator pattern tick learn=none: live timing through rAF; probed in the browser, the offline pattern is pinned by tests/site/pulse.test.ts
+2026-12-06T14:22:21Z s=b1183a63 FINDING site/site.css:.dap-module-link .dap-import learn=none: presentation
+2026-12-06T14:22:21Z s=b1183a63 FINDING site/index.html, THIRD_PARTY.txt learn=none: license record kept with the asset

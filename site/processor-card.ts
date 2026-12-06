@@ -17,6 +17,7 @@ import { compressorCurve } from './curves.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
 import { bindSteps, bindXY } from './pads.ts';
 import { tapeSpeed, transientHit } from './previews.ts';
+import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
 import { db, dbResonance, eqQ, eqResonance, hzNote, noteHz, resonanceDb, undb } from './units.ts';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
@@ -568,6 +569,33 @@ export class ProcessorCard extends Card {
         inner?.();
       };
     }
+    // The oscillators' pulsed pattern (site/pulse.ts) follows the knobs as it plays; switched off, the steady tone.
+    if (OSCILLATORS.has(spec.name)) {
+      const start = ctx.currentTime, inner = tick;
+      // what was last sent: a knob turned mid-step sends its own value (processor-card's changed), so a change of
+      // the knobs sends the pattern's values again, as a change of step or gate does
+      let sent = '';
+      const steady = () => {
+        const p = this.params();
+        live.control.set('note', p.note!);
+        live.control.set('level', p.level!);
+        sent = '';
+      };
+      autoSwitch?.addEventListener('change', steady);
+      stops.push(() => autoSwitch?.removeEventListener('change', steady));
+      tick = () => {
+        if (autoSwitch?.checked !== false) {
+          const p = this.params(), at = pulseAt({ note: p.note!, level: p.level! }, ctx.currentTime - start);
+          const now = `${at.note} ${at.level} ${p.note} ${p.level}`;
+          if (now !== sent) {
+            live.control.set('note', at.note);
+            live.control.set('level', at.level);
+            sent = now;
+          }
+        }
+        inner?.();
+      };
+    }
     this.say(`Live at ${ctx.sampleRate / 1000} kHz in an AudioWorklet · ${this.input()}`);
     if (route) {
       const r = route, inner = tick;
@@ -638,7 +666,8 @@ export class ProcessorCard extends Card {
     const t0 = performance.now();
     let out = await processor.render({
       sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
-      events: pattern(spec.name, seconds), sample, tail,
+      events: OSCILLATORS.has(spec.name) ? (this.el.querySelector<HTMLInputElement>('[data-auto]')?.checked !== false
+        ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : []) : pattern(spec.name, seconds), sample, tail,
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
     // The pitch shifter's output comes `latency` frames late; dropping them lines it up with the input, so the on/off

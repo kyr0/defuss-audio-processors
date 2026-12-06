@@ -160,19 +160,25 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-section-card .dap-chips a { position: relative; z-index: 1; }
 .dap-section-card .dap-chips a:hover { background: var(--primary); color: var(--primary-foreground); }
 .dap-section-card:has(.dap-see-all:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
-.dap-section-icon { inline-size: 5.5rem; block-size: 5.5rem; fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.dap-section-icon .dap-icon-a { stroke: var(--primary); filter: drop-shadow(0 0 4px color-mix(in oklch, var(--primary) 60%, transparent)); }
-.dap-section-icon .dap-icon-b { stroke: var(--dap-magenta); filter: drop-shadow(0 0 4px color-mix(in oklch, var(--dap-magenta) 60%, transparent)); }
-.dap-section-icon .dap-icon-axis { stroke: var(--muted-foreground); stroke-width: 2; opacity: 0.5; }
+.dap-section-icon, .dap-module-icon { inline-size: 5.5rem; block-size: 5.5rem; flex: none; fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.dap-module-icon { inline-size: 3.5rem; block-size: 3.5rem; }
+.dap-card-icon { inline-size: 2rem; block-size: 2rem; stroke-width: 4; }
+:is(.dap-section-icon, .dap-module-icon) .dap-icon-a { stroke: var(--primary); filter: drop-shadow(0 0 4px color-mix(in oklch, var(--primary) 60%, transparent)); }
+:is(.dap-section-icon, .dap-module-icon) .dap-icon-b { stroke: var(--dap-magenta); filter: drop-shadow(0 0 4px color-mix(in oklch, var(--dap-magenta) 60%, transparent)); }
+:is(.dap-section-icon, .dap-module-icon) .dap-icon-axis { stroke: var(--muted-foreground); stroke-width: 2; opacity: 0.5; }
+:is(.dap-section-icon, .dap-module-icon) .dap-icon-bar { stroke-width: 7; stroke-linecap: butt; }
+:is(.dap-section-icon, .dap-module-icon) .dap-icon-dash { stroke-dasharray: 4 5; stroke-width: 2.5; }
+:is(.dap-section-icon, .dap-module-icon) .dap-icon-dot { fill: var(--dap-magenta); stroke: none; }
 .dap-section-text { display: grid; gap: 0.6rem; min-width: 0; }
 .dap-section-title { font-size: clamp(1.6rem, 3vw, 2.2rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
 .dap-section-blurb { color: var(--muted-foreground); }
-.dap-module-link { display: grid; gap: 0.6rem; align-content: start; padding: 1.25rem 1.5rem; }
+.dap-module-link { display: grid; grid-template-columns: auto 1fr; gap: 1.25rem; align-items: start; padding: 1.25rem 1.5rem; }
+.dap-module-text { display: grid; gap: 0.6rem; align-content: start; min-width: 0; }
 .dap-module-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
 .dap-demo { flex: none; pointer-events: none; }
 .dap-module-link:hover .dap-demo, .dap-module-link:focus-visible .dap-demo { box-shadow: 0 0 18px -4px var(--primary); }
 .dap-module-link .card-description { color: var(--muted-foreground); font-size: 0.875rem; line-height: 1.5; }
-.dap-module-link .dap-import { margin-top: 0; }
+.dap-module-link .dap-import { margin-top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* a link: no scrollbar inside */
 .dap-browser-view > .dap-card { max-width: 56rem; }
 .dap-eyebrow { color: var(--dap-magenta); font: 600 0.8125rem/1 var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; }
 .dap-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
@@ -306,3 +312,5 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 /* tachos in cards carry a word, not a note name: a smaller label than the tuner's */
 .dap-card .tacho:not([data-tacho='tuner']) .tacho-label { font-size: 0.95rem; letter-spacing: 0; }
 .dap-card .tacho { --tacho-size: 11rem; }
+/* the header's link to the repository: GitHub's mark (Octicons, MIT; THIRD_PARTY.txt) */
+.dap-github { inline-size: 1.25rem; block-size: 1.25rem; }

@@ -109,6 +109,7 @@ docs/vendor/licenses/)
   docs/vendor/shadcn/ with its NOTICE.txt; its core embeds defuss-query 0.2.0 and defuss-morph 0.2.0 (MIT).
   defuss-dom-router 0.1.1, MIT, Copyright 2019-2026 Aron Homberg: bundled into docs/app.js.
   lucide 1.88.0, ISC, Copyright 2026 Lucide Icons and Contributors: the icons the page uses, bundled into docs/app.js.
+  Octicons mark-github, MIT, Copyright GitHub Inc.: the GitHub mark of the header's source link, inline in docs/index.html.
   Bricolage Grotesque, Instrument Sans and JetBrains Mono (npm @fontsource-variable/* 5.3.0), SIL Open Font License
   1.1: the font files in docs/vendor/fonts/, unmodified.
   docs/audio/*.wav are synthesized by scripts/docs-audio.ts (this repository, GPL-3.0-or-later); no recording is
