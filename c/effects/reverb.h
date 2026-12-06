@@ -45,6 +45,45 @@
    below 1e-20 become 0 (Wasm has no flush-to-zero mode).
    One more of Vital's quirks follows from the late pre-filters: the first block runs both on their initial
    coefficient 0.1, whose difference is 0, so the first 64 input samples never reach the network.
+
+   Size and chorus amount changes, this port's, both deliberate deviations. Vital sets the lines' read positions from
+   the size once per call without a ramp, so a size change moves all 16 reads at once, and it ramps the chorus depth
+   from the last target times 2^(4 size - 3) by the unscaled change, so each block's ramp ends off where the next one
+   starts by (1 - 2^(4 size - 3)) times the change. Both click: tests/click.ts scored size 8.2 and 31.3 and
+   chorusAmount 2.0 and 4.7 (jumps to 25% and 75% of the range). Vital smooths neither (ReverbModule::init,
+   vendor/vital/src/synthesis/modules/reverb_module.cpp:42 and 40, creates them plain).
+   - Size crossfades. On a size change the lines keep reading at their old positions (the last block's delays and the
+     chorus depth the last block reached, turned by the same chorus oscillator) while new reads start at the new
+     ones, and each line's read is old + g (new - old) for 480 samples at 48 kHz (DAP_REVERB_FADE, 10 ms), g a
+     smoothstep, 3 t^2 - 2 t^3, which starts and ends with zero slope. Every size-dependent value (decay gains, chorus
+     clamp and scale) takes the new size at once, as in Vital's step; a change during the crossfade waits for its end.
+     Why a crossfade rather than a glide of the read positions: a size change scales every delay by up to 2^4, which a
+     glide of 10 ms plays as a sweep of the tail's pitch by many octaves, and a glide slow enough to keep the pitch
+     would take seconds; Vital's own step is that crossfade at 0 samples. Why the amplitude-complementary fade rather
+     than an equal-power one: the reads feed back, and old + g (new - old) never exceeds the larger read, so the loop
+     gain stays at or below Vital's; the price is that two uncorrelated reads sum to half their power at g = 1/2, a
+     dip of up to 3 dB in the middle of the 10 ms.
+     A crossfade costs the second set of 16 reads while it runs.
+   - The chorus depth ramps from the last block's depth to this block's, both times 2^(4 size - 3), and the amount
+     glides in front of it through c/lib/smooth.h's one-pole, one step per block with the glide's coefficient at the
+     block rate. Time constant 30 ms, three times the library's: fully wet with a 10 s decay, a jump from 0.05 to 1
+     scored 3.57 at 10 ms, 2.54 at 20 ms and 1.64 at 30 ms. A value set before the first block, or after a reset, applies at once; a reset ends the glide and a
+     crossfade.
+   VERIFIED: tests/effects/reverb.test.ts measures click scores below 3 for size and chorusAmount, to 25% and 75% of
+   their range and, fully wet with a 10 s decay, to both ends (at most 1.64); that a size event first changes the
+   output 3 samples later (the predelay's minimum) and that one arriving during the crossfade gives what it gives
+   right after the crossfade's end. Vital's recordings make these changes Vital's way, so the fixture tests replay them
+   through a build with DAP_REVERB_VITAL_CHANGES 1, which keeps Vital's step and chorus ramp and no glide; the cases
+   without such events also run through the shipped module. tests/lib/simd.test.ts renders size and chorus changes
+   through the vector and the scalar path: equal bit for bit.
+   VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders at the defaults and with each parameter
+   held at 25% and 75% of its range, stereo noise at 0.7 with a 0.25 s tail, 3,000,000 samples, through 5c848f2's
+   wasm/effects/reverb.wasm (render() with the spec's wasm overridden).
+   VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, Apple M5 Max under other agents' load (load average 8
+   to 13), 20 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, no events, Node 26.13.1 / Bun
+   1.4.3): 26.78 -> 27.06 / 27.56 -> 28.87 (x1.01 / x1.05). With the crossfade's reads inline in the
+   vector tick Bun ran x1.20 (x1.04 with the branch removed); the old reads now sit in a noinline function
+   (dap_reverb4_fade_read), which brought it to x1.00 to x1.05 across runs.
    VERIFIED: per tests/effects/reverb.test.ts, the port matches Vital's output within 3.0e-7 on a sweep and within
    6.0e-8 on noise and a burst with parameter steps (chorus, size, decay, predelay, wet); the differences come from
    musl's cosf, sinf, powf and tanf, since the same core compiled natively with Apple's libm equals the recordings bit
@@ -61,6 +100,19 @@
 #include "../lib/futils.h"
 #include "../lib/memory.h"
 #include "../lib/one_pole.h"
+#include "../lib/smooth.h"
+
+/* Test builds set DAP_REVERB_VITAL_CHANGES to 1: parameter changes then act as in Vital's recordings (the chorus
+   amount unsmoothed and ramped as Vital ramps it, the size stepped), to replay them. */
+#ifndef DAP_REVERB_VITAL_CHANGES
+#define DAP_REVERB_VITAL_CHANGES 0
+#endif
+#ifndef DAP_REVERB_CHORUS_GLIDE
+#define DAP_REVERB_CHORUS_GLIDE (3.0f * DAP_SMOOTH_SECONDS) /* s: the chorus amount's glide (see the header) */
+#endif
+#ifndef DAP_REVERB_FADE
+#define DAP_REVERB_FADE DAP_SMOOTH_SECONDS /* s: the crossfade of the lines' read positions after a size change */
+#endif
 
 enum {
   DAP_REVERB_DECAY = 0,            /* seconds */
@@ -119,6 +171,12 @@ typedef struct {
   float chorus_increment_real, chorus_increment_imaginary;
   float cur_sample_delay, cur_delay_increment, d_delay_increment;
   uint32_t phase; /* samples into the current 64-sample block */
+  /* Glides of this port. */
+  dap_smooth chorus;          /* the chorus amount, one step per block */
+  float size;                 /* the size the lines run at; a change crossfades to it */
+  int started;                /* a block has begun since init or a reset */
+  uint32_t fade, fade_length; /* samples left of the size's crossfade, and its length */
+  float delay_from[4][4], chorus_from[4]; /* the old read positions during a crossfade: delays and chorus depth */
 } dap_reverb;
 
 /* Reverb::getBufferScale: the power of two at or above rate / 44.1 kHz. */
@@ -164,6 +222,9 @@ DAP_INLINE void dap_reverb_set(dap_reverb *r, uint32_t param, float value) {
 /* Reverb::hardReset, plus the predelay memory. */
 DAP_INLINE void dap_reverb_reset(dap_reverb *r) {
   r->wet = r->dry = 0.0f;
+  r->started = 0;
+  r->fade = 0;
+  dap_smooth_reset(&r->chorus);
   for (int c = 0; c < 2; ++c) {
     dap_lib_one_pole_reset(&r->low_pre[c]);
     dap_lib_one_pole_reset(&r->high_pre[c]);
@@ -210,6 +271,10 @@ DAP_INLINE void dap_reverb_init(dap_reverb *r, float sample_rate, float *mem, fl
   r->sample_delay_increment = 0.0f;
   r->write_index = 0;
   r->phase = 0;
+  r->size = r->next.size;
+  r->fade_length = (uint32_t)lroundf(DAP_REVERB_FADE * sample_rate);
+  dap_smooth_init(&r->chorus, r->next.chorus_amount,
+                  dap_smooth_coefficient(DAP_REVERB_CHORUS_GLIDE, sample_rate / (float)DAP_REVERB_BLOCK), 1e-6f);
   dap_reverb_reset(r);
   for (int k = 0; k < 4; ++k) r->chorus_amount[k] = 0.0f; /* the constructor's 0, not hardReset's value */
 }
@@ -259,6 +324,21 @@ DAP_INLINE void dap_reverb_begin(dap_reverb *r) {
   r->d_high_amplitude = (r->high_amplitude - r->cur_high_amplitude) * tick_increment;
 
   float size = dap_lib_clamp(n->size, 0.0f, 1.0f);
+#if !DAP_REVERB_VITAL_CHANGES
+  /* A size change crossfades from the lines' current read positions to the new ones over fade_length samples; a
+     change during a crossfade waits for its end. */
+  if (r->started && r->fade == 0 && size != r->size) {
+    for (int k = 0; k < 4; ++k)
+      for (int l = 0; l < 4; ++l) r->delay_from[k][l] = r->delay[k][l];
+    for (int l = 0; l < 4; ++l) r->chorus_from[l] = r->cur_chorus_amount[l];
+    r->fade = r->fade_length;
+    r->size = size;
+  } else if (!r->started) {
+    r->size = size;
+  }
+  size = r->size;
+#endif
+  r->started = 1;
   float size_mult = dap_lib_f_pow(2.0f, size * 4.0f + -3.0f); /* kSizePowerRange, kMinSizePower */
   float decay_samples = dap_lib_clamp(n->decay, 0.1f, 100.0f) * (float)DAP_REVERB_BASE_SAMPLE_RATE;
   float decay_period = size_mult / decay_samples;
@@ -294,13 +374,23 @@ DAP_INLINE void dap_reverb_begin(dap_reverb *r) {
   for (int k = 0; k < 4; ++k)
     for (int l = 0; l < 4; ++l) r->delay[k][l] = size_mult * dap_reverb_feedback_delays[k][l] * ratio;
 
-  float chorus_target = dap_lib_clamp(n->chorus_amount, 0.0f, 1.0f) * 2500.0f * ratio; /* kMaxChorusDrift */
+#if DAP_REVERB_VITAL_CHANGES
+  float chorus_amount = n->chorus_amount;
+#else
+  dap_smooth_set(&r->chorus, n->chorus_amount);
+  float chorus_amount = dap_smooth_next(&r->chorus);
+#endif
+  float chorus_target = dap_lib_clamp(chorus_amount, 0.0f, 1.0f) * 2500.0f * ratio; /* kMaxChorusDrift */
   for (int l = 0; l < 4; ++l) {
     float amount = chorus_target;
     for (int k = 0; k < 4; ++k) amount = dap_lib_min(amount, r->delay[k][l] - 32.0f);
     r->cur_chorus_amount[l] = r->chorus_amount[l];
     r->chorus_amount[l] = amount;
+#if DAP_REVERB_VITAL_CHANGES
     r->d_chorus_amount[l] = (amount - r->cur_chorus_amount[l]) * tick_increment;
+#else /* the ramp runs from the last depth to this one, both times size_mult (Vital scales only its start) */
+    r->d_chorus_amount[l] = (amount * size_mult - r->cur_chorus_amount[l] * size_mult) * tick_increment;
+#endif
     r->cur_chorus_amount[l] = r->cur_chorus_amount[l] * size_mult;
   }
 
@@ -322,6 +412,13 @@ DAP_INLINE float dap_reverb_read_feedback(const dap_reverb *r, const float *look
   dap_lib_polynomial_weights(t, w);
   uint32_t index = (uint32_t)dap_lib_to_int(floored_offset) & r->feedback_mask;
   return dap_lib_weighted_sum(w, lookup + index);
+}
+
+/* The new read positions' share during a size crossfade, a smoothstep from 0 to 1 over fade_length samples: 3 t^2 -
+   2 t^3 at t = (samples done, this one included) / fade_length, so the fade starts and ends with zero slope. */
+DAP_INLINE float dap_reverb_fade_gain(const dap_reverb *r) {
+  float t = (float)(r->fade_length - r->fade + 1u) / (float)r->fade_length;
+  return t * t * (3.0f - 2.0f * t);
 }
 
 /* (a + b + c + d) in poly_float::sum's order. */
@@ -361,6 +458,20 @@ DAP_INLINE void dap_reverb_tick(dap_reverb *r, float in_l, float in_r, float *ou
                          r->delay[3][l] - imaginary };
     for (int k = 0; k < 4; ++k)
       feedback_read[k][l] = dap_reverb_read_feedback(r, r->feedback_memories[4 * k + l] + 1, offsets[k]);
+  }
+  if (r->fade) { /* the old read positions, faded out */
+    float g = dap_reverb_fade_gain(r);
+    for (int l = 0; l < 4; ++l) {
+      float real = r->chorus_real[l] * r->chorus_from[l];
+      float imaginary = r->chorus_imaginary[l] * r->chorus_from[l];
+      float offsets[4] = { r->delay_from[0][l] + real, r->delay_from[1][l] - real, r->delay_from[2][l] + imaginary,
+                           r->delay_from[3][l] - imaginary };
+      for (int k = 0; k < 4; ++k) {
+        float from = dap_reverb_read_feedback(r, r->feedback_memories[4 * k + l] + 1, offsets[k]);
+        feedback_read[k][l] = from + g * (feedback_read[k][l] - from);
+      }
+    }
+    r->fade--;
   }
 
   /* input = (L, R, 0, 0) + swapVoices of it; the pre-filters run on lanes 0 and 1, which lanes 2 and 3 repeat. */
@@ -460,6 +571,7 @@ typedef struct {
   dap_f32x4 cur_decay[4], d_decay[4], delay[4];
   v128_t allpass_offset[4];
   dap_f32x4 cur_chorus_amount, d_chorus_amount, chorus_real, chorus_imaginary;
+  dap_f32x4 delay_from[4], chorus_from; /* during a size crossfade */
 } dap_reverb4;
 
 /* The running block's values, which dap_reverb_begin sets in r. */
@@ -474,6 +586,10 @@ DAP_INLINE void dap_reverb4_load_block(dap_reverb4 *v, const dap_reverb *r) {
   v->d_chorus_amount = dap_lib4_load(r->d_chorus_amount);
   v->chorus_real = dap_lib4_load(r->chorus_real);
   v->chorus_imaginary = dap_lib4_load(r->chorus_imaginary);
+  if (r->fade) {
+    for (int k = 0; k < 4; ++k) v->delay_from[k] = dap_lib4_load(r->delay_from[k]);
+    v->chorus_from = dap_lib4_load(r->chorus_from);
+  }
 }
 
 DAP_INLINE void dap_reverb4_load(dap_reverb4 *v, const dap_reverb *r) {
@@ -485,6 +601,7 @@ DAP_INLINE void dap_reverb4_load(dap_reverb4 *v, const dap_reverb *r) {
   dap_lib4_one_pole_gather(&v->low_pre, &r->low_pre[0], &r->low_pre[1], &r->low_pre[0], &r->low_pre[1]);
   dap_lib4_one_pole_gather(&v->high_pre, &r->high_pre[0], &r->high_pre[1], &r->high_pre[0], &r->high_pre[1]);
   if (r->phase) dap_reverb4_load_block(v, r); /* at phase 0 the next tick begins a block and loads it */
+  else v->cur_chorus_amount = dap_lib4_load(r->cur_chorus_amount); /* the depth reached, which that tick stores back */
 }
 
 DAP_INLINE void dap_reverb4_store(const dap_reverb4 *v, dap_reverb *r) {
@@ -521,6 +638,15 @@ DAP_INLINE dap_f32x4 dap_reverb4_read_feedback(const dap_reverb *r, int k, float
   return dap_lib4_weighted_sum(w, p);
 }
 
+/* One container's read during a size crossfade: the old positions' read faded into `read`. Not inlined: inside the
+   tick, the crossfade's branch made every sample 20% slower in Bun 1.4.3 (JSC), fading or not; here it costs a call
+   per container while a crossfade runs (scripts/ab.mjs, 2026-12-06). */
+static inline __attribute__((noinline)) dap_f32x4 dap_reverb4_fade_read(const dap_reverb *r, int k, float write_index,
+                                                                       dap_f32x4 old_offset, dap_f32x4 read, float g) {
+  dap_f32x4 from = dap_reverb4_read_feedback(r, k, write_index, old_offset);
+  return from + dap_lib4_splat(g) * (read - from);
+}
+
 /* Lane k of v in all lanes, for k = 0 to 3. */
 DAP_INLINE void dap_reverb4_broadcasts(dap_f32x4 v, dap_f32x4 out[4]) {
   out[0] = dap_lib4_broadcast(v, 0);
@@ -532,6 +658,7 @@ DAP_INLINE void dap_reverb4_broadcasts(dap_f32x4 v, dap_f32x4 out[4]) {
 /* dap_reverb_tick on four vectors. */
 DAP_INLINE void dap_reverb4_tick(dap_reverb *r, dap_reverb4 *v, float in_l, float in_r, float *out_l, float *out_r) {
   if (r->phase == 0) {
+    dap_lib4_store(r->cur_chorus_amount, v->cur_chorus_amount); /* the depth reached, where a crossfade starts */
     dap_reverb_begin(r);
     dap_reverb4_load_block(v, r);
   }
@@ -547,6 +674,15 @@ DAP_INLINE void dap_reverb4_tick(dap_reverb *r, dap_reverb4 *v, float in_l, floa
   feedback_read[1] = dap_reverb4_read_feedback(r, 1, write_index, v->delay[1] - real_amount);
   feedback_read[2] = dap_reverb4_read_feedback(r, 2, write_index, v->delay[2] + imaginary_amount);
   feedback_read[3] = dap_reverb4_read_feedback(r, 3, write_index, v->delay[3] - imaginary_amount);
+  if (r->fade) { /* the old read positions, faded out */
+    float g = dap_reverb_fade_gain(r);
+    dap_f32x4 real_from = v->chorus_real * v->chorus_from, imaginary_from = v->chorus_imaginary * v->chorus_from;
+    feedback_read[0] = dap_reverb4_fade_read(r, 0, write_index, v->delay_from[0] + real_from, feedback_read[0], g);
+    feedback_read[1] = dap_reverb4_fade_read(r, 1, write_index, v->delay_from[1] - real_from, feedback_read[1], g);
+    feedback_read[2] = dap_reverb4_fade_read(r, 2, write_index, v->delay_from[2] + imaginary_from, feedback_read[2], g);
+    feedback_read[3] = dap_reverb4_fade_read(r, 3, write_index, v->delay_from[3] - imaginary_from, feedback_read[3], g);
+    r->fade--;
+  }
 
   dap_f32x4 input = dap_lib4_make(in_l, in_r, in_l, in_r) + 0.0f;
   dap_f32x4 high = dap_lib4_one_pole_tick_basic(&v->high_pre, input, dap_lib4_splat(r->cur_high_pre));

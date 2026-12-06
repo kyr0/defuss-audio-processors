@@ -5,7 +5,8 @@
  * filter before or after it (Vital's DigitalSvf, this package's filters/svf_filter) and a dry/wet mix, plus an output
  * level. A DC filter follows the module. Why converted knobs rather than one drive knob: "12 dB" says nothing about a
  * crusher's resolution or a down sampler's rate, while "4 bits" and "2 kHz" do.
- * VERIFIED: tests/site/distortion-modes.test.ts renders the module at converted drives: bit crush at b bits leaves
+ * VERIFIED: tests/site/distortion-modes.test.ts renders the module at converted drives and oversampling 1x (at 2x the
+ * decimator band-limits the crusher's and the down sampler's steps): bit crush at b bits leaves
  * 2^b + 1 levels on a full-scale ramp (2, 4, 8 bits), the down sampler at f Hz refreshes its hold f times per second
  * within 2% (500, 2000, 8000 Hz), and fold gain g is the module's gain within 0.5% (1 to 30). */
 import type { ParamSpec } from 'defuss-audio-processors';
@@ -19,7 +20,7 @@ export const MODES: readonly Mode[] = [
   { type: 2, name: 'linear fold', amount: { name: 'linearFold', default: 3, min: 1, max: 31.6, unit: '×' }, hint: 'gain, then every peak past ±1 folds back as a triangle' },
   { type: 3, name: 'sine fold', amount: { name: 'sineFold', default: 3, min: 1, max: 31.6, unit: '×' }, hint: 'gain, then a sine of it: smooth folds' },
   { type: 4, name: 'bit crush', amount: { name: 'bits', default: 4, min: 1, max: 16 }, hint: 'the input rounded to 2^bits steps across ±1' },
-  { type: 5, name: 'down sample', amount: { name: 'rate', default: 2000, min: 100, max: 20000, unit: 'Hz' }, hint: 'sample and hold at this rate, without a filter' },
+  { type: 5, name: 'down sample', amount: { name: 'rate', default: 2000, min: 100, max: 20000, unit: 'Hz' }, hint: 'sample and hold at this rate (without a filter at 1x)' },
 ];
 
 /** The controls around the module: the filter's position and settings, the mix and the output level. */

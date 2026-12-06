@@ -66,11 +66,53 @@
 
    Vital reads its inputs once per process() call and ramps the output gain and the mix linearly across the call; the
    port does that every 64 samples counted from the stream start, ramping over those 64 samples, and moves the
-   crossovers at the same boundaries (above). A stream starts dry and ramps in over the first block, as Vital's does
-   (its gain and mix ramps start at 0), and so does the block after a change of enabledBands. A reset clears the
-   filters and envelopes, keeps the crossovers' coefficients, and makes the output dry until the next boundary, from
-   which it ramps in again. Vital's meter outputs (the input and output mean squares per band) are
-   not ported: nothing in its audio path reads them. The envelopes go through dap_flush, which Vital does not do;
+   crossovers at the same boundaries (above).
+   Glides. Vital smooths none of these controls (CompressorModule::init, vendor/vital/src/synthesis/modules/
+   compressor_module.cpp:39-61, creates them plain, the thresholds and ratios as base controls), so a change reached
+   the gain computer as a step: tests/click.ts scored jumps to 25% and 75% of the range at up to 1348.1 (highCrossover),
+   1185.8 (lowLowerThreshold), 1030.1 (bandLowerThreshold), 720.7 (lowCrossover), 651.1 (bandUpperRatio), 574.5
+   (bandUpperThreshold), 490.3 (lowUpperThreshold), 11.3 (highLowerRatio), 9.6 (bandGain) and 8.5 (lowGain). The port
+   glides every continuous parameter (all but enabledBands) through c/lib/smooth.h's one-pole, one dap_smooth per
+   parameter in each channel's core (the channels get the same settings, so their glides agree), stepped once per
+   64-sample block with the glide's coefficient at the block rate: in dB for thresholds and gains, in octaves for the
+   crossovers (at rest the value applied is the one set, not 2 to the power of its logarithm), linearly for the rest.
+   Within a block every glided value then moves linearly to the block's point of the glide, sample by sample: the gain
+   and mix through Vital's own ramps; the thresholds (as squared magnitudes) and ratios through ramps of this port,
+   which also start from the last block's points; the crossovers' eight biquad coefficients likewise, so the filters
+   stay a Linkwitz-Riley pair at every point of the glide and their state carries on. Without a moving glide nothing
+   ramps and every value is the one set, so a constant setting computes what it computed before. Time constants: 10 ms
+   (DAP_SMOOTH_SECONDS) for the ratios, attack, release and mix; 30 ms for thresholds, gains and crossovers, whose
+   ranges span 112 dB, 60 dB and 8.6 octaves. Measured reasons: with 10 ms, a gain jump from 16.3 to -15 dB scored
+   3.75 (2.55 at 20 ms, 2.07 at 30 ms), an upper threshold from -25 to -72 dB 3.84 (2.90, 2.41), and both crossovers
+   swept from 900 to 60 Hz and 12 to 1.5 kHz moved a 200 Hz sine's level per period by up to 3.1 dB (1.6 dB at 30 ms;
+   the same sweep as steps, +9.6 dB, and +23.5 dB at 1 kHz). Extremes: a gain to -30 dB scores 2.65, an upper threshold
+   from -25 to -100 dB 3.00. A value set before the first sample, or right after a reset, applies at once; a reset ends
+   the glides at their targets, and a band layout change (which clears the filters and envelopes, as in Vital) does not.
+   VERIFIED: tests/effects/multiband_compressor.test.ts measures click scores below 3 for every continuous parameter to
+   25% and 75% of its range (at most 2.41), the gain's glide within 1e-5 of the model of one-pole points in dB joined
+   by each block's linear ramp, and that crossover sweep within 2 dB (steps: above 8 dB); and that without events the
+   module equals the build without glides bit for bit. Vital's recordings feed the compressor unsmoothed, so the fixture
+   tests replay them through a build with the glides set to 0 (DAP_COMPRESSOR_GLIDE, DAP_COMPRESSOR_LONG_GLIDE), where
+   a change steps at the next boundary as before; the cases without events also run through the shipped module; and
+   the crossovers' equality with the linkwitz_riley_filter module at neutral settings holds for that build.
+   tests/effects/multiband_compressor_simd.test.ts renders the ramps through the vector and the scalar path: equal bit
+   for bit.
+   VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders at the defaults and with each parameter
+   held at 25% and 75% of its range (enabledBands at 0 to 3), stereo noise at 0.7 with a 0.25 s tail, 5,400,000
+   samples, through 5c848f2's wasm/effects/multiband_compressor.wasm (render() with the spec's wasm overridden).
+   VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, Apple M5 Max under other agents' load (load average 8
+   to 13), 20 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, no events, Node 26.13.1 / Bun
+   1.4.3): 24.91 -> 25.67 / 24.25 -> 27.56 (x1.03 / x1.14). Once every glide rests the blocks skip
+   them, and the per-sample loop of a block without ramps is the one before the glides, yet Bun runs it 13% to 18%
+   slower in every build of the glides tried (ramp setup out of line, the ramping loop or the block step in noinline
+   functions, the state processed in place). JSC's code for this loop depends on its surroundings: 5c848f2's own
+   code with the plain loop moved into a noinline function ran x1.15 in Bun too. UNKNOWN: which property of the
+   compiled function JSC is sensitive to.
+
+   A stream starts dry and ramps in over the first block, as Vital's does (its gain and mix ramps start at 0), and so
+   does the block after a change of enabledBands. A reset clears the filters and envelopes, keeps the crossovers'
+   coefficients, and makes the output dry until the next boundary, from which it ramps in again. Vital's meter outputs
+   (the input and output mean squares per band) are not ported: nothing in its audio path reads them. The envelopes go through dap_flush, which Vital does not do;
    that changes the gain only where the input has stayed below -200 dBFS.
    Channels are independent in Vital (each lane has its own envelopes), so the module runs one core per channel. With
    SIMD128 a core computes its three bands in vector lanes, with the same bits (see the SIMD section below).
@@ -102,6 +144,7 @@
 
 #include "../filters/linkwitz_riley_filter.h"
 #include "../lib/futils.h"
+#include "../lib/smooth.h"
 
 enum {
   DAP_COMPRESSOR_LOW_UPPER_RATIO = 0,
@@ -131,6 +174,15 @@ enum {
 enum { DAP_COMPRESSOR_MULTIBAND, DAP_COMPRESSOR_LOW_BAND, DAP_COMPRESSOR_HIGH_BAND, DAP_COMPRESSOR_SINGLE_BAND };
 enum { DAP_COMPRESSOR_LOW, DAP_COMPRESSOR_BAND, DAP_COMPRESSOR_HIGH };
 #define DAP_COMPRESSOR_BLOCK 64u
+/* The glides of the continuous parameters in seconds: c/lib/smooth.h's default for ratios, attack, release and mix,
+   three times that for the thresholds, gains and crossovers (see the header). Test builds set both to 0, which makes
+   every change a jump at the next block, to replay Vital's recordings, whose steps reach the compressor unsmoothed. */
+#ifndef DAP_COMPRESSOR_GLIDE
+#define DAP_COMPRESSOR_GLIDE DAP_SMOOTH_SECONDS
+#endif
+#ifndef DAP_COMPRESSOR_LONG_GLIDE
+#define DAP_COMPRESSOR_LONG_GLIDE (3.0f * DAP_SMOOTH_SECONDS)
+#endif
 
 /* One band: Vital's Compressor for one lane. */
 typedef struct {
@@ -141,15 +193,29 @@ typedef struct {
   float attack_samples, release_samples, attack_scale, release_scale;
   float upper_threshold, lower_threshold, upper_ratio, lower_ratio; /* thresholds squared, ratios halved */
   float current_output_mult, delta_output_mult, current_mix, delta_mix;
+  /* while a threshold or ratio glides: this block's targets and the per-sample steps toward them */
+  float end_upper_threshold, end_lower_threshold, end_upper_ratio, end_lower_ratio;
+  float delta_upper_threshold, delta_lower_threshold, delta_upper_ratio, delta_lower_ratio;
 } dap_compressor_band;
+
+/* A crossover's coefficients while its cutoff glides: this block's targets and the per-sample steps toward them, in
+   the order low_in_0, low_in_1, low_in_2, high_in_0, high_in_1, high_in_2, out_1, out_2. */
+typedef struct {
+  float end[8], delta[8];
+  int active;
+} dap_compressor_ramp;
 
 typedef struct {
   float sample_rate;
   float params[DAP_COMPRESSOR_PARAMS]; /* clamped values, applied at the next boundary */
+  dap_smooth glide[DAP_COMPRESSOR_PARAMS]; /* every continuous parameter (crossovers in log2 Hz), one step per block */
   dap_linkwitz_riley_filter low_split;  /* the low crossover on the input */
   dap_linkwitz_riley_filter high_split; /* the high crossover on the low output of low_split, or on the input */
   dap_linkwitz_riley_filter band_split; /* the high crossover on the high output of low_split (multiband) */
   dap_compressor_band bands[3];
+  dap_compressor_ramp ramps[3]; /* low_split, high_split, band_split */
+  int ramp;                     /* this block ramps thresholds, ratios and crossover coefficients per sample */
+  int quiet;                    /* every glide at rest and nothing set since: the values are the ones set */
   int32_t enabled_bands;
   int was_low_enabled, was_high_enabled;
   uint32_t phase; /* samples into the current 64-sample block */
@@ -164,7 +230,7 @@ DAP_INLINE void dap_compressor_band_reset(dap_compressor_band *b) {
 /* The start of Compressor::processRms and Compressor::scaleOutput for one 64-sample block. */
 DAP_INLINE void dap_compressor_band_block(dap_compressor_band *b, float sample_rate, float attack, float release,
                                           float upper_threshold, float lower_threshold, float upper_ratio,
-                                          float lower_ratio, float gain, float mix) {
+                                          float lower_ratio, float gain, float mix, int ramp) {
   float samples_per_ms = (1.0f * sample_rate) / 1000.0f;
   float attack_mult = b->base_attack_ms * samples_per_ms;
   float release_mult = b->base_release_ms * samples_per_ms;
@@ -175,20 +241,48 @@ DAP_INLINE void dap_compressor_band_block(dap_compressor_band *b, float sample_r
   b->attack_scale = 1.0f / (b->attack_samples + 1.0f);
   b->release_scale = 1.0f / (b->release_samples + 1.0f);
 
-  b->upper_threshold = dap_lib_f_db_to_magnitude(dap_lib_clamp(upper_threshold, -100.0f, 12.0f));
-  b->upper_threshold *= b->upper_threshold;
-  b->lower_threshold = dap_lib_f_db_to_magnitude(dap_lib_clamp(lower_threshold, -100.0f, 12.0f));
-  b->lower_threshold *= b->lower_threshold;
-  b->upper_ratio = dap_lib_clamp(upper_ratio, 0.0f, 1.0f) * 0.5f;
-  b->lower_ratio = dap_lib_clamp(lower_ratio, -1.0f, 1.0f) * 0.5f;
-
   const float per_sample = 1.0f / (float)DAP_COMPRESSOR_BLOCK;
+  float ut = dap_lib_f_db_to_magnitude(dap_lib_clamp(upper_threshold, -100.0f, 12.0f));
+  ut *= ut;
+  float lt = dap_lib_f_db_to_magnitude(dap_lib_clamp(lower_threshold, -100.0f, 12.0f));
+  lt *= lt;
+  float ur = dap_lib_clamp(upper_ratio, 0.0f, 1.0f) * 0.5f;
+  float lr = dap_lib_clamp(lower_ratio, -1.0f, 1.0f) * 0.5f;
+  if (ramp) { /* from the last block's targets to this one's, as the gain and mix ramp */
+    b->upper_threshold = b->end_upper_threshold;
+    b->lower_threshold = b->end_lower_threshold;
+    b->upper_ratio = b->end_upper_ratio;
+    b->lower_ratio = b->end_lower_ratio;
+    b->delta_upper_threshold = (ut - b->upper_threshold) * per_sample;
+    b->delta_lower_threshold = (lt - b->lower_threshold) * per_sample;
+    b->delta_upper_ratio = (ur - b->upper_ratio) * per_sample;
+    b->delta_lower_ratio = (lr - b->lower_ratio) * per_sample;
+  } else {
+    b->upper_threshold = ut;
+    b->lower_threshold = lt;
+    b->upper_ratio = ur;
+    b->lower_ratio = lr;
+    b->delta_upper_threshold = b->delta_lower_threshold = b->delta_upper_ratio = b->delta_lower_ratio = 0.0f;
+  }
+  b->end_upper_threshold = ut;
+  b->end_lower_threshold = lt;
+  b->end_upper_ratio = ur;
+  b->end_lower_ratio = lr;
+
   b->current_output_mult = b->output_mult;
   b->output_mult = dap_lib_f_db_to_magnitude(dap_lib_clamp(gain, -30.0f, 30.0f));
   b->delta_output_mult = (b->output_mult - b->current_output_mult) * per_sample;
   b->current_mix = b->mix;
   b->mix = dap_lib_clamp(mix, 0.0f, 1.0f);
   b->delta_mix = (b->mix - b->current_mix) * per_sample;
+}
+
+/* A ramping block's per-sample step of the thresholds and ratios, before each sample. */
+DAP_INLINE void dap_compressor_band_step(dap_compressor_band *b) {
+  b->upper_threshold += b->delta_upper_threshold;
+  b->lower_threshold += b->delta_lower_threshold;
+  b->upper_ratio += b->delta_upper_ratio;
+  b->lower_ratio += b->delta_lower_ratio;
 }
 
 /* One sample of Compressor::processRms followed by Compressor::scaleOutput. */
@@ -229,13 +323,26 @@ DAP_INLINE void dap_compressor_set(dap_compressor *c, uint32_t param, float valu
   else if (param == DAP_COMPRESSOR_LOW_CROSSOVER) lo = 40.0f, hi = 1000.0f;
   else if (param == DAP_COMPRESSOR_HIGH_CROSSOVER) lo = 1000.0f, hi = 16000.0f;
   c->params[param] = dap_clamp(value, lo, hi);
+  c->quiet = 0;
 }
 
-DAP_INLINE void dap_compressor_reset(dap_compressor *c) {
+/* The filters and envelopes; the glides go on (dap_compressor_reset ends them too). A band layout change clears this. */
+DAP_INLINE void dap_compressor_clear(dap_compressor *c) {
   dap_linkwitz_riley_filter_reset(&c->low_split);
   dap_linkwitz_riley_filter_reset(&c->high_split);
   dap_linkwitz_riley_filter_reset(&c->band_split);
   for (int k = 0; k < 3; k++) dap_compressor_band_reset(&c->bands[k]);
+}
+
+DAP_INLINE void dap_compressor_reset(dap_compressor *c) {
+  dap_compressor_clear(c);
+  for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) dap_smooth_reset(&c->glide[k]);
+  c->quiet = 0;
+}
+
+/* The glide's domain: the crossovers glide in octaves. */
+DAP_INLINE float dap_compressor_glide_value(uint32_t k, float value) {
+  return k >= DAP_COMPRESSOR_LOW_CROSSOVER ? log2f(value) : value;
 }
 
 DAP_INLINE void dap_compressor_init(dap_compressor *c, float sample_rate) {
@@ -256,6 +363,16 @@ DAP_INLINE void dap_compressor_init(dap_compressor *c, float sample_rate) {
   c->enabled_bands = DAP_COMPRESSOR_MULTIBAND;
   c->was_low_enabled = c->was_high_enabled = 0;
   c->phase = 0;
+  c->ramp = 0;
+  c->quiet = 0;
+  for (int k = 0; k < 3; k++) c->ramps[k].active = 0;
+  float block = dap_smooth_coefficient(DAP_COMPRESSOR_GLIDE, sample_rate / (float)DAP_COMPRESSOR_BLOCK);
+  float slow_block = dap_smooth_coefficient(DAP_COMPRESSOR_LONG_GLIDE, sample_rate / (float)DAP_COMPRESSOR_BLOCK);
+  for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) {
+    int slow = (k >= DAP_COMPRESSOR_LOW_UPPER_THRESHOLD && k <= DAP_COMPRESSOR_HIGH_GAIN) ||
+               k >= DAP_COMPRESSOR_LOW_CROSSOVER;
+    dap_smooth_init(&c->glide[k], dap_compressor_glide_value(k, defaults[k]), slow ? slow_block : block, 1e-6f);
+  }
   dap_compressor_reset(c);
 }
 
@@ -268,20 +385,83 @@ DAP_INLINE void dap_compressor_crossover(dap_linkwitz_riley_filter *f, float cut
   dap_linkwitz_riley_filter_coefficients(f);
 }
 
+DAP_INLINE void dap_compressor_coefficients_get(const dap_linkwitz_riley_filter *f, float k[8]) {
+  k[0] = f->low_in_0, k[1] = f->low_in_1, k[2] = f->low_in_2, k[3] = f->high_in_0, k[4] = f->high_in_1;
+  k[5] = f->high_in_2, k[6] = f->out_1, k[7] = f->out_2;
+}
+
+DAP_INLINE void dap_compressor_coefficients_put(dap_linkwitz_riley_filter *f, const float k[8]) {
+  f->low_in_0 = k[0], f->low_in_1 = k[1], f->low_in_2 = k[2], f->high_in_0 = k[3], f->high_in_1 = k[4];
+  f->high_in_2 = k[5], f->out_1 = k[6], f->out_2 = k[7];
+}
+
+/* A crossover at a block's start. Without a ramp it moves as dap_compressor_crossover moves it; with one, its
+   coefficients start from the last block's targets and step per sample toward those of `cutoff`, which they hold
+   exactly from the next block's start. */
+DAP_INLINE void dap_compressor_crossover_block(dap_linkwitz_riley_filter *f, dap_compressor_ramp *r, float cutoff,
+                                               int ramp) {
+  if (r->active) dap_compressor_coefficients_put(f, r->end);
+  r->active = ramp;
+  if (!ramp) {
+    dap_compressor_crossover(f, cutoff);
+    return;
+  }
+  float start[8];
+  dap_compressor_coefficients_get(f, start);
+  f->cutoff = f->next_cutoff = cutoff;
+  dap_linkwitz_riley_filter_coefficients(f);
+  dap_compressor_coefficients_get(f, r->end);
+  for (int k = 0; k < 8; k++) r->delta[k] = (r->end[k] - start[k]) * (1.0f / (float)DAP_COMPRESSOR_BLOCK);
+  dap_compressor_coefficients_put(f, start);
+}
+
+/* A ramping block's per-sample step of a crossover's coefficients, before each sample. */
+DAP_INLINE void dap_compressor_crossover_step(dap_linkwitz_riley_filter *f, const dap_compressor_ramp *r) {
+  const float *d = r->delta;
+  f->low_in_0 += d[0], f->low_in_1 += d[1], f->low_in_2 += d[2], f->high_in_0 += d[3], f->high_in_1 += d[4];
+  f->high_in_2 += d[5], f->out_1 += d[6], f->out_2 += d[7];
+}
+
 /* The start of MultibandCompressor::processWithInput for one 64-sample block: the crossovers (this port's), the band
    layout, the reset when it changes, and the settings of the bands it uses. */
 DAP_INLINE void dap_compressor_block(dap_compressor *c) {
+  /* Each glide takes one step toward the parameter's latched value; at rest it gives the value itself (a crossover's
+     too: the glide runs in octaves, the value applied at rest is the one set). */
+  float glided[DAP_COMPRESSOR_PARAMS];
   const float *p = c->params;
+  int bands_glide = 0, crossovers_glide = 0;
+  if (!c->quiet) { /* the glides; once all rest with nothing set, later blocks skip them */
+    int rest = 1;
+    for (uint32_t k = 0; k < DAP_COMPRESSOR_PARAMS; k++) {
+      dap_smooth *g = &c->glide[k];
+      if (k == DAP_COMPRESSOR_ENABLED_BANDS) {
+        glided[k] = c->params[k];
+        continue;
+      }
+      dap_smooth_set(g, dap_compressor_glide_value(k, c->params[k]));
+      int moving = dap_smooth_moving(g) && g->a > 0.0f; /* a glide of 0 s (test builds) steps as before */
+      if (k <= DAP_COMPRESSOR_HIGH_LOWER_THRESHOLD) bands_glide |= moving;
+      if (k >= DAP_COMPRESSOR_LOW_CROSSOVER) crossovers_glide |= moving;
+      float v = dap_smooth_next(g);
+      glided[k] = v == g->target ? c->params[k] : k >= DAP_COMPRESSOR_LOW_CROSSOVER ? exp2f(v) : v;
+      rest &= !dap_smooth_moving(g);
+    }
+    p = glided;
+    c->quiet = rest;
+  }
+  c->ramp = bands_glide || crossovers_glide;
   float low_crossover = p[DAP_COMPRESSOR_LOW_CROSSOVER];
   float high_crossover = dap_lib_max(p[DAP_COMPRESSOR_HIGH_CROSSOVER], 2.0f * low_crossover);
-  dap_compressor_crossover(&c->low_split, dap_hz(low_crossover, 20.0f, 20000.0f, c->sample_rate));
-  dap_compressor_crossover(&c->high_split, dap_hz(high_crossover, 20.0f, 20000.0f, c->sample_rate));
-  dap_compressor_crossover(&c->band_split, dap_hz(high_crossover, 20.0f, 20000.0f, c->sample_rate));
+  float low_hz = dap_hz(low_crossover, 20.0f, 20000.0f, c->sample_rate);
+  float high_hz = dap_hz(high_crossover, 20.0f, 20000.0f, c->sample_rate);
+  dap_compressor_crossover_block(&c->low_split, &c->ramps[0], low_hz, crossovers_glide);
+  dap_compressor_crossover_block(&c->high_split, &c->ramps[1], high_hz, crossovers_glide);
+  dap_compressor_crossover_block(&c->band_split, &c->ramps[2], high_hz, crossovers_glide);
   int32_t enabled = (int32_t)p[DAP_COMPRESSOR_ENABLED_BANDS];
   int low_enabled = enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_LOW_BAND;
   int high_enabled = enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_HIGH_BAND;
   if (low_enabled != c->was_low_enabled || high_enabled != c->was_high_enabled) {
-    dap_compressor_reset(c);
+    dap_compressor_clear(c);
     c->was_low_enabled = low_enabled;
     c->was_high_enabled = high_enabled;
   }
@@ -291,7 +471,7 @@ DAP_INLINE void dap_compressor_block(dap_compressor *c) {
     dap_compressor_band_block(&c->bands[k], c->sample_rate, p[DAP_COMPRESSOR_ATTACK], p[DAP_COMPRESSOR_RELEASE],
                               p[DAP_COMPRESSOR_LOW_UPPER_THRESHOLD + k], p[DAP_COMPRESSOR_LOW_LOWER_THRESHOLD + k],
                               p[DAP_COMPRESSOR_LOW_UPPER_RATIO + k], p[DAP_COMPRESSOR_LOW_LOWER_RATIO + k],
-                              p[DAP_COMPRESSOR_LOW_GAIN + k], p[DAP_COMPRESSOR_MIX]);
+                              p[DAP_COMPRESSOR_LOW_GAIN + k], p[DAP_COMPRESSOR_MIX], bands_glide);
   }
 }
 
@@ -300,6 +480,12 @@ DAP_INLINE float dap_compressor_tick(dap_compressor *c, float x) {
   if (c->phase == 0) dap_compressor_block(c);
   c->phase = (c->phase + 1u) % DAP_COMPRESSOR_BLOCK;
   dap_compressor_band *b = c->bands;
+  if (c->ramp) {
+    dap_compressor_crossover_step(&c->low_split, &c->ramps[0]);
+    dap_compressor_crossover_step(&c->high_split, &c->ramps[1]);
+    dap_compressor_crossover_step(&c->band_split, &c->ramps[2]);
+    for (int k = 0; k < 3; k++) dap_compressor_band_step(&b[k]);
+  }
   float low, high, low_low, low_high, band, band_high;
   switch (c->enabled_bands) {
     case DAP_COMPRESSOR_MULTIBAND:
@@ -353,6 +539,12 @@ typedef struct {
   dap_f32x4 upper_threshold, lower_threshold, upper_ratio, lower_ratio;
 } dap_compressor_bands4;
 
+/* A ramping block's steps of the thresholds and ratios, apart from dap_compressor_bands4 so that the loops without
+   ramps keep its size. */
+typedef struct {
+  dap_f32x4 upper_threshold, lower_threshold, upper_ratio, lower_ratio;
+} dap_compressor_steps4;
+
 DAP_INLINE int dap_compressor_low_enabled(int32_t enabled) {
   return enabled == DAP_COMPRESSOR_MULTIBAND || enabled == DAP_COMPRESSOR_LOW_BAND;
 }
@@ -377,26 +569,52 @@ DAP_INLINE void dap_compressor_bands4_load(dap_compressor_bands4 *v, const dap_c
 #undef DAP_COMPRESSOR_LANES
 }
 
-/* The state that the ticks change, back into the bands the layout uses. */
-DAP_INLINE void dap_compressor_bands4_store(const dap_compressor_bands4 *v, dap_compressor *c) {
-  float high_env[4], low_env[4], output_mult[4], mix[4];
+DAP_INLINE void dap_compressor_steps4_load(dap_compressor_steps4 *v, const dap_compressor *c) {
+  const dap_compressor_band *b = c->bands;
+  const dap_compressor_band *l = dap_compressor_low_enabled(c->enabled_bands) ? &b[DAP_COMPRESSOR_LOW] : &b[1];
+  const dap_compressor_band *h = dap_compressor_high_enabled(c->enabled_bands) ? &b[DAP_COMPRESSOR_HIGH] : &b[1];
+#define DAP_COMPRESSOR_LANES(field) dap_lib4_make(l->field, b[1].field, h->field, b[1].field)
+  *v = (dap_compressor_steps4){
+    DAP_COMPRESSOR_LANES(delta_upper_threshold), DAP_COMPRESSOR_LANES(delta_lower_threshold),
+    DAP_COMPRESSOR_LANES(delta_upper_ratio), DAP_COMPRESSOR_LANES(delta_lower_ratio),
+  };
+#undef DAP_COMPRESSOR_LANES
+}
+
+/* The state that the ticks change, back into the bands the layout uses; the ramped thresholds and ratios too. */
+DAP_INLINE void dap_compressor_bands4_store(const dap_compressor_bands4 *v, dap_compressor *c, int ramp) {
+  float high_env[4], low_env[4], output_mult[4], mix[4], ut[4], lt[4], ur[4], lr[4];
   dap_lib4_store(high_env, v->high_env);
   dap_lib4_store(low_env, v->low_env);
   dap_lib4_store(output_mult, v->current_output_mult);
   dap_lib4_store(mix, v->current_mix);
+  dap_lib4_store(ut, v->upper_threshold);
+  dap_lib4_store(lt, v->lower_threshold);
+  dap_lib4_store(ur, v->upper_ratio);
+  dap_lib4_store(lr, v->lower_ratio);
   for (int k = 0; k < 3; k++) {
     if ((k == DAP_COMPRESSOR_LOW && !dap_compressor_low_enabled(c->enabled_bands)) ||
         (k == DAP_COMPRESSOR_HIGH && !dap_compressor_high_enabled(c->enabled_bands)))
       continue;
-    c->bands[k].high_env = high_env[k];
-    c->bands[k].low_env = low_env[k];
-    c->bands[k].current_output_mult = output_mult[k];
-    c->bands[k].current_mix = mix[k];
+    dap_compressor_band *b = &c->bands[k];
+    b->high_env = high_env[k];
+    b->low_env = low_env[k];
+    b->current_output_mult = output_mult[k];
+    b->current_mix = mix[k];
+    if (ramp) b->upper_threshold = ut[k], b->lower_threshold = lt[k], b->upper_ratio = ur[k], b->lower_ratio = lr[k];
   }
 }
 
-/* dap_compressor_band_tick in every lane, operation for operation (c/lib/simd.h). */
-DAP_INLINE dap_f32x4 dap_compressor_bands4_tick(dap_compressor_bands4 *b, dap_f32x4 sample) {
+/* dap_compressor_band_tick in every lane, operation for operation (c/lib/simd.h), after dap_compressor_band_step in a
+   ramping block. */
+DAP_INLINE dap_f32x4 dap_compressor_bands4_tick(dap_compressor_bands4 *b, dap_f32x4 sample,
+                                               const dap_compressor_steps4 *steps) {
+  if (steps) {
+    b->upper_threshold += steps->upper_threshold;
+    b->lower_threshold += steps->lower_threshold;
+    b->upper_ratio += steps->upper_ratio;
+    b->lower_ratio += steps->lower_ratio;
+  }
   dap_f32x4 sample_squared = sample * sample;
 
   v128_t high_attack = wasm_f32x4_gt(DAP_V(sample_squared), DAP_V(b->high_env));
@@ -423,52 +641,111 @@ DAP_INLINE dap_f32x4 dap_compressor_bands4_tick(dap_compressor_bands4 *b, dap_f3
   return dap_lib4_interpolate(sample, compressed * b->current_output_mult, b->current_mix);
 }
 
+/* Crossover ramps in lanes: the steps of f0's coefficients in lanes 0 and 1, f1's in 2 and 3, as
+   dap_linkwitz_riley_filter4_coefficients lays out the coefficients. */
+DAP_INLINE void dap_compressor4_deltas(dap_linkwitz_riley_filter4 *d, const dap_compressor_ramp *r0,
+                                       const dap_compressor_ramp *r1) {
+  const float *a = r0->delta, *b = r1->delta;
+  d->in_0 = dap_lib4_make(a[0], a[3], b[0], b[3]);
+  d->in_1 = dap_lib4_make(a[1], a[4], b[1], b[4]);
+  d->in_2 = dap_lib4_make(a[2], a[5], b[2], b[5]);
+  d->out_1 = dap_lib4_make(a[6], a[6], b[6], b[6]);
+  d->out_2 = dap_lib4_make(a[7], a[7], b[7], b[7]);
+}
+
+/* dap_compressor_crossover_step in every lane. */
+DAP_INLINE void dap_compressor4_step(dap_linkwitz_riley_filter4 *v, const dap_linkwitz_riley_filter4 *d) {
+  v->in_0 += d->in_0;
+  v->in_1 += d->in_1;
+  v->in_2 += d->in_2;
+  v->out_1 += d->out_1;
+  v->out_2 += d->out_2;
+}
+
+/* The stepped coefficients back: lanes 0 and 1 into f0, lanes 2 and 3 into f1 (unless NULL). */
+DAP_INLINE void dap_compressor4_coefficients_store(const dap_linkwitz_riley_filter4 *v, dap_linkwitz_riley_filter *f0,
+                                                   dap_linkwitz_riley_filter *f1) {
+  float in_0[4], in_1[4], in_2[4], out_1[4], out_2[4];
+  dap_lib4_store(in_0, v->in_0);
+  dap_lib4_store(in_1, v->in_1);
+  dap_lib4_store(in_2, v->in_2);
+  dap_lib4_store(out_1, v->out_1);
+  dap_lib4_store(out_2, v->out_2);
+  for (int f = 0; f < 2; f++) {
+    dap_linkwitz_riley_filter *t = f ? f1 : f0;
+    if (!t) continue;
+    int l = 2 * f;
+    float k[8] = { in_0[l], in_1[l], in_2[l], in_0[l + 1], in_1[l + 1], in_2[l + 1], out_1[l], out_2[l] };
+    dap_compressor_coefficients_put(t, k);
+  }
+}
+
 /* Up to 64 - phase samples of one band layout: dap_compressor_tick's routing with the crossovers' biquads and the bands
    in lanes. The low split runs its low and high stages in lanes 0 and 1 (2 and 3 repeat them); in the multiband
    layout the two high splits then run on its low (lanes 0, 1) and high (lanes 2, 3) output, as Vital's
-   band_high_filter_ does. The sums take the scalar tick's operands in its order. */
-DAP_INLINE void dap_compressor4_run(dap_compressor *c, const float *in, float *out, uint32_t frames) {
+   band_high_filter_ does. The sums take the scalar tick's operands in its order. `ramp` (a constant per call site)
+   steps the thresholds, ratios and crossover coefficients before each sample, as the scalar tick does. */
+DAP_INLINE void dap_compressor4_run(dap_compressor *c, const float *in, float *out, uint32_t frames, int ramp) {
   dap_compressor_bands4 b;
-  dap_linkwitz_riley_filter4 first, second;
+  dap_compressor_steps4 steps_v;
+  const dap_compressor_steps4 *steps = ramp ? &steps_v : NULL;
+  dap_linkwitz_riley_filter4 first, second, d_first, d_second;
   dap_compressor_bands4_load(&b, c);
+  if (ramp) dap_compressor_steps4_load(&steps_v, c);
   switch (c->enabled_bands) {
     case DAP_COMPRESSOR_MULTIBAND:
       dap_linkwitz_riley_filter4_load(&first, &c->low_split, &c->low_split);
       dap_linkwitz_riley_filter4_load(&second, &c->high_split, &c->band_split);
+      if (ramp) {
+        dap_compressor4_deltas(&d_first, &c->ramps[0], &c->ramps[0]);
+        dap_compressor4_deltas(&d_second, &c->ramps[1], &c->ramps[2]);
+      }
       for (uint32_t i = 0; i < frames; i++) {
+        if (ramp) dap_compressor4_step(&first, &d_first), dap_compressor4_step(&second, &d_second);
         dap_f32x4 split = dap_linkwitz_riley_filter4_split(&first, dap_lib4_splat(in[i]));
         /* (low_low, low_high, band, band_high) */
         dap_f32x4 bands = dap_linkwitz_riley_filter4_split(&second, __builtin_shufflevector(split, split, 0, 0, 1, 1));
         dap_f32x4 low = bands + __builtin_shufflevector(bands, bands, 1, 1, 1, 1);
-        dap_f32x4 y = dap_compressor_bands4_tick(&b, __builtin_shufflevector(low, bands, 0, 6, 7, 7));
+        dap_f32x4 y = dap_compressor_bands4_tick(&b, __builtin_shufflevector(low, bands, 0, 6, 7, 7), steps);
         out[i] = (dap_lib4_lane(y, 0) + dap_lib4_lane(y, 1)) + dap_lib4_lane(y, 2);
       }
       dap_linkwitz_riley_filter4_store(&first, &c->low_split, NULL);
       dap_linkwitz_riley_filter4_store(&second, &c->high_split, &c->band_split);
+      if (ramp) {
+        dap_compressor4_coefficients_store(&first, &c->low_split, NULL);
+        dap_compressor4_coefficients_store(&second, &c->high_split, &c->band_split);
+      }
       break;
     case DAP_COMPRESSOR_LOW_BAND:
       dap_linkwitz_riley_filter4_load(&first, &c->low_split, &c->low_split);
+      if (ramp) dap_compressor4_deltas(&d_first, &c->ramps[0], &c->ramps[0]);
       for (uint32_t i = 0; i < frames; i++) {
-        dap_f32x4 y = dap_compressor_bands4_tick(&b, dap_linkwitz_riley_filter4_split(&first, dap_lib4_splat(in[i])));
+        if (ramp) dap_compressor4_step(&first, &d_first);
+        dap_f32x4 y = dap_compressor_bands4_tick(&b, dap_linkwitz_riley_filter4_split(&first, dap_lib4_splat(in[i])),
+                                                 steps);
         out[i] = dap_lib4_lane(y, 0) + dap_lib4_lane(y, 1);
       }
       dap_linkwitz_riley_filter4_store(&first, &c->low_split, NULL);
+      if (ramp) dap_compressor4_coefficients_store(&first, &c->low_split, NULL);
       break;
     case DAP_COMPRESSOR_HIGH_BAND:
       dap_linkwitz_riley_filter4_load(&first, &c->high_split, &c->high_split);
+      if (ramp) dap_compressor4_deltas(&d_first, &c->ramps[1], &c->ramps[1]);
       for (uint32_t i = 0; i < frames; i++) {
+        if (ramp) dap_compressor4_step(&first, &d_first);
         dap_f32x4 split = dap_linkwitz_riley_filter4_split(&first, dap_lib4_splat(in[i]));
-        dap_f32x4 y = dap_compressor_bands4_tick(&b, __builtin_shufflevector(split, split, 0, 0, 1, 1));
+        dap_f32x4 y = dap_compressor_bands4_tick(&b, __builtin_shufflevector(split, split, 0, 0, 1, 1), steps);
         out[i] = dap_lib4_lane(y, 1) + dap_lib4_lane(y, 2);
       }
       dap_linkwitz_riley_filter4_store(&first, &c->high_split, NULL);
+      if (ramp) dap_compressor4_coefficients_store(&first, &c->high_split, NULL);
       break;
     default:
       for (uint32_t i = 0; i < frames; i++)
-        out[i] = dap_lib4_lane(dap_compressor_bands4_tick(&b, dap_lib4_splat(in[i])), 1);
+        out[i] = dap_lib4_lane(dap_compressor_bands4_tick(&b, dap_lib4_splat(in[i]), steps), 1);
       break;
   }
-  dap_compressor_bands4_store(&b, c);
+  dap_compressor_bands4_store(&b, c, ramp);
 }
 #endif
 
@@ -478,7 +755,8 @@ DAP_INLINE void dap_compressor_process(dap_compressor *c, const float *in, float
   for (uint32_t i = 0; i < frames;) {
     if (s.phase == 0) dap_compressor_block(&s);
     uint32_t n = DAP_COMPRESSOR_BLOCK - s.phase < frames - i ? DAP_COMPRESSOR_BLOCK - s.phase : frames - i;
-    dap_compressor4_run(&s, in + i, out + i, n);
+    if (s.ramp) dap_compressor4_run(&s, in + i, out + i, n, 1);
+    else dap_compressor4_run(&s, in + i, out + i, n, 0);
     s.phase = (s.phase + n) % DAP_COMPRESSOR_BLOCK;
     i += n;
   }

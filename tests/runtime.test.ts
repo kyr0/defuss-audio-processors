@@ -223,13 +223,14 @@ describe('events and engine', () => {
     expect(same(left!, f.output[0]!)).toBe(true); // Vital's own output, bit for bit
   });
 
-  // Where no other recording has a reset: Vital's hardReset in the middle of noise, while the delay's time glide and
-  // the phaser's LFO run on through it. The reverb's recorder also clears Vital's predelay memory, which the port's
+  // Where no other recording has a reset: Vital's hardReset in the middle of noise, while the phaser's LFO runs on
+  // through it. The delay's case runs in tests/effects/delay.test.ts on its build with Vital's glide, since the
+  // shipped delay crossfades a time change (2026-12-06). The reverb's recorder also clears Vital's predelay memory, which the port's
   // reset clears and Vital's hardReset leaves. The nonzero tolerances sit above the measured libm differences (musl
   // against Apple's: phaser 4.5e-7, reverb 3.7e-8); both cores compiled natively with Apple's libm equal these
   // recordings bit for bit (2026-12-04).
-  test("a reset of the delay, phaser and reverb ports keeps the control state Vital's hardReset keeps", async () => {
-    for (const [name, tolerance] of [['delay', 0], ['phaser', 5e-7], ['reverb', 1e-7]] as const) {
+  test("a reset of the phaser and reverb ports keeps the control state Vital's hardReset keeps", async () => {
+    for (const [name, tolerance] of [['phaser', 5e-7], ['reverb', 1e-7]] as const) {
       const f = fixture(`effects/${name}`, 'reset');
       const events = f.json.events.map((e) => (e.param === 'reset' ? { frame: e.frame, reset: true as const } : e));
       const tail = (f.json.frames - f.input![0]!.length) / f.json.sampleRate;

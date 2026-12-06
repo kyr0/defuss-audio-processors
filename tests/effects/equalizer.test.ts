@@ -1,17 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 import { equalizer } from '../../src/effects/equalizer.ts';
 import { compileWasm } from '../cc.ts';
-import { noise, response, same, SR } from '../dsp.ts';
+import { clickScore } from '../click.ts';
+import { noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture, runCase } from '../vital.ts';
 
 const { spec } = equalizer;
-/** Absolute tolerance per recorded case, against the shipped module (see the comment at the tests). */
+/** Absolute tolerance per recorded case (see the comment at the tests). */
 const TOLERANCE: Record<string, number> = { noise: 1e-6, sweep: 1e-6, impulse: 1e-19, burst: 0 };
 /** Vital's table lookups evaluate their function at ratio * 2048 / 2047. */
 const SHARP = 2048 / 2047;
 
-/** A test build of the module that exports its coefficient table (DAP_TEST_TABLE). */
-const testBuild = compileWasm('wasm/effects/equalizer.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE']);
+/** A test build of the module that exports its coefficient table (DAP_TEST_TABLE) and takes gain changes as steps at
+ * the next block (DAP_EQUALIZER_GLIDE 0), as Vital's recordings feed its filters: without the gain smoother that the
+ * module puts in front of Vital's equalizer. */
+const testBuild = compileWasm('wasm/effects/equalizer.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_TABLE',
+  '-DDAP_EQUALIZER_GLIDE=0']);
+const testModule = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
 
 /** A case's input, zero-padded to its frames. */
 const padded = (f: ReturnType<typeof fixture>) =>
@@ -42,17 +47,44 @@ describe('equalizer (Vital port)', () => {
   // 4015) and sweep 2.4e-7 (frame 1342, while the high pass glides); impulse 1.7e-20 in the flushed tail; burst 0.
   // With Vital's recorded table (below) noise drops to 7.8e-21, the flush; sweep keeps its 2.4e-7, which the same C
   // core compiled natively with Apple's libm and that table removes (0, a probe of 2026-12-04): powf's last bit.
+  // The cases run through the test build; impulse and burst, without gain events, through the shipped module too.
   for (const [name, tolerance] of Object.entries(TOLERANCE))
     test(`${name}: matches Vital's output within ${tolerance}`, async () => {
       const f = fixture('effects/equalizer', name);
-      await expectFixture(runCase(spec, await equalizer.load(), { ...f, input: padded(f) }), f, tolerance);
+      await expectFixture(runCase(spec, testModule, { ...f, input: padded(f) }), f, tolerance);
+      if (!f.json.events.some((e) => e.param.endsWith('Gain')))
+        await expectFixture(runCase(spec, await equalizer.load(), { ...f, input: padded(f) }), f, tolerance);
     });
 
   test("with Vital's recorded coefficient table, the noise case matches down to its flushed tail", async () => {
     const table = fixture('filters/svf_filter', 'coefficient_table').output[1]!;
-    const module = new WebAssembly.Module(await Bun.file(testBuild.wasm).arrayBuffer());
     const f = fixture('effects/equalizer', 'noise');
-    await expectFixture(runCase(spec, module, { ...f, input: padded(f) }, table), f, 1e-20);
+    await expectFixture(runCase(spec, testModule, { ...f, input: padded(f) }, table), f, 1e-20);
+  });
+
+  test('a gain change reaches the output smoothly: click scores below 3', async () => {
+    // tests/click.ts: jumps from 0 dB to -7.5 and +7.5 dB (25% and 75% of the range). Vital ramps a gain linearly
+    // across one 64-sample block; that alone scored up to 7.3 (bandGain) and 6.1 (lowGain).
+    for (const name of ['lowGain', 'bandGain', 'highGain'])
+      for (const target of [-7.5, 7.5])
+        expect({ name, target, ok: (await clickScore(equalizer, name, target)) < 3 }).toEqual({ name, target, ok: true });
+  });
+
+  test('a gain glides with a 10 ms time constant, one step per block', async () => {
+    // The high shelf's gain at 16 kHz, far above its 2637 Hz corner, follows its setting within a fraction of a dB;
+    // the level per 64-sample block crosses 63% of its change 10 ms after the event, within the block's 1.3 ms.
+    const at = 24000, x = sine(at + 9600, 16000, 0.25);
+    const [y] = await equalizer.render({ sampleRate: SR, input: [x], events: [{ frame: at, param: 'highGain', value: 12 }] });
+    const level = (k: number) => {
+      let e = 0;
+      for (let i = at + 64 * k; i < at + 64 * k + 64; i++) e += y![i]! ** 2;
+      return 10 * Math.log10(e / 64);
+    };
+    const before = level(-10), after = level(140);
+    let k = 0;
+    while (level(k) - before < 0.632 * (after - before)) k++;
+    expect(Math.abs((64 * k + 32) / SR - 0.01)).toBeLessThan(0.0014);
+    expect(after - before).toBeGreaterThan(11);
   });
 
   // Each voice mixes the SVF's low, band and high outputs, which makes it low LP + band BP + high HP, the prototype

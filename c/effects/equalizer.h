@@ -30,6 +30,28 @@
    VERIFIED: the ranges and defaults above are those rows of synth_parameters.cpp; EqualizerModule::init plugs them,
    the cutoffs as audio-rate smoothed controls (createMonoModControl(name, true, true)).
 
+   Gains glide. Vital does not smooth them (EqualizerModule::init creates eq_*_gain as plain control-rate controls,
+   vendor/vital/src/synthesis/modules/equalizer_module.cpp:73-75), so a gain change reaches the SVF as one linear ramp
+   across a 64-sample call, which clicks: tests/click.ts scored jumps from 0 dB to -7.5 and +7.5 dB at up to 7.3
+   (bandGain) and 6.1 (lowGain). The port puts c/lib/smooth.h's one-pole in dB in front of each band's gain: one
+   dap_smooth per band, stepped once per block with the 10 ms glide's coefficient at the block rate, a^64 =
+   exp(-64 / (0.01 s rate)), so each block's linear ramp runs to the next point of the glide and the ramps together
+   follow the one-pole (within the block's 1.3 ms). Why per block: the SVF already ramps its gain per sample within
+   the block, and the target per block is all it reads. Why not Vital's 5 Hz SmoothValue, as on the cutoffs: Vital
+   does not smooth the gains, and 10 ms answers a knob as fast as clean allows. A gain set before the first sample, or
+   right after a reset, applies at once; a reset ends a gain's glide at its target (the cutoffs glide on, as in Vital).
+   VERIFIED: tests/effects/equalizer.test.ts measures click scores below 3 for those jumps of all three gains (0.79 to
+   1.03) and the 63% point of a high-shelf step 10 ms after its event within 1.4 ms. Vital's recordings feed its SVFs
+   unsmoothed, so the fixture tests replay them through a build with DAP_EQUALIZER_GLIDE 0, where a change jumps at
+   the next block as before; the cases without gain events also run through the shipped module.
+   VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders at the defaults and with each parameter
+   held at 25% and 75% of its range (modes at 0 and 1), stereo noise at 0.7 with a 0.25 s tail, 3,000,000 samples,
+   through 5c848f2's wasm/effects/equalizer.wasm (render() with the spec's wasm overridden).
+   VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, Apple M5 Max under other agents' load (load average 8
+   to 13), 20 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, no events, Node 26.13.1 / Bun
+   1.4.3): 11.45 -> 11.34 / 10.33 -> 10.04 (x0.99 / x0.97): three glides stepped once per block cost
+   nothing measurable.
+
    Control rate: modes, gains and resonances are read at the start of each 64-sample block counted from the stream
    start, and the voices glide resonance, gain and blends across it, as Vital does across a 64-sample process() call;
    a cutoff's target is read there too and glides per sample. Only the voice a band's mode selects runs; the other
@@ -52,6 +74,7 @@
 #define DAP_EQUALIZER_H
 
 #include "../filters/svf_filter.h"
+#include "../lib/smooth.h"
 
 enum {
   DAP_EQUALIZER_LOW_MODE = 0,       /* 0 shelf, 1 high pass */
@@ -70,6 +93,12 @@ enum {
 };
 #define DAP_EQUALIZER_BLOCK 64u
 #define DAP_EQUALIZER_BANDS 3u
+/* The gains' glide in seconds (c/lib/smooth.h's default). Test builds set 0, which makes every change a jump at the
+   next block, to replay Vital's recordings, whose gain steps reach the filters unsmoothed. */
+#ifndef DAP_EQUALIZER_GLIDE
+#define DAP_EQUALIZER_GLIDE DAP_SMOOTH_SECONDS
+#endif
+#define DAP_EQUALIZER_SNAP 1e-4f /* dB: closer than this, a gain's glide takes its target */
 
 typedef struct {
   uint32_t mode;
@@ -88,6 +117,7 @@ typedef struct {
   float decay; /* the smoother's per-sample factor */
   dap_equalizer_band next[DAP_EQUALIZER_BANDS]; /* set since the last block boundary */
   dap_equalizer_smooth cutoff[DAP_EQUALIZER_BANDS];
+  dap_smooth gain[DAP_EQUALIZER_BANDS]; /* dB, stepped once per block */
   dap_digital_svf svf[DAP_EQUALIZER_BANDS][2]; /* [band][mode] */
   uint32_t mode[DAP_EQUALIZER_BANDS];          /* this block's */
   float coefficient[DAP_EQUALIZER_BANDS][DAP_EQUALIZER_BLOCK];
@@ -105,10 +135,12 @@ DAP_INLINE void dap_equalizer_set(dap_equalizer *e, uint32_t param, float value)
   }
 }
 
-/* EqualizerModule::hardReset: each voice's reset(kFullMask), its state only. */
+/* EqualizerModule::hardReset: each voice's reset(kFullMask), its state only; the gains' glides end at their targets. */
 DAP_INLINE void dap_equalizer_reset(dap_equalizer *e) {
-  for (uint32_t b = 0; b < DAP_EQUALIZER_BANDS; ++b)
+  for (uint32_t b = 0; b < DAP_EQUALIZER_BANDS; ++b) {
     for (int m = 0; m < 2; ++m) dap_digital_svf_reset(&e->svf[b][m]);
+    dap_smooth_reset(&e->gain[b]);
+  }
 }
 
 /* lookup: filled by dap_svf_filter_lookup_init; its table must outlive the core. */
@@ -122,6 +154,9 @@ DAP_INLINE void dap_equalizer_init(dap_equalizer *e, float sample_rate, const da
     e->cutoff[b].value = e->cutoff[b].current = cutoff[b];
     for (uint32_t i = 0; i < DAP_EQUALIZER_BLOCK; ++i) e->cutoff[b].buffer[i] = cutoff[b];
     for (int m = 0; m < 2; ++m) dap_digital_svf_init(&e->svf[b][m], 0.5f, 16.0f); /* kDefaultMin/MaxResonance */
+    /* one step per block: the per-sample glide's coefficient at the block rate */
+    dap_smooth_init(&e->gain[b], 0.0f, dap_smooth_coefficient(DAP_EQUALIZER_GLIDE, sample_rate / DAP_EQUALIZER_BLOCK),
+                    DAP_EQUALIZER_SNAP);
   }
 }
 
@@ -175,13 +210,15 @@ DAP_INLINE void dap_equalizer_begin(dap_equalizer *e) {
       for (uint32_t i = 0; i < DAP_EQUALIZER_BLOCK; ++i) g[i] = coefficient;
     }
 
+    dap_smooth_set(&e->gain[b], n->gain);
+    float gain = dap_smooth_next(&e->gain[b]);
     uint32_t m = n->mode;
     e->mode[b] = m;
     dap_digital_svf *svf = &e->svf[b][m];
     dap_lib_filter_state fs;
     dap_lib_filter_state_init(&fs);
     /* The pass and notch voices leave kGain unplugged (0 dB). */
-    dap_lib_filter_state_load(&fs, base_midi, 0, n->resonance, 0.0f, m ? 0.0f : n->gain, (float)style[b][m],
+    dap_lib_filter_state_load(&fs, base_midi, 0, n->resonance, 0.0f, m ? 0.0f : gain, (float)style[b][m],
                               blend[b][m], 0.5f, 0.5f, 0.0f);
     dap_digital_svf_begin(svf, &fs, 0);
     if (m) { /* setDriveCompensation(false): the drive stays the input drive (exact in these two styles) */

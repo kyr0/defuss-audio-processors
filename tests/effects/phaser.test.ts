@@ -1,7 +1,23 @@
 import { describe, expect, test } from 'bun:test';
+import { copyFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { phaser } from '../../src/effects/phaser.ts';
-import { db, impulse, response, SR } from '../dsp.ts';
+import { defineProcessor } from '../../src/processor.ts';
+import { compileWasm } from '../cc.ts';
+import { clickScore } from '../click.ts';
+import { db, impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
+
+/** The module without its smoothers (every glide 0): a change jumps at the next block, as Vital's recordings feed the
+ * phaser. Copied to its own file, as render() caches modules by URL. */
+const unsmoothedBuild = (() => {
+  const { wasm, stderr } = compileWasm('wasm/effects/phaser.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG',
+    '-DDAP_PHASER_GLIDE=0', '-DDAP_PHASER_BLEND_GLIDE=0', '-DDAP_PHASER_CENTER_GLIDE=0']);
+  const file = wasm.replace(/phaser\.wasm$/, 'phaser-unsmoothed.wasm');
+  copyFileSync(wasm, file);
+  return { stderr, processor: defineProcessor({ ...phaser.spec, wasm: pathToFileURL(file) }) };
+})();
+const unsmoothed = unsmoothedBuild.processor;
 
 // The stage model of tests/filters/phaser_filter.test.ts: g from Vital's table (read at 2048 / 2047 times the ratio),
 // and the frequencies where n allpass stages turn an odd (notch) or even (peak) multiple of pi.
@@ -18,9 +34,19 @@ function crossings(n: number, g: number, odd: boolean, sampleRate = SR): number[
 }
 
 describe('phaser (Vital port)', () => {
+  test('the test build compiles without warnings', () => expect(unsmoothedBuild.stderr).toBe(''));
+
+  // Vital's recordings feed the phaser unsmoothed: the cases run through the build without the module's smoothers.
   test("sweep: equals Vital's output", async () => {
     const f = fixture('effects/phaser', 'sweep');
-    await expectFixture(await phaser.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 0);
+    await expectFixture(await unsmoothed.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 0);
+  });
+
+  test("reset: equals Vital's output, through the shipped module too (no parameter changes)", async () => {
+    const f = fixture('effects/phaser', 'reset');
+    const events = f.json.events.map((e) => ({ frame: e.frame, reset: true as const }));
+    for (const p of [unsmoothed, phaser])
+      await expectFixture(await p.render({ sampleRate: SR, input: f.input!, params: f.json.params, events }), f, 2e-6);
   });
 
   test("noise: equals Vital's output within the libm differences", async () => {
@@ -28,7 +54,45 @@ describe('phaser (Vital port)', () => {
     // tanf (the coefficient table) rounds differently from Apple's libm that the oracle links. Measured: 6.0e-7 at
     // most, from frame 1280; the same C core compiled natively with Apple's libm equals the recording bit for bit.
     const f = fixture('effects/phaser', 'noise');
-    await expectFixture(await phaser.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 2e-6);
+    await expectFixture(await unsmoothed.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events }), f, 2e-6);
+  });
+
+  test('without events, the module computes what the build without smoothers computes', async () => {
+    const input = [noise(20000, 1, 0.5), noise(20000, 2, 0.5)];
+    for (const params of [{}, { mix: 0.4, center: 60, blend: 1.7, phaseOffset: 0.9, feedback: 0.9, rate: 3 }] as Record<string, number>[]) {
+      const a = await phaser.render({ sampleRate: SR, input, params }), b = await unsmoothed.render({ sampleRate: SR, input, params });
+      expect(a.every((y, c) => same(y, b[c]!))).toBe(true);
+    }
+  });
+
+  test('every continuous parameter changes smoothly: click scores below 3, to 25%, 75% and both ends of its range', async () => {
+    // tests/click.ts. Unsmoothed, center scored 7.2 and 12.6 (25% and 75%), blend 14.0 and 8.9, phaseOffset 5.3 (75%),
+    // mix 8.9 and 3.9; jumps to the ends scored feedback 3.4 (to 0) and 4.2 (to 1), and blend 4.0 (to 0) with a 10 ms
+    // glide, 2.4 with the 20 ms it has.
+    for (const q of phaser.spec.params)
+      for (const target of [q.min + 0.25 * (q.max - q.min), q.min + 0.75 * (q.max - q.min), q.min, q.max]) {
+        const score = await clickScore(phaser, q.name, target);
+        expect({ name: q.name, target, ok: score < 3 }).toEqual({ name: q.name, target, ok: true });
+      }
+  });
+
+  test('mix glides from block to block along the 10 ms one-pole, linearly within each block', async () => {
+    // y = x + m (wet - x), and the wet path does not depend on the mix: m per sample from a render at mix 1. The block
+    // after the event ramps from the old mix to the glide's first point, m1 = t + (m0 - t) a, a = exp(-64 / (0.01 s
+    // 48 kHz)), and so on: m at the end of block k is t + (m0 - t) a^(k + 1).
+    const at = 6400, x = sine(at + 6400, 440, 0.5);
+    const params = { mix: 1, rate: 0, modDepth: 0, center: 69 };
+    const [wet] = await phaser.render({ sampleRate: SR, input: [x, x], params });
+    const [y] = await phaser.render({ sampleRate: SR, input: [x, x], params, events: [{ frame: at, param: 'mix', value: 0.2 }] });
+    const a = Math.exp(-64 / (0.01 * SR));
+    let worst = 0;
+    for (let n = at; n < x.length; n++) {
+      const k = Math.floor((n - at) / 64), t = ((n - at) % 64 + 1) / 64;
+      const end = (j: number) => 0.2 + 0.8 * a ** (j + 1);
+      const model = (k === 0 ? 1 : end(k - 1)) + t * (end(k) - (k === 0 ? 1 : end(k - 1)));
+      if (Math.abs(wet![n]! - x[n]!) > 0.1) worst = Math.max(worst, Math.abs((y![n]! - x[n]!) / (wet![n]! - x[n]!) - model));
+    }
+    expect(worst).toBeLessThan(1e-5);
   });
 
   // With the LFO stopped (rate 0, phase 0) the left channel's phase is +phaseOffset / 2 of a cycle and the right's

@@ -1,20 +1,37 @@
 import { describe, expect, test } from 'bun:test';
-import { multibandCompressor as compressor } from '../../src/effects/multiband_compressor.ts';
+import { copyFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { defineProcessor } from '../../src/processor.ts';
+import { multibandCompressor as compressor } from '../../src/effects/multiband_compressor.ts';
 import { linkwitzRileyFilter as glidingLr } from '../../src/filters/linkwitz_riley_filter.ts';
+import { defineProcessor } from '../../src/processor.ts';
 import { compileWasm } from '../cc.ts';
+import { clickScore } from '../click.ts';
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
 import { compressorCurve as staticCurve, type BandCurve as Curve } from '../../site/curves.ts';
 
 const db = (x: number) => 20 * Math.log10(x);
-// The compressor's crossovers step at the 64-sample boundary as Vital's do, while the linkwitz_riley_filter module
-// glides its cutoff (2026-12-06, plans/2026-12-06_17-57_sound-controls-speed.md): the references below render through
-// its stepped test build, which renders bit for bit what 5c848f2's module rendered (c/filters/linkwitz_riley_filter.h).
-const stepped = compileWasm('wasm/filters/linkwitz_riley_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_UNSMOOTHED_CUTOFF']);
-const linkwitzRileyFilter = defineProcessor({ ...glidingLr.spec, wasm: pathToFileURL(stepped.wasm) });
+
+/** The module without its glides (both 0 s): a change applies at the next 64-sample boundary as a step, as Vital's
+ * recordings feed the compressor. Copied to its own file, as render() caches modules by URL. */
+const unsmoothedBuild = (() => {
+  const { wasm, stderr } = compileWasm('wasm/effects/multiband_compressor.c', ['-msimd128', '-fno-slp-vectorize',
+    '-DNDEBUG', '-DDAP_COMPRESSOR_GLIDE=0', '-DDAP_COMPRESSOR_LONG_GLIDE=0']);
+  const file = wasm.replace(/multiband_compressor\.wasm$/, 'multiband_compressor-unsmoothed.wasm');
+  copyFileSync(wasm, file);
+  return { stderr, processor: defineProcessor({ ...compressor.spec, wasm: pathToFileURL(file) }) };
+})();
+const unsmoothed = unsmoothedBuild.processor;
+/** The linkwitz_riley_filter module without its cutoff glide: its cutoff steps at the 64-sample boundary as the
+ * unsmoothed compressor's crossovers do; this build renders bit for bit what 5c848f2's module rendered
+ * (c/filters/linkwitz_riley_filter.h). */
+const linkwitzRileyFilter = (() => {
+  const { wasm } = compileWasm('wasm/filters/linkwitz_riley_filter.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG', '-DDAP_TEST_UNSMOOTHED_CUTOFF']);
+  const file = wasm.replace(/linkwitz_riley_filter\.wasm$/, 'linkwitz_riley_filter-stepped.wasm');
+  copyFileSync(wasm, file);
+  return defineProcessor({ ...glidingLr.spec, wasm: pathToFileURL(file) });
+})();
 
 describe('multiband_compressor (Vital port)', () => {
   // Vital's arithmetic in Vital's order with the futils polynomials, and the crossovers' tanf coefficients equal
@@ -25,11 +42,15 @@ describe('multiband_compressor (Vital port)', () => {
     ['multiband_noise', 0], ['multiband_sweep', 0], ['multiband_impulse', 1e-16], ['low_band_sweep', 0],
     ['high_band_sweep', 0], ['single_band_step', 0], ['single_band_lower', 0], ['events_noise', 0],
   ];
+  // The recordings run through the build without the module's glides; the cases without events also through the
+  // shipped module.
+  test('the test build compiles without warnings', () => expect(unsmoothedBuild.stderr).toBe(''));
   for (const [name, tolerance] of cases)
     test(`${name}: equals Vital's output`, async () => {
       const f = fixture('effects/compressor', name);
-      const y = await compressor.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events });
-      await expectFixture(y, f, tolerance);
+      const options = { sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events };
+      await expectFixture(await unsmoothed.render(options), f, tolerance);
+      if (f.json.events.length === 0) await expectFixture(await compressor.render(options), f, tolerance);
     });
 
   // Each band's settings, through a layout where a steady signal reaches that band alone: DC through the 120 Hz split
@@ -92,10 +113,10 @@ describe('multiband_compressor (Vital port)', () => {
     }
   });
 
-  test('a gain change ramps linearly over the 64 samples from the next boundary; mix 0 passes the input', async () => {
+  test('unsmoothed, a gain change ramps linearly over the 64 samples from the next boundary; mix 0 passes the input', async () => {
     const x = noise(512, 5, 0.5);
     const neutral = { enabledBands: 3, bandUpperRatio: 0, bandLowerRatio: 0, bandGain: 0 };
-    const [y] = await compressor.render({
+    const [y] = await unsmoothed.render({
       sampleRate: SR, input: [x], params: neutral, events: [{ frame: 100, param: 'bandGain', value: 6 }],
     });
     // Ratios 0 make the band's gain exactly 1, so the output is x times the ramping output gain.
@@ -105,6 +126,47 @@ describe('multiband_compressor (Vital port)', () => {
     for (let j = 0; j < 64; j++) expect(Math.abs(y![128 + j]! / x[128 + j]! - (1 + ((g - 1) * (j + 1)) / 64))).toBeLessThan(1e-6);
     const [dry] = await compressor.render({ sampleRate: SR, input: [x], params: { enabledBands: 3, mix: 0 } });
     expect(same(dry!, x)).toBe(true);
+  });
+
+  test('a gain glides in dB with a 30 ms time constant, one step per block, each block ramping to its step', async () => {
+    // From the boundary after the event, block k ramps the magnitude linearly from block k - 1's point to its own,
+    // point k = 2^(d_k / 6.02) with d_k = 6 + (0 - 6) a^(k + 1), a = exp(-64 / (0.03 s 48 kHz)) (one step of the
+    // one-pole per block). Measured within 3e-6 relative of that model (Vital's exp2 polynomial, the float32 glide).
+    const x = noise(8192, 5, 0.5);
+    const neutral = { enabledBands: 3, bandUpperRatio: 0, bandLowerRatio: 0, bandGain: 0 };
+    const [y] = await compressor.render({
+      sampleRate: SR, input: [x], params: neutral, events: [{ frame: 100, param: 'bandGain', value: 6 }],
+    });
+    expect(same(y!.subarray(64, 128), x.subarray(64, 128))).toBe(true);
+    const a = Math.exp(-64 / (0.03 * SR)), point = (k: number) => (k < 0 ? 1 : 10 ** ((6 - 6 * a ** (k + 1)) / 20));
+    let worst = 0;
+    for (let n = 128; n < x.length; n++) {
+      const k = Math.floor((n - 128) / 64), j = (n - 128) % 64;
+      const model = point(k - 1) + ((point(k) - point(k - 1)) * (j + 1)) / 64;
+      worst = Math.max(worst, Math.abs(y![n]! / x[n]! / model - 1));
+    }
+    expect(worst).toBeLessThan(1e-5);
+  });
+
+  test('every continuous parameter changes smoothly: click scores below 3 for jumps to 25% and 75% of its range', async () => {
+    // tests/click.ts. Unsmoothed, highCrossover scored 171.5 and 1348.1, lowCrossover 262.1 and 720.7, lowLowerThreshold
+    // 1185.8 (75%), bandLowerThreshold 1030.1 (75%), bandUpperThreshold 574.5 and 474.9, lowUpperThreshold 490.3 (25%),
+    // bandUpperRatio 651.1 and 126.8, highLowerRatio 11.3 (25%), bandGain 9.6, lowGain 8.5 (25%).
+    for (const q of compressor.spec.params) {
+      if (q.values) continue;
+      for (const target of [q.min + 0.25 * (q.max - q.min), q.min + 0.75 * (q.max - q.min)]) {
+        const score = await clickScore(compressor, q.name, target);
+        expect({ name: q.name, target, ok: score < 3 }).toEqual({ name: q.name, target, ok: true });
+      }
+    }
+  });
+
+  test('without events, the module computes what the build without glides computes', async () => {
+    const input = [noise(9000, 8, 0.6), noise(9000, 9, 0.6)];
+    for (const params of [{}, { enabledBands: 1, lowCrossover: 300, bandUpperThreshold: -40, mix: 0.6, highGain: -4 }] as Record<string, number>[]) {
+      const a = await compressor.render({ sampleRate: SR, input, params }), b = await unsmoothed.render({ sampleRate: SR, input, params });
+      expect(a.every((y, c) => same(y, b[c]!))).toBe(true);
+    }
   });
 });
 
@@ -118,7 +180,7 @@ describe("multiband_compressor crossovers (lowCrossover, highCrossover: this por
   /** The documented rule: the high crossover applied is at least an octave above the low one. */
   const appliedHigh = (low: number, high: number) => Math.max(high, 2 * low);
 
-  test("a change applies at the next 64-sample boundary as the crossover filters' own cutoff change, bit for bit", async () => {
+  test("unsmoothed, a change applies at the next 64-sample boundary as the crossover filters' own cutoff change, bit for bit", async () => {
     // The multiband path at neutral band settings computes ((low_low + low_high) + band) + band_high from three
     // Linkwitz-Riley splits: the low crossover on the input, the high one on each of its outputs. The same splits
     // through the linkwitz_riley_filter module, whose cutoff also applies at the next 64-sample boundary counted from
@@ -132,7 +194,7 @@ describe("multiband_compressor crossovers (lowCrossover, highCrossover: this por
     const events = steps.flatMap(({ frame, low, high }) => [
       { frame, param: 'lowCrossover', value: low }, { frame, param: 'highCrossover', value: high },
     ]);
-    const [y] = await compressor.render({ sampleRate: SR, input: [x], params: neutral, events });
+    const [y] = await unsmoothed.render({ sampleRate: SR, input: [x], params: neutral, events });
     const lowEvents = steps.map(({ frame, low }) => ({ frame, param: 'cutoff', value: low }));
     const highEvents = steps.map(({ frame, low, high }) => ({ frame, param: 'cutoff', value: appliedHigh(low, high) }));
     const [low, , high] = await linkwitzRileyFilter.render({ sampleRate: SR, input: [x, x], params: { cutoff: 120 }, events: lowEvents });
@@ -148,6 +210,35 @@ describe("multiband_compressor crossovers (lowCrossover, highCrossover: this por
     // after frame 3000.
     const [still] = await compressor.render({ sampleRate: SR, input: [x], params: neutral });
     expect(y!.findIndex((v, n) => v !== still![n])).toBe(3008);
+    // The shipped module glides from there.
+    const [glided] = await compressor.render({ sampleRate: SR, input: [x], params: neutral, events });
+    expect(glided!.findIndex((v, n) => v !== still![n])).toBe(3008);
+  });
+
+  test('a crossover glides in octaves: a sine through neutral bands keeps its level within 2 dB while both sweep', async () => {
+    // The coefficients step per sample between the glide's points (30 ms). A time-varying split is no longer exactly
+    // an allpass, but its error stays small: the level per period (windows a quarter period apart) of 1 kHz and 200 Hz
+    // sines, while both crossovers sweep (60 to 900 Hz and 1.5 to 12 kHz and back), measured within -1.6 and +1.1 dB
+    // of the input's (200 Hz, as the low crossover passes it; 3.1 dB with a 10 ms glide); the same events as steps,
+    // without the glides, measured up to +23.5 dB (1 kHz) and +9.6 dB (200 Hz).
+    const events = [
+      { frame: 4800, param: 'lowCrossover', value: 900 }, { frame: 4800, param: 'highCrossover', value: 12000 },
+      { frame: 19200, param: 'lowCrossover', value: 60 }, { frame: 19200, param: 'highCrossover', value: 1500 },
+    ];
+    const swing = (y: Float32Array, period: number) => {
+      let worst = 0;
+      for (let n = 2400; n + period <= y.length; n += period / 4) {
+        let e = 0;
+        for (let i = n; i < n + period; i++) e += y[i]! ** 2;
+        worst = Math.max(worst, Math.abs(10 * Math.log10(e / period / 0.125)));
+      }
+      return worst;
+    };
+    for (const hz of [1000, 200]) {
+      const x = sine(48000, hz, 0.5), options = { sampleRate: SR, input: [x], params: neutral, events };
+      expect({ hz, glide: swing((await compressor.render(options))[0]!, SR / hz) < 2 }).toEqual({ hz, glide: true });
+      expect({ hz, step: swing((await unsmoothed.render(options))[0]!, SR / hz) > 8 }).toEqual({ hz, step: true });
+    }
   });
 
   test('the bands sum to an allpass at any crossovers: |H| from 20 Hz to 20 kHz stays within 4e-3 of 1', async () => {

@@ -1,7 +1,22 @@
 import { describe, expect, test } from 'bun:test';
+import { copyFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { reverb } from '../../src/effects/reverb.ts';
-import { impulse, noise, SR } from '../dsp.ts';
+import { defineProcessor } from '../../src/processor.ts';
+import { compileWasm } from '../cc.ts';
+import { clickScore } from '../click.ts';
+import { impulse, noise, same, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
+
+/** The module with parameter changes as Vital's recordings make them (DAP_REVERB_VITAL_CHANGES): the chorus amount
+ * unsmoothed and ramped as Vital ramps it, the size stepped. Copied to its own file, as render() caches by URL. */
+const vitalBuild = (() => {
+  const { wasm, stderr } = compileWasm('wasm/effects/reverb.c', ['-msimd128', '-fno-slp-vectorize', '-DNDEBUG',
+    '-DDAP_REVERB_VITAL_CHANGES=1']);
+  const file = wasm.replace(/reverb\.wasm$/, 'reverb-vital.wasm');
+  copyFileSync(wasm, file);
+  return { stderr, processor: defineProcessor({ ...reverb.spec, wasm: pathToFileURL(file) }) };
+})();
 
 /** RT60 from the -5 to -35 dB span of the Schroeder backward integral of the stereo energy. */
 function rt60(l: Float32Array, r: Float32Array, sampleRate: number): number {
@@ -38,13 +53,56 @@ describe('reverb (Vital port)', () => {
   // oscillator, decay gains, cutoffs and filter coefficients) round differently from the Apple libm the oracle
   // links, and the network carries those 1-ULP differences along; the same C core compiled natively with Apple's
   // libm equals all three recordings bit for bit.
+  // The cases run through the build that changes parameters as Vital does; those without size or chorus amount events
+  // through the shipped module too.
+  test('the test build compiles without warnings', () => expect(vitalBuild.stderr).toBe(''));
   for (const name of ['sweep', 'noise', 'burst'])
     test(`${name}: equals Vital's output within the libm differences`, async () => {
       const f = fixture('effects/reverb', name);
       const tail = (f.json.frames - f.input![0]!.length) / SR;
-      const out = await reverb.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events, tail });
-      await expectFixture(out, f, 1e-6);
+      const options = { sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events, tail };
+      await expectFixture(await vitalBuild.processor.render(options), f, 1e-6);
+      if (!f.json.events.some((e) => e.param === 'size' || e.param === 'chorusAmount'))
+        await expectFixture(await reverb.render(options), f, 1e-6);
     });
+
+  test('without events, the module computes what the build with Vital\'s changes computes', async () => {
+    const input = [noise(20000, 1, 0.5), noise(20000, 2, 0.5)];
+    for (const params of [{}, { size: 0.9, chorusAmount: 0.7, wet: 0.6, decay: 4 }] as Record<string, number>[]) {
+      const a = await reverb.render({ sampleRate: SR, input, params });
+      const b = await vitalBuild.processor.render({ sampleRate: SR, input, params });
+      expect(a.every((y, c) => same(y, b[c]!))).toBe(true);
+    }
+  });
+
+  test('size and chorusAmount change smoothly: click scores below 3', async () => {
+    // tests/click.ts: jumps to 25% and 75% of the range, then fully wet with a 10 s decay to both ends of the range.
+    // Vital's changes scored size 8.2 and 31.3, chorusAmount 2.0 and 4.7 at the defaults; the size crossfade and the
+    // chorus glide measured at most 1.0 and 1.64 (chorusAmount to 1, fully wet, 10 s).
+    for (const [params, targets] of [[{}, [0.25, 0.75]], [{ wet: 1, decay: 10 }, [0, 1]]] as const)
+      for (const name of ['size', 'chorusAmount'])
+        for (const target of targets) {
+          const score = await clickScore(reverb, name, target, params);
+          expect({ params, name, target, ok: score < 3 }).toEqual({ params, name, target, ok: true });
+        }
+  });
+
+  test('a size change crossfades the lines for 10 ms; a change during the crossfade waits for its end', async () => {
+    // Fully wet, a size event at frame 9600 (a block boundary): the output first leaves a render without the event at
+    // 9603 (the predelay's minimum of 3 samples), and equals a render whose event came 10 ms (480 samples) later
+    // once a second size event of the first render has waited for that end: the waiting event at 9700 and an event
+    // at 10080 give the same output.
+    const x = noise(24000, 4, 0.5), params = { wet: 1 };
+    const render = async (events: { frame: number; param: string; value: number }[]) =>
+      (await reverb.render({ sampleRate: SR, input: [x, x], params, events }))[0]!;
+    const still = await render([]);
+    const moved = await render([{ frame: 9600, param: 'size', value: 0.8 }]);
+    expect(moved.findIndex((v, n) => v !== still[n])).toBe(9603);
+    const waited = await render([{ frame: 9600, param: 'size', value: 0.8 }, { frame: 9700, param: 'size', value: 0.2 }]);
+    const later = await render([{ frame: 9600, param: 'size', value: 0.8 }, { frame: 10080, param: 'size', value: 0.2 }]);
+    expect(same(waited, later)).toBe(true);
+    expect(same(waited, moved)).toBe(false);
+  });
 
   // Measured on 2026-12-04: within 5.8% at every point below (worst: size 0.5, decay 3 s, 96 kHz).
   for (const sampleRate of [44100, 48000, 96000])

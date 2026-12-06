@@ -7,7 +7,7 @@ import { driveFor, MODES } from '../../site/distortion-modes.ts';
 const SR = 48000;
 const ramp = (n: number, from = -1, to = 1) => Float32Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1));
 const run = async (type: number, value: number, x: Float32Array) =>
-  (await distortion.render({ sampleRate: SR, input: [x, x], params: { type, drive: driveFor(type, value) } }))[0]!;
+  (await distortion.render({ sampleRate: SR, input: [x, x], params: { type, drive: driveFor(type, value), oversampling: 0 } }))[0]!; // 1x: the raw steps
 
 describe('distortion card knobs', () => {
   test('bit crush at b bits leaves 2^b + 1 levels across a full-scale ramp', async () => {
@@ -29,7 +29,7 @@ describe('distortion card knobs', () => {
   test('fold gain g is the module gain within 0.5%, measured through hard clip, which shares the drive gain', async () => {
     const x = new Float32Array(256).fill(0.01);
     for (const g of [1, 3, 10, 30]) {
-      const [y] = await distortion.render({ sampleRate: SR, input: [x, x], params: { type: 1, drive: driveFor(2, g) } });
+      const [y] = await distortion.render({ sampleRate: SR, input: [x, x], params: { type: 1, drive: driveFor(2, g), oversampling: 0 } });
       expect(Math.abs(y![200]! / (0.01 * g) - 1)).toBeLessThan(0.005);
     }
   });

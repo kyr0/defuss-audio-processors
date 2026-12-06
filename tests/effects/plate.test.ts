@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { plate } from '../../src/effects/plate.ts';
+import { clickScore } from '../click.ts';
 import { impulse, noise, same, SR } from '../dsp.ts';
 
 const DRY = { damping: 20000, bandwidth: 20000, modDepth: 0, predelay: 0 };
@@ -82,13 +83,30 @@ describe('plate: mix', () => {
     expect([first(l!), first(r!)]).toEqual([Math.round((266 * SR) / 29761), Math.round((353 * SR) / 29761)]);
   });
 
-  test('at mix 0 the tank keeps running: raising the mix brings in the tail already under way', async () => {
+  test('at mix 0 the tank keeps running: raising the mix brings in the tail already under way, gliding', async () => {
+    // The mix glides from its event's sample on: m[n] = 1 - a^(n - 2001 + 1), a = exp(-1 / (0.01 s 48 kHz)), in float32
+    // (c/lib/smooth.h), until it lies within 1e-6 of 1 and takes it; the output is the blend of the wet render at mix 1
+    // and the input, within 3e-5 of the double-precision model (measured 1.2e-5: the float32 glide's rounding, up to
+    // half an ulp of 1 per step, piles up to about 480 times that), and from there the wet render bit for bit.
     const events = [{ frame: 0, param: 'mix', value: 0 }, { frame: 2001, param: 'mix', value: 1 }];
-    const wet = await plate.render({ sampleRate: SR, input: [x] });
-    const y = await plate.render({ sampleRate: SR, input: [x], events });
+    const long = noise(SR / 2, 1, 0.5);
+    const wet = await plate.render({ sampleRate: SR, input: [long] });
+    const y = await plate.render({ sampleRate: SR, input: [long], events });
+    const a = Math.exp(-1 / (0.01 * SR)), settled = 2001 + Math.ceil(Math.log(1e-6) / Math.log(a));
     for (const c of [0, 1]) {
-      expect(same(y[c]!.subarray(0, 2001), x.subarray(0, 2001))).toBe(true);
-      expect(same(y[c]!.subarray(2001), wet[c]!.subarray(2001))).toBe(true);
+      expect(same(y[c]!.subarray(0, 2001), long.subarray(0, 2001))).toBe(true);
+      let worst = 0;
+      for (let n = 2001; n < settled - 2; n++) {
+        const m = 1 - a ** (n - 2000);
+        worst = Math.max(worst, Math.abs(y[c]![n]! - (m * wet[c]![n]! + (1 - m) * long[n]!)));
+      }
+      expect(worst).toBeLessThan(3e-5);
+      expect(same(y[c]!.subarray(settled + 2), wet[c]!.subarray(settled + 2))).toBe(true);
     }
+  });
+
+  test('a mix change reaches the output smoothly: click scores below 3', async () => {
+    // tests/click.ts, from mix 1 to 0.25, 0.75 and 0. Without the glide, 293.2 and 97.6 (0.25 and 0.75).
+    for (const target of [0.25, 0.75, 0]) expect({ target, ok: (await clickScore(plate, 'mix', target)) < 3 }).toEqual({ target, ok: true });
   });
 });

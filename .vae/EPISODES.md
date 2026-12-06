@@ -227,3 +227,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T19:19:28Z s=4f09d0b7 FINDING c/effects/clipper.h P2b learn=none: a measured negative result recorded in the header; no code to test
 2026-12-06T19:33:35Z s=4f09d0b7 FINDING c/filters/ladder_filter.h anomaly learn=none: documented in the header; Vital's own design, matched by the oracle
 2026-12-06T19:33:35Z s=4f09d0b7 FINDING c/lib/vital_filter.h comment learn=none: comment
+2026-12-06T19:41:15Z s=4f09d0b7 FINDING open: reverb predelay and others learn=none: reported to the user as follow-up; the click metric's window is a known limit

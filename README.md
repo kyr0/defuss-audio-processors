@@ -38,10 +38,10 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | Import path | Export | Job | Channels | Origin |
 |---|---|---|---|---|
 | `defuss-audio-processors/effects/adaa_saturate` | `adaaSaturate` | Antialiased waveshaper (tanh, hard clip, cubic) with an output trim, a dry/wet mix and 1x to 4x IIR-halfband oversampling | one per input | this library |
-| `defuss-audio-processors/effects/distortion` | `distortion` | Vital's six waveshapers and degraders behind one drive control | one per input | Vital |
+| `defuss-audio-processors/effects/distortion` | `distortion` | Vital's six waveshapers and degraders behind one drive control, run at 1x, 2x (default, as Vital's engine) or 4x | one per input | Vital |
 | `defuss-audio-processors/effects/multiband_compressor` | `multibandCompressor` | Three-band compressor with upward compression or expansion and movable crossovers (Vital's fixed 120 Hz and 2.5 kHz by default) | one per input | Vital |
 | `defuss-audio-processors/effects/phaser` | `phaser` | Phaser filter swept by a triangle LFO, mixed with the dry signal | 2 in, 2 out | Vital |
-| `defuss-audio-processors/effects/delay_line` | `delayLine` | Fractional delay line with a gliding time | one per input | this library |
+| `defuss-audio-processors/effects/delay_line` | `delayLine` | Fractional delay line; a time change crossfades over 10 ms | one per input | this library |
 | `defuss-audio-processors/effects/delay` | `delay` | Vital's stereo feedback delay, ping-pong styles included | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb with a dry/wet mix (wet only by default) | 1 in, 2 out | this library |
 | `defuss-audio-processors/effects/gate` | `gate` | Noise gate with hysteresis, hold, a closed-gain range and a highpass on its detector (`keyHighpass`), detection linked across channels | one per input | this library |

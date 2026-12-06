@@ -260,7 +260,7 @@ const FILTER = ['cutoff', 'resonance', 'blend'] as const;
 /** The filter's svf_filter parameters from the distortion card's knobs; its card's response view measures them too. */
 export const filterParams = (p: Record<string, number>) => ({ cutoff: p.cutoff!, resonance: p.resonance!, blend: p.blend! });
 /** The distortion module's own parameters from its card's knobs (one amount knob per type). */
-export const moduleParams = (p: Record<string, number>) => ({ type: p.type!, drive: driveFor(p.type!, amountOf(p.type!, p)) });
+export const moduleParams = (p: Record<string, number>) => ({ type: p.type!, drive: driveFor(p.type!, amountOf(p.type!, p)), oversampling: p.oversampling ?? 1 });
 
 /** Shows the panel of the selected type; the card calls it once, the type select keeps it in step. */
 export function bindModes(el: HTMLElement): void {
@@ -299,7 +299,7 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
     if ((FILTER as readonly string[]).includes(name)) filter?.control.set(name, value);
     else if (name === 'mix') { smooth(wet.gain, value); smooth(dry.gain, 1 - value); }
     else if (name === 'output') smooth(level.gain, gainOf(value));
-    else { const m = moduleParams(q); distortion.control.set('type', m.type); distortion.control.set('drive', m.drive); }
+    else { const m = moduleParams(q); distortion.control.set('type', m.type); distortion.control.set('drive', m.drive); distortion.control.set('oversampling', m.oversampling); }
     host.result.textContent = describeMode(q.type!, q);
   };
   host.result.hidden = false;
@@ -354,7 +354,8 @@ const osHeard = (host: DemoHost) => host.el.querySelector('[data-ab] [aria-press
 export async function offlineOversampling(host: DemoHost, g: Graph): Promise<Parts> {
   const o = host.params().oversampling ?? 2, F = 2 ** o, shaper = shaperOf(host);
   const [up, module, down] = await Promise.all(['filters/upsampler', 'effects/distortion', 'filters/decimator'].map(processorAt));
-  const x = (await host.channels(g)).slice(0, 2), n = x[0]!.length, params = { type: shaper.type, drive: shaper.drive };
+  // the distortion at 1x on both sides (its own default is 2x): the comparison is the upsampler and decimator around it
+  const x = (await host.channels(g)).slice(0, 2), n = x[0]!.length, params = { type: shaper.type, drive: shaper.drive, oversampling: 0 };
   const t0 = performance.now();
   const plain = await module!.render({ sampleRate: RATE, input: x, params });
   // Vital's oversampled chain at F x 48 kHz: each input sample at every F-th frame, the upsampler holds it for F frames,

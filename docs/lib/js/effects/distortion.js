@@ -14,7 +14,8 @@ const distortion = defineProcessor({
       max: 5,
       values: ["softClip", "hardClip", "linearFold", "sinFold", "bitCrush", "downSample"]
     },
-    { name: "drive", default: 0, min: -30, max: 30, unit: "dB" }
+    { name: "drive", default: 0, min: -30, max: 30, unit: "dB" },
+    { name: "oversampling", default: 1, min: 0, max: 2, values: ["1x", "2x", "4x"] }
   ]
 });
 const { spec, load, render, live } = distortion;

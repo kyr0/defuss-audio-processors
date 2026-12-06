@@ -9,8 +9,13 @@
 
    Mix: each output channel is mix * wet + (1 - mix) * input, the mono input on both channels; mix 1 (the default) is
    the wet signal alone, as before this parameter, and mix 0 copies the input to both channels bit for bit while the
-   tank keeps running, so raising the mix brings in a tail already under way. A change applies from its event's sample,
-   without a glide. Why the dry path is not delayed: the plate has no latency, and the gap before its first reflection
+   tank keeps running, so raising the mix brings in a tail already under way. A change glides from its event's sample
+   on, through c/lib/smooth.h's one-pole with the library's 10 ms time constant (DAP_SMOOTH_SECONDS), per sample and
+   linearly in the mix; a mix set before the first sample, or right after a reset, applies at once, and a reset ends a
+   glide at its target. Why: the mix is a crossfade between two different signals, so a step in it is a step in the
+   output, which tests/click.ts scored at 293.2 and 97.6 for jumps from 1 to 0.25 and 0.75; a glide of 10 ms keeps the
+   knob immediate and the change free of clicks (0.79 and 0.81, 0.97 to 0). While the mix glides, each sample blends
+   with its own mix (dap_plate_process_gliding); at rest the blend runs as before. Why the dry path is not delayed: the plate has no latency, and the gap before its first reflection
    is part of the sound, as a room's is; predelay lengthens that gap on purpose. The wet is diffused, not a copy of the
    dry, so the two do not comb. Measured once (2026-12-06): an impulse gives its first non-zero wet sample 8.93 to 8.94
    ms later at predelay 0 at 44.1, 48 and 96 kHz (the shortest output tap, 266 samples at 29761 Hz, rounded to whole
@@ -18,13 +23,22 @@
    input to both channels bit for bit; that mix 0.5 and 0.2 equal the blend computed in float bit for bit, in the groups
    of four and in the scalar tail alike (within 3.0e-8 of the blend in double); that at mix 0.5 with predelay 0 an
    impulse gives 0.5 at once and its first wet sample at 429 (left) and 569 (right) samples at 48 kHz, the taps 266 and
-   353 at 29761 Hz; and that raising the mix from 0 continues as if it had been 1 throughout. VERIFIED (scripts/ab.mjs,
+   353 at 29761 Hz; that raising the mix from 0 continues as if it had been 1 throughout, blended through the glide
+   (within 3e-5 of the double-precision one-pole) and then bit for bit; and click scores below 3 for mix jumps to 0.25,
+   0.75 and 0. VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders at the defaults and with each
+   parameter held at 25% and 75% of its range, noise at 0.7 with a 0.25 s tail, 1,800,000 samples, through 5c848f2's
+   wasm/effects/plate.wasm (render() with the spec's wasm overridden).
+   VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, Apple M5 Max under other agents' load (load average 8
+   to 13), 20 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, no events, Node 26.13.1 / Bun
+   1.4.3): 7.54 -> 7.60 / 7.04 -> 7.16 (x1.01 / x1.02): at rest the mix glide costs one test per
+   process call. VERIFIED (scripts/ab.mjs,
    2026-12-06): against HEAD 413b400, compiled in tmp/ from `git archive` with the clang command of `make wasm`, the
    output is bit-identical at the defaults and with predelay 0, decay 20 s, modDepth 2 ms and modRate 10 Hz. */
 #ifndef DAP_PLATE_H
 #define DAP_PLATE_H
 
 #include "../dap.h"
+#include "../lib/smooth.h"
 
 enum {
   DAP_PLATE_PREDELAY = 0,  /* seconds */
@@ -39,6 +53,7 @@ enum {
 
 #define DAP_PLATE_REF 29761.0
 #define DAP_PLATE_MAX_DEPTH_MS 2.0f
+#define DAP_PLATE_GLIDE DAP_SMOOTH_SECONDS /* s: the mix's glide */
 
 typedef struct {
   float *buf;
@@ -53,6 +68,7 @@ typedef struct {
   float decay, diffusion1, diffusion2, bandwidth, damping, excursion, input_diffusion[4], mix;
   float bw_state, damp_state[2];
   float lfo_c, lfo_s, lfo_cw, lfo_sw;
+  dap_smooth smooth_mix; /* the mix per sample while it glides */
 } dap_plate;
 
 /* Nominal lengths in samples at 29761 Hz: input diffusers, tank (left then right: mod allpass, delay, allpass, delay)
@@ -146,7 +162,10 @@ DAP_INLINE void dap_plate_set(dap_plate *p, uint32_t param, float value) {
       p->lfo_sw = (float)sin(w);
       break;
     }
-    case DAP_PLATE_MIX: p->mix = dap_clamp(value, 0.0f, 1.0f); break;
+    case DAP_PLATE_MIX:
+      p->mix = dap_clamp(value, 0.0f, 1.0f);
+      dap_smooth_set(&p->smooth_mix, p->mix);
+      break;
     default: break;
   }
 }
@@ -160,6 +179,7 @@ DAP_INLINE void dap_plate_reset(dap_plate *p) {
   p->bw_state = p->damp_state[0] = p->damp_state[1] = 0.0f;
   p->lfo_c = 1.0f;
   p->lfo_s = 0.0f;
+  dap_smooth_reset(&p->smooth_mix);
 }
 
 /* mem holds dap_plate_floats(sample_rate, max_predelay_s) floats. */
@@ -176,6 +196,7 @@ DAP_INLINE void dap_plate_init(dap_plate *p, float sample_rate, float *mem, floa
     mem = dap_plate_line(&p->d2[s], mem, dap_plate_len(sample_rate, dap_plate_tank_len[s][3]), 0);
   }
   for (int i = 0; i < 14; i++) p->tap[i] = dap_plate_len(sample_rate, dap_plate_tap_len[i]);
+  dap_smooth_init(&p->smooth_mix, 1.0f, dap_smooth_coefficient(DAP_PLATE_GLIDE, sample_rate), 1e-6f);
   dap_plate_set(p, DAP_PLATE_PREDELAY, 0.01f);
   dap_plate_set(p, DAP_PLATE_DECAY, 2.0f);
   dap_plate_set(p, DAP_PLATE_DAMPING, 8000.0f);
@@ -372,10 +393,40 @@ DAP_INLINE dap_f32x4 dap_plate4_mix(dap_f32x4 wet, dap_f32x4 dry, float mix) {
 }
 #endif
 
+/* dap_plate_process while the mix glides: the mix per sample, the ticks as there. */
+DAP_INLINE void dap_plate_process_gliding(dap_plate *s, const float *in, float *left, float *right, uint32_t n) {
+  uint32_t i = 0;
+#ifdef __wasm_simd128__
+  if (dap_plate4_fits(s))
+    for (; i + 4u <= n; i += 4u) {
+      float x[4], l[4], r[4];
+      dap_lib4_store(x, dap_lib4_load(in + i));
+      dap_plate4_ticks(s, x, l, r);
+      for (uint32_t k = 0; k < 4u; k++) {
+        float mix = dap_smooth_next(&s->smooth_mix);
+        left[i + k] = mix == 1.0f ? l[k] : dap_plate_mix(l[k], x[k], mix);
+        right[i + k] = mix == 1.0f ? r[k] : dap_plate_mix(r[k], x[k], mix);
+      }
+    }
+#endif
+  for (; i < n; i++) {
+    float x = in[i], l, r, mix = dap_smooth_next(&s->smooth_mix);
+    dap_plate_tick(s, x, &l, &r);
+    left[i] = mix == 1.0f ? l : dap_plate_mix(l, x, mix);
+    right[i] = mix == 1.0f ? r : dap_plate_mix(r, x, mix);
+  }
+}
+
 /* A local copy keeps the state out of reach of the output stores, so it can stay in registers. Below mix 1 each group
    or sample keeps its input before the ticks write, so in may equal left. */
 DAP_INLINE void dap_plate_process(dap_plate *p, const float *in, float *left, float *right, uint32_t n) {
   dap_plate s = *p;
+  if (dap_smooth_moving(&s.smooth_mix)) {
+    dap_plate_process_gliding(&s, in, left, right, n);
+    *p = s;
+    return;
+  }
+  dap_smooth_next(&s.smooth_mix); /* at rest it returns its value; the call marks the smoother as no longer fresh */
   const float mix = s.mix;
   uint32_t i = 0;
 #ifdef __wasm_simd128__

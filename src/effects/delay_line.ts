@@ -1,8 +1,8 @@
 // VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
 import { defineProcessor } from '../processor.ts';
 
-/** Fractional delay line (Hermite interpolation); a time change glides with a 50 ms time constant. Dry signal and
- * feedback are glue code. */
+/** Fractional delay line (Hermite interpolation); a time change crossfades from the old read to the new one over
+ * 10 ms, without a pitch bend. Dry signal and feedback are glue code. */
 export const delayLine = defineProcessor({
   name: 'delay_line',
   wasm: new URL('../../wasm/effects/delay_line.wasm', import.meta.url),

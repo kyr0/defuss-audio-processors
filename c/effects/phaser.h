@@ -27,7 +27,36 @@
    Vital ramps mix, depth and offset across each process() call; the port does that per 64-sample block counted from the
    stream start, with parameters latched at the block's start, so a change takes effect at the next 64-sample boundary.
    A reset is Vital's hardReset: it clears the filters and makes the depth and offset jump to their parameters; the LFO
-   phase runs on.
+   phase runs on; the glides below end at their targets.
+
+   Glides. VERIFIED: PhaserModule creates phaser_center as an audio-rate smoothed control
+   (vendor/vital/src/synthesis/modules/phaser_module.cpp:40, createMonoModControl(name, true, true)), a SmoothValue that
+   fills a buffer per sample with a one-pole toward the target in MIDI notes, decay exp(-2 pi 5 Hz / rate)
+   (utilities/smooth_value.cpp:34), which Phaser adds to the LFO per sample (phaser.cpp:78, center_buffer[i]). The port
+   puts that smoother in front: c/lib/smooth.h's dap_smooth with DAP_SMOOTH_VITAL, stepped per sample of each block as
+   the block begins, with the block's latched center as its target. The other controls are plain in Vital (lines 35 to
+   43 create them without smoothing): mix, depth and offset ramp across one call, and the filter ramps resonance and
+   blend, which alone clicked: tests/click.ts scored jumps to 25% and 75% of the range at mix 8.9 and 3.9, phaseOffset
+   5.3 (75%), blend 14.0 and 8.9, and center 7.2 and 12.6. The port glides mix, phaseOffset, feedback and blend in
+   front of those ramps with c/lib/smooth.h's one-pole, stepped once per block with the glide's coefficient at the
+   block rate, so each block's ramp runs to the next point of the glide. Time constants: 10 ms (DAP_SMOOTH_SECONDS) for
+   mix, phaseOffset and feedback; 20 ms for blend, the measured reason being a jump from blend 1 to 0, which scored 4.0
+   at 10 ms, 2.4 at 20 ms and 1.9 at 30 ms (feedback, plain, scored 3.4 to 0 and 4.2 to 1; 1.1 and 1.2 with its glide).
+   modDepth and rate stay as Vital has them (0.7 to 0.8, and 0.1 to 0.4). Why one step per block rather than per
+   sample: the phaser reads these values once per block and ramps them itself, so a per-block target is all a
+   per-sample glide could change. A value set before the first sample, or right after a reset, applies at once.
+   VERIFIED: tests/effects/phaser.test.ts measures click scores below 3 for every parameter, to 25%, 75% and both ends
+   of its range (at most 2.43, blend to 0), and the mix's glide within 1e-5 of the model of one-pole points joined by
+   each block's ramp. Vital's recordings feed the phaser unsmoothed, so the fixture tests replay them through a build
+   with the glides set to 0 (DAP_PHASER_GLIDE, DAP_PHASER_BLEND_GLIDE, DAP_PHASER_CENTER_GLIDE), where a change jumps
+   at the next block as before; the reset case, without parameter changes, also through the shipped module.
+   VERIFIED (2026-12-06): this build renders bit for bit what 5c848f2 renders at the defaults and with each parameter
+   held at 25% and 75% of its range, stereo noise at 0.7 with a 0.25 s tail, 1,800,000 samples, through 5c848f2's
+   wasm/effects/phaser.wasm (render() with the spec's wasm overridden).
+   VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, Apple M5 Max under other agents' load (load average 8
+   to 13), 20 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo noise, no events, Node 26.13.1 / Bun
+   1.4.3): 26.04 -> 26.33 / 25.75 -> 26.18 (x1.01 / x1.02): the glides run once per block, the center's
+   64 points of a block in one pass.
 
    Deviations from Vital, both deliberate. Vital's phaser never passes its sample rate on to its filter (an idle
    processor, which ProcessorRouter::setSampleRate skips), so at any host rate the filter places its cutoff as if the
@@ -48,6 +77,7 @@
 #define DAP_PHASER_H
 
 #include "../filters/phaser_filter.h"
+#include "../lib/smooth.h"
 
 enum {
   DAP_PHASER_MIX = 0,          /* 0 to 1 */
@@ -60,6 +90,18 @@ enum {
   DAP_PHASER_PARAMS = 7
 };
 #define DAP_PHASER_BLOCK DAP_PHASER_FILTER_BLOCK
+/* The glides in seconds: the center's is Vital's audio-rate SmoothValue, mix, phase offset and feedback take
+   c/lib/smooth.h's default, the blend twice that (see the header). Test builds set all three to 0, which makes every
+   change a jump at the next block, to replay Vital's recordings, whose steps reach the phaser unsmoothed. */
+#ifndef DAP_PHASER_CENTER_GLIDE
+#define DAP_PHASER_CENTER_GLIDE DAP_SMOOTH_VITAL
+#endif
+#ifndef DAP_PHASER_GLIDE
+#define DAP_PHASER_GLIDE DAP_SMOOTH_SECONDS
+#endif
+#ifndef DAP_PHASER_BLEND_GLIDE
+#define DAP_PHASER_BLEND_GLIDE (2.0f * DAP_SMOOTH_SECONDS)
+#endif
 
 typedef struct {
   float mix, rate, feedback, center, mod_depth, phase_offset, blend;
@@ -74,6 +116,8 @@ typedef struct {
   float cur_mix, d_mix;               /* the running block's crossfade */
   float cutoff[2][DAP_PHASER_BLOCK];  /* the running block's cutoff per channel and sample, MIDI notes */
   uint32_t phase;                     /* samples into the current 64-sample block */
+  /* center (notes) per sample; mix, phase offset and blend once per block */
+  dap_smooth center, smooth_mix, smooth_phase_offset, smooth_blend, smooth_feedback;
 } dap_phaser;
 
 DAP_INLINE void dap_phaser_set(dap_phaser *p, uint32_t param, float value) {
@@ -90,12 +134,17 @@ DAP_INLINE void dap_phaser_set(dap_phaser *p, uint32_t param, float value) {
   }
 }
 
-/* Phaser::hardReset. */
+/* Phaser::hardReset; the glides end at their targets. */
 DAP_INLINE void dap_phaser_reset(dap_phaser *p) {
   dap_phaser_filter_clear(&p->filter[0]);
   dap_phaser_filter_clear(&p->filter[1]);
   p->mod_depth = p->next.mod_depth;
   p->phase_offset = p->next.phase_offset;
+  dap_smooth_reset(&p->center);
+  dap_smooth_reset(&p->smooth_mix);
+  dap_smooth_reset(&p->smooth_phase_offset);
+  dap_smooth_reset(&p->smooth_blend);
+  dap_smooth_reset(&p->smooth_feedback);
 }
 
 /* lookup: a reader of a table filled by dap_phaser_filter_table, which must outlive the phaser. The state is Vital's
@@ -110,6 +159,13 @@ DAP_INLINE void dap_phaser_init(dap_phaser *p, float sample_rate, dap_lib_lookup
   p->lfo = 0;
   p->cur_mix = p->d_mix = 0.0f;
   p->phase = 0;
+  float block = dap_smooth_coefficient(DAP_PHASER_GLIDE, sample_rate / (float)DAP_PHASER_BLOCK);
+  dap_smooth_init(&p->center, p->next.center, dap_smooth_coefficient(DAP_PHASER_CENTER_GLIDE, sample_rate), 1e-4f);
+  dap_smooth_init(&p->smooth_mix, p->next.mix, block, 1e-6f);
+  dap_smooth_init(&p->smooth_phase_offset, p->next.phase_offset, block, 1e-6f);
+  dap_smooth_init(&p->smooth_blend, p->next.blend,
+                  dap_smooth_coefficient(DAP_PHASER_BLEND_GLIDE, sample_rate / (float)DAP_PHASER_BLOCK), 1e-6f);
+  dap_smooth_init(&p->smooth_feedback, p->next.feedback, block, 1e-6f);
 }
 
 /* The block prologue of Phaser::processWithInput: the cutoff buffer from the LFO, the filters' ramps, the LFO step
@@ -120,8 +176,19 @@ DAP_INLINE void dap_phaser_begin(dap_phaser *p) {
   const float int_max = 2147483648.0f;   /* INT_MAX as float */
   const float uint_max = 4294967296.0f;  /* UINT_MAX as float */
   float tick_delta = n->rate * (1.0f / p->sample_rate);
+  /* The smoothers: the center for each of the block's samples (as Vital's SmoothValue fills its buffer), the others
+     one step to this block's target. At rest they give their targets, the parameters as set. */
+  float center[DAP_PHASER_BLOCK];
+  dap_smooth_set(&p->center, n->center);
+  for (uint32_t i = 0; i < DAP_PHASER_BLOCK; ++i) center[i] = dap_smooth_next(&p->center);
+  dap_smooth_set(&p->smooth_mix, n->mix);
+  dap_smooth_set(&p->smooth_phase_offset, n->phase_offset);
+  dap_smooth_set(&p->smooth_blend, n->blend);
+  dap_smooth_set(&p->smooth_feedback, n->feedback);
+  float mix = dap_smooth_next(&p->smooth_mix), blend = dap_smooth_next(&p->smooth_blend);
+  float feedback = dap_smooth_next(&p->smooth_feedback);
   float start_offset = p->phase_offset;
-  p->phase_offset = n->phase_offset;
+  p->phase_offset = dap_smooth_next(&p->smooth_phase_offset);
   float start_depth = p->mod_depth;
   p->mod_depth = n->mod_depth;
   float delta_depth = (p->mod_depth - start_depth) * tick_inc;
@@ -138,13 +205,13 @@ DAP_INLINE void dap_phaser_begin(dap_phaser *p) {
       uint32_t shifted = p->lfo + offset;
       uint32_t folded = shifted > 0x7fffffffu ? 0u - shifted : shifted;
       float modulation = dap_lib_to_float((int32_t)folded) * (2.0f / int_max) - 1.0f;
-      p->cutoff[c][i] = n->center + modulation * depth;
+      p->cutoff[c][i] = center[i] + modulation * depth;
     }
-    dap_phaser_filter_begin(&p->filter[c], n->feedback, 0.0f, n->blend, 0, 1, p->cutoff[c][DAP_PHASER_BLOCK - 1]);
+    dap_phaser_filter_begin(&p->filter[c], feedback, 0.0f, blend, 0, 1, p->cutoff[c][DAP_PHASER_BLOCK - 1]);
   }
   p->lfo += (uint32_t)dap_lib_to_int((tick_delta * (float)DAP_PHASER_BLOCK) * uint_max);
   p->cur_mix = p->mix;
-  p->mix = dap_lib_clamp(n->mix, 0.0f, 1.0f);
+  p->mix = dap_lib_clamp(mix, 0.0f, 1.0f);
   p->d_mix = (p->mix - p->cur_mix) * (1.0f / (float)DAP_PHASER_BLOCK);
 }
 
