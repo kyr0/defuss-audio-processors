@@ -9,7 +9,7 @@
  * waits as long (a DelayNode set from the bridges' frame counters), so the two paths line up and the crossfade does not
  * comb. The delay only changes while the dry path is silent, because a jump in a DelayNode is a step in its output.
  *
- * Match loudness. Live, every card with an input runs loudness_match after its module, with the dry input as the
+ * Match loudness (the card labels it Gain compensation, 2026-12-07). Live, every card with an input runs loudness_match after its module, with the dry input as the
  * reference; off sets its maxGain to 0 dB, which clamps its gain to exactly 1, and on sets it to 24 dB, so the gain
  * glides between the two along the module's own smoothing (0.5 s): a switch that inserted the stage would have to
  * rebuild the chain. Render renders the match too and crossfades to it like the on/off switch.
@@ -223,5 +223,5 @@ export async function routeOffline(g: Graph, el: HTMLElement, o: { dry: readonly
 /** A line for the card's result area: the loudness of the input, the output and the match. */
 export function loudnessLine(l: { dry: number; wet: number; matched: number }): string {
   const f = (x: number) => (x <= -119 ? 'silent' : `${x.toFixed(1)} LUFS`);
-  return `Integrated loudness: input ${f(l.dry)}, module ${f(l.wet)}, matched ${f(l.matched)}. Match loudness plays the module at the input's loudness, so on/off compares sound, not level.`;
+  return `Integrated loudness: input ${f(l.dry)}, module ${f(l.wet)}, matched ${f(l.matched)}. Gain compensation plays the module at the input's loudness, so on/off compares sound, not level.`;
 }

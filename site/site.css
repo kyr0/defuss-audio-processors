@@ -132,21 +132,20 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 /* the hub is a dark disc in both themes, so its reading stays white in light mode too */
 :root:not(.dark) .dap-transport .tacho .tacho-value { color: #fff; }
 .dap-dial .dap-stop { position: absolute; left: 50%; bottom: 0.35rem; transform: translateX(-50%); block-size: 1.15rem; padding: 0 0.45rem; font-size: 0.58rem; letter-spacing: 0.08em; text-transform: uppercase; }
-.dap-transport-side { display: flex; align-items: center; gap: 1.25rem; min-width: 0; }
+.dap-transport-side { display: flex; align-items: stretch; gap: 1.25rem; min-width: 0; }
 .dap-transport-start { justify-content: end; }
 .dap-transport-end { justify-content: start; }
 /* the master volume: its dial, then its label over its value */
-.dap-transport .knob { display: grid; grid-template-columns: auto auto; grid-template-areas: 'dial label' 'dial value'; align-items: center; column-gap: 0.45rem; }
-.dap-transport .knob .knob-label { grid-area: label; align-self: end; color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.dap-transport .knob { display: grid; grid-template-columns: auto auto; grid-template-rows: 1fr 1fr; grid-template-areas: 'dial label' 'dial value'; align-items: center; column-gap: 0.45rem; row-gap: 0.15rem; }
+.dap-transport .knob .knob-label { grid-area: label; align-self: end; justify-self: start; text-align: start; color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
 .dap-transport .knob .knob-dial { grid-area: dial; }
 .dap-transport .knob .knob-value { grid-area: value; align-self: start; min-inline-size: 4.5rem; justify-content: start; }
-.dap-delay { display: grid; justify-items: end; text-align: right; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.dap-delay small { color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
-.dap-delay span { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.9rem; }
-/* the footer's BUFFER beside SHARE (requested 2026-12-07) */
-.dap-buffer { display: grid; justify-items: end; gap: 0.15rem; }
-.dap-buffer small { color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
-.dap-buffer .select { font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+/* the footer's BUFFER and PEAK SHARE (requested 2026-12-07) as the knobs show theirs: the label over the value, both
+   left-aligned on the knobs' rows, the value in the knobs' value font; the share keeps a fixed width */
+.dap-delay, .dap-buffer { display: grid; grid-template-rows: 1fr 1fr; row-gap: 0.15rem; justify-items: start; text-align: start; }
+.dap-delay small, .dap-buffer small { align-self: end; color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.dap-delay span { align-self: start; min-inline-size: 15ch; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.dap-buffer .select { align-self: start; block-size: 1.35rem; min-block-size: 0; padding-block: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 /* sections and the grid of cards */
 /* the module browser under the hero: a header with Back and the view's title, then the view (site/catalog.ts) */
@@ -222,9 +221,17 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 /* idle: the in screen's Live and Render buttons and the out screen's hint at the centre; hidden while the card plays */
 .dap-screen-center { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.5rem; padding: 1.6rem 0.75rem 0.75rem; text-align: center; pointer-events: none; }
 .dap-screen-center > * { pointer-events: auto; }
-.dap-screen { --dap-idle-row: 2rem; --dap-idle-gap: 0.4rem; }
-.dap-idle-actions { display: grid; grid-auto-rows: var(--dap-idle-row); justify-items: stretch; gap: var(--dap-idle-gap); }
+.dap-screen { --dap-idle-row: 1.75rem; --dap-idle-gap: 0.3rem; }
+/* a keyed card's screens hold two pickers and the buttons, four rows, idle and playing alike so nothing jumps */
+.dap-card:has([data-card-key]) .dap-screen { height: 10.5rem; }
+.dap-idle-actions { display: grid; grid-template-columns: auto 1fr; grid-auto-rows: var(--dap-idle-row); justify-items: stretch; gap: var(--dap-idle-gap) 0.5rem; }
+.dap-idle-actions .btn { grid-column: 1 / -1; }
 .dap-idle-actions .btn { block-size: var(--dap-idle-row); }
+/* the input pickers over the buttons: their labels in one column, their selects in the next, so the selects line up;
+   the screen is dark in both themes */
+.dap-idle-actions .dap-card-input { display: contents; }
+.dap-idle-actions .dap-card-input .label { align-self: center; justify-self: end; color: oklch(0.84 0.06 220 / 0.8); font: 500 0.7rem/1.2 var(--font-mono); }
+.dap-idle-actions .dap-card-input .select { flex: 1; min-width: 0; block-size: var(--dap-idle-row); }
 .dap-idle-actions:empty { display: none; }
 /* the hint's two rows share the buttons' rows: both screens are as tall and centred alike, so each line sits level with
    its button; a one-screen card puts the hint right of the buttons */
@@ -289,8 +296,8 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-xy-corner[data-corner="tl"] { left: 0.5rem; top: 0.5rem; } .dap-xy-corner[data-corner="tr"] { right: 0.5rem; top: 0.5rem; }
 .dap-xy-dot { position: absolute; width: 1rem; height: 1rem; margin: -0.5rem 0 0 -0.5rem; border: 2px solid var(--primary); border-radius: 50%; background: var(--background); outline-offset: 2px; }
 .dap-shape { display: block; width: 100%; height: 6rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); }
-/* the row under a card's screen: its input picker and its on/off and match switches */
-.dap-routing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; }
+/* the row over a card's screens: on/off at the left, gain compensation at the right */
+.dap-routing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; }
 .dap-dynamics > .tacho { flex: 0 0 auto; --tacho-size: 8.5rem; }
 /* a card's input and key pickers: the label beside the select, on the switches' middle line */
 .dap-card-input { display: flex; align-items: center; gap: 0.5rem; }
@@ -318,7 +325,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 /* the demo buttons at the card's top right, as in the browser's cards (requested 2026-12-06): Render offline, then Live */
 .dap-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; }
-.dap-card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-inline-start: auto; }
+.dap-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-inline-start: auto; }
 .dap-card-foot:not(:has(> :not([hidden]):not(:empty))) { display: none; }
 :root .dap-card-actions .btn[data-action='live'][aria-pressed='true'] { /* above the filled-button colours */ background: var(--dap-magenta); color: var(--background); }
 .dap-status { flex: 1 1 12rem; color: var(--muted-foreground); font-size: 0.8125rem; text-align: end; }

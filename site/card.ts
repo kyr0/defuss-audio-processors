@@ -148,14 +148,15 @@ export abstract class Card {
     this.placeButtons();
   }
 
-  /** Idle, the buttons sit at the centre of the in screen, Live above Render (requested 2026-12-07); playing, in the
-   * header, where Live stops the run. */
+  /** Idle, the buttons sit at the centre of the in screen, Live above Render, under the input pickers (requested
+   * 2026-12-07); playing, all of them in the header, where Live stops the run, so the in screen shows the input. */
   private placeButtons(): void {
     if (!this.idleSlot) return;
     const idle = !this.session, target = idle ? this.idleSlot : this.actions;
     if (this.liveButton.parentElement === target) return;
-    if (idle) target.append(this.liveButton, this.offlineButton);
-    else target.append(this.offlineButton, this.liveButton);
+    const pickers = [...this.el.querySelectorAll<HTMLElement>('.dap-card-input')];
+    if (idle) target.append(...pickers, this.liveButton, this.offlineButton);
+    else target.append(...pickers, this.offlineButton, this.liveButton);
   }
 
   /** Called once when the card's session ends. */

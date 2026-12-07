@@ -426,17 +426,18 @@ const NUMBER_FIELDS: Record<string, readonly string[]> = { interpolator: ['value
 
 /** A card's own input picker (requested 2026-12-06: every card with an input has one, and the page none): its
  * recording of CARD_INPUTS first, else the keys; the analyzers also take the microphone. The keyed and follower cards
- * also get a picker for their key, recordings only, since both play at once. */
-function inputPicker(card: Card): string {
-  if (NO_INPUT.includes(card.kind)) return '';
+ * also get a picker for their key, recordings only, since both play at once. One field per picker; they sit in the in
+ * screen over the Live and Render buttons (requested 2026-12-07) and move with them (site/card.ts). */
+function inputPicker(card: Card): string[] {
+  if (NO_INPUT.includes(card.kind)) return [];
   const preferred = CARD_INPUTS[card.path] ?? 'keys', analyzer = ANALYZERS(card), key = KEY_INPUTS[card.path];
   const id = card.path.replace('/', '-');
   const options = [...RECORDING_TITLES, ...(analyzer ? [['mic', 'Microphone']] : [])]
     .map(([v, t]) => `<option value="${v}"${v === preferred ? ' selected' : ''}>${t}</option>`).join('');
   const picker = `<div class="dap-field dap-card-input"><label class="label" for="${id}-input">${INPUT_LABELS[card.path] ?? 'Input'}:</label><select class="select" data-size="sm" id="${id}-input" data-card-input>${options}</select></div>`;
-  if (!key) return picker;
+  if (!key) return [picker];
   const keys = RECORDING_TITLES.map(([v, t]) => `<option value="${v}"${v === key.recording ? ' selected' : ''}>${t}</option>`).join('');
-  return `${picker}<div class="dap-field dap-card-input"><label class="label" for="${id}-key">${key.label}:</label><select class="select" data-size="sm" id="${id}-key" data-card-key>${keys}</select></div>`;
+  return [picker, `<div class="dap-field dap-card-input"><label class="label" for="${id}-key">${key.label}:</label><select class="select" data-size="sm" id="${id}-key" data-card-key>${keys}</select></div>`];
 }
 
 /** Cards that play a module's output get an on/off switch; those with an input also a loudness match against it
@@ -451,9 +452,11 @@ function screens(card: Card): string {
     `<div class="dap-screen"${attrs}><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label"${attrs ? '' : ' data-screen-label'}>${label}</span>${tag ? `<span class="dap-screen-tag">${tag}</span>` : ''}${center ? `<div class="dap-screen-center">${center}</div>` : ''}</div>`;
   // While nothing plays (requested 2026-12-07): the in screen holds the Live and Render buttons at its centre (site/card.ts
   // moves them there and back), the out screen the hint; a card with one screen holds both, the hint right of the buttons.
-  // one row per button, level with it (requested 2026-12-07): what Live and Render do
-  const hint = '<p class="dap-screen-hint" data-idle-hint><span>…runs live in an AudioWorklet</span><span>…renders the output to a WAV file</span></p>';
-  const slot = '<div class="dap-idle-actions" data-idle-actions></div>';
+  // one row per button, level with it (requested 2026-12-07): what Live and Render do; the input pickers take the rows
+  // above the buttons, so the hint leaves as many rows empty
+  const pickers = inputPicker(card);
+  const hint = `<p class="dap-screen-hint" data-idle-hint>${'<span></span>'.repeat(pickers.length)}<span>…runs live in an AudioWorklet</span><span>…renders the output to a WAV file</span></p>`;
+  const slot = `<div class="dap-idle-actions" data-idle-actions>${pickers.join('')}</div>`;
   // a card without an input (a generator, a tool) has one screen, which is neither before nor after
   // the interpolator's in screen shows the value fed in, its out screen the glide (requested 2026-12-07)
   return card.processor && (MATCHED.includes(card.kind) || card.kind === 'value')
@@ -461,16 +464,15 @@ function screens(card: Card): string {
     : screen('', 'idle', '', slot + hint);
 }
 
-/** The row under a card's screen, one line with the labels beside their controls (requested 2026-12-06): the on/off
- * switch, the input picker (and key picker), if any, then the loudness match. */
+/** The row over a card's screens (requested 2026-12-07): the on/off switch at the left, over the in screen, and the
+ * gain compensation (the loudness match) at the right, over the out screen. */
 function routing(card: Card): string {
   const id = card.path.replace('/', '-');
   const toggle = (key: string, title: string, label: string, checked: boolean) =>
     `<div class="dap-switch" title="${esc(title)}"><input class="switch" type="checkbox" role="switch" id="${id}-${key}" data-${key}${checked ? ' checked' : ''} /><label for="${id}-${key}">${label}</label></div>`;
   const parts = [
     SWITCHED.includes(card.kind) ? toggle('power', 'Off plays the input without the module; the switch crossfades, so it never clicks', 'on', true) : '',
-    inputPicker(card),
-    MATCHED.includes(card.kind) ? toggle('match', 'Plays the module at the input\'s loudness (loudness_match, ITU-R BS.1770), so on/off compares sound, not level; paused while a solo or listen mode plays', 'Match loudness', true) : '',
+    MATCHED.includes(card.kind) ? toggle('match', 'Plays the module at the input\'s loudness (loudness_match, ITU-R BS.1770), so on/off compares sound, not level; paused while a solo or listen mode plays', 'Gain compensation', true) : '',
   ].join('');
   return parts ? `<div class="dap-routing">${parts}</div>` : '';
 }
@@ -513,7 +515,7 @@ export function renderCard(card: Card): string {
 
   return `<article class="card dap-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}"${spec ? ` data-inputs="${spec.inputs ?? 2}" data-outputs="${spec.outputs ?? 2}"` : ''}>
 <div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title">${moduleIcon(card, 'dap-module-icon dap-card-icon')}<h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions"><button class="btn" data-variant="outline" data-size="sm" type="button" data-action="offline">${ICON('cpu')} <span>Render offline demo</span></button><button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
-<div class="card-content dap-card-body">${screens(card)}${routing(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
+<div class="card-content dap-card-body">${routing(card)}${screens(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
 <div class="card-footer dap-card-foot"><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;
 }

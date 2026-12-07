@@ -486,9 +486,11 @@ try {
     const oneBeat = await knobValue('#effects-tape_stop [data-param="stopTime"]');
     await setTempo(120);
     const followed = await knobValue('#effects-tape_stop [data-param="stopTime"]');
+    // the bottom bar shows the tempo as a value (requested 2026-12-07)
+    const shown = (await page.textContent('output[for="dap-tempo"]'))?.trim();
     await setTempo(100);
-    checks.push(expect('the cards follow the page\'s tempo, and a beat picker converts at it', first === 100 && moved === 140 && stutter === 140 && Math.abs(oneBeat - 60 / 140) < 1e-3 && Math.abs(followed - 0.5) < 1e-3,
-      JSON.stringify({ first, moved, stutter, oneBeat, followed })));
+    checks.push(expect('the cards follow the page\'s tempo, a beat picker converts at it, and the bar shows it', first === 100 && moved === 140 && stutter === 140 && Math.abs(oneBeat - 60 / 140) < 1e-3 && Math.abs(followed - 0.5) < 1e-3 && shown === '120 BPM',
+      JSON.stringify({ first, moved, stutter, oneBeat, followed, shown })));
   }
   // The stereo imager's mid and side outputs sound different (reported 2026-12-06: on the keys they played 1.4 dB apart
   // with the match on). The card plays the song (the voice in the center over the keys), and match loudness pauses
@@ -521,14 +523,14 @@ try {
     await page.waitForTimeout(1_000);
     const delay = (await page.getAttribute('#dap-share', 'data-delay')) ?? '';
     checks.push(expect('the bar keeps the live chain\'s delay', /^\d+\.\d ms$/.test(delay) && parseFloat(delay) > 0 && parseFloat(delay) < 100, delay));
-    // SHARE (requested 2026-12-07): the module's processing over the last BUFFER, a time and its percentage
-    // the audio thread counts whole milliseconds: over 4 s at this module's ~0.2% about 9 ticks, so none (e^-9) is
-    // not a flake to expect
-    await page.selectOption('#dap-buffer', '8192');
-    await page.waitForTimeout(4_000);
+    // PEAK SHARE (requested 2026-12-07): the worst BUFFER of the module's processing, a whole time and a percentage
+    // with two decimals; only full BUFFERs count. The audio thread counts whole milliseconds: the full 2048 ms BUFFERs
+    // of 5 s cover 5 s of audio, at this module's ~0.2% about 10 ticks, so none (e^-10) is not a flake to expect
+    await page.selectOption('#dap-buffer', '2048');
+    await page.waitForTimeout(5_000);
     const share = (await page.textContent('#dap-share span')) ?? '';
-    const pct = Number(/\(([\d.]+)%\)$/.exec(share)?.[1]);
-    checks.push(expect('the bar shows the module\'s share of the buffer', /^[\d.]+ (ms|µs|ns) \([\d.]+%\)$/.test(share) && pct > 0 && pct < 100, share));
+    const pct = Number(/\((\d+\.\d\d)%\)$/.exec(share)?.[1]);
+    checks.push(expect('the bar shows the worst share of the buffer', /^\d+ (ms|µs|ns) \(\d+\.\d\d%\)$/.test(share) && pct > 0 && pct < 100, share));
     await page.click('#effects-multiband_compressor label[for$="-power"]');
     await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; });
     await page.waitForTimeout(500);

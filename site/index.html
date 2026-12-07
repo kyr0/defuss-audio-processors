@@ -29,7 +29,7 @@
     <div class="shader" data-variant="background" data-effect="warp" data-colors="var(--background) var(--primary) var(--dap-magenta) var(--background)" data-speed="0.25" data-fps="30" aria-hidden="true"></div>
     <div class="dap-hero-copy">
       <span class="dap-tag"><i data-lucide="zap" aria-hidden="true"></i> C programs · WebAssembly ported · multicore</span>
-      <h1 id="dap-title">Process every
+      <h1 id="dap-title">Run every
         <span class="text-rotate"><span><span>filter</span><span>reverb</span><span>compressor</span><span>LFO</span><span>pitch</span><span>chord</span></span></span><br /><em>live</em> in your browser.</h1>
       <svg class="dap-wave" viewBox="0 0 540 28" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 14 C 47 -4, 92 32, 137 14 S 227 -4, 272 14 S 362 32, 407 14 S 497 -4, 538 14" /><path pathLength="1" d="M2 14 C 47 32, 92 -4, 137 14 S 227 32, 272 14 S 362 -4, 407 14 S 497 32, 538 14" /></svg>
       <p class="dap-lede">Single-purpose audio processors in C, ported to WebAssembly and optimized for multicore top-speed. Each demo below runs one module two ways: <b>live</b>, in an AudioWorklet using lock-free audio ring buffers while you turn its knobs, and <b>offline</b>, rendering the whole recording faster than realtime.</p>
@@ -44,14 +44,14 @@
     <div class="dap-transport-inner">
       <div class="dap-transport-side dap-transport-start">
       <label class="dap-buffer" title="The window SHARE measures over: that much of the audio heard most recently"><small>Buffer</small><select class="select" data-size="sm" id="dap-buffer"><option value="8">8 ms</option><option value="16">16 ms</option><option value="32" selected>32 ms</option><option value="64">64 ms</option><option value="128">128 ms</option><option value="256">256 ms</option><option value="512">512 ms</option><option value="1024">1024 ms</option><option value="2048">2048 ms</option><option value="4096">4096 ms</option><option value="8192">8192 ms</option></select></label>
-      <output class="dap-delay" id="dap-share" data-delay="" title="How long the playing modules took to process the last BUFFER of audio, and that time's share of it. Live, the AudioWorklet counts whole milliseconds, which average out over longer buffers; a render counts the whole render."><small>Share</small><span>-</span></output>
+      <output class="dap-delay" id="dap-share" data-delay="" title="The worst BUFFER so far: the most processing time any BUFFER of audio took since the demo started, and its share of the BUFFER. Live, the AudioWorklet counts whole milliseconds, so a BUFFER resolves no less than 1 ms of it (3.13% of 32 ms) and longer BUFFERs read closer to the true load; a render counts the whole render."><small>Peak share</small><span>-</span></output>
       </div>
       <div class="dap-dial">
       <div class="tacho" data-size="sm" id="dap-master" data-format="number" data-decimals="1" data-ticks="7" data-rest="-60" data-sweep="270" data-needle="smooth"><span class="tacho-label">Out</span><meter class="tacho-meter" min="-60" max="3" low="-12" high="-1" optimum="-30" value="-60" aria-label="Output level">-60</meter><output class="tacho-value"></output></div>
       <button class="btn dap-stop" data-variant="destructive" data-size="sm" type="button" data-action="stop-all" disabled title="Stops the demo that plays">Panic</button>
       </div>
       <div class="dap-transport-side dap-transport-end">
-      <div class="knob" data-size="sm" data-scale="linear" data-format="number" data-unit="BPM" data-default="100" title="The page's tempo: every card with a tempo follows it (the groove plays at 100 BPM)"><input class="knob-input" type="range" id="dap-tempo" min="40" max="240" step="1" value="100" /><label class="knob-label" for="dap-tempo">Tempo</label></div>
+      <div class="knob" data-size="sm" data-scale="linear" data-format="number" data-unit="BPM" data-default="100" title="The page's tempo: every card with a tempo follows it (the groove plays at 100 BPM)"><input class="knob-input" type="range" id="dap-tempo" min="40" max="240" step="1" value="100" /><label class="knob-label" for="dap-tempo">Tempo</label><output class="knob-value" for="dap-tempo">100 BPM</output></div>
       <div class="knob" data-size="sm" data-scale="decibel" data-format="signed" data-unit="dB" data-default="-6"><input class="knob-input" type="range" id="dap-volume" min="-60" max="6" step="any" value="-6" /><label class="knob-label" for="dap-volume">Master</label><output class="knob-value" for="dap-volume">-6 dB</output></div>
       </div>
     </div>

@@ -12,7 +12,7 @@ import { bindTempoKnob } from './tempo.ts';
 import { resetPalette } from './draw.ts';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
-import { BUFFERS, DEFAULT_BUFFER, formatShare, renderShare, trim, windowShare, type Load } from './share.ts';
+import { BUFFERS, DEFAULT_BUFFER, formatShare, holdPeak, renderShare, trim, windowShare, type Load, type Share } from './share.ts';
 
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
@@ -73,9 +73,10 @@ const buffer = document.querySelector<HTMLSelectElement>('#dap-buffer')!;
 // the chosen buffer stays across visits
 const storedBuffer = localStorage.getItem('dap-buffer');
 if (storedBuffer && BUFFERS.includes(Number(storedBuffer) as (typeof BUFFERS)[number])) buffer.value = storedBuffer;
-buffer.addEventListener('change', () => localStorage.setItem('dap-buffer', buffer.value));
-/** The session's load since it started, one sample per animation frame (site/share.ts). */
-let loads: Load[] = [];
+/** The session's load since it started, one sample per animation frame, and the worst BUFFER so far (site/share.ts). */
+let loads: Load[] = [], peak: Share | null = null;
+// a new BUFFER length starts a new peak
+buffer.addEventListener('change', () => { localStorage.setItem('dap-buffer', buffer.value); peak = null; });
 document.querySelector('#dap-volume')!.closest('.knob')!.addEventListener('knob-change', (e) => setVolume((e as CustomEvent).detail.value));
 bindTempoKnob(document.querySelector('#dap-tempo')!.closest('.knob')!);
 // Stop ends whatever plays; it is disabled while nothing does.
@@ -85,6 +86,7 @@ onSession((s) => {
   stopAll.disabled = !s;
   if (!s) shadcn().tacho.value(master, -60);
   loads = [];
+  peak = null;
 });
 
 /** Records `seconds` of what the page plays (the master after the guard, mixed to mono) with the frames at which an
@@ -128,17 +130,16 @@ const frame = () => {
     shadcn().tacho.value(master, Math.max(-60, 20 * Math.log10(peak + 1e-9)));
     docs.peak = Math.max(docs.peak, peak);
   }
-  // SHARE: the modules' processing over the last BUFFER, live from their counters, offline from the render.
+  // PEAK SHARE: the worst BUFFER of the modules' processing so far, live from their counters, offline from the render.
   const windowMs = Number(buffer.value) || DEFAULT_BUFFER;
-  let share: ReturnType<typeof windowShare> = null;
-  if (s?.mode === 'offline' && s.graph.rendered) share = renderShare(s.graph.rendered, windowMs, RATE);
+  if (s?.mode === 'offline' && s.graph.rendered) peak = renderShare(s.graph.rendered, windowMs, RATE);
   else if (s?.graph.meters.length) {
     const now = s.graph.meters.map((m) => m());
     loads.push({ ms: now.reduce((a, m) => a + m.ms, 0), frames: Math.max(...now.map((m) => m.frames)) });
     trim(loads, RATE);
-    share = windowShare(loads, windowMs, RATE);
+    peak = holdPeak(peak, windowShare(loads, windowMs, RATE));
   }
-  const text = share ? formatShare(share) : '-';
+  const text = peak ? formatShare(peak) : '-';
   if (shareText.textContent !== text) shareText.textContent = text;
   // The live chain's delay behind its input, while a session measures one, in the readout's data and title.
   const d = s?.delay?.() ?? null, delay = d === null ? '' : `${(d * 1000).toFixed(1)} ms`;

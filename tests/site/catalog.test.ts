@@ -58,13 +58,15 @@ describe('docs catalog', () => {
       'effects/sidechain_compressor', 'effects/vocoder', 'modulators/envelope_follower', 'modulators/step_gate', 'effects/tape_stop', 'effects/pitch_shifter'])
       expect(`${path} ${has(path)}`).toBe(`${path} true,true`);
     for (const path of ['producers/noise', 'producers/sample_source', 'utilities/portamento_slope']) expect(`${path} ${has(path)}`).toBe(`${path} true,false`);
-    // Requested 2026-12-06: one line, on/off first, then the input (and key) picker, then the match.
-    // and a before screen beside the after screen only where there is an input
+    // a before screen beside the after screen only where there is an input
     for (const [path, tags] of [['effects/reverb', 'before after'], ['producers/noise', ''], ['analysis/key_detect', '']] as const)
       expect(`${path} ${[...renderCard(cards.find((c) => c.path === path)!).matchAll(/class="dap-screen-tag">(\w+)</g)].map((m) => m[1]).join(' ')}`).toBe(`${path} ${tags}`);
-    for (const path of ['effects/reverb', 'effects/vocoder', 'effects/dynamic_eq']) {
-      const html = renderCard(cards.find((c) => c.path === path)!), at = ['data-power', 'data-card-input', 'data-match'].map((k) => html.indexOf(k));
-      expect(`${path} ${at.every((v, i) => v > 0 && (i === 0 || v > at[i - 1]!))}`).toBe(`${path} true`);
+    // Requested 2026-12-07: on/off and the gain compensation in a row over the screens, the input pickers in the in
+    // screen over the Live and Render buttons, on every card with an input
+    for (const path of ['effects/reverb', 'effects/vocoder', 'effects/dynamic_eq', 'analysis/key_detect', 'utilities/peak_meter']) {
+      const html = renderCard(cards.find((c) => c.path === path)!), slot = /<div class="dap-idle-actions" data-idle-actions>(.*?)<\/div><\/div>/.exec(html)?.[1] ?? '';
+      const row = html.indexOf('class="dap-routing"'), screen = html.indexOf('class="dap-screen"');
+      expect(`${path} ${slot.includes('data-card-input')} ${row < 0 || row < screen} ${/Gain compensation/.test(html) === html.includes('data-match')}`).toBe(`${path} true true true`);
     }
     for (const path of ['utilities/peak_meter', 'utilities/loudness_match', 'utilities/legato_filter', 'analysis/fft', 'analysis/correlation_meter', 'analysis/key_detect', 'analysis/tempo_detect'])
       expect(`${path} ${has(path)}`).toBe(`${path} false,false`);
