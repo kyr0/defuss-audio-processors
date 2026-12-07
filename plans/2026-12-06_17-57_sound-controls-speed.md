@@ -246,5 +246,6 @@ Each milestone is one commit through the gate; reverting it undoes it.
 - [x] M4 Section 3, the approved rows (c015848, a91fc15, 451d091). Proof: the M4 contract of the card plan.
 - [x] M5 P4 and the card work (6058282), after a message to the other session. Proof: the Chromium probe, with mid and side at least 6 dB apart or
   plainly different in spectrum.
-- [ ] M6 P5, the libm probe and A/B. Open: not started.
+- [x] M6 P5, the libm probe and A/B: done as M2 of plans/2026-12-06_22-30_clicks-everywhere.md (pitch_shifter's
+  atan2 adopted; dynamics' log2 and adaa_saturate's exp kept on libm, with the measurements there).
 - [x] M7 G1 to G3, the approved ones (G2, 6058282). Proof: each falsifier in section 6.

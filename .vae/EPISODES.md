@@ -239,3 +239,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T23:50:01Z s=4f09d0b7 FINDING evidence paths learn=none: Same handling as the earlier worktree removal.
 2026-12-06T23:58:42Z s=4f09d0b7 FINDING worktree evidence learn=none: Evidence stays reachable after worktree removal.
 2026-12-07T00:08:13Z s=4f09d0b7 FINDING tests/cc.ts, scripts/basic-pitch-eval.mjs learn=none: Same toolchain everywhere.
+2026-12-07T00:38:34Z s=4f09d0b7 FINDING c/lib/dynamics.h (tried, reverted) learn=none: Recorded in the plan's M2 so nobody repeats it blind: the stub upper bound (x0.62) overstated the reachable gain.
+2026-12-07T00:38:34Z s=4f09d0b7 FINDING plans/2026-12-06_22-30_clicks-everywhere.md, plans/2026-12-06_17-57_sound-controls-speed.md, README.md learn=none: Docs follow the code.

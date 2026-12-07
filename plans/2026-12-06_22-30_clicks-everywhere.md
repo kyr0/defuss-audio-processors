@@ -66,10 +66,29 @@ In addition:
 
 ## 3. Milestones
 
-- [ ] M0 The survey, `jumpScores`, the contract test, the two-stage smoother, "Vital" off the website, and the
-  worktrees removed (their scratch dirs archived in tmp/wt-archive/). Proof: the gate.
-- [ ] M1 The six units merged. Proof: tests/clicks.test.ts with only the by-design bounds, per-module tests, and the
-  gate.
-- [ ] M2 libm A/B, M6 of the earlier plan. A probe lists the modules that call expf, logf, powf, sinf or tanhf per
+- [x] M0 The survey, `jumpScores`, the contract test, the two-stage smoother, "Vital" off the website, and the
+  worktrees removed (their scratch dirs archived in tmp/wt-archive/). Proof: the gate, 3d87fea.
+- [x] M1 The six units merged. Proof: tests/clicks.test.ts with only the by-design bounds, per-module tests, and the
+  gate: a550820 (c-sat, c-space, c-dyn), 1526de8 (c-vfilt, c-mod), e8ae831 (c-gen). 16 bounds remain, each by design
+  and argued in a header, and the test fails if one is no longer needed.
+- [x] M2 libm A/B, M6 of the earlier plan. A probe lists the modules that call expf, logf, powf, sinf or tanhf per
   sample. A module switches to its own polynomial only where `scripts/ab.mjs` shows it faster in both Node and Bun
   and its tests hold. Proof: the A/B logs and the gate.
+  - The probe counted calls per sample at the defaults, in builds that count each libm call (tmp/m6/count.h).
+    - Above 0.6 calls per sample: transient_shaper (3 log2f), adaa_saturate (2 exp, with log1p), pitch_shifter
+      (1.5 sin and cos, plus an uncounted atan2 per peak), and the dB detectors of dynamic_eq, sidechain_eq,
+      sidechain_compressor and envelope_follower (1 log2f).
+    - Every other module calls libm per block or less.
+  - pitch_shifter: atan2 is now an eleven-term polynomial, worst error 5.9e-11 rad. It ran x0.98 / x0.95 and
+    x0.97 / x0.97 (Node / Bun, two runs of 16 rounds). Adopted.
+  - c/lib/dynamics.h: an inline log2 as accurate as libm's log2f (1.99e-6 against 1.91e-6 over 8.8 million floats).
+    Not adopted. Inline, sidechain_eq ran x1.63 in Bun and envelope_follower x1.43 in Node. Out of line,
+    envelope_follower ran x1.33 in Node and sidechain_compressor x1.11 in Bun. Only transient_shaper and
+    sidechain_compressor gained in Node (x0.80 to x0.82). libm's log2f stays.
+  - adaa_saturate: dropping log1p(exp()) entirely, an upper bound, gave x0.92 / x0.88. A polynomial would recover
+    only part of that. Not pursued.
+  - pitch_shifter's sin and cos: float versions ran x1.00 / x1.04, and stubbing them out x0.99 / x0.96. Not pursued.
+
+Also found on the way and fixed in 36cfac4: clang ran an unpinned wasm-opt from PATH after every link (Homebrew's
+binaryen 133). Builds now pass `--no-wasm-opt`, and the .vae/VERIFY.py rule `build.no-wasm-opt` keeps it so. The A/B
+without it showed no consistent change: within x0.95 to x1.04, except reverb in Bun at x0.90, which is faster.
