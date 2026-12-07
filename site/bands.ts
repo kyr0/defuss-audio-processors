@@ -1,6 +1,8 @@
 /** Where a card's module changes the spectrum, for the live spectrum's cyan columns (requested 2026-12-07): one
  * column per frequency range a band acts on; overlapping columns add up. Only modules that act on bands have any: the
  * exciter (the band it drives, and where its harmonics land) and the equalizers (each band that changes something).
+ * The crossover card (linkwitz_riley_filter) has columns of its own: each side of the cutoff whose level it changes
+ * (crossoverBands), so a picked low band marks the highs it removes, as an EQ's low pass does.
  * Why ranges from the parameters rather than measured from the output: the column shows where a change is applied, even
  * while the input has nothing there to change.
  * VERIFIED: tests/site/bands.test.ts checks the ranges for each module; Playwright screenshots (2026-12-07) showed the
@@ -64,4 +66,12 @@ export function affectedBands(path: string, p: Readonly<Record<string, number>>)
     }
   }
   return out.filter((b): b is Band => b !== null && b[1] > b[0]);
+}
+
+/** The crossover card's columns: each side of `cutoff` played at a gain other than 1 (muted when its band is not
+ * picked, or turned by its level knob), the low side from LOW, the high side up to HIGH.
+ * VERIFIED: tests/site/bands.test.ts; a Playwright screenshot showed the column over the muted highs. */
+export function crossoverBands(cutoff: number, lowGain: number, highGain: number): Band[] {
+  const changed = (gain: number) => Math.abs(20 * Math.log10(Math.max(gain, 1e-6))) >= AUDIBLE_DB;
+  return [changed(lowGain) ? [LOW, cutoff] as Band : null, changed(highGain) ? [cutoff, HIGH] as Band : null].filter((b): b is Band => b !== null);
 }

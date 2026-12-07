@@ -81,7 +81,13 @@ function abGains(g: Graph, host: DemoHost): { gains: Record<(typeof PATHS)[numbe
 /** Wires the A/B buttons to `pick` for the demo's life. */
 function abButtons(host: DemoHost, pick: () => void): () => void {
   const buttons = [...host.el.querySelectorAll<HTMLButtonElement>('[data-ab] .toggle')];
-  const on = (b: HTMLButtonElement) => () => { for (const o of buttons) o.setAttribute('aria-pressed', String(o === b)); pick(); };
+  // the click stops at the button: the toggle group's own handler would unpress the button just pressed (site/processor-card.ts)
+  // VERIFIED: e2e/docs.ts clicks loudness_match's A/B and requires the clicked button pressed
+  const on = (b: HTMLButtonElement) => (e: Event) => {
+    e.stopPropagation();
+    for (const o of buttons) { o.setAttribute('aria-pressed', String(o === b)); o.setAttribute('tabindex', o === b ? '0' : '-1'); }
+    pick();
+  };
   const handlers = buttons.map((b) => [b, on(b)] as const);
   for (const [b, h] of handlers) b.addEventListener('click', h);
   return () => { for (const [b, h] of handlers) b.removeEventListener('click', h); };

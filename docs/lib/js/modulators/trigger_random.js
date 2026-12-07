@@ -10,7 +10,8 @@ const triggerRandom = defineProcessor({
   outputs: 1,
   params: [
     { name: "seed", default: 0, min: 0, max: 16777215 },
-    { name: "noteOn", default: 0, min: 0, max: 1 }
+    { name: "noteOn", default: 0, min: 0, max: 1 },
+    { name: "smooth", default: 5e-3, min: 0, max: 1, unit: "s" }
   ]
 });
 const { spec, load, render, live } = triggerRandom;

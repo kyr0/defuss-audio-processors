@@ -14,7 +14,7 @@ import { bindModes, filterParams, moduleParams, processorAt, liveDistortion, liv
 import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
 import { series, spectrum } from './draw.ts';
-import { affectedBands } from './bands.ts';
+import { affectedBands, crossoverBands } from './bands.ts';
 import { draw as drawResponse, drawLevels, measure } from './response.ts';
 import { compressorCurve } from './curves.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
@@ -138,7 +138,11 @@ export class ProcessorCard extends Card {
       env.addEventListener('envelope-change', (e) => { const d = (e as CustomEvent).detail; if (d.handle !== null) this.fromEnvelope(d.params, env, String(d.handle)); });
     // The EQs edit one group at a time: the tabs (or a band's handle) show that group's controls.
     const tabs = [...el.querySelectorAll<HTMLButtonElement>('[data-band-select] .toggle')];
-    for (const t of tabs) t.addEventListener('click', () => this.selectGroup(t.value));
+    // The card owns its single-choice groups' state: defuss-shadcn's toggle-group, whose click handler runs after the
+    // button's on the group, unpresses a button that is already pressed, so after the card pressed it none was
+    // (found 2026-12-07: a picked crossover band played Both). The click stops at the button. VERIFIED: e2e/docs.ts
+    // clicks the crossover's, the equalizer's and loudness_match's groups and requires the clicked button pressed.
+    for (const t of tabs) t.addEventListener('click', (e) => { e.stopPropagation(); this.selectGroup(t.value); });
     if (tabs[0]) this.selectGroup(tabs[0].value);
     // the step grid and the vowel pad set their knobs; the step knobs hide behind the grid
     if (el.querySelector('[data-steps]')) {
@@ -150,7 +154,11 @@ export class ProcessorCard extends Card {
     // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
     bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
     for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
-      t.addEventListener('click', () => { for (const o of el.querySelectorAll('[data-band-picker] .toggle')) o.setAttribute('aria-pressed', String(o === t)); this.bands?.(); });
+      t.addEventListener('click', (e) => {
+        e.stopPropagation(); // as the tabs' above
+        for (const o of el.querySelectorAll('[data-band-picker] .toggle')) { o.setAttribute('aria-pressed', String(o === t)); o.setAttribute('tabindex', o === t ? '0' : '-1'); }
+        this.bands?.();
+      });
     this.syncEnvelope();
     if (this.path === 'effects/distortion') bindModes(el);
     // Controls a module reads for one value of another parameter only (catalog WHEN) show while that value is set.
@@ -181,7 +189,7 @@ export class ProcessorCard extends Card {
   /** Shows the group titled `title` of a card with tabs and hides the other tabs' groups; groups without a tab stay. */
   private selectGroup(title: string): void {
     const tabs = [...this.el.querySelectorAll('[data-band-select] .toggle')], titles = new Set(tabs.map((t) => t.getAttribute('value')));
-    for (const t of tabs) t.setAttribute('aria-pressed', String(t.getAttribute('value') === title));
+    for (const t of tabs) { const on = t.getAttribute('value') === title; t.setAttribute('aria-pressed', String(on)); t.setAttribute('tabindex', on ? '0' : '-1'); }
     for (const f of this.el.querySelectorAll<HTMLElement>('fieldset[data-group]')) if (titles.has(f.dataset.group!)) f.hidden = f.dataset.group !== title;
   }
 
@@ -537,8 +545,11 @@ export class ProcessorCard extends Card {
     // The level-change tacho reads the module's own output, before the switches: with the match on, what is heard
     // has the input's loudness by design.
     const level = this.el.querySelector('[data-tacho="change"]'), moduleTap = level ? new AnalyserNode(ctx, { fftSize: 2048 }) : null;
-    const screen = () => {
-      spectrum(this.canvas, g.analyser, affectedBands(this.path, this.params()));
+    // every card that plays audio shows what it plays as the effects do (requested 2026-12-07): the spectrum, the
+    // waveform over it, the cyan columns where the module acts, and the label "out"; why not the modulator's gain
+    // curve: the user asked for one out screen for every card. VERIFIED: Playwright screenshots (2026-12-07).
+    const screen = (bands = affectedBands(this.path, this.params())) => {
+      spectrum(this.canvas, g.analyser, bands);
       if (level && moduleTap) {
         moduleTap.getFloatTimeDomainData(outTap);
         inputTap.getFloatTimeDomainData(inTap);
@@ -557,7 +568,6 @@ export class ProcessorCard extends Card {
           (await graphOutput(ctx, { rings: live.output })).node.connect(echo);
           src.node.connect(echo);
           route = await routeLive(g, this.el, { dry: src.node, wet: echo });
-          this.screenLabel.textContent = 'live · the dry input plus the delay line\'s output';
         } else if (moduleTap) {
           const out = await graphOutput(ctx, { rings: live.output });
           out.node.connect(moduleTap);
@@ -575,8 +585,8 @@ export class ProcessorCard extends Card {
         this.bands = () => gains.forEach((gn, k) => gn.gain.setTargetAtTime(this.bandGain(k), ctx.currentTime, 0.01));
         this.bands();
         stops.push(() => { this.bands = null; });
-        tick = screen;
-        this.screenLabel.textContent = 'live · the band you pick, after the crossover';
+        tick = () => screen(crossoverBands(this.params().cutoff!, this.bandGain(0), this.bandGain(2)));
+        this.screenLabel.textContent = 'out';
         break;
       }
       case 'modulator': case 'follower': {
@@ -585,16 +595,9 @@ export class ProcessorCard extends Card {
         src!.node.connect(vca);
         out.node.connect(vca.gain);
         route = await routeLive(g, this.el, { dry: src!.node, wet: vca });
-        const scope = new AnalyserNode(ctx, { fftSize: 2048 });
-        out.node.connect(scope);
-        const history: number[] = [], buf = new Float32Array(2048);
-        tick = () => {
-          scope.getFloatTimeDomainData(buf);
-          history.push(buf[buf.length - 1]!);
-          if (history.length > 600) history.shift();
-          series(this.canvas, [history], 0, 1, null, ['output']);
-        };
-        this.screenLabel.textContent = kind === 'follower' ? `live · the follower on the ${this.key()} (0 to 1): the input's gain` : 'live · the modulator output (0 to 1), which is the input\'s gain';
+        if (moduleTap) vca.connect(moduleTap); // the level change the modulator makes
+        tick = screen;
+        this.screenLabel.textContent = 'out';
         break;
       }
       case 'steps': {
@@ -619,7 +622,7 @@ export class ProcessorCard extends Card {
           const p = this.params(), lo = Math.min(p.from!, p.to!), hi = Math.max(p.from!, p.to!), pad = Math.max(0.5, (hi - lo) * 0.08);
           series(this.canvas, [Float32Array.from(outs)], lo - pad, hi + pad, null, ['value']);
         };
-        this.screenLabel.textContent = 'live · out as a MIDI note (triangle wave)';
+        this.screenLabel.textContent = 'out';
         break;
       }
       case 'value': {
@@ -643,7 +646,7 @@ export class ProcessorCard extends Card {
           if (ins.length > 240) { ins.shift(); outs.shift(); }
           drawValues(before, this.canvas, ins, outs, null);
         };
-        this.screenLabel.textContent = 'live · out as a MIDI note (triangle wave)';
+        this.screenLabel.textContent = 'out';
         break;
       }
       case 'pitch': {
@@ -658,7 +661,7 @@ export class ProcessorCard extends Card {
         osc.start();
         offset.start();
         tick = screen;
-        this.screenLabel.textContent = 'live · a triangle oscillator follows the glide; press Note on';
+        this.screenLabel.textContent = 'out';
         break;
       }
       case 'meter': {
@@ -669,7 +672,7 @@ export class ProcessorCard extends Card {
           if (r[0]!.length) this.reading(r.map((c) => c[c.length - 1]!));
           spectrum(this.canvas, g.analyser);
         };
-        this.screenLabel.textContent = 'live · in; its readings move the meters';
+        this.screenLabel.textContent = 'in';
         break;
       }
     }
@@ -809,13 +812,12 @@ export class ProcessorCard extends Card {
     // The pitch shifter's output comes `latency` frames late; dropping them lines it up with the input, so the on/off
     // switch and the match compare the same moment.
     if (latency) out = out.map((c) => c.subarray(latency));
-    let play: Float32Array[] = out, draw: () => void, label = 'offline · out, rendered';
+    let play: Float32Array[] = out, draw: () => void, label = 'out', note = '';
     switch (kind) {
       case 'modulator': case 'follower': {
         const mod = out[0]!;
         play = dry!.map((c) => c.map((v, i) => v * mod[i]!));
-        label = kind === 'follower' ? `offline · the follower on the ${this.key()}: the input's gain` : 'offline · the modulator output, which is the input\'s gain';
-        draw = () => series(this.canvas, [mod], 0, 1, this.position(play), ['output']);
+        draw = () => this.drawPlayback(heard(), started, duration);
         break;
       }
       case 'steps': {
@@ -823,7 +825,6 @@ export class ProcessorCard extends Card {
         let phase = 0;
         for (let i = 0; i < values.length; i++) { phase += noteHz(values[i]!) / RATE; tone[i] = 0.25 * (2 * Math.abs(2 * (phase % 1) - 1) - 1); }
         play = [tone, tone];
-        label = 'offline · out as a MIDI note (triangle wave)';
         const lo = Math.min(p.from!, p.to!), hi = Math.max(p.from!, p.to!), pad = Math.max(0.5, (hi - lo) * 0.08);
         draw = () => series(this.canvas, [values], lo - pad, hi + pad, this.position(play), ['value']);
         break;
@@ -835,7 +836,6 @@ export class ProcessorCard extends Card {
         let phase = 0;
         for (let i = 0; i < values.length; i++) { phase += noteHz(values[i]!) / RATE; tone[i] = 0.25 * (2 * Math.abs(2 * (phase % 1) - 1) - 1); }
         play = [tone, tone];
-        label = 'offline · out as a MIDI note (triangle wave)';
         const before = this.el.querySelector<HTMLCanvasElement>('[data-before] canvas');
         draw = () => drawValues(before, this.canvas, steps, values, this.position(play));
         break;
@@ -845,7 +845,6 @@ export class ProcessorCard extends Card {
         let phase = 0;
         for (let i = 0; i < notes.length; i++) { phase += noteHz(notes[i]!) / RATE; tone[i] = 0.25 * (2 * Math.abs(2 * (phase % 1) - 1) - 1); }
         play = [tone, tone];
-        label = 'offline · the glide in MIDI notes, played by a triangle wave';
         draw = () => series(this.canvas, [notes], 48, 84, this.position(play), ['MIDI note']);
         break;
       }
@@ -859,7 +858,7 @@ export class ProcessorCard extends Card {
             : correlation ? [rows[0]!, rows[1]!.map((x) => x / 60), rows[2]!.map((x) => x / 60)] : [rows[0]!, rows[1]!, rows[2]!];
         const [lo, hi, names] = this.path === 'analysis/yin' ? [40, 90, ['pitch (MIDI)']] : this.path === 'utilities/peak_meter' ? [-60, 3, ['peak L', 'peak R']]
           : correlation ? [-1, 1, ['correlation', 'balance / 60 dB', 'side over mid / 60 dB']] : [-60, 0, ['momentary', 'short-term', 'integrated']];
-        label = 'offline · the readings over the whole recording';
+        label = 'in';
         draw = () => {
           const p = this.position(play);
           series(this.canvas, lines, lo, hi, p, names);
@@ -882,7 +881,6 @@ export class ProcessorCard extends Card {
         // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
         if (spec.name === 'delay_line' && dry) {
           play = out.map((c, k) => c.map((v, i) => v + (dry[k]![i] ?? 0)));
-          label = 'offline · the dry input plus the delay line\'s output';
         }
         if (kind === 'mix' && input) {
           // mono out: the low end beside a plain (L + R) / 2 of the same slots, where an inverted channel cancels
@@ -895,8 +893,8 @@ export class ProcessorCard extends Card {
               if (m === 1) for (let i = 0; i < plain.length; i++) plain[i]! += l[i] ?? 0;
               else if (m === 2) for (let i = 0; i < plain.length; i++) plain[i]! += 0.5 * ((l[i] ?? 0) + (r[i] ?? 0));
             });
-            label = `offline · mono: below 200 Hz the mixer plays ${lowDb(out[0]!).toFixed(1)} dB, a plain (L + R) / 2 ${lowDb(plain).toFixed(1)} dB`;
-          } else label = 'offline · out, stereo';
+            note = ` · mono below 200 Hz: ${lowDb(out[0]!).toFixed(1)} dB, a plain (L + R) / 2 ${lowDb(plain).toFixed(1)} dB`;
+          }
         }
         draw = () => this.drawPlayback(heard(), started, duration);
     }
@@ -910,7 +908,7 @@ export class ProcessorCard extends Card {
     else if (route.loudness) { this.result.hidden = false; this.result.textContent = loudnessLine(route.loudness); }
     const heard = () => route?.heard() ?? play;
     this.screenLabel.textContent = label;
-    this.say(`Rendered ${rendered.toFixed(1)} s in ${ms.toFixed(1)} ms · ${(rendered / (ms / 1000)).toFixed(0)}× real time`);
+    this.say(`Rendered ${rendered.toFixed(1)} s in ${ms.toFixed(1)} ms · ${(rendered / (ms / 1000)).toFixed(0)}× real time${note}`);
     return {
       stop: () => player.stop(),
       tick: () => {

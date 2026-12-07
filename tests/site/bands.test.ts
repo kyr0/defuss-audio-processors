@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { affectedBands, bell } from '../../site/bands.ts';
+import { affectedBands, bell, crossoverBands } from '../../site/bands.ts';
 import { noteHz } from '../../site/units.ts';
 
 const close = (a: readonly number[], b: readonly number[]) => a.every((v, i) => Math.abs(v / b[i]! - 1) < 1e-9);
@@ -51,5 +51,18 @@ describe('affected bands', () => {
 
   test('modules that do not act on bands have none', () => {
     expect(affectedBands('effects/reverb', { wet: 1 })).toEqual([]);
+  });
+});
+
+// requested 2026-12-07: the crossover card's out screen marks where it changes the spectrum, as the EQs' do
+describe('crossover bands', () => {
+  test('a picked low band marks the highs it mutes, a picked high band the lows, both at unity none', () => {
+    expect(crossoverBands(1000, 1, 0)).toEqual([[1000, 24000]]);
+    expect(crossoverBands(1000, 0, 1)).toEqual([[20, 1000]]);
+    expect(crossoverBands(1000, 1, 1)).toEqual([]);
+  });
+  test('a level knob away from 0 dB marks its side', () => {
+    expect(crossoverBands(500, 10 ** (-6 / 20), 1)).toEqual([[20, 500]]);
+    expect(crossoverBands(500, 1, 10 ** (0.01 / 20))).toEqual([]);
   });
 });

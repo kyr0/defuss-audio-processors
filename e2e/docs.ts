@@ -299,10 +299,37 @@ try {
   }
   // A delay line's card plays the dry input beside the delayed one, so the echo is heard (requested 2026-12-05).
   if (!only || only.includes('effects/delay_line')) {
+    // at a 1.5 s delay the delayed signal alone is silent for its first 1.2 s; the dry input beside it is not
     await open('effects/delay_line');
-    await exercise('effects/delay_line', 'offline');
-    const label = (await page.textContent('#effects-delay_line [data-screen-label]')) ?? '';
-    checks.push(expect('the delay line plays dry plus delayed', label.includes('dry input plus'), label));
+    await page.evaluate(() => {
+      const time = document.querySelector<HTMLInputElement>('#effects-delay_line [data-param="time"]')!;
+      time.value = '1.5';
+      time.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await stopAll();
+    await page.click('#effects-delay_line [data-action="offline"]');
+    await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'effects/delay_line:offline', null, { timeout: 20_000 });
+    const early = await page.evaluate(async () => {
+      const { samples } = await (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(1.2);
+      return samples.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    });
+    await stopAll();
+    checks.push(expect('the delay line plays dry plus delayed', early > 1e-3, `peak of the first 1.2 s at a 1.5 s delay: ${early.toFixed(4)}`));
+  }
+  // A single-choice group keeps the button just clicked pressed: the toggle group's own handler had unpressed it, so a
+  // picked crossover band played Both (found 2026-12-07).
+  {
+    const picked: string[] = [];
+    for (const [path, group] of [['filters/linkwitz_riley_filter', '[data-band-picker]'], ['effects/equalizer', '[data-band-select]'], ['utilities/loudness_match', '[data-ab]']] as const) {
+      if (only && !only.includes(path)) continue;
+      await open(path);
+      const buttons = `#${path.replace('/', '-')} ${group} .toggle`;
+      const target = await page.$$eval(buttons, (bs) => bs.findIndex((b) => b.getAttribute('aria-pressed') !== 'true'));
+      await page.locator(buttons).nth(target).click();
+      const pressed = await page.$$eval(buttons, (bs) => bs.map((b, k) => (b.getAttribute('aria-pressed') === 'true' ? k : -1)).filter((k) => k >= 0));
+      picked.push(`${path}: clicked ${target}, pressed [${pressed.join(', ')}]`);
+    }
+    checks.push(expect('a single-choice group keeps the clicked button pressed, and only it', picked.every((t) => /clicked (\d+), pressed \[\1\]$/.test(t)), picked.join('; ')));
   }
   // loudness_match runs after a compressor with the dry input as its reference: the matched render is within 1 LU of
   // the dry input while the compressed one is not (requested 2026-12-05).
