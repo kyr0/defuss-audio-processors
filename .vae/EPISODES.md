@@ -245,3 +245,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-07T13:24:14Z s=4f09d0b7 FINDING site/catalog.ts, site/site.css, ARCH.md learn=none: Visual layout, checked by screenshot.
 2026-12-07T13:50:19Z s=4f09d0b7 FINDING site/catalog.ts, site/processor-card.ts, site/icons.ts learn=none: Covered by e2e docs runs.
 2026-12-07T14:00:02Z s=4f09d0b7 FINDING site/tool-card.ts, site/catalog.ts learn=none: Visual; e2e docs runs cover the card.
+2026-12-07T14:54:11Z s=4f09d0b7 FINDING site/processor-card.ts, site/catalog.ts, site/icons.ts, tests/site/catalog.test.ts learn=none: e2e docs covers the card.

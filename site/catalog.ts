@@ -20,7 +20,7 @@ import { OSCILLATORS } from './pulse.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
-  | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match' | 'value' | 'steps'
+  | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match' | 'value' | 'steps' | 'mix'
   | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo';
 
 export interface Card {
@@ -66,6 +66,8 @@ const KINDS: Record<string, Kind> = {
   portamento_slope: 'pitch', legato_filter: 'events', interpolator: 'value',
   // values for a parameter, heard as notes like the interpolator's (requested 2026-12-07)
   arp: 'steps', parameter_producer: 'steps',
+  // eight slots its card fills with recordings of its own (site/processor-card.ts, MIX_SLOTS)
+  mixer: 'mix',
   peak_meter: 'meter', loudness_meter: 'meter', yin: 'meter', correlation_meter: 'meter',
   linkwitz_riley_filter: 'split', loudness_match: 'match',
 };
@@ -85,6 +87,8 @@ const HIDDEN: Record<string, readonly string[]> = {
   step_gate: Array.from({ length: 16 }, (_, k) => `step${k + 17}`),
   // its card feeds it no input, so its value drives it (the input is for a parameter_producer, in code)
   interpolator: ['source'],
+  // the card fills four slots
+  mixer: ['in5', 'in6', 'in7', 'in8'],
   // the envelope editor sets the points (site/points.ts)
   parameter_producer: ['points', ...Array.from({ length: 16 }, (_, k) => [`point${k + 1}Time`, `point${k + 1}Value`, `point${k + 1}Curve`]).flat()],
 };
@@ -109,6 +113,8 @@ const PRESETS: Record<string, Record<string, number>> = {
   interpolator: { value: 33, time: 0.5 },
   // a range of MIDI notes, so the values are heard: C3, G3, D4, A4 in fifths
   arp: { from: 48, to: 72, step: 7 }, parameter_producer: { from: 48, to: 72, step: 7 },
+  // the song in stereo and the voice in mono over it; the groove and the phase trap wait
+  mixer: { in1: 2, in3: 1 },
   adaa_saturate: { drive: 6 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -24, hysteresis: 3, hold: 0.01, release: 0.05 },
   reverb: { wet: 0.35, decay: 2.5 }, plate: { decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
   svf_filter: { cutoff: 800, resonance: 0.6 }, ladder_filter: { cutoff: 800, resonance: 0.6 }, sallen_key_filter: { cutoff: 800, resonance: 0.6 },
@@ -352,6 +358,8 @@ function extras(card: Card): string {
       return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Filter response">${source({ bands: [{ id: 'f', label: 'Cutoff', type: 'lowpass', frequency: 261.6, Q: 10.5, slope: 12 }] })}</div><figcaption>The filter's own response, measured from a quiet impulse, so drive shows only as its tone; drag the handle: left and right for the cutoff, up and down for the resonance</figcaption></figure>`;
     case 'modulators/step_gate':
       return stepsMarkup(16);
+    case 'utilities/mixer':
+      return `<p class="dap-mode-hint">in1 plays the song, in2 the groove, in3 the voice (its left channel as a mono slot) and in4 a phase trap: the groove with its right channel inverted, whose bass a plain (L + R) / 2 cancels. Switch in4 to stereo and the mode to mono: Render compares the low end below 200 Hz with a plain (L + R) / 2 of the same slots.</p>`;
     case 'producers/arp':
       return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the values at the current settings, rendered through the module: one value of the range per step</figcaption></figure>`;
     case 'producers/parameter_producer':
@@ -433,7 +441,7 @@ function levelChange(card: Card): string {
 const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'utilities/peak_meter';
 
 /** Cards whose module or tool hears no input: generators, the portamento slope and the legato filter's synth. */
-const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events', 'value', 'steps'];
+const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events', 'value', 'steps', 'mix'];
 /** Parameters typed into a number field rather than turned on a knob. */
 const NUMBER_FIELDS: Record<string, readonly string[]> = { interpolator: ['value'], arp: ['from', 'to', 'step'], parameter_producer: ['from', 'to', 'step'] };
 

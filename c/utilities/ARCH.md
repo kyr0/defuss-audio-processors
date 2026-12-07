@@ -1,6 +1,6 @@
 # Utilities
 
-The utilities group holds modules that serve a voice, a mix or a listening comparison rather than make or shape a sound. Three are the small processors that Vital keeps in `vendor/vital/src/synthesis/utilities/`: peak_meter measures levels, legato_filter filters voice triggers, and portamento_slope glides a pitch. Two are this library's own: loudness_match plays a processed signal at the loudness of its dry source, and the resampler converts a recording to another sample rate. Modules of this library's own that only measure are in [analysis](../analysis/ARCH.md); loudness_match measures too, but it outputs audio. Vital's `smooth_value` and `value_switch` belong here but were deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
+The utilities group holds modules that serve a voice, a mix or a listening comparison rather than make or shape a sound. Three are the small processors that Vital keeps in `vendor/vital/src/synthesis/utilities/`: peak_meter measures levels, legato_filter filters voice triggers, and portamento_slope glides a pitch. Three are this library's own: loudness_match plays a processed signal at the loudness of its dry source, the mixer sums eight mono or stereo slots and downmixes stereo slots to mono without losing an anti-phase low end (requested 2026-12-07), and the resampler converts a recording to another sample rate. Modules of this library's own that only measure are in [analysis](../analysis/ARCH.md); loudness_match measures too, but it outputs audio. Vital's `smooth_value` and `value_switch` belong here but were deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
 
 ## Modules
 
@@ -11,6 +11,7 @@ Each header is the module's main documentation. Parameter names, ranges and defa
 | [peak_meter](peak_meter.h) | Level meter: a decaying peak, an RMS over an 8,096-sample window and a remembered peak that holds for 50,000 samples | Vital `peak_meter.cpp` | 2 in; 6 out: peak, RMS and remembered peak, each left then right |
 | [legato_filter](legato_filter.h) | Passes voice-event triggers, but drops a note-on that follows a note-on while legato is on | Vital `legato_filter.cpp` | generator, 1 out: the code of each trigger that passes, on its sample, else 0 |
 | [portamento_slope](portamento_slope.h) | A pitch in MIDI notes that glides from a source to a target note after a note-on | Vital `portamento_slope.cpp` | generator, 1 out in MIDI notes |
+| [mixer](mixer.h) | Sums eight slots (off, mono, stereo) at unity into stereo or mono; the mono downmix flips one channel's low end through a first-order allpass where the channels cancel | this library | 16 in: eight slots of two channels (a mono slot reads the first); 2 out (a mono result on both) |
 | [loudness_match](loudness_match.h) | The signal times a gain that makes its K-weighted loudness equal the reference's, for A/B listening at equal loudness | this library, after ITU-R BS.1770-4 | 4 in: reference left, right, signal left, right; 2 out: the matched signal |
 | [resampler](resampler.h) | Converts a recording to another sample rate; a tool, not a processor | this library, after Smith and Gossett (ICASSP 1984), with a Kaiser window | an API: `resample(recording, sampleRate)` returns a recording with as many channels |
 
@@ -21,6 +22,7 @@ VERIFIED by the test files named in the table; each port's tolerance against Vit
 | peak_meter | 4 cases (a sine, noise, a burst followed by 1.3 s of silence, an impulse), every reading bit for bit, block for block | readings change only on a block's last sample; a steady 0.5 sine reads RMS 0.354 within 1e-3; the peak decays with a time constant of 8,096 samples; the remembered peak holds for 50,000 samples | `tests/utilities/peak_meter.test.ts` |
 | legato_filter | 2 cases, retriggers sample for sample with legato off, on and switched within a run | with legato on, a note-on after a note-on is dropped until another event passes | `tests/utilities/legato_filter.test.ts` |
 | portamento_slope | 5 cases, every block's value bit for bit: a linear glide, curved glides, the octave scaling, legato jumps and the bypass | a linear glide moves 64 / (time × rate) of the way per block and lands on the target; a positive slope starts fast, a negative one slow | `tests/utilities/portamento_slope.test.ts` |
+| mixer | none, not a port | sums at unity (the defaults bit for bit); L = R = x downmixes to x bit for bit; anti-phase 55 Hz loses 0.33 dB at most, ±135° 0.08, ±90° 1.23; decorrelated noise within 0.05 dB of (L + R) / 2; switches score below 3 | `tests/utilities/mixer.test.ts` |
 | loudness_match | none, not a port | a quieter or filtered copy of the reference comes out at the reference's loudness; silence never raises the gain; the gain stays within ±`maxGain`; freeze holds it (see [Loudness match](#loudness-match)) | `tests/utilities/loudness_match.test.ts` |
 | resampler | none, not a port | equals a double-precision reference of its kernel; passband ripple and stopband attenuation measured with sines; sines keep frequency, phase and level between 44.1, 48 and 96 kHz (see [Resampler](#resampler)) | `tests/utilities/resampler.test.ts` |
 
@@ -72,6 +74,27 @@ VERIFIED (`tests/utilities/loudness_match.test.ts` at 48 kHz with stereo noise; 
 | `smoothing` 0, one window of 0.5 s after a level step | the new gain within 2e-6 | 1e-5 |
 
 Without the shared gate, the gated case would ask for +7.8 to +10.8 dB: in a 3 s window that holds 1 or 2 s of the signal at −6 dB, the signal has a twelfth or a sixth of the reference's energy.
+
+## Mixer
+
+The mixer sums its slots at unity, as requested: stereo L is every stereo slot's left plus every mono slot, R likewise, so a mono slot is doubled onto both sides. Mode auto gives mono only when no slot is stereo; mono and stereo force it. The hard part is mono from stereo: (L + R) / 2 loses a low end whose channels cancel, and stereo bass often does (a polarity-flipped channel, a wide synth, an M/S-processed kick).
+
+The downmix is D = (L + R) / 2 + (cL LP(L) + cR LP(R)) / 2, with LP a first-order lowpass at 200 Hz and each c either 0 or -2, so a flipped channel's low end passes a first-order allpass, a polarity flip at DC. The flip (none, L or R) is whichever gives D the most energy over 50 ms, with a 0.3 margin, and the coefficients glide over 10 ms. Unflipped, D is exactly (L + R) / 2, so L = R = x gives x bit for bit and in-phase content keeps its phase against mono slots. The header has the derivation and the cited literature.
+
+Five candidates compared by the unit that built it (2026-12-07, 48 kHz test signals in double; dB against the ideal: the shared source itself, or (L + R) / 2 for decorrelated content):
+
+| Signal | (L+R)/2 | LR4 polarity | STFT align | STFT align + energy | Chosen |
+|---|---|---|---|---|---|
+| L = R = x | exact | exact | 2.3e-14 | 2.3e-14 | exact |
+| anti-phase bass | -inf | -0.13 | 0.00 | 0.00 | -0.44 |
+| 55 Hz at ±90° | -3.01 | -3.01 | 0.00 | 0.00 | -1.22 |
+| 55 Hz at ±135° | -8.34 | -3.68 | 0.00 | 0.00 | -0.07 |
+| wide decorrelated noise | 0.00 | +0.01 | +0.89 | +2.37 | 0.00 |
+| latency | 0 | 0 | 42.7 ms | 42.7 ms | 0 |
+
+Why not the STFT phase alignment, the only candidate that fixes 90°: every mode would have to carry its 42.7 ms so that a mode switch does not jump in time, and it lifts decorrelated noise by 0.9 dB, for the last 1.2 dB at 90°. Why not a Linkwitz-Riley band split: its flipped band lags 46° at 55 Hz and makes the 90° case worse (-8.7 dB on bass noise), and its allpass on every mono output cancels against the same signal in a mono slot at the crossover.
+
+Limits, VERIFIED on test signals (the header's measurements): one choice serves the whole low band, so a centered kick and an anti-phase bass in one slot let the louder one win; an anti-phase kick right after in-phase bass loses its first 30 ms; spaced-microphone delays keep their comb. The margin and the average were tuned on these measurements, not by listening. On the docs card (Chromium, 2026-12-07), the groove with its right channel inverted, mixed to mono, keeps -16.9 dB below 200 Hz where a plain (L + R) / 2 of it falls to -41.5 dB; the groove itself reads -16.4 dB both ways.
 
 ## Resampler
 

@@ -34,8 +34,9 @@ describe('docs catalog', () => {
       // set another way: synth_lfo's and volume_shaper's custom shapes are not drawn, distortion's drive comes from one knob per type
       // (tests/site/distortion-modes.test.ts), legato_filter's triggers from the melody its card plays, step_gate's
       // steps beyond its default 16 from stepPattern(), the interpolator's input source (the card feeds it none),
-      // parameter_producer's points from its envelope editor's inputs (site/points.ts, tests/site/points.test.ts)
-      const hidden = { synth_lfo: /^custom/, volume_shaper: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/, interpolator: /^source$/, parameter_producer: /^point(s|\d+(Time|Value|Curve))$/ }[card.processor!.spec.name] ?? /^$/;
+      // parameter_producer's points from its envelope editor's inputs (site/points.ts, tests/site/points.test.ts), the
+      // mixer's slots 5 to 8, which its card leaves empty
+      const hidden = { synth_lfo: /^custom/, volume_shaper: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/, interpolator: /^source$/, parameter_producer: /^point(s|\d+(Time|Value|Curve))$/, mixer: /^in[5-8]$/ }[card.processor!.spec.name] ?? /^$/;
       for (const p of card.processor!.spec.params) if (!hidden.test(p.name)) expect(`${card.path}.${p.name}: ${bound.has(p.name)}`).toBe(`${card.path}.${p.name}: true`);
     }
   });

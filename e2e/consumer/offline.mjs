@@ -46,6 +46,8 @@ const chosen = {
   trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
   interpolator: { params: { value: 33, time: 0.25 }, events: [{ frame: sampleRate / 2, param: 'value', value: 80 }] },
   arp: { params: { from: 3, to: 4 } },
+  // slot 1 the input, slot 2 the input with its right channel inverted, summed to mono: the downmix keeps the low end
+  mixer: { input: [channels[0], channels[1], channels[0], channels[1].map((v) => -v), ...Array.from({ length: 12 }, () => new Float32Array(channels[0].length))], params: { mode: 1, in2: 2 } },
   parameter_producer: { params: { modulationType: 1, from: 3, to: 4 } },
   sample_source: { sample: { sampleRate, channels }, params: { transpose: 7 } }, // plays the input recording a fifth up
   // Four inputs, the audio (the vocoder's carrier) pair and then the key (modulator) pair: here the input is both, so
@@ -95,6 +97,8 @@ if (glide[0] !== 33 || glide[sampleRate - 1] !== 80 || !(glide[sampleRate / 2 + 
 const T = Math.round((sampleRate * 60) / 128 / 4), arpOut = outputs.arp[0], pp = outputs.parameter_producer[0];
 if (arpOut[0] !== 3 || arpOut[T] !== 4 || arpOut.some((v) => v !== 3 && v !== 4)) throw new Error('arp: not 3, 4 on the grid');
 if (!pp.includes(4) || pp.some((v) => v !== 3 && v !== 4)) throw new Error('parameter_producer: values outside 3..4');
+const [mixL, mixR] = outputs.mixer;
+if (!mixL.every((v, i) => v === mixR[i])) throw new Error('mixer: mono mode is not the same on both channels');
 const interpolatorModule = jobs.find(([p]) => p.spec.name === 'interpolator')[0];
 const [chained] = await interpolatorModule.render({ sampleRate, input: [pp], params: { source: 1, time: 0.05 } });
 const largest = chained.reduce((m, v, i) => (i ? Math.max(m, Math.abs(v - chained[i - 1])) : 0), 0);

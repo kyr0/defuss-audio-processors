@@ -52,6 +52,18 @@ function pairs(ctx: BaseAudioContext, nodes: AudioNode[]): AudioNode {
 }
 
 /** Stereo channels of `n` frames from a recording: looped when shorter, cut when longer (a key beside the input). */
+/** The mixer card's slots 1 to 4 (requested 2026-12-07): the song and the groove, the voice for a mono slot, and a
+ * phase trap, the groove with its right channel inverted, whose low end (L + R) / 2 cancels. */
+const MIX_SLOTS: { recording: RecordingName; invertRight?: boolean }[] = [{ recording: 'song' }, { recording: 'groove' }, { recording: 'voice' }, { recording: 'groove', invertRight: true }];
+
+/** Low-band level in dB: RMS below about 200 Hz (a one-pole lowpass). */
+function lowDb(x: ArrayLike<number>): number {
+  const a = 1 - Math.exp((-2 * Math.PI * 200) / RATE);
+  let y = 0, e = 0;
+  for (let i = 0; i < x.length; i++) { y += a * (x[i]! - y); e += y * y; }
+  return 10 * Math.log10(e / Math.max(1, x.length) + 1e-20);
+}
+
 const fit = (channels: readonly Float32Array[], n: number) =>
   [0, 1].map((k) => { const c = channels[Math.min(k, channels.length - 1)]!; return Float32Array.from({ length: n }, (_, i) => c[i % c.length]!); });
 
@@ -442,7 +454,7 @@ export class ProcessorCard extends Card {
   }
 
   protected override generates(): boolean {
-    return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events' || this.kind === 'value' || this.kind === 'steps';
+    return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events' || this.kind === 'value' || this.kind === 'steps' || this.kind === 'mix';
   }
 
   /** The card as a chain demo sees it (site/demos.ts). */
@@ -483,7 +495,7 @@ export class ProcessorCard extends Card {
     this.result.hidden = true;
     let src: Source | null = null;
     // The input: the card's recording or the microphone.
-    if ((inputs > 0 && kind !== 'value') || kind === 'modulator' || kind === 'meter') src = await source(g, this.input());
+    if ((inputs > 0 && kind !== 'value' && kind !== 'mix') || kind === 'modulator' || kind === 'meter') src = await source(g, this.input());
     if (src) stops.push(() => src!.stop());
     // A keyed card's module hears the input and its key; a follower hears only the key and gains the input.
     const key = kind === 'keyed' || kind === 'follower' ? await source(g, this.key()) : null;
@@ -493,7 +505,21 @@ export class ProcessorCard extends Card {
     if (bridge && kind === 'keyed') pairs(ctx, [src!.node, key!.node]).connect(bridge.node);
     else if (bridge && key) key.node.connect(bridge.node);
     else if (bridge && src) src.node.connect(bridge.node);
-    else if (bridge) {
+    else if (bridge && kind === 'mix') {
+      // the mixer's slots: each recording plays once, split into its slot's channel pair
+      const merge = new ChannelMergerNode(ctx, { numberOfInputs: inputs }), heard = new Map<RecordingName, Source>();
+      for (const [k, slot] of MIX_SLOTS.entries()) {
+        let s = heard.get(slot.recording);
+        if (!s) { const played = s = await source(g, slot.recording); heard.set(slot.recording, s); stops.push(() => played.stop()); }
+        const stereo = new GainNode(ctx, { channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+        const split = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+        s.node.connect(stereo).connect(split);
+        split.connect(merge, 0, 2 * k);
+        if (slot.invertRight) { const invert = new GainNode(ctx, { gain: -1 }); split.connect(invert, 1); invert.connect(merge, 0, 2 * k + 1); }
+        else split.connect(merge, 1, 2 * k + 1);
+      }
+      merge.connect(bridge.node);
+    } else if (bridge) {
       // the interpolator's input, silence: its value parameter drives it on the card
       const silence = new ConstantSourceNode(ctx, { offset: 0 });
       silence.connect(bridge.node);
@@ -521,7 +547,7 @@ export class ProcessorCard extends Card {
       }
     };
     switch (kind) {
-      case 'effect': case 'keyed': case 'generator': {
+      case 'effect': case 'keyed': case 'generator': case 'mix': {
         tick = screen;
         this.screenLabel.textContent = 'out';
         if (!src || !bridge) route = await routeLive(g, this.el, { dry: null, wet: live.output });
@@ -754,6 +780,16 @@ export class ProcessorCard extends Card {
     if (kind === 'keyed') input = [...dry!, ...key!];
     else if (kind === 'follower') input = key!;
     else if (inputs === 1) input = [dry ? mono(dry) : new Float32Array(Math.round(seconds * RATE))]; // the interpolator's: silence
+    else if (kind === 'mix') {
+      // the mixer's slots, each recording looped or cut to the render's length; the slots the card does not fill are silent
+      const n = Math.round(seconds * RATE);
+      input = Array.from({ length: inputs }, () => new Float32Array(n));
+      for (const [k, slot] of MIX_SLOTS.entries()) {
+        const [l, r] = fit((await recording(slot.recording)).channels, n);
+        input[2 * k] = l!;
+        input[2 * k + 1] = slot.invertRight ? r!.map((v) => -v) : r!;
+      }
+    }
     else if (inputs > 0) input = dry!.slice(0, inputs);
     const sample = spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
     // A module with latency needs a tail of at least that latency (README, Offline rendering).
@@ -848,11 +884,25 @@ export class ProcessorCard extends Card {
           play = out.map((c, k) => c.map((v, i) => v + (dry[k]![i] ?? 0)));
           label = 'offline · the dry input plus the delay line\'s output';
         }
+        if (kind === 'mix' && input) {
+          // mono out: the low end beside a plain (L + R) / 2 of the same slots, where an inverted channel cancels
+          const p = this.params(), slots = MIX_SLOTS.map((_, k) => p[`in${k + 1}`] ?? 0);
+          const stereo = slots.some((m) => m === 2), monoOut = p.mode === 1 || (p.mode === 0 && !stereo);
+          if (monoOut) {
+            const plain = new Float32Array(out[0]!.length);
+            slots.forEach((m, k) => {
+              const l = input![2 * k]!, r = input![2 * k + 1]!;
+              if (m === 1) for (let i = 0; i < plain.length; i++) plain[i]! += l[i] ?? 0;
+              else if (m === 2) for (let i = 0; i < plain.length; i++) plain[i]! += 0.5 * ((l[i] ?? 0) + (r[i] ?? 0));
+            });
+            label = `offline · mono: below 200 Hz the mixer plays ${lowDb(out[0]!).toFixed(1)} dB, a plain (L + R) / 2 ${lowDb(plain).toFixed(1)} dB`;
+          } else label = 'offline · out, stereo';
+        }
         draw = () => this.drawPlayback(heard(), started, duration);
     }
     const level = this.el.querySelector('[data-tacho="change"]');
     // Meters play their input; every other card plays its render through the on/off and match switches.
-    const route = kind === 'meter' ? null : await routeOffline(g, this.el, { dry: kind === 'generator' || kind === 'pitch' || kind === 'value' || kind === 'steps' ? null : dry, variants: [play], changed: (h) => this.offer(h, RATE, encodeWav) });
+    const route = kind === 'meter' ? null : await routeOffline(g, this.el, { dry: kind === 'generator' || kind === 'pitch' || kind === 'value' || kind === 'steps' || kind === 'mix' ? null : dry, variants: [play], changed: (h) => this.offer(h, RATE, encodeWav) });
     const player = route ?? playing(g, play.length === 1 ? [play[0]!, play[0]!] : play.slice(0, 2), true);
     const { started, duration } = player;
     this.startedAt = started;

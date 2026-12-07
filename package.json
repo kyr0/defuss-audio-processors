@@ -308,6 +308,10 @@
       "types": "./dist/utilities/legato_filter.d.ts",
       "import": "./dist/utilities/legato_filter.js"
     },
+    "./utilities/mixer": {
+      "types": "./dist/utilities/mixer.d.ts",
+      "import": "./dist/utilities/mixer.js"
+    },
     "./utilities/loudness_match": {
       "types": "./dist/utilities/loudness_match.d.ts",
       "import": "./dist/utilities/loudness_match.js"

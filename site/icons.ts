@@ -110,6 +110,8 @@ export const MODULE_ICONS: Record<string, string> = {
   'producers/triangle': x('M6 32h52') + a('M6 32l7-16 13 32 13-32 13 32 6-16'),
   // utilities
   'utilities/legato_filter': ring(16, 44, 6) + a('M22 44V18') + ring(44, 40, 6) + a('M50 40V14') + b('M14 32c8-14 26-16 34-6'),
+  // three channels into one: faders summed
+  'utilities/mixer': bar('M14 56V10M32 56V10M50 56V10') + b('M8 40h12M26 24h12M44 34h12'),
   'utilities/loudness_match': bar('M18 56V22M46 56V22') + b('M26 32h12M26 40h12'),
   'utilities/peak_meter': bar('M20 56V22') + b('M14 14h12') + bar('M44 56V32') + b('M38 24h12'),
   'utilities/portamento_slope': a('M6 44h14c8 0 10-24 18-24h20') + dot(8, 44) + dot(56, 20),
