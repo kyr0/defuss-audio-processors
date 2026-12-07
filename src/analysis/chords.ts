@@ -54,6 +54,11 @@ export interface RankOptions {
   palette?: Palette;
   /** Use only the gesture's first 550 ms instead of five slices across it. */
   first?: boolean;
+  /** dBFS: a gesture whose loudest 10 ms (RMS of the mono signal at the analysis rate) stays below it ranks as
+   * "silence" (default -50). Basic Pitch and the spectral front ends normalize what they get, so without it a
+   * microphone's noise floor was ranked as chords (reported 2026-12-07); -Infinity keeps only rank.py's test for
+   * digital silence. */
+  minLevel?: number;
 }
 export interface ChordChoice {
   /** Root and quality, e.g. "C:maj", "Db:min7". */
@@ -151,10 +156,30 @@ function checkPalette(palette: unknown): Palette {
   return palette;
 }
 
+/** The default minLevel, dBFS. VERIFIED (2026-12-07, tests/analysis/chords.test.ts): a C major triad ranks at
+ * -40 dBFS and is silence at -60. */
+const MIN_LEVEL = -50;
+/** 10 ms at the analysis rate, 22,050 Hz. */
+const LEVEL_BLOCK = 220;
+
+/** The loudest 10 ms block's RMS of `x` in dBFS (-Infinity for silence). */
+function loudest(x: Float32Array): number {
+  let top = 0;
+  for (let at = 0; at < x.length; at += LEVEL_BLOCK) {
+    let e = 0;
+    const end = Math.min(x.length, at + LEVEL_BLOCK);
+    for (let i = at; i < end; i++) e += x[i]! * x[i]!;
+    top = Math.max(top, e / (end - at));
+  }
+  return 10 * Math.log10(top);
+}
+
 function checkOptions(options: RankOptions): Required<RankOptions> {
   const engine = options.engine ?? 'basic-pitch';
   if (!(engine in SLOT) && engine !== 'basic-pitch') throw new RangeError(`Unknown engine ${String(engine)}; use basic-pitch, fusion, nnls or chroma`);
-  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first) };
+  const minLevel = options.minLevel ?? MIN_LEVEL;
+  if (Number.isNaN(minLevel)) throw new RangeError('minLevel must be a number of dBFS or -Infinity');
+  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first), minLevel };
 }
 
 function checkRate(rate: number): void {
@@ -427,6 +452,7 @@ const neural = (engine: Engine) => (engine === 'basic-pitch' ? basicPitch.shared
  * and returns its floored, frame-averaged note activations, which the module folds and pools like rankActivations. */
 function rankStored(k: Kernel, n: number, options: Required<RankOptions>, bp: BasicPitch | null): AudioRanking {
   if (k.silent(n)) return { status: 'silence', choices: [] };
+  if (options.minLevel > -Infinity && loudest(k.stored().subarray(0, n)) < options.minLevel) return { status: 'silence', choices: [] };
   const [start, stop] = k.bounds(0, n);
   if (options.engine === 'basic-pitch') {
     if (!bp) throw new Error('Basic Pitch is not loaded');

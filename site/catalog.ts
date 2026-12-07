@@ -483,6 +483,8 @@ function toolControls(card: Card): string {
   switch (card.kind) {
     case 'fft': return select('size', 'size', ['512', '1024', '2048', '4096', '8192'].map((v) => [v, v]), '2048');
     case 'chords': return select('engine', 'engine', [['basic-pitch', 'Basic Pitch'], ['fusion', 'fusion'], ['nnls', 'NNLS'], ['chroma', 'chroma']], 'basic-pitch') +
+      // below this level a gesture is silence, not a chord (reported 2026-12-07: a microphone's noise was ranked)
+      select('level', 'min level', ['-60', '-50', '-40', '-30'].map((v) => [v, `${v} dBFS`]), '-50') +
       `<div class="knob" data-size="sm" data-scale="linear" data-format="time" data-default="2.4"><input class="knob-input" type="range" id="${id}-window" data-option="window" min="0.6" max="4.8" step="0.2" value="2.4" /><label class="knob-label" for="${id}-window">window</label><output class="knob-value" for="${id}-window">2.4 s</output></div>`;
     case 'resampler': return select('rate', 'target rate', ['8000', '11025', '16000', '22050', '32000', '44100', '96000'].map((v) => [v, `${Number(v) / 1000} kHz`]), '11025') +
       select('quality', 'quality', [['high', 'high'], ['fast', 'fast']], 'high');

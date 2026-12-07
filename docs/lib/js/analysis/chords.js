@@ -103,10 +103,24 @@ function checkPalette(palette) {
   if (palette !== 24 && palette !== 240) throw new RangeError("palette must be 24 or 240");
   return palette;
 }
+const MIN_LEVEL = -50;
+const LEVEL_BLOCK = 220;
+function loudest(x) {
+  let top = 0;
+  for (let at = 0; at < x.length; at += LEVEL_BLOCK) {
+    let e = 0;
+    const end = Math.min(x.length, at + LEVEL_BLOCK);
+    for (let i = at; i < end; i++) e += x[i] * x[i];
+    top = Math.max(top, e / (end - at));
+  }
+  return 10 * Math.log10(top);
+}
 function checkOptions(options) {
   const engine = options.engine ?? "basic-pitch";
   if (!(engine in SLOT) && engine !== "basic-pitch") throw new RangeError(`Unknown engine ${String(engine)}; use basic-pitch, fusion, nnls or chroma`);
-  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first) };
+  const minLevel = options.minLevel ?? MIN_LEVEL;
+  if (Number.isNaN(minLevel)) throw new RangeError("minLevel must be a number of dBFS or -Infinity");
+  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first), minLevel };
 }
 function checkRate(rate) {
   if (!Number.isInteger(rate) || rate < 8e3 || rate > 192e3) throw new RangeError("Sample rate must be an integer from 8000 to 192000 Hz");
@@ -311,6 +325,7 @@ function ranking(k, slot, palette) {
 const neural = (engine) => engine === "basic-pitch" ? basicPitch.shared() : null;
 function rankStored(k, n, options, bp) {
   if (k.silent(n)) return { status: "silence", choices: [] };
+  if (options.minLevel > -Infinity && loudest(k.stored().subarray(0, n)) < options.minLevel) return { status: "silence", choices: [] };
   const [start, stop] = k.bounds(0, n);
   if (options.engine === "basic-pitch") {
     if (!bp) throw new Error("Basic Pitch is not loaded");

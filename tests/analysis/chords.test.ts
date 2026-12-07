@@ -286,6 +286,25 @@ describe('chords: analytic behavior', () => {
     expect(await rankActivations(none)).toEqual({ status: 'no_pitch_evidence', choices: [] });
   });
 
+  // Reported 2026-12-07: the live card ranked a microphone's noise floor as chords; a gesture below minLevel is silence.
+  test('a gesture whose loudest 10 ms stays below minLevel (default -50 dBFS) ranks as silence', async () => {
+    const c = tones([48, 60, 64, 67], 22050);
+    let top = 0;
+    for (let at = 0; at < c.length; at += 220) {
+      let e = 0;
+      for (let i = at; i < Math.min(c.length, at + 220); i++) e += c[i]! ** 2;
+      top = Math.max(top, e / Math.min(220, c.length - at));
+    }
+    const at = (db: number) => c.map((v) => v * 10 ** ((db - 10 * Math.log10(top)) / 20));
+    for (const engine of ['chroma', 'basic-pitch'] as const) {
+      expect(await rankAudio({ sampleRate: 22050, channels: [at(-60)] }, { engine })).toEqual({ status: 'silence', choices: [] });
+      expect({ engine, top: (await rankAudio({ sampleRate: 22050, channels: [at(-40)] }, { engine })).choices[0]?.chord }).toEqual({ engine, top: 'C:maj' });
+      expect({ engine, top: (await rankAudio({ sampleRate: 22050, channels: [at(-60)] }, { engine, minLevel: -Infinity })).choices[0]?.chord }).toEqual({ engine, top: 'C:maj' });
+    }
+    expect(await rankAudio({ sampleRate: 22050, channels: [at(-40)] }, { engine: 'chroma', minLevel: -30 })).toEqual({ status: 'silence', choices: [] });
+    await expect(rankAudio({ sampleRate: 22050, channels: [c] }, { minLevel: NaN })).rejects.toThrow(RangeError);
+  });
+
   test('stereo averages its channels in float32 as numpy does; equal channels rank as mono', async () => {
     const left = cMajor.channels[0]!, right = left.map((v) => -0.5 * v);
     const stereo = await toAnalysisRate({ sampleRate: 44100, channels: [left, right] });

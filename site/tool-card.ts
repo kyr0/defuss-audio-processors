@@ -23,18 +23,25 @@ const noteName = (m: number) => `${NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 
 
 /** The live input on the main thread: it fills mono rings the card reads, and a recording also plays to the master
  * (the microphone does not: through speakers it would feed back). */
-async function liveInput(g: Graph, input: Input, monitor = true): Promise<{ read(): Float32Array; stop(): void }> {
+async function liveInput(g: Graph, input: Input, monitor = true): Promise<{ read(): Float32Array; stop(): void; tap: AnalyserNode }> {
   const src = await source(g, input);
   if (monitor && input !== 'mic') src.node.connect(g.master);
   const bridge = await graphInput(g.context, { channels: 1, frames: 65536 });
   src.node.connect(bridge.node);
+  // the input's own analyser: the microphone is not played (no feedback), so the page's analyser never sees it
+  // (reported 2026-12-07: the chords screen stayed empty on the microphone)
+  const tap = new AnalyserNode(g.context, { fftSize: 2048 });
+  src.node.connect(tap);
   const reader = new RingReader(bridge.rings);
-  return { read: () => reader.read()[0]!.slice(), stop: () => src.stop() };
+  return { read: () => reader.read()[0]!.slice(), stop: () => src.stop(), tap };
 }
 
+/** The band the chord ranking hears: Basic Pitch's 88 notes, A0 (27.5 Hz) to C8 (4186 Hz). */
+const CHORD_BAND = [[27.5, 4186]] as const;
+
 /** A ranking as a table with score bars. */
-function rankingTable(choices: { chord: string; score: number }[]): string {
-  if (!choices.length) return '<p>No chord: silence or no pitch evidence.</p>';
+function rankingTable(choices: { chord: string; score: number }[], status?: string, minLevel?: number): string {
+  if (!choices.length) return status === 'silence' && minLevel !== undefined ? `<p>No chord: the input stays below ${minLevel} dBFS.</p>` : '<p>No chord: silence or no pitch evidence.</p>';
   const top = Math.max(...choices.map((c) => Math.abs(c.score)), 1e-9);
   return `<table><thead><tr><th>#</th><th>chord</th><th>score</th><th></th></tr></thead><tbody>${choices.map((c, i) => `<tr><td>${i + 1}</td><td><b>${esc(c.chord)}</b></td><td>${c.score.toFixed(3)}</td><td><span class="dap-bar" style="width:${Math.max(4, (Math.abs(c.score) / top) * 100).toFixed(0)}px"></span></td></tr>`).join('')}</tbody></table>`;
 }
@@ -155,10 +162,10 @@ export class ToolCard extends Card {
         break;
       }
       case 'chords': {
-        const engine = this.option('engine') as 'basic-pitch', win = Number(this.option('window')), list: { at: number; ranking: AudioRanking }[] = [];
+        const engine = this.option('engine') as 'basic-pitch', win = Number(this.option('window')), minLevel = Number(this.option('level')), list: { at: number; ranking: AudioRanking }[] = [];
         for (let at = 0; at + win * 0.5 <= duration; at += win) {
           const a = Math.round(at * RATE), b = Math.min(x.length, Math.round((at + win) * RATE));
-          list.push({ at, ranking: await rankAudio({ sampleRate: RATE, channels: channels.map((c) => c.subarray(a, b)) }, { engine }) });
+          list.push({ at, ranking: await rankAudio({ sampleRate: RATE, channels: channels.map((c) => c.subarray(a, b)) }, { engine, minLevel }) });
         }
         const ms = performance.now() - t0;
         g.rendered = { ms, frames: x.length };
@@ -169,7 +176,7 @@ export class ToolCard extends Card {
           const k = Math.min(list.length - 1, Math.floor((p * duration) / win));
           if (k === shown) return;
           shown = k;
-          this.show(`<div class="dap-pills">${list.map((l, i) => `<span class="badge" data-variant="outline"${i === k ? ' data-current' : ''}>${esc(l.ranking.choices[0]?.chord ?? '-')}</span>`).join('')}</div>${rankingTable(list[k]?.ranking.choices ?? [])}`);
+          this.show(`<div class="dap-pills">${list.map((l, i) => `<span class="badge" data-variant="outline"${i === k ? ' data-current' : ''}>${esc(l.ranking.choices[0]?.chord ?? '-')}</span>`).join('')}</div>${rankingTable(list[k]?.ranking.choices ?? [], list[k] && 'status' in list[k]!.ranking ? list[k]!.ranking.status : undefined, minLevel)}`);
         };
         this.screenLabel.textContent = `offline · one ranking per ${win} s window`;
         this.say(`${list.length} windows ranked in ${ms.toFixed(0)} ms (${engine})`);
@@ -304,11 +311,12 @@ export class ToolCard extends Card {
         let gesture: ChordGesture | null = null, opening: Promise<ChordGesture> | null = null, pushed = 0, history: string[] = [];
         const pending: Float32Array[] = [];
         let stopped = false;
-        const open = () => (opening = ChordGesture.open({ sampleRate: RATE, engine }).then((g2) => { gesture = g2; opening = null; return g2; }));
+        const minLevel = Number(this.option('level'));
+        const open = () => (opening = ChordGesture.open({ sampleRate: RATE, engine, minLevel }).then((g2) => { gesture = g2; opening = null; return g2; }));
         open();
         tick = () => {
           pending.push(input.read());
-          spectrum(this.canvas, g.analyser);
+          spectrum(this.canvas, input.tap, CHORD_BAND);
           if (!gesture || stopped) return;
           for (const b of pending.splice(0)) { gesture.push(b); pushed += b.length; }
           if (pushed >= win * RATE) {
@@ -316,7 +324,7 @@ export class ToolCard extends Card {
             gesture = null;
             pushed = 0;
             history = [...history.slice(-11), ranking.choices[0]?.chord ?? '-'];
-            this.show(`<div class="dap-pills">${history.map((c, i) => `<span class="badge" data-variant="outline"${i === history.length - 1 ? ' data-current' : ''}>${esc(c)}</span>`).join('')}</div>${rankingTable(ranking.choices)}`);
+            this.show(`<div class="dap-pills">${history.map((c, i) => `<span class="badge" data-variant="outline"${i === history.length - 1 ? ' data-current' : ''}>${esc(c)}</span>`).join('')}</div>${rankingTable(ranking.choices, 'status' in ranking ? ranking.status : undefined, minLevel)}`);
             if (!opening) open();
           }
         };
@@ -374,7 +382,7 @@ export class ToolCard extends Card {
         tick = () => {
           const block = input.read();
           if (block.length && open) { const t0 = performance.now(); detector.push(block); spent += performance.now() - t0; pushed += block.length; }
-          spectrum(this.canvas, g.analyser);
+          spectrum(this.canvas, input.tap);
           // The ranking moves only when a 0.53 s segment completes: read it every half second once one has.
           if (open && pushed >= 0.6 * RATE && pushed - shown >= RATE / 2) {
             shown = pushed;
