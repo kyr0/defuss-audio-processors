@@ -248,6 +248,10 @@
       "types": "./dist/modulators/envelope.d.ts",
       "import": "./dist/modulators/envelope.js"
     },
+    "./modulators/interpolator": {
+      "types": "./dist/modulators/interpolator.d.ts",
+      "import": "./dist/modulators/interpolator.js"
+    },
     "./modulators/envelope_follower": {
       "types": "./dist/modulators/envelope_follower.d.ts",
       "import": "./dist/modulators/envelope_follower.js"

@@ -243,3 +243,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-07T00:38:34Z s=4f09d0b7 FINDING plans/2026-12-06_22-30_clicks-everywhere.md, plans/2026-12-06_17-57_sound-controls-speed.md, README.md learn=none: Docs follow the code.
 2026-12-07T12:43:57Z s=4f09d0b7 FINDING scripts/docs-audio.ts, docs/audio/groove.wav learn=none: Recording fix; e2e covers its consumers.
 2026-12-07T13:24:14Z s=4f09d0b7 FINDING site/catalog.ts, site/site.css, ARCH.md learn=none: Visual layout, checked by screenshot.
+2026-12-07T13:50:19Z s=4f09d0b7 FINDING site/catalog.ts, site/processor-card.ts, site/icons.ts learn=none: Covered by e2e docs runs.

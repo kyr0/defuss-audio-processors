@@ -1,10 +1,10 @@
 # Modulators
 
-The modulators group holds sources of control signals: an envelope, two LFOs and a random value per note, ported from `vendor/vital/src/synthesis/modulators/`, and this library's trance gate (step_gate) and envelope follower. A modulator turns parameters and trigger events into a signal, which glue code can apply to another module's parameter or multiply into audio; the envelope follower alone reads audio, a stereo input whose level becomes its signal. Other Vital generators live where Vital keeps them: portamento_slope and legato_filter in [utilities](../utilities/ARCH.md), sample_source, which makes audio, in [producers](../producers/ARCH.md).
+The modulators group holds sources of control signals: an envelope, two LFOs and a random value per note, ported from `vendor/vital/src/synthesis/modulators/`, this library's trance gate (step_gate), envelope follower and interpolator, which glides to each new value for automation. A modulator turns parameters and trigger events into a signal, which glue code can apply to another module's parameter or multiply into audio; the envelope follower alone reads audio, a stereo input whose level becomes its signal. Other Vital generators live where Vital keeps them: portamento_slope and legato_filter in [utilities](../utilities/ARCH.md), sample_source, which makes audio, in [producers](../producers/ARCH.md).
 
 ## Modules
 
-Four of the six modules are Vital ports and two, step_gate and envelope_follower, are this library's own (`plans/2026-12-05_20-50_edm-modules.md`); two more headers are private helpers without a Wasm module. Each header is the module's main documentation. Parameter names, ranges and defaults are in each spec, `src/modulators/<module>.ts`.
+Four of the seven modules are Vital ports and three are this library's own: step_gate and envelope_follower (`plans/2026-12-05_20-50_edm-modules.md`) and interpolator (requested 2026-12-07); two more headers are private helpers without a Wasm module. Each header is the module's main documentation. Parameter names, ranges and defaults are in each spec, `src/modulators/<module>.ts`.
 
 | Module | Job | Origin | Outputs |
 |---|---|---|---|
@@ -12,6 +12,7 @@ Four of the six modules are Vital ports and two, step_gate and envelope_follower
 | [synth_lfo](synth_lfo.h) | Plays one of Vital's six default shapes or a drawn one, in six trigger modes, with fade, delay, smoothing and a stereo phase offset | Vital `synth_lfo.cpp` | generator, 2 out (left, right) in [0, 1] |
 | [random_lfo](random_lfo.h) | A new random value per cycle, joined by perlin noise, sample and hold, a half sine, or a Lorenz attractor | Vital `random_lfo.cpp` | generator, 2 out (left, right) in [0, 1], the Lorenz style only approximately |
 | [trigger_random](trigger_random.h) | A uniform random value per note-on, held until the next | Vital `trigger_random.cpp` | generator, 1 out in [0, 1] |
+| [interpolator](interpolator.h) | Glides from where it is to each new value over a time, along the site chart's curve (1 - e^(-8 curve u)) / (1 - e^(-8 curve)) | this library | generator, 1 out (the value) |
 | [step_gate](step_gate.h) | Trance gate pattern of up to 32 steps with swing, length, attack/release, depth, stereo offset | this library | generator, 2 out in [0, 1] |
 | [envelope_follower](envelope_follower.h) | The linked peak or RMS level of a stereo input, followed with attack and release and mapped in dB to [0, 1], optionally inverted | this library, follower after Giannoulis, Massberg and Reiss (JAES 2012) | 2 in, 1 out in [0, 1] |
 | [line_generator.h](line_generator.h) | The shape of an LFO: up to 100 points joined by curves, rendered into a 2,048-value table | Vital `src/common/line_generator.cpp` | private helper of synth_lfo |
@@ -46,6 +47,7 @@ VERIFIED by the test files named in the table:
 | synth_lfo | 7 of 10 cases bit for bit, the smoothing case except while its smoothTime change glides (2048 to 3740); the smooth shapes within 2.5e-7 (1.19e-7 and 5.96e-8, libm) | a 100 Hz triangle follows its ideal phase within 1.5e-3 for one second; a 1/4 note at 120 bpm is 2 Hz, dotted 4/3 Hz, triplet 3 Hz, keytracked note 69 is 440 Hz; a triangle drawn as three points equals the preset | `tests/modulators/synth_lfo.test.ts` |
 | random_lfo | 6 cases, bit for bit: four styles, mono and stereo, note-ons, tempo and keytrack rates, clock sync | perlin, sample and hold and half-sine stay in [0, 1] over 10 s; sample and hold at 100 Hz changes 100 times a second | `tests/modulators/random_lfo.test.ts` |
 | trigger_random | seeds 0 and 42 over 1,024 blocks each, bit for bit | 1,000 note-ons give 1,000 distinct values in [0, 1) with mean 0.5 within 0.03 and variance 1/12 within 0.01 | `tests/modulators/trigger_random.test.ts` |
+| interpolator | none, not a port | the first value is where it starts; a glide follows a double model of the header's shape within 1e-4 at curves 0, 0.5, -1 and 1 and then holds its target exactly; a change mid-glide never steps; time 0 jumps; time and curve apply to the next glide; a reset ends a glide at its target | `tests/modulators/interpolator.test.ts` |
 | step_gate | none, not a port | with attack and release 0 the output equals the documented target bit for bit for 3 s under two settings (one with swing, triplets, depth and a stereo offset); all 10,000 step starts at 140 bpm in 1/16T at 8 kHz fall on round(k T); the follower within 1e-6 of its closed form; a restart equals a fresh render; a tempo change keeps the position | `tests/modulators/step_gate.test.ts` |
 | envelope_follower | none, not a port | the step response, the rise and the release match the follower's closed form through the map within 1e-6; steady levels from -110 to +6 dB map within 1e-6; a 1 kHz sine at 0.5 reads -9.03 dB through rms and -6.02 dB through peak within 0.05 dB | `tests/modulators/envelope_follower.test.ts` |
 
@@ -55,7 +57,7 @@ VERIFIED (tempo_chooser.h, line_generator.h): the helpers are covered through th
 
 ### Generators
 
-A modulator other than envelope_follower declares no inputs and a fixed output count in its spec. Offline it renders with `render({ frames })`; live, the worklet makes one render quantum per callback for it, so it follows the audio clock (root [ARCH.md](../../ARCH.md#generators)). envelope_follower is a processor with two inputs and one output, so it renders its input like an effect. VERIFIED (`make e2e`, Chromium 151, 2026-12-05): all six render live exactly as offline.
+A modulator other than envelope_follower declares no inputs and a fixed output count in its spec. Offline it renders with `render({ frames })`; live, the worklet makes one render quantum per callback for it, so it follows the audio clock (root [ARCH.md](../../ARCH.md#generators)). envelope_follower is a processor with two inputs and one output, so it renders its input like an effect. VERIFIED (`make e2e`, Chromium 151, 2026-12-05, and with the interpolator 2026-12-07): all seven render live exactly as offline.
 
 Vital runs an LFO at control rate, one value per `process()` call, unless it modulates an audio-rate destination, and runs an envelope either way. The ports are Vital's audio-rate paths, one value per sample, because per-sample output is what this library's modules produce; a control-rate signal is that value held per block. random_lfo's perlin and half-sine styles are computed once per block and ramp linearly across it, as Vital's are; trigger_random's value changes only at block boundaries.
 

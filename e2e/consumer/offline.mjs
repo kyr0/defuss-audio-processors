@@ -44,6 +44,7 @@ const chosen = {
   // Generators that stay silent without a trigger: a gate held for 0.5 s, two note-ons.
   envelope: { params: { gate: 1, sustain: 0.5 }, events: [{ frame: sampleRate / 2, param: 'gate', value: 0 }] },
   trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
+  interpolator: { params: { value: 33, time: 0.25 }, events: [{ frame: sampleRate / 2, param: 'value', value: 80 }] },
   sample_source: { sample: { sampleRate, channels }, params: { transpose: 7 } }, // plays the input recording a fifth up
   // Four inputs, the audio (the vocoder's carrier) pair and then the key (modulator) pair: here the input is both, so
   // the key compresses the audio; the input peaks near -4 dB, so -30 dB compresses.
@@ -85,6 +86,10 @@ for (const [processor, options] of jobs) {
 }
 // yin: every confident estimate must lie on the sweep, 50 Hz * 240^(t / 0.6), between its frequencies at the start and
 // the end of the analysis window.
+// The interpolator starts at its first value and has glided to the next a quarter second after the change.
+const glide = outputs.interpolator[0];
+if (glide[0] !== 33 || glide[sampleRate - 1] !== 80 || !(glide[sampleRate / 2 + 100] > 33 && glide[sampleRate / 2 + 100] < 80))
+  throw new Error(`interpolator: ${glide[0]} -> ${glide[sampleRate / 2 + 100]} -> ${glide[sampleRate - 1]}, not 33, a glide, 80`);
 const [hz, confidence] = outputs.yin;
 const sweep = (t) => 50 * 240 ** (Math.min(Math.max(t, 0), 0.6) / 0.6);
 const window = 2048 / sampleRate;

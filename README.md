@@ -89,6 +89,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/modulators/random_lfo` | `randomLfo` | Random LFO: perlin noise, sample and hold, half sine or Lorenz attractor | generator, 2 out | Vital |
 | `defuss-audio-processors/modulators/trigger_random` | `triggerRandom` | A random value per note-on | generator, 1 out | Vital |
 | `defuss-audio-processors/modulators/envelope_follower` | `envelopeFollower` | The level of a stereo input as a control in [0, 1], peak or RMS, mapped in dB, invertible for ducking | 2 in, 1 out | this library |
+| `defuss-audio-processors/modulators/interpolator` | `interpolator` | Automation glide: the output moves from where it is to each new value over a time, along a curve (straight, fast first or slow first) | generator, 1 out | this library |
 | `defuss-audio-processors/modulators/step_gate` | `stepGate`, `stepPattern` | Trance gate: up to 32 step levels at a tempo division with swing, gate length, attack and release, depth and a right-channel step offset | generator, 2 out | this library |
 
 ### Producers ([c/producers/ARCH.md](c/producers/ARCH.md))

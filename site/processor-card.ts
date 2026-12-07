@@ -14,6 +14,7 @@ import { bindModes, filterParams, moduleParams, processorAt, liveDistortion, liv
 import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
 import { series, spectrum } from './draw.ts';
+import { affectedBands } from './bands.ts';
 import { draw as drawResponse, drawLevels, measure } from './response.ts';
 import { compressorCurve } from './curves.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
@@ -56,6 +57,22 @@ const fit = (channels: readonly Float32Array[], n: number) =>
 /** Offline event patterns for the modules that wait for events: a note every 1.2 s (0.3 s for trigger_random); the tape
  * stop stops at 1 s and starts 1.5 s later, every 4 s; the stutter repeats from the groove's second beat (0.6 s at
  * 100 BPM) for 1.8 s, every two bars. Live, their switches do it. */
+/** The interpolator's Render pattern: the card's value, then values around it, one a second, so each glide shows
+ * (33: 33, 79, 10, 50, 33, ...); a value of 0 steps between 0 and 80, 10 and 50 instead. */
+function valueSteps(value: number, seconds: number): ParamEvent[] {
+  const v = value || 33, steps = [value, 2.4 * v, 0.3 * v, 1.5 * v];
+  return Array.from({ length: Math.floor(seconds) }, (_, k) => ({ frame: k * RATE, param: 'value', value: steps[k % steps.length]! }));
+}
+
+/** The interpolator's out drawn beside the value fed in, one range for both, with a margin. */
+function drawValues(inCanvas: HTMLCanvasElement | null, outCanvas: HTMLCanvasElement, ins: ArrayLike<number>, outs: ArrayLike<number>, position: number | null): void {
+  let lo = Infinity, hi = -Infinity;
+  for (const line of [ins, outs]) for (let i = 0; i < line.length; i++) { lo = Math.min(lo, line[i]!); hi = Math.max(hi, line[i]!); }
+  const pad = Math.max(1, (hi - lo) * 0.1);
+  if (inCanvas) series(inCanvas, [ins], lo - pad, hi + pad, position, ['in']);
+  series(outCanvas, [outs], lo - pad, hi + pad, position, ['out']);
+}
+
 function pattern(name: string, seconds: number): ParamEvent[] {
   const events: ParamEvent[] = [];
   const at = (t: number, param: string, value: number) => events.push({ frame: Math.round(t * RATE), param, value });
@@ -261,6 +278,10 @@ export class ProcessorCard extends Card {
       this.el.querySelector('[data-filter-view]')?.toggleAttribute('data-off', p.filterOrder === 0);
     }
     switch (this.path) {
+      case 'modulators/interpolator':
+        // one glide: attack is the time, its bend the curve; the rest of the ADSR stays flat at the target
+        env.params(el()!, { attack: Math.max(1e-4, p.time!), decay: 0, sustain: 1, release: 0, attackCurve: p.curve });
+        break;
       case 'modulators/envelope': {
         const c = (x: number) => Math.max(-1, Math.min(1, x / 10));
         env.params(el()!, { delay: p.delay, attack: p.attack, hold: p.hold, decay: p.decay, sustain: p.sustain, release: p.release, attackCurve: c(p.attackPower!), decayCurve: c(-p.decayPower!), releaseCurve: c(-p.releasePower!) });
@@ -339,6 +360,10 @@ export class ProcessorCard extends Card {
       if (bands[0].Q !== undefined) set('resonance', dbResonance(bands[0].Q));
     }
     switch (this.path) {
+      case 'modulators/interpolator':
+        set('time', params.attack);
+        if (typeof params.attackCurve === 'number') set('curve', params.attackCurve);
+        break;
       case 'modulators/envelope':
         for (const k of ['delay', 'attack', 'hold', 'decay', 'sustain', 'release']) set(k, params[k]);
         if (typeof params.attackCurve === 'number') set('attackPower', 10 * params.attackCurve);
@@ -410,7 +435,7 @@ export class ProcessorCard extends Card {
   }
 
   protected override generates(): boolean {
-    return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events';
+    return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events' || this.kind === 'value';
   }
 
   /** The card as a chain demo sees it (site/demos.ts). */
@@ -473,7 +498,7 @@ export class ProcessorCard extends Card {
     // has the input's loudness by design.
     const level = this.el.querySelector('[data-tacho="change"]'), moduleTap = level ? new AnalyserNode(ctx, { fftSize: 2048 }) : null;
     const screen = () => {
-      spectrum(this.canvas, g.analyser);
+      spectrum(this.canvas, g.analyser, affectedBands(this.path, this.params()));
       if (level && moduleTap) {
         moduleTap.getFloatTimeDomainData(outTap);
         inputTap.getFloatTimeDomainData(inTap);
@@ -530,6 +555,30 @@ export class ProcessorCard extends Card {
           series(this.canvas, [history], 0, 1, null, ['output']);
         };
         this.screenLabel.textContent = kind === 'follower' ? `live · the follower on the ${this.key()} (0 to 1): the input's gain` : 'live · the modulator output (0 to 1), which is the input\'s gain';
+        break;
+      }
+      case 'value': {
+        // out as a MIDI note played by a triangle wave, so the glide is heard; both screens plot the last 4 s
+        const out = await graphOutput(ctx, { rings: live.output });
+        const osc = new OscillatorNode(ctx, { type: 'triangle', frequency: noteHz(60) });
+        const toCents = new GainNode(ctx, { gain: 100 }), offset = new ConstantSourceNode(ctx, { offset: -6000 });
+        out.node.connect(toCents).connect(osc.detune);
+        offset.connect(osc.detune);
+        const tone = new GainNode(ctx, { gain: 0.25 }), scope = new AnalyserNode(ctx, { fftSize: 256 });
+        osc.connect(tone);
+        out.node.connect(scope);
+        route = await routeLive(g, this.el, { dry: null, wet: tone });
+        osc.start();
+        offset.start();
+        const ins: number[] = [], outs: number[] = [], buf = new Float32Array(256), before = this.el.querySelector<HTMLCanvasElement>('[data-before] canvas');
+        tick = () => {
+          scope.getFloatTimeDomainData(buf);
+          ins.push(this.params().value!);
+          outs.push(buf[buf.length - 1]!);
+          if (ins.length > 240) { ins.shift(); outs.shift(); }
+          drawValues(before, this.canvas, ins, outs, null);
+        };
+        this.screenLabel.textContent = 'live · out as a MIDI note (triangle wave)';
         break;
       }
       case 'pitch': {
@@ -677,7 +726,8 @@ export class ProcessorCard extends Card {
     let out = await processor.render({
       sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
       events: OSCILLATORS.has(spec.name) ? (this.el.querySelector<HTMLInputElement>('[data-auto]')?.checked !== false
-        ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : []) : pattern(spec.name, seconds), sample, tail,
+        ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : [])
+        : kind === 'value' ? valueSteps(this.params().value!, seconds) : pattern(spec.name, seconds), sample, tail,
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
     g.rendered = { ms, frames: out[0]!.length };
@@ -691,6 +741,18 @@ export class ProcessorCard extends Card {
         play = dry!.map((c) => c.map((v, i) => v * mod[i]!));
         label = kind === 'follower' ? `offline · the follower on the ${this.key()}: the input's gain` : 'offline · the modulator output, which is the input\'s gain';
         draw = () => series(this.canvas, [mod], 0, 1, this.position(play), ['output']);
+        break;
+      }
+      case 'value': {
+        const values = out[0]!, tone = new Float32Array(values.length), steps = new Float32Array(values.length);
+        const events = valueSteps(this.params().value!, seconds);
+        for (const e of events) steps.fill(e.value, e.frame);
+        let phase = 0;
+        for (let i = 0; i < values.length; i++) { phase += noteHz(values[i]!) / RATE; tone[i] = 0.25 * (2 * Math.abs(2 * (phase % 1) - 1) - 1); }
+        play = [tone, tone];
+        label = 'offline · out as a MIDI note (triangle wave)';
+        const before = this.el.querySelector<HTMLCanvasElement>('[data-before] canvas');
+        draw = () => drawValues(before, this.canvas, steps, values, this.position(play));
         break;
       }
       case 'pitch': {
@@ -741,7 +803,7 @@ export class ProcessorCard extends Card {
     }
     const level = this.el.querySelector('[data-tacho="change"]');
     // Meters play their input; every other card plays its render through the on/off and match switches.
-    const route = kind === 'meter' ? null : await routeOffline(g, this.el, { dry: kind === 'generator' || kind === 'pitch' ? null : dry, variants: [play], changed: (h) => this.offer(h, RATE, encodeWav) });
+    const route = kind === 'meter' ? null : await routeOffline(g, this.el, { dry: kind === 'generator' || kind === 'pitch' || kind === 'value' ? null : dry, variants: [play], changed: (h) => this.offer(h, RATE, encodeWav) });
     const player = route ?? playing(g, play.length === 1 ? [play[0]!, play[0]!] : play.slice(0, 2), true);
     const { started, duration } = player;
     this.startedAt = started;

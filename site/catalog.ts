@@ -19,7 +19,7 @@ import { OSCILLATORS } from './pulse.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
-  | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match'
+  | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match' | 'value'
   | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo';
 
 export interface Card {
@@ -39,7 +39,7 @@ export interface Card {
 export const GROUPS = [
   { id: 'effects', title: 'Effects', blurb: 'Saturation, dynamics, EQ, modulation, stereo, pitch, delays, space and stutter.' },
   { id: 'filters', title: 'Filters', blurb: 'Filter models, crossovers and the resampling stages.' },
-  { id: 'modulators', title: 'Modulators', blurb: 'Envelopes, LFOs, a trance gate and an envelope follower. Their output is the gain of the input here, so you hear them.' },
+  { id: 'modulators', title: 'Modulators', blurb: 'Envelopes, LFOs, a trance gate, an envelope follower and an interpolator for automation. Most shape the gain of the input here, so you hear them; the interpolator plays its value as a note.' },
   { id: 'producers', title: 'Producers', blurb: 'Sources: noise, a sample player, and band-limited sine, saw, triangle and square oscillators.' },
   { id: 'utilities', title: 'Utilities', blurb: 'Meters, loudness matching, glide and voice logic, resampling.' },
   { id: 'analysis', title: 'Analysis', blurb: 'FFT, pitch, loudness, stereo correlation, taps, notes, chords, key and tempo, in Wasm.' },
@@ -62,7 +62,7 @@ const TOOLS: Record<string, { kind: Kind; symbol: string }> = {
 const KINDS: Record<string, Kind> = {
   envelope: 'modulator', synth_lfo: 'modulator', random_lfo: 'modulator', trigger_random: 'modulator', step_gate: 'modulator',
   envelope_follower: 'follower', sidechain_compressor: 'keyed', sidechain_eq: 'keyed', vocoder: 'keyed',
-  portamento_slope: 'pitch', legato_filter: 'events',
+  portamento_slope: 'pitch', legato_filter: 'events', interpolator: 'value',
   peak_meter: 'meter', loudness_meter: 'meter', yin: 'meter', correlation_meter: 'meter',
   linkwitz_riley_filter: 'split', loudness_match: 'match',
 };
@@ -98,6 +98,8 @@ const EFFECT_EVENTS = new Set(['position']);
 /** Starting values that make a module audible on the example recordings; the knobs reset (double click) to the
  * spec's defaults. */
 const PRESETS: Record<string, Record<string, number>> = {
+  // the interpolator's static value in, as requested (2026-12-07: "a static value fed in (e.g. 33)")
+  interpolator: { value: 33, time: 0.5 },
   adaa_saturate: { drive: 6 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -24, hysteresis: 3, hold: 0.01, release: 0.05 },
   reverb: { wet: 0.35, decay: 2.5 }, plate: { decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
   svf_filter: { cutoff: 800, resonance: 0.6 }, ladder_filter: { cutoff: 800, resonance: 0.6 }, sallen_key_filter: { cutoff: 800, resonance: 0.6 },
@@ -278,6 +280,9 @@ export function controls(card: Card): { rack: string; events: string } {
     } else if (p.values) {
       const options = p.values.map((v, i) => `<option value="${i}"${i === start ? ' selected' : ''}>${esc(v)}</option>`).join('');
       control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">${esc(text(p.name))}</label><select class="select" data-size="sm" id="${inputId}" data-param="${p.name}"${soloAttr}>${options}</select></div>`);
+    } else if (NUMBER_FIELDS[spec.name]?.includes(p.name)) {
+      // a value typed in, not turned: the interpolator's target spans ±1,000,000
+      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">${esc(text(p.name))}</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="${p.name}" min="${p.min}" max="${p.max}" step="any" value="${start}" /></div>`);
     } else if (p.name === 'seed') {
       control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">seed</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="seed" min="${p.min}" max="${p.max}" step="1" value="${p.default}" /></div>`);
     } else {
@@ -321,6 +326,8 @@ function extras(card: Card): string {
     `<div class="tacho" data-size="sm" data-tacho="${key}" ${attrs}><span class="tacho-label">${title}</span><meter class="tacho-meter" ${meter} aria-label="${title}"></meter><output class="tacho-value"></output>${caption ? `<span class="tacho-caption">${caption}</span>` : ''}</div>`;
   const vu = (key: string, title: string) => tacho(key, title, 'data-format="number" data-unit="dB" data-decimals="1" data-ticks="10" data-minor="1" data-rest="-60" data-sweep="90"', 'min="-60" max="3" low="-12" high="-1" optimum="-30" value="-60"', '&nbsp;');
   switch (card.path) {
+    case 'modulators/interpolator':
+      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="adsr" data-size="sm" data-length="1" aria-label="Glide curve"><script type="application/json" class="envelope-source">{"attack":0.5,"decay":0,"sustain":1,"release":0,"attackCurve":0}</script></div><figcaption>One glide from a value to the next: drag the handle left and right for the time, the curve handle up and down for its shape</figcaption></figure>`;
     case 'modulators/envelope':
       return `<div class="envelope" id="env-${id}" data-kind="adsr" data-size="sm" data-length="2" aria-label="Envelope curve"><script type="application/json" class="envelope-source">{"delay":0,"attack":0.0005,"hold":0,"decay":1,"sustain":1,"release":0.09,"attackCurve":0,"decayCurve":0.2,"releaseCurve":0.2}</script></div>`;
     case 'filters/trapezoidal_svf':
@@ -413,7 +420,9 @@ function levelChange(card: Card): string {
 const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'utilities/peak_meter';
 
 /** Cards whose module or tool hears no input: generators, the portamento slope and the legato filter's synth. */
-const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events'];
+const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events', 'value'];
+/** Parameters typed into a number field rather than turned on a knob. */
+const NUMBER_FIELDS: Record<string, readonly string[]> = { interpolator: ['value'] };
 
 /** A card's own input picker (requested 2026-12-06: every card with an input has one, and the page none): its
  * recording of CARD_INPUTS first, else the keys; the analyzers also take the microphone. The keyed and follower cards
@@ -446,7 +455,8 @@ function screens(card: Card): string {
   const hint = '<p class="dap-screen-hint" data-idle-hint><span>…runs live in an AudioWorklet</span><span>…renders the output to a WAV file</span></p>';
   const slot = '<div class="dap-idle-actions" data-idle-actions></div>';
   // a card without an input (a generator, a tool) has one screen, which is neither before nor after
-  return card.processor && MATCHED.includes(card.kind)
+  // the interpolator's in screen shows the value fed in, its out screen the glide (requested 2026-12-07)
+  return card.processor && (MATCHED.includes(card.kind) || card.kind === 'value')
     ? `<div class="dap-screens">${screen('before', 'in', ' data-before', slot)}${screen('after', 'idle', '', hint)}</div>`
     : screen('', 'idle', '', slot + hint);
 }

@@ -42,7 +42,7 @@ function glow(g: CanvasRenderingContext2D, color: string, blur = 10) {
 
 const freqBuffer = new Map<AnalyserNode, { f: Float32Array<ArrayBuffer>; t: Float32Array<ArrayBuffer> }>();
 /** A live analyser: the spectrum on a log axis from 20 Hz to 20 kHz (filled) and the waveform over it. */
-export function spectrum(canvas: HTMLCanvasElement, analyser: AnalyserNode): void {
+export function spectrum(canvas: HTMLCanvasElement, analyser: AnalyserNode, bands: readonly (readonly [number, number])[] = []): void {
   const { g, w, h } = surface(canvas), c = colors();
   let bufs = freqBuffer.get(analyser);
   if (!bufs) freqBuffer.set(analyser, (bufs = { f: new Float32Array(analyser.frequencyBinCount), t: new Float32Array(analyser.fftSize) }));
@@ -51,6 +51,12 @@ export function spectrum(canvas: HTMLCanvasElement, analyser: AnalyserNode): voi
   const nyquist = analyser.context.sampleRate / 2, bins = bufs.f.length;
   const x = (f: number) => (Math.log(f / 20) / Math.log(1000)) * w;
   const y = (db: number) => h - ((Math.max(-100, Math.min(0, db)) + 100) / 100) * h;
+  // where the module acts (site/bands.ts): translucent cyan columns under the spectrum, overlaps adding up
+  g.fillStyle = 'oklch(0.84 0.14 200 / 0.13)';
+  for (const [lo, hi] of bands) {
+    const a = Math.max(0, x(Math.max(lo, 1))), b = Math.min(w, x(hi));
+    if (b > a) g.fillRect(a, 0, b - a, h);
+  }
   g.beginPath();
   g.moveTo(0, h);
   for (let px = 0; px <= w; px += 2) {

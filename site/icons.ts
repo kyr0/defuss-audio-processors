@@ -92,6 +92,8 @@ export const MODULE_ICONS: Record<string, string> = {
   'modulators/envelope': a('M6 54l10-42 10 18h16l12 24') + dot(16, 12) + dot(26, 30) + dot(42, 30),
   'modulators/envelope_follower': a('M6 32c2-8 4-8 6 0s4 16 6 0 4-22 6 0 4 14 6 0 4-8 6 0 4 6 6 0 4-3 6 0') + b('M6 24c6-2 12-14 18-14s12 14 32 18'),
   'modulators/random_lfo': a('M6 40c6-20 10-22 14-10s8 20 14 6 8-24 14-20 6 14 10 12') + dot(20, 30) + dot(34, 36) + dot(48, 16),
+  // a value that steps (dashed) and the output gliding after it
+  'modulators/interpolator': x('M6 56h52') + dash('M6 46h18V14h34') + a('M6 46h18c8 0 10-32 34-32'),
   'modulators/step_gate': a('M6 52V22h8v30h4V30h8v22h4V16h8v36h4V36h8v16') + x('M6 52h52'),
   'modulators/synth_lfo': a('M6 46l12-26 12 26 12-26 12 26') + b('M6 33c6-12 12-12 12 0'),
   'modulators/trigger_random': `<rect x="12" y="12" width="40" height="40" rx="8" class="dap-icon-a"/>` + dot(22, 22, 4) + dot(32, 32, 4) + dot(42, 42, 4),
