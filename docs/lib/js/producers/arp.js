@@ -1,0 +1,64 @@
+import { defineProcessor } from '../index.js';
+import '../spec-Bbv9TSF_.js';
+import '../offline-CaLPeepB.js';
+import '../rings-ORLYOZOX.js';
+
+const ARP_TYPES = [
+  "up",
+  "down",
+  "up down",
+  "down up",
+  "up down repeat",
+  "down up repeat",
+  "converge",
+  "diverge",
+  "converge diverge",
+  "pinky up",
+  "pinky up down",
+  "thumb up",
+  "thumb up down",
+  "random",
+  "random walk"
+];
+const ARP_DIVISIONS = [
+  "1/1D",
+  "1/1",
+  "1/2D",
+  "1/1T",
+  "1/2",
+  "1/4D",
+  "1/2T",
+  "1/4",
+  "1/8D",
+  "1/4T",
+  "1/8",
+  "1/16D",
+  "1/8T",
+  "1/16",
+  "1/32D",
+  "1/16T",
+  "1/32",
+  "1/32T"
+];
+const ARP_BEATS = [6, 4, 3, 8 / 3, 2, 1.5, 4 / 3, 1, 0.75, 2 / 3, 0.5, 0.375, 1 / 3, 0.25, 0.1875, 1 / 6, 0.125, 1 / 12];
+const RANGE_PARAMS = [
+  { name: "from", default: 0, min: -1e6, max: 1e6 },
+  { name: "to", default: 3, min: -1e6, max: 1e6 },
+  { name: "step", default: 1, min: 1e-6, max: 1e6 }
+];
+const PATTERN_PARAMS = [
+  { name: "type", default: 0, min: 0, max: ARP_TYPES.length - 1, values: ARP_TYPES },
+  { name: "bpm", default: 128, min: 20, max: 999, unit: "bpm" },
+  { name: "division", default: 13, min: 0, max: ARP_DIVISIONS.length - 1, values: ARP_DIVISIONS },
+  { name: "seed", default: 0, min: 0, max: 16777215 }
+];
+const arp = defineProcessor({
+  name: "arp",
+  wasm: new URL("../../wasm/producers/arp.wasm", import.meta.url),
+  inputs: 0,
+  outputs: 1,
+  params: [...RANGE_PARAMS, ...PATTERN_PARAMS, { name: "restart", default: 0, min: 0, max: 1 }]
+});
+const { spec, load, render, live } = arp;
+
+export { ARP_BEATS, ARP_DIVISIONS, ARP_TYPES, PATTERN_PARAMS, RANGE_PARAMS, arp, live, load, render, spec };

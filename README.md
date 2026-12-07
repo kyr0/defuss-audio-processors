@@ -89,7 +89,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/modulators/random_lfo` | `randomLfo` | Random LFO: perlin noise, sample and hold, half sine or Lorenz attractor | generator, 2 out | Vital |
 | `defuss-audio-processors/modulators/trigger_random` | `triggerRandom` | A random value per note-on | generator, 1 out | Vital |
 | `defuss-audio-processors/modulators/envelope_follower` | `envelopeFollower` | The level of a stereo input as a control in [0, 1], peak or RMS, mapped in dB, invertible for ducking | 2 in, 1 out | this library |
-| `defuss-audio-processors/modulators/interpolator` | `interpolator` | Automation glide: the output moves from where it is to each new value over a time, along a curve (straight, fast first or slow first) | generator, 1 out | this library |
+| `defuss-audio-processors/modulators/interpolator` | `interpolator` | Automation glide: the output moves from where it is to each new value over a time, along a curve (straight, fast first or slow first); the value comes from its parameter or, with `source` input, from its input, such as a parameter_producer's output | 1 in (read with `source` input), 1 out | this library |
 | `defuss-audio-processors/modulators/step_gate` | `stepGate`, `stepPattern` | Trance gate: up to 32 step levels at a tempo division with swing, gate length, attack and release, depth and a right-channel step offset | generator, 2 out | this library |
 
 ### Producers ([c/producers/ARCH.md](c/producers/ARCH.md))
@@ -97,6 +97,8 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | Import path | Export | Job | Channels | Origin |
 |---|---|---|---|---|
 | `defuss-audio-processors/producers/sample_source` | `sampleSource` | Plays a recording, transposed, once, looped or bouncing | generator, 2 out | Vital |
+| `defuss-audio-processors/producers/arp` | `arp` | Arpeggiator for parameters: one value of a range (from, to, step) per step of a tempo division in 15 patterns (up, down, up down, converge, diverge, pinky, thumb, random, random walk, ...), seeded, on a grid that does not drift | generator, 1 out | this library |
+| `defuss-audio-processors/producers/parameter_producer` | `parameterProducer`, `envelopePoints` | Animates a parameter in steps or curves: the arp's patterns, or a looping curve of up to 16 points in beats, snapped to the range's values while quantize is on; it contains no interpolator, so it feeds one one way | generator, 1 out | this library |
 | `defuss-audio-processors/producers/noise` | `noise` | White, pink, brown, blue, violet or velvet noise at a set RMS level, seeded | generator, 2 out | this library |
 | `defuss-audio-processors/producers/sine` | `sine` | Sine test tone or modulation source at a MIDI note and cents, spurs below -140 dBc | generator, 1 out | this library |
 | `defuss-audio-processors/producers/saw` | `saw` | Band-limited sawtooth, rising or falling, aliases more than 100 dB down | generator, 1 out | this library, windowed-sinc BLEP |
@@ -169,7 +171,7 @@ const [env] = await envelope.render({
 });
 ```
 
-envelope and legato_filter act on a trigger's own sample; synth_lfo, random_lfo, trigger_random, sample_source and portamento_slope act on a note-on at the next 64-sample boundary. noise has no trigger: a `seed` event restarts its sequence on that sample. step_gate acts on a `restart` event (value 1) on its own sample: step 1 starts there. `customShape(points)` from the synth_lfo entry point returns the events that draw a custom LFO shape, and `stepPattern(levels)` from step_gate's the events that set the pattern and step count. Live, a generator has no input rings and makes one render quantum per audio callback.
+envelope and legato_filter act on a trigger's own sample; synth_lfo, random_lfo, trigger_random, sample_source and portamento_slope act on a note-on at the next 64-sample boundary. noise has no trigger: a `seed` event restarts its sequence on that sample. step_gate acts on a `restart` event (value 1) on its own sample: step 1 starts there. arp and parameter_producer act on a `restart` event the same way; their range, step, type and seed apply from the next step, and `envelopePoints(points)` from parameter_producer's entry point returns the events that set its envelope's points and count. `customShape(points)` from the synth_lfo entry point returns the events that draw a custom LFO shape, and `stepPattern(levels)` from step_gate's the events that set the pattern and step count. Live, a generator has no input rings and makes one render quantum per audio callback.
 
 ### Playing a recording
 

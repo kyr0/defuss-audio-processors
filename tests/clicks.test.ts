@@ -9,7 +9,7 @@ import { processors } from './modules.ts';
 // (tests/click.ts, jumpScores); both scores must stay below 3. Effects, filters and producers are scored as they
 // sound; a modulator's output multiplies the test sine, as a gain it drives would. Left out: analysis modules and
 // meters, outputs that are not audio or a gain (portamento_slope's pitch, legato_filter's note events,
-// trigger_random's value per note), and enumerated parameters (`values`), which switch modes. A new module or
+// trigger_random's value per note, arp's and parameter_producer's value per step, which steps by design), and enumerated parameters (`values`), which switch modes. A new module or
 // parameter joins the test without a list to edit.
 //
 // The exceptions, each bounded by its [jump, turn] scores measured on 2026-12-06 (x1.05, so a change that makes it
@@ -39,7 +39,7 @@ const BOUNDS: Record<string, [number, number]> = {
   'chorus.modDepth': [2.77, 4.82],
 };
 
-const SKIP = /^(portamento_slope|legato_filter|trigger_random|peak_meter|tempo)$/;
+const SKIP = /^(portamento_slope|legato_filter|trigger_random|peak_meter|tempo|arp|parameter_producer)$/;
 const group = (p: (typeof processors)[number]) => p.spec.wasm.pathname.split('/').at(-2)!;
 const sounding = processors.filter((p) => group(p) !== 'analysis' && !SKIP.test(p.spec.name));
 

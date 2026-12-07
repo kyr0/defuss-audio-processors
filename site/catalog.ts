@@ -12,6 +12,7 @@ import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
 import { groups, shortName } from './layouts.ts';
 import { transferMarkup } from './transfer.ts';
 import { stepsMarkup, xyMarkup } from './pads.ts';
+import { pointsMarkup } from './points.ts';
 import { resonanceDb } from './units.ts';
 import { highlighter } from './highlight.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
@@ -19,7 +20,7 @@ import { OSCILLATORS } from './pulse.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
-  | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match' | 'value'
+  | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match' | 'value' | 'steps'
   | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo';
 
 export interface Card {
@@ -63,6 +64,8 @@ const KINDS: Record<string, Kind> = {
   envelope: 'modulator', synth_lfo: 'modulator', random_lfo: 'modulator', trigger_random: 'modulator', step_gate: 'modulator',
   envelope_follower: 'follower', sidechain_compressor: 'keyed', sidechain_eq: 'keyed', vocoder: 'keyed',
   portamento_slope: 'pitch', legato_filter: 'events', interpolator: 'value',
+  // values for a parameter, heard as notes like the interpolator's (requested 2026-12-07)
+  arp: 'steps', parameter_producer: 'steps',
   peak_meter: 'meter', loudness_meter: 'meter', yin: 'meter', correlation_meter: 'meter',
   linkwitz_riley_filter: 'split', loudness_match: 'match',
 };
@@ -80,6 +83,10 @@ const HIDDEN: Record<string, readonly string[]> = {
   distortion: ['drive'],
   // the default pattern has 16 steps; 16 more knobs would crowd the card, and stepPattern() sets them in code
   step_gate: Array.from({ length: 16 }, (_, k) => `step${k + 17}`),
+  // its card feeds it no input, so its value drives it (the input is for a parameter_producer, in code)
+  interpolator: ['source'],
+  // the envelope editor sets the points (site/points.ts)
+  parameter_producer: ['points', ...Array.from({ length: 16 }, (_, k) => [`point${k + 1}Time`, `point${k + 1}Value`, `point${k + 1}Curve`]).flat()],
 };
 
 /** Parameters that are events, not settings: a button sends them. */
@@ -100,6 +107,8 @@ const EFFECT_EVENTS = new Set(['position']);
 const PRESETS: Record<string, Record<string, number>> = {
   // the interpolator's static value in, as requested (2026-12-07: "a static value fed in (e.g. 33)")
   interpolator: { value: 33, time: 0.5 },
+  // a range of MIDI notes, so the values are heard: C3, G3, D4, A4 in fifths
+  arp: { from: 48, to: 72, step: 7 }, parameter_producer: { from: 48, to: 72, step: 7 },
   adaa_saturate: { drive: 6 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -24, hysteresis: 3, hold: 0.01, release: 0.05 },
   reverb: { wet: 0.35, decay: 2.5 }, plate: { decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
   svf_filter: { cutoff: 800, resonance: 0.6 }, ladder_filter: { cutoff: 800, resonance: 0.6 }, sallen_key_filter: { cutoff: 800, resonance: 0.6 },
@@ -343,6 +352,10 @@ function extras(card: Card): string {
       return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Filter response">${source({ bands: [{ id: 'f', label: 'Cutoff', type: 'lowpass', frequency: 261.6, Q: 10.5, slope: 12 }] })}</div><figcaption>The filter's own response, measured from a quiet impulse, so drive shows only as its tone; drag the handle: left and right for the cutoff, up and down for the resonance</figcaption></figure>`;
     case 'modulators/step_gate':
       return stepsMarkup(16);
+    case 'producers/arp':
+      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the values at the current settings, rendered through the module: one value of the range per step</figcaption></figure>`;
+    case 'producers/parameter_producer':
+      return `<figure class="dap-curve" data-when="modulationType=0"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the values at the current settings, rendered through the module: one value of the range per step</figcaption></figure>${pointsMarkup(Object.fromEntries(card.processor!.spec.params.map((q) => [q.name, q.default])))}`;
     case 'filters/formant_filter':
       return xyMarkup('Vowel position');
     case 'effects/stereo_imager':
@@ -420,9 +433,9 @@ function levelChange(card: Card): string {
 const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'utilities/peak_meter';
 
 /** Cards whose module or tool hears no input: generators, the portamento slope and the legato filter's synth. */
-const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events', 'value'];
+const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events', 'value', 'steps'];
 /** Parameters typed into a number field rather than turned on a knob. */
-const NUMBER_FIELDS: Record<string, readonly string[]> = { interpolator: ['value'] };
+const NUMBER_FIELDS: Record<string, readonly string[]> = { interpolator: ['value'], arp: ['from', 'to', 'step'], parameter_producer: ['from', 'to', 'step'] };
 
 /** A card's own input picker (requested 2026-12-06: every card with an input has one, and the page none): its
  * recording of CARD_INPUTS first, else the keys; the analyzers also take the microphone. The keyed and follower cards

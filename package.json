@@ -272,9 +272,17 @@
       "types": "./dist/modulators/trigger_random.d.ts",
       "import": "./dist/modulators/trigger_random.js"
     },
+    "./producers/arp": {
+      "types": "./dist/producers/arp.d.ts",
+      "import": "./dist/producers/arp.js"
+    },
     "./producers/noise": {
       "types": "./dist/producers/noise.d.ts",
       "import": "./dist/producers/noise.js"
+    },
+    "./producers/parameter_producer": {
+      "types": "./dist/producers/parameter_producer.d.ts",
+      "import": "./dist/producers/parameter_producer.js"
     },
     "./producers/sample_source": {
       "types": "./dist/producers/sample_source.d.ts",

@@ -19,6 +19,7 @@ import { draw as drawResponse, drawLevels, measure } from './response.ts';
 import { compressorCurve } from './curves.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
 import { bindSteps, bindXY } from './pads.ts';
+import { bindPoints } from './points.ts';
 import { tapeSpeed, transientHit, shaperCurve } from './previews.ts';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
 import { db, dbResonance, eqQ, eqResonance, hzNote, noteHz, resonanceDb, undb } from './units.ts';
@@ -133,6 +134,7 @@ export class ProcessorCard extends Card {
       for (const f of el.querySelectorAll<HTMLElement>('fieldset[data-group="Steps"]')) f.hidden = true;
     }
     if (el.querySelector('[data-xy]')) this.pads = bindXY(el, (name, v) => this.setKnob(name, v));
+    if (el.querySelector('[data-points]')) this.pads = bindPoints(el);
     // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
     bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
     for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
@@ -198,6 +200,11 @@ export class ProcessorCard extends Card {
         } else if (this.path === 'effects/volume_shaper') {
           const gain = await shaperCurve(module, p, RATE);
           if (ticket === this.measuring) series(shape, [gain], 0, 1, null, ['gain']);
+        } else if (this.kind === 'steps') {
+          // the values of the first two seconds, between the range's ends
+          const [values] = await module.render({ sampleRate: RATE, frames: 2 * RATE, params: p });
+          const lo = Math.min(p.from!, p.to!), hi = Math.max(p.from!, p.to!), pad = Math.max(0.5, (hi - lo) * 0.08);
+          if (ticket === this.measuring) series(shape, [values!.filter((_, i) => i % 24 === 0)], lo - pad, hi + pad, null, ['value']);
         } else if (this.path === 'effects/transient_shaper') {
           const [x, y] = await transientHit(module, p, RATE);
           if (ticket === this.measuring) series(shape, [x, y], -48, Math.max(0, ...y), null, ['input', 'output']);
@@ -435,7 +442,7 @@ export class ProcessorCard extends Card {
   }
 
   protected override generates(): boolean {
-    return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events' || this.kind === 'value';
+    return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events' || this.kind === 'value' || this.kind === 'steps';
   }
 
   /** The card as a chain demo sees it (site/demos.ts). */
@@ -476,7 +483,7 @@ export class ProcessorCard extends Card {
     this.result.hidden = true;
     let src: Source | null = null;
     // The input: the card's recording or the microphone.
-    if (inputs > 0 || kind === 'modulator' || kind === 'meter') src = await source(g, this.input());
+    if ((inputs > 0 && kind !== 'value') || kind === 'modulator' || kind === 'meter') src = await source(g, this.input());
     if (src) stops.push(() => src!.stop());
     // A keyed card's module hears the input and its key; a follower hears only the key and gains the input.
     const key = kind === 'keyed' || kind === 'follower' ? await source(g, this.key()) : null;
@@ -486,6 +493,13 @@ export class ProcessorCard extends Card {
     if (bridge && kind === 'keyed') pairs(ctx, [src!.node, key!.node]).connect(bridge.node);
     else if (bridge && key) key.node.connect(bridge.node);
     else if (bridge && src) src.node.connect(bridge.node);
+    else if (bridge) {
+      // the interpolator's input, silence: its value parameter drives it on the card
+      const silence = new ConstantSourceNode(ctx, { offset: 0 });
+      silence.connect(bridge.node);
+      silence.start();
+      stops.push(() => silence.stop());
+    }
     const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: bridge?.rings, frames: 16384, sample });
     meter(g, live);
     this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
@@ -555,6 +569,31 @@ export class ProcessorCard extends Card {
           series(this.canvas, [history], 0, 1, null, ['output']);
         };
         this.screenLabel.textContent = kind === 'follower' ? `live · the follower on the ${this.key()} (0 to 1): the input's gain` : 'live · the modulator output (0 to 1), which is the input\'s gain';
+        break;
+      }
+      case 'steps': {
+        // the values as MIDI notes played by a triangle wave, as the interpolator's card does; the screen plots the
+        // last 4 s between the range's ends
+        const out = await graphOutput(ctx, { rings: live.output });
+        const osc = new OscillatorNode(ctx, { type: 'triangle', frequency: noteHz(60) });
+        const toCents = new GainNode(ctx, { gain: 100 }), offset = new ConstantSourceNode(ctx, { offset: -6000 });
+        out.node.connect(toCents).connect(osc.detune);
+        offset.connect(osc.detune);
+        const tone = new GainNode(ctx, { gain: 0.25 }), scope = new AnalyserNode(ctx, { fftSize: 256 });
+        osc.connect(tone);
+        out.node.connect(scope);
+        route = await routeLive(g, this.el, { dry: null, wet: tone });
+        osc.start();
+        offset.start();
+        const outs: number[] = [], buf = new Float32Array(256);
+        tick = () => {
+          scope.getFloatTimeDomainData(buf);
+          outs.push(buf[buf.length - 1]!);
+          if (outs.length > 240) outs.shift();
+          const p = this.params(), lo = Math.min(p.from!, p.to!), hi = Math.max(p.from!, p.to!), pad = Math.max(0.5, (hi - lo) * 0.08);
+          series(this.canvas, [Float32Array.from(outs)], lo - pad, hi + pad, null, ['value']);
+        };
+        this.screenLabel.textContent = 'live · out as a MIDI note (triangle wave)';
         break;
       }
       case 'value': {
@@ -714,7 +753,7 @@ export class ProcessorCard extends Card {
     let input: Float32Array[] | undefined;
     if (kind === 'keyed') input = [...dry!, ...key!];
     else if (kind === 'follower') input = key!;
-    else if (inputs === 1) input = [mono(dry!)];
+    else if (inputs === 1) input = [dry ? mono(dry) : new Float32Array(Math.round(seconds * RATE))]; // the interpolator's: silence
     else if (inputs > 0) input = dry!.slice(0, inputs);
     const sample = spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
     // A module with latency needs a tail of at least that latency (README, Offline rendering).
@@ -741,6 +780,16 @@ export class ProcessorCard extends Card {
         play = dry!.map((c) => c.map((v, i) => v * mod[i]!));
         label = kind === 'follower' ? `offline · the follower on the ${this.key()}: the input's gain` : 'offline · the modulator output, which is the input\'s gain';
         draw = () => series(this.canvas, [mod], 0, 1, this.position(play), ['output']);
+        break;
+      }
+      case 'steps': {
+        const values = out[0]!, tone = new Float32Array(values.length), p = this.params();
+        let phase = 0;
+        for (let i = 0; i < values.length; i++) { phase += noteHz(values[i]!) / RATE; tone[i] = 0.25 * (2 * Math.abs(2 * (phase % 1) - 1) - 1); }
+        play = [tone, tone];
+        label = 'offline · out as a MIDI note (triangle wave)';
+        const lo = Math.min(p.from!, p.to!), hi = Math.max(p.from!, p.to!), pad = Math.max(0.5, (hi - lo) * 0.08);
+        draw = () => series(this.canvas, [values], lo - pad, hi + pad, this.position(play), ['value']);
         break;
       }
       case 'value': {
@@ -803,7 +852,7 @@ export class ProcessorCard extends Card {
     }
     const level = this.el.querySelector('[data-tacho="change"]');
     // Meters play their input; every other card plays its render through the on/off and match switches.
-    const route = kind === 'meter' ? null : await routeOffline(g, this.el, { dry: kind === 'generator' || kind === 'pitch' || kind === 'value' ? null : dry, variants: [play], changed: (h) => this.offer(h, RATE, encodeWav) });
+    const route = kind === 'meter' ? null : await routeOffline(g, this.el, { dry: kind === 'generator' || kind === 'pitch' || kind === 'value' || kind === 'steps' ? null : dry, variants: [play], changed: (h) => this.offer(h, RATE, encodeWav) });
     const player = route ?? playing(g, play.length === 1 ? [play[0]!, play[0]!] : play.slice(0, 2), true);
     const { started, duration } = player;
     this.startedAt = started;

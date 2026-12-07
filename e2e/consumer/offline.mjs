@@ -45,6 +45,8 @@ const chosen = {
   envelope: { params: { gate: 1, sustain: 0.5 }, events: [{ frame: sampleRate / 2, param: 'gate', value: 0 }] },
   trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
   interpolator: { params: { value: 33, time: 0.25 }, events: [{ frame: sampleRate / 2, param: 'value', value: 80 }] },
+  arp: { params: { from: 3, to: 4 } },
+  parameter_producer: { params: { modulationType: 1, from: 3, to: 4 } },
   sample_source: { sample: { sampleRate, channels }, params: { transpose: 7 } }, // plays the input recording a fifth up
   // Four inputs, the audio (the vocoder's carrier) pair and then the key (modulator) pair: here the input is both, so
   // the key compresses the audio; the input peaks near -4 dB, so -30 dB compresses.
@@ -84,12 +86,22 @@ for (const [processor, options] of jobs) {
   if (!rms.every((v) => v > 1e-4 && Number.isFinite(v))) throw new Error(`${processor.spec.name}: silent or non-finite output`);
   report[processor.spec.name] = { channels: output.length, frames: output[0].length, rms, ms: Math.round(ms) };
 }
-// yin: every confident estimate must lie on the sweep, 50 Hz * 240^(t / 0.6), between its frequencies at the start and
-// the end of the analysis window.
 // The interpolator starts at its first value and has glided to the next a quarter second after the change.
 const glide = outputs.interpolator[0];
 if (glide[0] !== 33 || glide[sampleRate - 1] !== 80 || !(glide[sampleRate / 2 + 100] > 33 && glide[sampleRate / 2 + 100] < 80))
   throw new Error(`interpolator: ${glide[0]} -> ${glide[sampleRate / 2 + 100]} -> ${glide[sampleRate - 1]}, not 33, a glide, 80`);
+// arp plays 3 and 4 on the 1/16 grid at 128 bpm; the envelope's triangle, quantized to 3..4, plays only 3 and 4; fed
+// to the interpolator's input (source input), the producer's steps glide with no step (requested 2026-12-07)
+const T = Math.round((sampleRate * 60) / 128 / 4), arpOut = outputs.arp[0], pp = outputs.parameter_producer[0];
+if (arpOut[0] !== 3 || arpOut[T] !== 4 || arpOut.some((v) => v !== 3 && v !== 4)) throw new Error('arp: not 3, 4 on the grid');
+if (!pp.includes(4) || pp.some((v) => v !== 3 && v !== 4)) throw new Error('parameter_producer: values outside 3..4');
+const interpolatorModule = jobs.find(([p]) => p.spec.name === 'interpolator')[0];
+const [chained] = await interpolatorModule.render({ sampleRate, input: [pp], params: { source: 1, time: 0.05 } });
+const largest = chained.reduce((m, v, i) => (i ? Math.max(m, Math.abs(v - chained[i - 1])) : 0), 0);
+if (!(largest < 1 / (0.05 * sampleRate) + 1e-6) || !chained.some((v) => v > 3.4 && v < 3.6))
+  throw new Error(`parameter_producer -> interpolator: largest step ${largest}, not a glide`);
+// yin: every confident estimate must lie on the sweep, 50 Hz * 240^(t / 0.6), between its frequencies at the start and
+// the end of the analysis window.
 const [hz, confidence] = outputs.yin;
 const sweep = (t) => 50 * 240 ** (Math.min(Math.max(t, 0), 0.6) / 0.6);
 const window = 2048 / sampleRate;

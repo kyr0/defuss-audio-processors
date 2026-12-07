@@ -1,6 +1,6 @@
 # Producers
 
-The producers group holds generators of audio: modules with no audio input whose output is the sound itself. It holds six modules: sample_source, ported from `vendor/vital/src/synthesis/producers/`, plays a recording; noise, this library's own, makes white, pink, brown, blue, violet or velvet noise; and four oscillators of its own, sine, saw, triangle and square, single voices for test signals and as carriers or modulation sources, which share [oscillator.h](oscillator.h). Generators of control signals are [modulators](../modulators/ARCH.md). Vital's oscillator, `synth_oscillator`, with its `spectral_morph`, belongs here but was deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
+The producers group holds generators: modules with no input. Six make audio: sample_source, ported from `vendor/vital/src/synthesis/producers/`, plays a recording; noise, this library's own, makes white, pink, brown, blue, violet or velvet noise; and four oscillators of its own, sine, saw, triangle and square, single voices for test signals and as carriers or modulation sources, which share [oscillator.h](oscillator.h). Two make the values that animate a parameter (requested 2026-12-07): arp plays a range's values in a pattern on a tempo grid, and parameter_producer plays arp's core or a looping breakpoint curve. Other generators of control signals are [modulators](../modulators/ARCH.md). Vital's oscillator, `synth_oscillator`, with its `spectral_morph`, belongs here but was deferred by the human on 2026-12-04 (`plans/2026-12-04_14-54_vital-port.md`, Status).
 
 ## Modules
 
@@ -12,6 +12,8 @@ The producers group holds generators of audio: modules with no audio input whose
 | [saw](oscillator.h) | A rising or falling sawtooth, band-limited | this library: windowed-sinc BLEP | generator, 1 out |
 | [triangle](oscillator.h) | A triangle with symmetry, band-limited | this library: windowed-sinc BLAMP | generator, 1 out |
 | [square](oscillator.h) | A square or pulse with width, band-limited | this library: windowed-sinc BLEP | generator, 1 out |
+| [arp](arp.h) | One value of a range (from, to, step) per step of a tempo division, in 15 patterns, seeded random and random walk included | this library: step_gate's grid, splitmix64 (Steele, Lea and Flood 2014) | generator, 1 out (the value) |
+| [parameter_producer](parameter_producer.h) | arp's core, or a looping curve of up to 16 points in beats on the interpolator's shape, quantized to the range by default | this library | generator, 1 out (the value) |
 
 Parameter names, ranges and defaults are in each spec, `src/producers/<module>.ts`.
 
@@ -96,6 +98,27 @@ VERIFIED (`tests/producers/noise.test.ts`; the measured values are the ones nois
 - The RMS of 60 s at −12 dB measures −11.999, −12.001 and −12.025 dB for white, pink and brown; the test bounds are 0.01, 0.1 and 0.4 dB. The same draws at −120 and 0 dB differ by the factor 1e-6.
 - The two channels, and two seeds, are uncorrelated: |r| < 5 / √n at every lag from 0 to 1,000 samples over one second.
 - The same seed repeats its samples, a reset repeats them from the start, and a seed event restarts the sequence on its sample.
+
+## arp and parameter_producer
+
+Both output a value, not audio: held per step in arp mode, following a curve in the envelope mode. They drive a parameter directly or through the [interpolator](../modulators/interpolator.h) with `source` input, which glides between the values. arp.h defines the range, the 15 patterns (a table of index sequences and their closed forms), the seeded draws and step_gate's tempo grid. parameter_producer.h embeds that core by value, so there is one arpeggiator, and adds the envelope: points in beats, a curve per segment with the interpolator's and the site chart's shape, a loop in beats, and quantize, on by default, which keeps the output on the range's values in both modes, so the interpolator sees held values to glide between.
+
+Circuit breaker. The request warned of a recursion: an interpolator fed by a producer that itself uses an interpolator. The guarantee is structural:
+
+- parameter_producer.h includes only arp.h, and arp.h only c/dap.h; neither embeds or calls an interpolator, and `tests/producers/parameter_producer.test.ts` checks the includes. Two cores that embed each other by value do not compile.
+- A Wasm module imports nothing, so it cannot call another; the interpolator reads its input and writes its output.
+
+Only glue code can close a loop, by routing an output back into an upstream module's parameter or into itself. Routing must stay a directed acyclic graph; nothing in this package routes an output into a parameter.
+
+VERIFIED (`tests/producers/arp.test.ts`, `tests/producers/parameter_producer.test.ts`, `tests/modulators/interpolator.test.ts`, 2026-12-07):
+
+- Every pattern equals the order built from its description for 1 to 6 values, and the random types equal a BigInt splitmix64 model that matches the published outputs.
+- All 10,000 step starts fall on round(k T), and tempo changes keep the position.
+- arp mode equals the arp module bit for bit; the envelope equals a double model within 2e-6 for seven shapes; quantized output takes only the range's values.
+- A restart equals a fresh render, and a mode switch finds the other mode where it would be.
+- A parameter_producer's steps fed to the interpolator glide without a step.
+
+Speed: under 1 ns per sample for the arp and under 8 ns for the envelope (interleaved A/B, Node 26.13.1 and Bun 1.4.3; the headers give the cases).
 
 ## Oscillators
 

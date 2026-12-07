@@ -98,6 +98,10 @@ export const MODULE_ICONS: Record<string, string> = {
   'modulators/synth_lfo': a('M6 46l12-26 12 26 12-26 12 26') + b('M6 33c6-12 12-12 12 0'),
   'modulators/trigger_random': `<rect x="12" y="12" width="40" height="40" rx="8" class="dap-icon-a"/>` + dot(22, 22, 4) + dot(32, 32, 4) + dot(42, 42, 4),
   // producers: what they make
+  // steps climbing through a range, one per beat
+  'producers/arp': x('M6 56h52') + a('M8 46h10V36h10V26h10V16h10v30h10') + dot(13, 46) + dot(23, 36) + dot(33, 26) + dot(43, 16),
+  // a curve through points with the steps that play under it
+  'producers/parameter_producer': x('M6 56h52') + dash('M6 46h12V30h14V14h12v16h14') + a('M6 46c10 0 14-32 26-32s14 32 26 32') + dot(32, 14),
   'producers/noise': a('M6 32l3-10 3 18 3-14 3 22 3-26 3 16 3-8 3 20 3-24 3 12 3-6 3 14 3-18 3 10 3-4 3 8'),
   'producers/sample_source': a('M8 32h2M12 24v16M16 18v28M20 26v12M24 20v24M28 28v8M32 30v4') + b('M40 20l16 12-16 12z'),
   'producers/saw': x('M6 32h52') + a('M6 32l13-16v32l13-16 13-16v32l13-16'),
