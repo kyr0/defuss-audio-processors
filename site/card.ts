@@ -107,7 +107,7 @@ export abstract class Card {
    * option). */
   async toggle(mode: 'live' | 'offline', restart = false): Promise<void> {
     if (this.session?.mode === mode && mode === 'live' && !restart) return end(this.session);
-    if (mode === 'live' && !liveReady()) return this.say('Live mode needs a cross-origin-isolated page; reload it once.', true);
+    if (mode === 'live' && !liveReady()) return this.say('Live mode needs a cross-origin-isolated page: reload it (a normal reload; a hard reload skips the isolation).', true);
     const mic = this.input() === 'mic';
     if (mic && !navigator.mediaDevices) return this.say('No microphone access on this page.', true);
     if (mode === 'offline' && mic && !this.generates() && !this.takes()) return this.say('Render renders a recording: pick Keys, Groove, Voice or Plucks.', true);
