@@ -19,9 +19,10 @@ export function controlRing(records = 4096): SharedArrayBuffer {
   return RingBuffer.getStorageForCapacity(records * RECORD, Float64Array);
 }
 
-/** Counters a node publishes for other threads: [frames processed or played, frames dropped or missing]. */
+/** Counters a node publishes for other threads: [frames processed or played, frames dropped or missing, milliseconds
+ * a processor spent processing (see Control.busy)]. */
 export function statusBuffer(): SharedArrayBuffer {
-  return new SharedArrayBuffer(2 * Float64Array.BYTES_PER_ELEMENT);
+  return new SharedArrayBuffer(3 * Float64Array.BYTES_PER_ELEMENT);
 }
 
 /** Producer side of a processor's control ring. Any thread may own it, one at a time. */
@@ -46,6 +47,15 @@ export class Control {
   /** Frames the processor has consumed so far: the clock that `frame` arguments refer to. */
   get position(): number {
     return this.status[0]!;
+  }
+
+  /** Milliseconds the audio thread has spent in the processor so far: its control records, the module and its rings.
+   * The AudioWorklet scope has no high-resolution clock (VERIFIED 2026-12-07 in Chromium: `performance` is
+   * undefined there), so each quantum adds the whole Date.now() ticks its work spans. A call shorter than a tick spans
+   * one with a probability equal to its length in ticks, so the sum is the time spent on average: exact in the long
+   * run, noisy over a few quanta. */
+  get busy(): number {
+    return this.status[2]!;
   }
 
   /** Sets `name` at absolute input frame `frame` (default: the next processed sample). False if the ring is full. */

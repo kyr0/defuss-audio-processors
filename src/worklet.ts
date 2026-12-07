@@ -55,7 +55,7 @@ class DspProcessor extends AudioWorkletProcessor {
   }
 
   process(): boolean {
-    const { engine } = this;
+    const { engine } = this, started = Date.now();
     // At most MAX_FRAMES per quantum, so a burst in the input rings cannot stall the audio thread.
     for (let budget = this.input.length ? MAX_FRAMES : QUANTUM; budget > 0; ) {
       let n = Math.min(engine.block, budget);
@@ -72,6 +72,7 @@ class DspProcessor extends AudioWorkletProcessor {
     }
     this.drain();
     this.status[0] = engine.position;
+    this.status[2]! += Date.now() - started; // whole ticks: see Control.busy
     return true;
   }
 

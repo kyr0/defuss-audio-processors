@@ -1,51 +1,87 @@
 import { describe, expect, test } from 'bun:test';
+import { createEngine } from '../../src/offline.ts';
 import { decimator } from '../../src/filters/decimator.ts';
-import { iirHalfbandDecimator } from '../../src/filters/iir_halfband_decimator.ts';
 import { upsampler } from '../../src/filters/upsampler.ts';
-import { noise, same, SR } from '../dsp.ts';
-import { expectFixture, fixture } from '../vital.ts';
+import { RESET } from '../../src/spec.ts';
+import { noise, response, same, sine, SR } from '../dsp.ts';
 
-describe('upsampler (Vital port)', () => {
-  // The recording feeds Vital every 2^oversampling-th input sample, the samples this port reads: equal bit for bit.
-  for (const name of ['sine_2x', 'sweep_8x', 'switch'])
-    test(`${name}: equals Vital's output frame for frame`, async () => {
-      const f = fixture('filters/upsampler', name);
-      const out = await upsampler.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events });
-      await expectFixture(out, f, 0);
-    });
+/** Amplitude of `hz` in `x`, whole cycles of every integer frequency when x is a second long. */
+const level = (x: Float32Array, hz: number) => { const [re, im] = response(x, hz, SR); return 20 * Math.log10((2 * Math.hypot(re, im)) / x.length); };
 
-  test('out[n] = x[F floor(n / F)] with F = 2^oversampling, and 0 passes the input through', async () => {
+// Vital's Upsampler repeats each sample (tests/fixtures/filters/upsampler records it); this port interpolates since
+// 2026-12-07, when the repeated output aliased audibly at 4x and 8x (c/filters/upsampler.h).
+describe('upsampler', () => {
+  test('oversampling 0 passes the input through', async () => {
     const x = noise(1024, 3, 0.5);
-    for (const oversampling of [0, 1, 2, 3]) {
-      const F = 2 ** oversampling;
-      const [y] = await upsampler.render({ sampleRate: SR, input: [x], params: { oversampling } });
-      expect(same(y!, Float32Array.from(x, (_, n) => x[F * Math.floor(n / F)]!))).toBe(true);
+    const [y] = await upsampler.render({ sampleRate: SR, input: [x], params: { oversampling: 0 } });
+    expect(same(y!, x)).toBe(true);
+  });
+
+  test('the output depends only on every 2^oversampling-th input sample', async () => {
+    const x = noise(1024, 3, 0.5);
+    for (const oversampling of [1, 2, 3]) {
+      const F = 2 ** oversampling, other = Float32Array.from(x, (v, n) => (n % F ? -v : v));
+      const [a] = await upsampler.render({ sampleRate: SR, input: [x], params: { oversampling } });
+      const [b] = await upsampler.render({ sampleRate: SR, input: [other], params: { oversampling } });
+      expect({ F, same: same(a!, b!) }).toEqual({ F, same: true });
     }
   });
 
-  test('a reset off a group start gives 0 until the next group start, then the input again', async () => {
-    const x = noise(512, 7, 0.5);
-    const [y] = await upsampler.render({ sampleRate: SR, input: [x], params: { oversampling: 3 }, events: [{ frame: 101, reset: true }] });
-    expect([y![100], y![101], y![103], y![104]]).toEqual([x[96]!, 0, 0, x[104]!]);
+  // The low-rate signal is the input at every F-th frame: a tone below 0.45 of that rate comes out at its level and
+  // every image of it at k 48 kHz / F +- f stays 90 dB below it (repetition left 6 to 24 dB).
+  test('it interpolates a tone of the low-rate band without images', async () => {
+    for (const [oversampling, hz] of [[1, 1000], [1, 9000], [2, 1000], [2, 4000], [3, 1000], [3, 2000]] as const) {
+      const F = 2 ** oversampling;
+      const [y] = await upsampler.render({ sampleRate: SR, input: [sine(2 * SR, hz, 0.5)], params: { oversampling } });
+      const tail = y!.subarray(SR), tone = level(tail, hz);
+      expect({ F, hz, tone: Math.abs(tone - 20 * Math.log10(0.5)) < 0.01 }).toEqual({ F, hz, tone: true });
+      for (let k = 1; k < F; k++)
+        for (const image of [(k * SR) / F - hz, (k * SR) / F + hz].filter((f) => f < SR / 2))
+          expect({ F, hz, image, below: level(tail, image) < tone - 90 }).toEqual({ F, hz, image, below: true });
+    }
+  });
+
+  test('a reset gives what a fresh instance gives for input that is silent before it', async () => {
+    const x = noise(1024, 9, 0.5);
+    for (const at of [101, 104]) {
+      const engine = createEngine(upsampler.spec, await upsampler.load(), SR, 1, { oversampling: 3 });
+      engine.schedule(at, RESET, 0);
+      const out = new Float32Array(1024);
+      for (let b = 0; b < 1024; b += 256) {
+        engine.inputs[0]!.set(x.subarray(b, b + 256));
+        engine.process(256);
+        out.set(engine.outputs[0]!.subarray(0, 256), b);
+      }
+      const silent = x.slice();
+      silent.fill(0, 0, at);
+      const [fresh] = await upsampler.render({ sampleRate: SR, input: [silent], params: { oversampling: 3 } });
+      expect({ at, same: same(out.subarray(at), fresh!.subarray(at)) }).toEqual({ at, same: true });
+      if (at === 101) expect([...out.subarray(101, 104)]).toEqual([0, 0, 0]);
+    }
   });
 
   test('oversampling takes effect at the next 64-sample boundary', async () => {
     const x = noise(512, 5, 0.5);
     const [y] = await upsampler.render({ sampleRate: SR, input: [x], events: [{ frame: 100, param: 'oversampling', value: 0 }] });
-    expect([y![126], y![127], y![128], y![129]]).toEqual([x[126]!, x[126]!, x[128]!, x[129]!]);
+    expect(y![127] === x[127]).toBe(false);
+    expect(same(y!.subarray(128), x.subarray(128))).toBe(true);
   });
 
-  test("after a decimator at the same factor it delays the decimator's held output by one frame", async () => {
-    const input = [noise(2048, 7, 0.5)];
-    const cases = [
-      [iirHalfbandDecimator, { sharp: 1 }, 1],
-      [decimator, { oversampling: 3 }, 3],
-    ] as const;
-    for (const [down, params, oversampling] of cases) {
-      const [held] = await down.render({ sampleRate: SR, input, params });
-      const [up] = await upsampler.render({ sampleRate: SR, input: [held!], params: { oversampling } });
-      expect(up![0]).toBe(0);
-      expect(same(up!.subarray(1), held!.subarray(0, -1))).toBe(true);
+  // The site's live oversampling card plays a decimator then an upsampler at one rate (site/demos.ts): the input band-
+  // limited to the decimated rate, then interpolated back.
+  test('after a decimator at the same factor a tone in the decimated band passes and one above it does not', async () => {
+    for (const [oversampling, inside, outside] of [[1, 4000, 14000], [2, 1000, 9000], [3, 1000, 5000]] as const) {
+      const F = 2 ** oversampling, run = async (hz: number) => {
+        const [down] = await decimator.render({ sampleRate: SR, input: [sine(2 * SR, hz, 0.5)], params: { oversampling } });
+        const [up] = await upsampler.render({ sampleRate: SR, input: [down!], params: { oversampling } });
+        return up!.subarray(SR);
+      };
+      const pass = await run(inside), stop = await run(outside), tone = level(pass, inside);
+      expect({ F, pass: Math.abs(tone - 20 * Math.log10(0.5)) < 0.05 }).toEqual({ F, pass: true });
+      expect({ F, stop: level(stop, outside) < tone - 90 }).toEqual({ F, stop: true });
+      for (let k = 1; k < F; k++)
+        for (const image of [(k * SR) / F - inside, (k * SR) / F + inside].filter((f) => f < SR / 2))
+          expect({ F, image, below: level(pass, image) < tone - 90 }).toEqual({ F, image, below: true });
     }
   });
 });

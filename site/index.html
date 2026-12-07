@@ -43,7 +43,8 @@
   <section class="dap-transport" aria-label="Input and output">
     <div class="dap-transport-inner">
       <div class="dap-transport-side dap-transport-start">
-      <output class="dap-delay" id="dap-delay" title="How far the live chain (ring buffers, the module's AudioWorklet and the loudness match stage) delays what you hear behind the input, measured from the rings' frame counters. A module's own lookahead is not part of it."><small>processing</small><span>-</span></output>
+      <label class="dap-buffer" title="The window SHARE measures over: that much of the audio heard most recently"><small>Buffer</small><select class="select" data-size="sm" id="dap-buffer"><option value="8">8 ms</option><option value="16">16 ms</option><option value="32" selected>32 ms</option><option value="64">64 ms</option><option value="128">128 ms</option><option value="256">256 ms</option><option value="512">512 ms</option><option value="1024">1024 ms</option><option value="2048">2048 ms</option><option value="4096">4096 ms</option><option value="8192">8192 ms</option></select></label>
+      <output class="dap-delay" id="dap-share" data-delay="" title="How long the playing modules took to process the last BUFFER of audio, and that time's share of it. Live, the AudioWorklet counts whole milliseconds, which average out over longer buffers; a render counts the whole render."><small>Share</small><span>-</span></output>
       </div>
       <div class="dap-dial">
       <div class="tacho" data-size="sm" id="dap-master" data-format="number" data-decimals="1" data-ticks="7" data-rest="-60" data-sweep="270" data-needle="smooth"><span class="tacho-label">Out</span><meter class="tacho-meter" min="-60" max="3" low="-12" high="-1" optimum="-30" value="-60" aria-label="Output level">-60</meter><output class="tacho-value"></output></div>

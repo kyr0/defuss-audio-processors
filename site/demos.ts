@@ -8,15 +8,15 @@
  *   path is delayed by the frames the ring chain holds, read from the bridges' counters, so dry and wet line up; a fixed
  *   delay would guess the chain's latency. VERIFIED: a probe in Chromium (2026-12-05) read a steady 384-frame difference
  *   between a ring chain's input and output counters, with no frame lost.
- * - upsampler: Vital's oversampling, the job the module has there. It repeats each low-rate sample F times and leaves
- *   the images to a decimator; alone at one rate it keeps every F-th input sample and holds it, which aliases. Render
+ * - upsampler: Vital's oversampling, the job the module has there. It interpolates F samples from each low-rate
+ *   sample; alone at one rate it reads every F-th input sample without an anti-aliasing filter, which aliases. Render
  *   compares a distortion at 48 kHz with the same distortion between the upsampler and the decimator at F x 48 kHz.
- *   Live runs at one rate, so it plays the decimator then the upsampler: the input band-limited and held.
+ *   Live runs at one rate, so it plays the decimator then the upsampler: the input band-limited, then interpolated.
  * VERIFIED: e2e/docs.ts checks that the matched render's integrated loudness is within 1 LU of the dry input's, that
  * legato on lets fewer note-ons through than legato off, that every distortion type renders, and that the upsampler card
  * renders the plain and oversampled distortion. */
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
-import { encodeWav, playing, RATE, RingReader, source, type Graph, type Input, type Session } from './audio.ts';
+import { encodeWav, meter, playing, RATE, RingReader, source, type Graph, type Input, type Session } from './audio.ts';
 import { amountOf, describeMode, driveFor } from './distortion-modes.ts';
 import { spectrum, waveform } from './draw.ts';
 import { integrated, routeLive, routeOffline } from './routing.ts';
@@ -96,6 +96,7 @@ export async function liveMatch(host: DemoHost, g: Graph): Promise<Parts> {
   const processed = await chain.live(ctx, { channels: 2, input: toMatched!.rings, params, frames: 16384 });
   const shown = await chain.live(ctx, { channels: 2, input: toHeard!.rings, params, frames: 16384 });
   const match = await host.processor.live(ctx, { params: host.params(), input: [...reference!.rings, ...processed.output], frames: 16384 });
+  for (const l of [processed, shown, match]) meter(g, l);
   const { gains, pick } = abGains(g, host);
   dry.node.connect(gains.dry);
   (await graphOutput(ctx, { rings: shown.output })).node.connect(gains.processed);
@@ -114,6 +115,7 @@ export async function offlineMatch(host: DemoHost, g: Graph): Promise<Parts> {
   const processed = await chain.render({ sampleRate: RATE, input: dry, params });
   const matched = await host.processor.render({ sampleRate: RATE, input: [...dry, ...processed], params: host.params() });
   const ms = performance.now() - t0;
+  g.rendered = { ms, frames: dry[0]!.length };
   const [l0, l1, l2] = await Promise.all([dry, processed, matched].map(integrated));
   const { gains, pick } = abGains(g, host);
   const players = [dry, processed, matched].map((x, k) => {
@@ -197,6 +199,7 @@ export async function offlineLegato(host: DemoHost, g: Graph): Promise<Parts> {
   const t0 = performance.now();
   const [codes] = await host.processor.render({ sampleRate: RATE, frames: Math.round(seconds * RATE), params: host.params(), events });
   const ms = performance.now() - t0;
+  g.rendered = { ms, frames: codes!.length };
   let through = 0;
   for (const v of codes!) if (v === 2) through++;
   const tone = synth(notes, codes!);
@@ -213,6 +216,7 @@ export async function offlineLegato(host: DemoHost, g: Graph): Promise<Parts> {
 
 export async function liveLegato(host: DemoHost, g: Graph): Promise<Parts> {
   const ctx = g.context, live = await host.processor.live(ctx, { params: host.params(), frames: 16384 });
+  meter(g, live);
   host.control = (name, value) => void live.control.set(name, value);
   const osc = new OscillatorNode(ctx, { type: 'sawtooth' }), lowpass = new BiquadFilterNode(ctx, { frequency: 2200 }), amp = new GainNode(ctx, { gain: 0 });
   osc.connect(lowpass).connect(amp).connect(g.master);
@@ -279,6 +283,7 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
   let rings = into.rings, filter: Live | null = null;
   const stage = async (proc: Processor, params: Record<string, number> = {}) => {
     const l = await proc.live(ctx, { channels: 2, input: rings, params, frames: 16384 });
+    meter(g, l);
     rings = l.output;
     return l;
   };
@@ -332,6 +337,7 @@ export async function offlineDistortion(host: DemoHost, g: Graph): Promise<Parts
   y = await dc!.render({ sampleRate: RATE, input: y });
   if (order === 2) y = await svf!.render({ sampleRate: RATE, input: y, params: filterParams(p) });
   const ms = performance.now() - t0, mix = p.mix!, gain = gainOf(p.output!);
+  g.rendered = { ms, frames: x[0]!.length };
   const out = y.map((c, k) => c.map((v, i) => gain * (mix * v + (1 - mix) * x[k]![i]!)));
   const route = await routeOffline(g, host.el, { dry: x, variants: [out], changed: (h) => host.offer(h, RATE, encodeWav) });
   host.result.hidden = false;
@@ -358,14 +364,16 @@ export async function offlineOversampling(host: DemoHost, g: Graph): Promise<Par
   const x = (await host.channels(g)).slice(0, 2), n = x[0]!.length, params = { type: shaper.type, drive: shaper.drive, oversampling: 0 };
   const t0 = performance.now();
   const plain = await module!.render({ sampleRate: RATE, input: x, params });
-  // Vital's oversampled chain at F x 48 kHz: each input sample at every F-th frame, the upsampler holds it for F frames,
-  // the distortion runs on that stream, and the decimator's output y[m], held from frame F m + F - 1, is read there.
+  // Vital's oversampled chain at F x 48 kHz: each input sample at every F-th frame, the upsampler interpolates F frames
+  // from it, the distortion runs on that stream, and the decimator's output is read on frame F m + F - 1, where the
+  // m-th decimated sample's interpolation starts.
   const high = RATE * F, spread = x.map((c) => { const s = new Float32Array(n * F); for (let i = 0; i < n; i++) s[F * i] = c[i]!; return s; });
   const held = await up!.render({ sampleRate: high, input: spread, params: { oversampling: o } });
   const shaped = await module!.render({ sampleRate: high, input: held, params });
   const decimated = await down!.render({ sampleRate: high, input: shaped, params: { oversampling: o } });
   const oversampled = decimated.map((c) => Float32Array.from({ length: n }, (_, i) => c[F * i + F - 1] ?? 0));
   const ms = performance.now() - t0;
+  g.rendered = { ms, frames: n };
   const route = await routeOffline(g, host.el, { dry: x, variants: [plain, oversampled], pick: () => (osHeard(host) === 'plain' ? 0 : 1), changed: (h) => host.offer(h, RATE, encodeWav) });
   const unwire = abButtons(host, () => route.apply());
   host.result.hidden = false;
@@ -388,9 +396,11 @@ export async function liveOversampling(host: DemoHost, g: Graph): Promise<Parts>
   src.node.connect(into.node);
   const decimated = await down!.live(ctx, { channels: 2, input: into.rings, params: { oversampling: o }, frames: 16384 });
   const held = await up!.live(ctx, { channels: 2, input: decimated.output, params: { oversampling: o }, frames: 16384 });
+  meter(g, decimated);
+  meter(g, held);
   const route = await routeLive(g, host.el, { dry: src.node, wet: held.output, from: into });
   host.control = (name) => { if (name === 'oversampling') host.restart(); };
-  host.screenLabel.textContent = `live · decimator → upsampler at ×${2 ** o}: the input band-limited, then held`;
+  host.screenLabel.textContent = `live · decimator → upsampler at ×${2 ** o}: in band-limited, then interpolated`;
   host.say('Live runs at one rate: Render compares the distortion with and without oversampling');
   return { delay: () => route.delay(), tick: () => { route.tick(); spectrum(host.canvas, g.analyser); }, stop: () => { route.stop(); host.control = null; src.stop(); } };
 }

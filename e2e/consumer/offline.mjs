@@ -56,7 +56,7 @@ const chosen = {
   gate: { params: { keyHighpass: 300 } },
   multiband_compressor: { params: { lowCrossover: 200, highCrossover: 4000 } },
   parametric_eq: { params: { b1Type: 4, b1Frequency: 120, b4Type: 1, b4Gain: 9, b4Q: 2, b4Channel: 1, b8Type: 5, b8Frequency: 8000 } }, // band 4 on the mid only
-  clipper: { params: { drive: 12, ceiling: -6, safety: 1 } }, // safety on: no sample above the ceiling
+  clipper: { params: { drive: 12, ceiling: -6 } }, // safety on by default: no sample above the ceiling
   stereo_imager: { params: { width: 1.5, monoBelow: 120, lowWidth: 0.5, highWidth: 1.6 } }, // three bands
   frequency_shifter: { params: { shift: 100, feedback: 0.5 } },
   // Stop at 0.1 s over 0.3 s, start at 0.6 s over 0.15 s, then the 20 ms crossfade onto the input.
@@ -124,7 +124,7 @@ for (let i = 28900 + 96; i < n0; i++) if (!Object.is(stut[i], input0[i])) throw 
 const rmsOf = (x) => Math.sqrt(x.reduce((e, v) => e + v * v, 0) / x.length);
 const duck = [0, 1].map((c) => 20 * Math.log10(rmsOf(outputs.sidechain_compressor[c].subarray(0, n0)) / rmsOf(channels[c])));
 if (!duck.every((d) => d < -10)) throw new Error(`sidechain_compressor: output only ${duck.map((d) => d.toFixed(1))} dB below the input`);
-// With safety on, no sample above the -6 dB ceiling (float rounding of the ceiling allowed).
+// With safety on (the default), no sample above the -6 dB ceiling (float rounding of the ceiling allowed).
 const clipPeak = Math.max(...outputs.clipper.map((c) => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
 if (!(clipPeak <= 10 ** (-6 / 20) * (1 + 1e-6))) throw new Error(`clipper: peak ${clipPeak} above the -6 dB ceiling`);
 // The follower's output is a control in [0, 1].

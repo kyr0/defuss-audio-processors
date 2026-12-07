@@ -129,6 +129,8 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-transport .tacho .tacho-value { position: absolute; left: 50%; top: calc(50% - 0.12rem); transform: translate(-50%, -50%); display: grid; place-content: center; justify-items: center; inline-size: 2.7rem; block-size: 2.7rem; border-radius: 50%; background: rgb(0 0 0 / 0.5); font-size: 0.62rem; line-height: 1.1; text-align: center; text-shadow: 0 0 3px rgb(0 0 0 / 0.8), 0 0 1px rgb(0 0 0 / 0.8); pointer-events: none; }
 /* the reading's unit on its own line under the number (the tacho shows the number only) */
 .dap-transport .tacho .tacho-value::after { content: 'dBFS'; font-size: 0.5rem; letter-spacing: 0.04em; opacity: 0.8; }
+/* the hub is a dark disc in both themes, so its reading stays white in light mode too */
+:root:not(.dark) .dap-transport .tacho .tacho-value { color: #fff; }
 .dap-dial .dap-stop { position: absolute; left: 50%; bottom: 0.35rem; transform: translateX(-50%); block-size: 1.15rem; padding: 0 0.45rem; font-size: 0.58rem; letter-spacing: 0.08em; text-transform: uppercase; }
 .dap-transport-side { display: flex; align-items: center; gap: 1.25rem; min-width: 0; }
 .dap-transport-start { justify-content: end; }
@@ -141,6 +143,10 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-delay { display: grid; justify-items: end; text-align: right; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .dap-delay small { color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
 .dap-delay span { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.9rem; }
+/* the footer's BUFFER beside SHARE (requested 2026-12-07) */
+.dap-buffer { display: grid; justify-items: end; gap: 0.15rem; }
+.dap-buffer small { color: var(--muted-foreground); font-size: 0.68rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.dap-buffer .select { font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
 
 /* sections and the grid of cards */
 /* the module browser under the hero: a header with Back and the view's title, then the view (site/catalog.ts) */
@@ -163,6 +169,10 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-section-icon, .dap-module-icon { inline-size: 5.5rem; block-size: 5.5rem; flex: none; fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .dap-module-icon { inline-size: 3.5rem; block-size: 3.5rem; }
 .dap-card-icon { inline-size: 2rem; block-size: 2rem; stroke-width: 4; }
+/* a section's picture between Back and its title, and in front of each link of the header's menu */
+.dap-head-icon { inline-size: 2.75rem; block-size: 2.75rem; stroke-width: 4; }
+.dap-head-icon[hidden] { display: none; }
+.dap-nav-icon { inline-size: 1.25rem; block-size: 1.25rem; stroke-width: 5; margin-inline-end: 0.15rem; }
 :is(.dap-section-icon, .dap-module-icon) .dap-icon-a { stroke: var(--primary); filter: drop-shadow(0 0 4px color-mix(in oklch, var(--primary) 60%, transparent)); }
 :is(.dap-section-icon, .dap-module-icon) .dap-icon-b { stroke: var(--dap-magenta); filter: drop-shadow(0 0 4px color-mix(in oklch, var(--dap-magenta) 60%, transparent)); }
 :is(.dap-section-icon, .dap-module-icon) .dap-icon-axis { stroke: var(--muted-foreground); stroke-width: 2; opacity: 0.5; }
@@ -209,6 +219,13 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 /* before and after: the input's screen beside the output's */
 .dap-screens { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
 .dap-screen:has(> .dap-screen-tag) > .dap-screen-label { inset-inline-end: 4.2rem; }
+/* idle: the in screen's Live and Render buttons and the out screen's hint at the centre; hidden while the card plays */
+.dap-screen-center { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.5rem; padding: 1.6rem 0.75rem 0.75rem; text-align: center; pointer-events: none; }
+.dap-screen-center > * { pointer-events: auto; }
+.dap-idle-actions { display: grid; justify-items: stretch; gap: 0.4rem; }
+.dap-idle-actions:empty { display: none; }
+.dap-screen-hint { margin: 0; max-width: 22rem; color: oklch(0.84 0.06 220 / 0.7); font: 500 0.75rem/1.4 var(--font-mono); }
+.dap-card[data-active] .dap-screen-hint { display: none; }
 .dap-screen-tag { position: absolute; inset-inline-end: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.55); font: 600 0.62rem/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; }
 .dap-screen-label { position: absolute; inset-inline: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.8); font: 500 0.7rem/1.2 var(--font-mono); pointer-events: none; }
 .dap-rack { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.9rem 1.4rem; --knob-reserve: 0; }
@@ -245,6 +262,10 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 #env-effects-dynamic_eq :is(.envelope-curve, .envelope-fill) { visibility: hidden; }
 #env-effects-dynamic_eq .envelope-band-curve { stroke-width: 2; opacity: 1; }
 #env-effects-dynamic_eq .envelope-band-curve + .envelope-band-curve { stroke-dasharray: 5 4; }
+/* a band that is off (parametric_eq's type 0) loses its colour: a faint grey curve and handle, so only the bands
+   that shape the sound carry one */
+.envelope .envelope-band-curve[data-off] { stroke: var(--muted-foreground); opacity: 0.3; }
+.envelope .envelope-handle[data-off] { border-color: var(--muted-foreground); background: var(--background); opacity: 0.35; }
 /* a waveshaper's transfer curve (site/transfer.ts): a square plot beside the knobs */
 .dap-transfer-figure { max-width: 15rem; }
 .dap-transfer { width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); }

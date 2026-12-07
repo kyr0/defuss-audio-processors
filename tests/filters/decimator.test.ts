@@ -3,10 +3,30 @@ import { createEngine } from '../../src/offline.ts';
 import { decimator } from '../../src/filters/decimator.ts';
 import { iirHalfbandDecimator } from '../../src/filters/iir_halfband_decimator.ts';
 import { RESET } from '../../src/spec.ts';
+import { compileWasm } from '../cc.ts';
 import { noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture, type Fixture } from '../vital.ts';
 
-/** The decimated stream of a held output: frame F m + F - 1 of each group, with F = 2^oversampling following the
+const { wasm, stderr } = compileWasm('tests/filters/decimator_core.c', ['-msimd128']);
+const core = new WebAssembly.Instance(new WebAssembly.Module(await Bun.file(wasm).arrayBuffer()), {}).exports as Record<string, (...a: number[]) => number>;
+
+/** The core's decimated sample y after every frame (what the module held until 2026-12-07), one fresh core per
+ * channel, with the parameter events applied before their frame as the engine applies them. */
+function trace(input: Float32Array[], oversampling: number, events: Fixture['json']['events'] = []): Float32Array[] {
+  return input.map((x) => {
+    core.init!();
+    core.set!(oversampling);
+    return Float32Array.from(x, (v, n) => {
+      for (const e of events) if (e.frame === n && e.param === 'oversampling') core.set!(e.value);
+      return core.tick!(v);
+    });
+  });
+}
+
+/** Amplitude of `hz` in `x`, whole cycles of every integer frequency when x is a second long. */
+const level = (x: Float32Array, hz: number) => { const [re, im] = response(x, hz, SR); return 20 * Math.log10((2 * Math.hypot(re, im)) / x.length); };
+
+/** The decimated stream of a trace: frame F m + F - 1 of each group, with F = 2^oversampling following the
  * parameter events, which apply on 64-frame boundaries. */
 function decimated(y: Float32Array, oversampling: number, events: Fixture['json']['events'] = []): Float32Array {
   const picked: number[] = [];
@@ -19,17 +39,19 @@ function decimated(y: Float32Array, oversampling: number, events: Fixture['json'
 }
 
 describe('decimator (Vital port)', () => {
+  test('the test core compiles without warnings', () => expect(stderr).toBe(''));
+
   // The IIR half-band stages in Vital's order, including Vital's stage bookkeeping on switches: equal bit for bit.
   for (const name of ['sweep_2x', 'sweep_4x', 'noise_8x', 'switch'])
     test(`${name}: every decimated sample equals Vital's`, async () => {
       const f = fixture('filters/decimator', name);
-      const out = await decimator.render({ sampleRate: SR, input: f.input!, params: f.json.params, events: f.json.events });
+      const out = trace(f.input!, f.json.params.oversampling!, f.json.events);
       await expectFixture(out.map((y) => decimated(y, f.json.params.oversampling!, f.json.events)), f, 0);
     });
 
-  test('by 2 it is the sharp half-band decimator', async () => {
+  test('by 2 its decimated samples are the sharp half-band decimator\'s', async () => {
     const input = [noise(2048, 3, 0.5)];
-    const [a] = await decimator.render({ sampleRate: SR, input, params: { oversampling: 1 } });
+    const [a] = trace(input, 1);
     const [b] = await iirHalfbandDecimator.render({ sampleRate: SR, input, params: { sharp: 1 } });
     expect(same(a!, b!)).toBe(true);
   });
@@ -57,7 +79,7 @@ describe('decimator (Vital port)', () => {
     ];
     for (const hz of [500, 4000, 5500, 6500, 7000]) {
       // A second of settling, then three seconds of whole cycles at the output rate.
-      const [y] = await decimator.render({ sampleRate: SR, input: [sine(4 * SR, hz)], params: { oversampling: 2 } });
+      const [y] = trace([sine(4 * SR, hz)], 2);
       const tail = decimated(y!, 2).subarray(SR / 4);
       const [re, im] = response(tail, hz, SR / 4);
       const measured = 20 * Math.log10((2 * Math.hypot(re, im)) / tail.length);
@@ -73,12 +95,26 @@ describe('decimator (Vital port)', () => {
     expect(same(y!, x)).toBe(true);
   });
 
-  test('each decimated sample is held for 2^oversampling frames from the frame that completes its group', async () => {
+  // Reported 2026-12-07: the held output aliased audibly at 4x and 8x. The output rebuilds the input rate through the
+  // half-band interpolators: a tone in the decimated band comes out at its level, and every image of it at
+  // k 48 kHz / F +- f stays 90 dB below it (measured 98.5 dB or more; the hold left 6 to 24 dB).
+  test('its output carries a tone in the decimated band without images', async () => {
+    for (const [oversampling, hz] of [[1, 1000], [1, 4000], [2, 1000], [2, 4000], [3, 1000]] as const) {
+      const F = 2 ** oversampling;
+      const [y] = await decimator.render({ sampleRate: SR, input: [sine(2 * SR, hz, 0.5)], params: { oversampling } });
+      const tail = y!.subarray(SR), tone = level(tail, hz);
+      expect({ F, hz, tone: Math.abs(tone - 20 * Math.log10(0.5)) < 0.05 }).toEqual({ F, hz, tone: true });
+      for (let k = 1; k < F; k++)
+        for (const image of [(k * SR) / F - hz, (k * SR) / F + hz].filter((f) => f < SR / 2))
+          expect({ F, hz, image, below: level(tail, image) < tone - 90 }).toEqual({ F, hz, image, below: true });
+    }
+  });
+
+  test('the output starts on the frame that completes the first group', async () => {
     for (const oversampling of [1, 2, 3]) {
       const F = 2 ** oversampling;
-      const [y] = await decimator.render({ sampleRate: SR, input: [noise(1024, 5, 0.5)], params: { oversampling } });
-      expect(y!.subarray(0, F - 1).every((v) => v === 0)).toBe(true);
-      for (let n = F - 1; n < 1024; n++) expect(y![n]).toBe(y![F * Math.floor((n + 1) / F) - 1]!);
+      const [y] = await decimator.render({ sampleRate: SR, input: [noise(64, 5, 0.5)], params: { oversampling } });
+      expect({ F, silent: y!.subarray(0, F - 1).every((v) => v === 0), starts: y![F - 1] !== 0 }).toEqual({ F, silent: true, starts: true });
     }
   });
 

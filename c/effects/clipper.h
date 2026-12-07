@@ -27,24 +27,25 @@
    Ceiling and safety. The ADAA mean of f never exceeds c, but band-limiting a clipped wave makes it ring (Gibbs): after
    the decimating halfbands, peaks overshoot the ceiling (author's probe at 48 kHz, 2026-12-05: +2.4 to +2.6 dB on a 5
    kHz sine driven 18 dB into a hard clip, +0.7 dB at 1 kHz, +0.07 dB at 110 Hz; less with a soft knee). With `safety`
-   off, the default, the oversampled output stays band-limited, overshoot included: oversampling is there to cut
-   aliasing, so the ceiling is the clip level of the curve, not a bound on the output. With `safety` on at 2x and above
-   a lookahead peak limiter follows the decimation and holds every output sample at or below c without clipping it
-   again. Up to 5c848f2 safety clamped the output to [-c, c] instead; the clamp clips the overshoot at the base rate and
-   brought back the aliasing the oversampling removed (5 kHz / 1 kHz at drive 18, 4x: -22.7 / -44.8 dB against -70.5 /
-   -91.3 dB without it).
+   off the oversampled output stays band-limited, overshoot included: oversampling is there to cut aliasing, so the
+   ceiling is the clip level of the curve, not a bound on the output. With `safety` on, the default since 2026-12-07
+   (the user asked: "clipper should have 'Safety' default on"; it was off before), at 2x and above a lookahead peak
+   limiter follows the decimation and holds every output sample at or below c without clipping it again, so the defaults
+   have 1 ms of latency. Up to 5c848f2 safety clamped the output to [-c, c] instead; the clamp clips the overshoot at
+   the base rate and brought back the aliasing the oversampling removed (5 kHz / 1 kHz at drive 18, 4x: -22.7 / -44.8 dB
+   against -70.5 / -91.3 dB without it).
    The safety stage, per lane (each channel alone, as the curve: one channel's overshoot does not duck another), with L
    = round(1 ms fs) samples (48 at 48 kHz, 44 at 44.1 kHz, at least 1): the required gain r[n] = c / |z[n]| where |z[n]|
    > c, else 1; m[n], the minimum of r over the last L + 1 ticks (the sliding minimum of van Herk and Gil-Werman below);
    the reduction 1 - m held for 0.5 s from its last deepest value, then released toward 0 by exp(-1 / (0.5 s fs)) per
    sample; the released gain h[n] = 1 - reduction <= m[n], averaged over the last L + 1 ticks (a box, the attack: a dip
-   becomes linear ramps of L + 1 samples); the output y[n] = g[n] z[n - L], clamped to [-c, c]. Every h[j] with j in
-   [n - L, n] is at most r[n - L], because m[j] covers tick n - L, so g[n] <= r[n - L] and |y[n]| <= c: the box ramps
-   reach each required gain by the time its sample leaves the delay line. The clamp only removes the rounding of c /
-   |z| and of the average (without it the ceiling test fails, mutation check 2026-12-06). Below the ceiling every gain
-   is 1 exactly and the output is z delayed by L, bit for bit. The latency is L, with safety on at 2x and above only
-   (`clipperLatency` in src/effects/clipper.ts); at 1x the curve itself never exceeds c and safety clamps, without
-   latency, as before. A render needs `tail` >= L / fs.
+   becomes linear ramps of L + 1 samples); the output y[n] = g[n] z[n - L], clamped to [-c, c]. Every h[j] with j in [n
+   - L, n] is at most r[n - L], because m[j] covers tick n - L, so g[n] <= r[n - L] and |y[n]| <= c: the box ramps reach
+   each required gain by the time its sample leaves the delay line. The clamp only removes the rounding of c / |z| and
+   of the average (without it the ceiling test fails, mutation check 2026-12-06). Below the ceiling every gain is 1
+   exactly and the output is z delayed by L, bit for bit. The latency is L, with safety on at 2x and above only (the
+   defaults included; `clipperLatency` in src/effects/clipper.ts); at 1x the curve itself never exceeds c and safety
+   clamps, without latency, as before. A render needs `tail` >= L / fs.
    Why the hold: the sample peaks of a band-limited clipped wave depend on where the samples fall on its ringing, so a
    steady tone's peaks vary as its period drifts against the sample grid (measured per millisecond at drive 18, 4x:
    5000.2 Hz by 0.05 dB in a pattern of about 80 ms, 999.8 Hz by 0.38 dB; its period of 48.012 samples drifts a
@@ -63,8 +64,8 @@
    delay line fills, then crossfades from the undelayed output to the stage's over 10 ms (DAP_SMOOTH_SECONDS) along a
    smoothstep, 3u^2 - 2u^3, which leaves no corner at either end; turning it off fades back the same way and stops the
    stage. The bound holds once the fade is complete. A fresh instance, a reset and an oversampling change set the stage
-   at once (with an empty delay line). Why a crossfade rather than a jump: the two outputs are 1 ms apart, so a jump
-   repeats or skips 1 ms of audio, a click.
+   at once (with an empty delay line), so a fresh instance at the defaults outputs L samples of silence first. Why a
+   crossfade rather than a jump: the two outputs are 1 ms apart, so a jump repeats or skips 1 ms of audio, a click.
    Measured aliasing, the plan's figure (plans/2026-12-06_17-57_sound-controls-speed.md: bin-exact 5000.2 / 999.8 Hz
    sines at 0.5, 48 kHz, 65,536-point Blackman-Harris after 16,384 frames, power outside 8 bins around each harmonic
    over the fundamental's), 2026-12-06, drive 18, hard knee: safety off 1x -15.0 / -41.1, 2x -49.3 / -72.5, 4x -70.5 /
@@ -89,17 +90,19 @@
    (dap_smooth2), output's gain from the glided dB per sample while it glides; mix linearly and delta as a 0-to-1
    crossfade between the mixed and the delta signal along one-poles, so neither a change nor a toggle jumps. While
    drive, ceiling or knee glides, the curve (the drive gain, c, k, w and 1/w) is recomputed per frame from the glided
-   values, and the 1x clamp and the safety stage take the glided ceiling; at a glide's end the values are the targets
-   as set, so the curve is the one a jump would set, bit for bit. While none of them moves or is away from its default
-   and the stage is off, the module runs the loops it ran before these parameters; the full loops add the dry chain,
-   the blend and the stage only where they are used, and the curve's glide only while it moves.
+   values, and the 1x clamp and the safety stage take the glided ceiling; at a glide's end the values are the targets as
+   set, so the curve is the one a jump would set, bit for bit. While none of them moves or is away from its default and
+   the stage is off (safety off, or 1x), the module runs the loops it ran before these parameters, the plain path; the
+   full loops add the dry chain, the blend and the stage only where they are used, and the curve's glide only while it
+   moves. At the defaults, safety on at 4x, the full loops run with the stage alone (its cost is measured below).
 
    Why this design: oversampling alone still folds back every harmonic above the oversampled Nyquist, at full level for
    a hard clip; ADAA alone dulls the top octave at the base rate. Together at 4x, the default, the 5 kHz aliasing above
-   falls by 55 dB (safety off) with -0.47 dB at 20 kHz in the linear region. IIR halfbands cost a fraction of an
-   equivalent FIR and add no integer latency; their price is phase: below the knee at 2x and above the output is the
-   input through an allpass-like chain whose DC group delay is 3.364 (2x), 4.481 (4x) and 4.944 (8x) samples (the
-   halfbands' 3.114, 4.356, 4.881 of c/lib/halfband.h plus half an oversampled sample of ADAA).
+   falls by 55 dB (-70.4 dB with safety on, the default, -70.5 dB off, against -15.0 dB at 1x) with -0.47 dB at 20 kHz
+   in the linear region. IIR halfbands cost a fraction of an equivalent FIR and add no integer latency; their price is
+   phase: below the knee at 2x and above the output is the input through an allpass-like chain whose DC group delay is
+   3.364 (2x), 4.481 (4x) and 4.944 (8x) samples (the halfbands' 3.114, 4.356, 4.881 of c/lib/halfband.h plus half an
+   oversampled sample of ADAA).
 
    Second-order ADAA (Bilbao et al. 2017, the mean of f against the hat on three consecutive inputs), measured and
    dropped 2026-12-06. The plan's HYPOTHESIS was at least 10 dB less aliasing at 5 kHz at each factor. A float version
@@ -113,7 +116,7 @@
    first order (18.6 ns, -70.5 dB, -0.47 dB at 20 kHz) against 2x second order (16.3 ns, -62.3 dB, -5.9 dB).
 
    Parameters: drive (dB, 0 to 24, default 0), ceiling (dBFS, -24 to 0, default 0), knee (0 to 1, default 0),
-   oversampling (0 to 3: 1x, 2x, 4x, 8x, default 2 = 4x), safety (0 off, 1 on, default 0), output (dB, -24 to +24,
+   oversampling (0 to 3: 1x, 2x, 4x, 8x, default 2 = 4x), safety (0 off, 1 on, default 1), output (dB, -24 to +24,
    default 0), mix (0 to 1, default 1), delta (0 off, 1 on, default 0). Enumerations round to the nearest integer and
    safety and delta switch at 0.5. Drive, ceiling, knee, output, mix and delta glide and safety crossfades as above.
    An oversampling change clears the halfbands, the ADAA memory and the safety stage (the filters of the old rate mean
@@ -123,53 +126,67 @@
    down2 of c/lib/halfband.h) and two consecutive oversampled samples per ADAA, {previous, earlier} against {earlier,
    later}. Every lane computes the same operations as in the four-lane layout, so both give the same bits. Each
    oversampling factor has its own loop with the stage count a constant, so every allpass chain unrolls.
-   VERIFIED (scripts/ab.mjs against the build before these changes, 2026-12-05, Apple M5 Max, load average 8 to 14,
-   10 rounds of 1 s after 20 s of warm-up, median ns per sample, stereo, drive 12 dB, Node 26.13.1 / Bun 1.4.3,
-   identical output): 2x 14.9 -> 7.8 / 16.9 -> 8.3 (x0.53 / x0.49), 4x 35.7 -> 17.9 / 36.8 -> 18.5 (x0.50 / x0.50),
-   8x 63.6 -> 38.2 / 68.6 -> 42.7 (x0.60 / x0.62); mono at 4x 73.5 -> 33.3 in Node (x0.45). The unrolled loops alone
-   gave x0.70 / x0.67 at 4x (12 rounds); one division per ADAA instead of four, x0.99 / x1.01, was dropped.
+   VERIFIED (scripts/ab.mjs against the build before these changes, 2026-12-05, Apple M5 Max, load average 8 to 14, 10
+   rounds of 1 s after 20 s of warm-up, median ns per sample, stereo, drive 12 dB, safety off (the default until
+   2026-12-07), Node 26.13.1 / Bun 1.4.3, identical output): 2x 14.9 -> 7.8 / 16.9 -> 8.3 (x0.53 / x0.49), 4x 35.7 ->
+   17.9 / 36.8 -> 18.5 (x0.50 / x0.50), 8x 63.6 -> 38.2 / 68.6 -> 42.7 (x0.60 / x0.62); mono at 4x 73.5 -> 33.3 in Node
+   (x0.45). The unrolled loops alone gave x0.70 / x0.67 at 4x (12 rounds); one division per ADAA instead of four, x0.99
+   / x1.01, was dropped.
    VERIFIED (scripts/ab.mjs against 5c848f2's build, 2026-12-06, 10 rounds of 1 s after 20 s of warm-up, median ns per
-   sample, stereo, 4x, drive 12 dB, Node 26.13.1 / Bun 1.4.3, load average about 9): the defaults 16.98 -> 16.76 /
-   17.21 -> 16.90 with identical output; safety on 17.01 -> 20.70 / 18.12 -> 23.04 (x1.22 / x1.27, against the clamp);
-   mix 0.5 16.74 -> 18.91 / 18.16 -> 21.19 (x1.13 / x1.17); safety, mix 0.5 and output -3 dB 16.42 -> 24.12 / 18.69 ->
-   28.35 (x1.47 / x1.52); safety on at 2x 8.10 -> 12.18 / 7.82 -> 13.38 (x1.50 / x1.71). The stage's box sum in float,
-   re-summed exactly once per block of L + 1 ticks, ran x0.90 of a double sum (Node, 21.23 against 23.52 ns).
-   VERIFIED (2026-12-06): with output 0 dB, mix 1 and delta off this build renders bit for bit what 5c848f2 renders
-   (Object.is per sample, through both builds' render()): the defaults; drive 12; drive 24, knee 0.4, ceiling -6;
-   drive 18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling -3 at 8x; safety on at 1x, drive 12; the three new
-   parameters set to their defaults; each at 44.1, 48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines with
-   -0, a subnormal and a sample at +12 dBFS (96 renders). Safety on at 2x and above renders differently, by design.
+   sample, stereo, 4x, drive 12 dB, Node 26.13.1 / Bun 1.4.3, load average about 9; safety off where not named, the
+   default until 2026-12-07): the defaults of then 16.98 -> 16.76 / 17.21 -> 16.90 with identical output; safety on
+   17.01 -> 20.70 / 18.12 -> 23.04 (x1.22 / x1.27, against the clamp); mix 0.5 16.74 -> 18.91 / 18.16 -> 21.19 (x1.13 /
+   x1.17); safety, mix 0.5 and output -3 dB 16.42 -> 24.12 / 18.69 -> 28.35 (x1.47 / x1.52); safety on at 2x 8.10 ->
+   12.18 / 7.82 -> 13.38 (x1.50 / x1.71). The stage's box sum in float, re-summed exactly once per block of L + 1 ticks,
+   ran x0.90 of a double sum (Node, 21.23 against 23.52 ns).
+   VERIFIED (2026-12-06; safety off where not named, the default until 2026-12-07): with output 0 dB, mix 1 and delta
+   off this build renders bit for bit what 5c848f2 renders (Object.is per sample, through both builds' render()): the
+   defaults of then; drive 12; drive 24, knee 0.4, ceiling -6; drive 18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling
+   -3 at 8x; safety on at 1x, drive 12; the three new parameters set to their defaults; each at 44.1, 48 and 96 kHz with
+   1, 2, 3 and 6 channels of noise and sines with -0, a subnormal and a sample at +12 dBFS (96 renders). Safety on at 2x
+   and above renders differently, by design.
    Clicks (plans/2026-12-06_22-30_clicks-everywhere.md). VERIFIED (2026-12-07, jumpScores of tests/click.ts through
    scripts/click-scores.ts, as in c/effects/adaa_saturate.h; jump / slow turn, below 3 is smooth): while drive, ceiling
    and knee applied from their event's sample they stepped the curve at the test sine's peak, drive 44.5 / 6.3, ceiling
    34.0 / 1.3, knee 41.9 / 5.0; output's one-pole, whose slope is largest on a jump's first sample, scored 13.0 / 1.1.
-   With the glides: drive 1.00 / 1.00, ceiling 1.00 / 1.00, knee 1.04 / 1.03, output 1.11 / 1.06; with safety on at 4x
-   at most 1.58 for the four, and at 1x with safety on, at 2x with knee 0.5, at 8x with drive 24 and at mix 0.5 with
-   output -6 dB at most 1.29 (tmp/wt-archive/c-sat/probe.ts, every case of the six). The ADAA keeps no state that a
-   gliding curve invalidates: only the previous oversampled input, and each mean is of the frame's curve over the line
-   from it. The safety stage follows a gliding ceiling through its required gain c / |z| per tick, so the limiter's
-   gain moves along its box ramps (ceiling 1.11 to 1.58 with safety on). Why per frame and not per oversampled
-   sample: the two-stage glide moves at most 0.74 of a change per 10 ms, 0.15% of it per frame at 48 kHz.
+   With the glides and safety off (the default then): drive 1.00 / 1.00, ceiling 1.00 / 1.00, knee 1.04 / 1.03, output
+   1.11 / 1.06; with safety on at 4x at most 1.58 for the four, and at 1x with safety on, at 2x with knee 0.5, at 8x
+   with drive 24 and at mix 0.5 with output -6 dB at most 1.29 (tmp/wt-archive/c-sat/probe.ts, every case of the six).
+   The ADAA keeps no state that a gliding curve invalidates: only the previous oversampled input, and each mean is of
+   the frame's curve over the line from it. The safety stage follows a gliding ceiling through its required gain c / |z|
+   per tick, so the limiter's gain moves along its box ramps (ceiling 1.11 to 1.58 with safety on). Why per frame and
+   not per oversampled sample: the two-stage glide moves at most 0.74 of a change per 10 ms, 0.15% of it per frame at 48
+   kHz.
    Why the gliding curve has loops of its own (dap_clipper_run_shaping, out of line, the stage count a variable): a
    first version glided a mutable copy of the module in every full loop, whose fields the output's float stores could
    alias, so the compiler reloaded them every frame: safety on ran x1.09 / x1.03 slower and mix 0.5 with output -3 dB
    x1.07 / x1.04 (Node / Bun, scripts/ab.mjs, 10 rounds); instances per stage count, unrolled, added 43 KB to the module
    (88,102 -> 131,056 bytes); two instances with the stage count a variable add 12,886 bytes (100,988) and run only
    while drive, ceiling or knee moves.
-   VERIFIED (2026-12-07): with no event this build renders bit for bit what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts:
-   Object.is per sample through both builds' render()): the defaults; drive 12; drive 24, knee 0.4, ceiling -6; drive
-   18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling -3 at 8x; safety on at 1x and at 4x with drive 12; mix 0.5,
-   output -3, drive 12; delta with drive 6; safety, mix 0.5, output -3, drive 12, knee 0.3, ceiling -2; each at 44.1,
-   48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines with -0, a subnormal and a sample at +12 dBFS (132
-   renders).
+   VERIFIED (2026-12-07; safety off where not named, the default then): with no event this build renders bit for bit
+   what 3d87fea renders (tmp/wt-archive/c-sat/bits.ts: Object.is per sample through both builds' render()): the defaults
+   of then; drive 12; drive 24, knee 0.4, ceiling -6; drive 18 at 1x; drive 9, knee 1 at 2x; drive 18, ceiling -3 at 8x;
+   safety on at 1x and at 4x with drive 12; mix 0.5, output -3, drive 12; delta with drive 6; safety, mix 0.5, output
+   -3, drive 12, knee 0.3, ceiling -2; each at 44.1, 48 and 96 kHz with 1, 2, 3 and 6 channels of noise and sines with
+   -0, a subnormal and a sample at +12 dBFS (132 renders).
    VERIFIED (scripts/ab.mjs against 3d87fea's build, 2026-12-07, 20 rounds of 1 s after 20 s of warm-up, median ns per
-   sample, stereo, Node 26.13.1 / Bun 1.4.3, load average about 13): the defaults (4x) 20.48 -> 20.88 / 20.58 -> 21.15
-   (x1.02 / x1.03); drive 12 with safety on 25.66 -> 26.00 / 28.76 -> 28.13 (x1.01 / x0.98); drive 12, mix 0.5, output
-   -3 dB 22.43 -> 22.88 / 22.18 -> 23.05 (x1.02 / x1.04); drive 12 at 2x 8.70 -> 8.95 / 8.51 -> 8.74 (x1.03 / x1.03);
-   drive 12 at 1x (40 rounds of 2 s) 1.06 -> 1.15 / 1.14 -> 1.19 and 1.13 -> 1.17 (x1.09 / x1.04 and x1.04: 0.05 to
-   0.09 ns per sample); identical output. With an event every 4,800 samples toggling drive between 0 and 12 dB, so that
-   it glides most of the time, 19.39 -> 29.97 / 19.73 -> 28.05: two exp in double per frame and loops that do not
-   unroll.
+   sample, stereo, Node 26.13.1 / Bun 1.4.3, load average about 13; safety off where not named, the default then): the
+   defaults of then (4x) 20.48 -> 20.88 / 20.58 -> 21.15 (x1.02 / x1.03); drive 12 with safety on 25.66 -> 26.00 / 28.76
+   -> 28.13 (x1.01 / x0.98); drive 12, mix 0.5, output -3 dB 22.43 -> 22.88 / 22.18 -> 23.05 (x1.02 / x1.04); drive 12
+   at 2x 8.70 -> 8.95 / 8.51 -> 8.74 (x1.03 / x1.03); drive 12 at 1x (40 rounds of 2 s) 1.06 -> 1.15 / 1.14 -> 1.19 and
+   1.13 -> 1.17 (x1.09 / x1.04 and x1.04: 0.05 to 0.09 ns per sample); identical output. With an event every 4,800
+   samples toggling drive between 0 and 12 dB, so that it glides most of the time, 19.39 -> 29.97 / 19.73 -> 28.05: two
+   exp in double per frame and loops that do not unroll.
+   Safety on by default (2026-12-07). VERIFIED (scripts/ab.mjs against 7981963's build, 16 rounds after 20 s of
+   warm-up, median ns per sample, stereo, Node 26.13.1 / Bun 1.4.3, load average about 4): the defaults, now safety on
+   at 4x, 15.83 -> 20.13 / 15.87 -> 20.65 (x1.27 / x1.30, rounds of 4 s; rounds of 1 s: 15.67 -> 20.37 and 15.71 ->
+   20.70 / 16.85 -> 23.03 and 15.78 -> 20.75, x1.30 to x1.37), because the full loops with the stage replace the plain
+   path, as safety on cost before (x1.22 / x1.27 against the clamp, 2026-12-06). With safety 0 the plain path still
+   runs: 15.82 -> 15.87 / 15.95 -> 15.93 (x1.00 / x1.00, 4 s; 1 s: x0.99 to x1.01, one Bun run x1.22), identical
+   output; the two builds differ only in dap_clipper_init's stores (wasm-dis), so that run was noise. The new defaults
+   render bit for bit what 7981963 renders with safety 1, and safety 0 what it renders at its defaults (Object.is per
+   sample: the defaults, drive 12, 2x with knee 0.4; 44.1, 48 and 96 kHz; 1, 2, 3 and 6 channels of noise and +12 dBFS
+   sines; 96 pairs).
    VERIFIED: per tests/effects/nonfinite.test.ts, one NaN and one infinite input sample leave the output finite again
    from the next process block on, at the clean render's level (fix of the 2026-12-05 review); tests/effects/
    clipper.test.ts checks the same with the safety stage, mix and delta (the stage's delay line takes such a sample as
@@ -185,19 +202,23 @@
    8x with safety off and at least 5 dB below with it on; that the plan's figure with safety on stays within 6 dB of
    safety off at 5 kHz and below -70 dB at 1 kHz (drive 18 at 2x, 4x, 8x, knee 0.5, and the docs preset after 3 s);
    that with safety on below the ceiling the output is the safety-off output delayed by `clipperLatency` (44, 48, 96
-   samples at 44.1, 48, 96 kHz), bit for bit; that switching safety on and off mid-signal leaves the output unchanged
-   while the stage fills, holds the ceiling after the fade, returns to the plain output bit for bit after fading out,
-   and keeps the largest second difference of a 220 Hz sine within 1.5 times the steady one across both crossfades;
-   that output and mix (to 25% and 75% of their ranges), safety and delta score clicks below 3 (tests/click.ts);
-   that drive, ceiling, knee and output jumps and slow turns score below 3 with safety on and off at 1x, 2x, 4x and 8x
-   (jumpScores; this test fails against 3d87fea's build);
-   that delta at drive 0 is exact silence and otherwise the mix-0 render minus the mix-1 render; that mix 0 keeps the
-   driven level (within 0.01 dB), mix 0.5 is the mean of mix 0 and 1, and below the knee mix changes no bit; that output
-   +6 dB scales by 10^(6/20); that below the knee the oversampled path's gain is cos(pi f / (F fs)) within 1e-4 dB to
-   0.45 fs and its DC group delay the one stated; and that six channels (a four-lane group and a packed pair) equal
-   their mono renders bit for bit at every oversampling, so the two layouts compute the same bits. Flipping the sign
-   of the lower cubic piece of the ADAA mean fails the model and aliasing tests (mutation check, 2026-12-05); reading the
-   stage's delay line one sample early fails the model and latency tests (2026-12-06). */
+   samples at 44.1, 48, 96 kHz), bit for bit; that a fresh clipper without parameters has safety on: below the ceiling
+   its output is the safety-off output delayed by `clipperLatency(sr)`, bit for bit, and +12 dBFS 5 kHz sine and noise
+   stay at or below 0 dBFS, which they exceed with safety off; that switching safety on and off mid-signal leaves the
+   output unchanged while the stage fills, holds the ceiling after the fade, returns to the plain output bit for bit
+   after fading out, and keeps the largest second difference of a 220 Hz sine within 1.5 times the steady one across
+   both crossfades; that output and mix (to 25% and 75% of their ranges), safety and delta score clicks below 3
+   (tests/click.ts); that drive, ceiling, knee and output jumps and slow turns score below 3 with safety on and off at
+   1x, 2x, 4x and 8x (jumpScores; this test fails against 3d87fea's build);
+   that, with safety off (both act before the stage), delta at drive 0 is exact silence and otherwise the mix-0 render
+   minus the mix-1 render; that mix 0 keeps the driven level (within 0.01 dB), mix 0.5 is the mean of mix 0 and 1, and
+   below the knee mix changes no bit; that output +6 dB scales by 10^(6/20); that below the knee the oversampled path's
+   gain is cos(pi f / (F fs)) within 1e-4 dB to 0.45 fs and its DC group delay the one stated; and that six channels (a
+   four-lane group and a packed pair) equal their mono renders bit for bit at every oversampling, safety on and off, so
+   the two layouts compute the same bits. Flipping the sign of the lower cubic piece of the ADAA mean fails the model
+   and aliasing tests (mutation check, 2026-12-05); reading the stage's delay line one sample early fails the model and
+   latency tests (2026-12-06); dap_clipper_init with safety 0 fails the fresh-clipper test and tests/runtime.test.ts'
+   defaults test (2026-12-07). */
 #ifndef DAP_CLIPPER_H
 #define DAP_CLIPPER_H
 
@@ -324,7 +345,7 @@ DAP_INLINE void dap_clipper_reset(dap_clipper *s) {
 
 DAP_INLINE void dap_clipper_set(dap_clipper *s, uint32_t param, float value) {
   switch (param) {
-    /* The curve's fields hold the targets (what the defaults' path runs); the full path glides toward them. */
+    /* The curve's fields hold the targets (what the plain path runs); the full path glides toward them. */
     case DAP_CLIPPER_DRIVE: dap_smooth2_set(&s->drive_s, s->drive_db = dap_clamp(value, 0.0f, 24.0f)); break;
     case DAP_CLIPPER_CEILING: dap_smooth2_set(&s->ceil_s, s->ceiling_db = dap_clamp(value, -24.0f, 0.0f)); break;
     case DAP_CLIPPER_KNEE: dap_smooth2_set(&s->knee_s, s->knee = dap_clamp(value, 0.0f, 1.0f)); break;
@@ -403,7 +424,7 @@ DAP_INLINE void dap_clipper_init(dap_clipper *s, float sample_rate, uint32_t cha
   s->drive_db = 0.0f;
   s->ceiling_db = 0.0f;
   s->knee = 0.0f;
-  s->safety = 0;
+  s->safety = 1; /* on by default: dap_clipper_reset below starts the stage at once, its delay line empty */
   s->output_db = 0.0f;
   s->out_gain = 1.0f;
   s->mix = 1.0f;
@@ -747,7 +768,8 @@ DAP_INLINE void dap_clipper_process(dap_clipper *s, const float *const *in, floa
     dap_clipper_process_full(s, in, out, channels, frames);
     return;
   }
-  /* The defaults' path: the curve alone, as before the blend, the output gain and the safety stage. */
+  /* The plain path (the stage off: safety off or 1x; the rest at its defaults and still): the curve alone, as before the
+     blend, the output gain and the safety stage. The defaults, safety on at 4x, take the full path above. */
   const float c = s->stages == 0 ? s->c : 3.4e38f; /* at 1x the curve never exceeds c anyway */
   const dap_clipper curve = *s; /* a local copy: the curve stays in registers, not reloaded after every store */
   for (uint32_t grp = 0; grp < s->groups; grp++) {

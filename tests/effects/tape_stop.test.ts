@@ -11,6 +11,12 @@ const slowLength = (s: Settings) => Math.max(1, Math.floor(f(s.stopTime) * SR + 
 const spinLength = (s: Settings, rate = 0) => Math.floor(f(s.startTime) * SR * (1 - rate) + 0.5);
 const X = Math.max(1, Math.floor(0.02 * SR + 0.5)); // the crossfade: 960 samples
 const exponent = (s: Settings) => 4 ** f(s.curve);
+/** The ramps' shape at a curve: f(u) = u^p from curve 0 up, 1 - (1 - u)^q with q = 4^-curve below it; returns f, 1 - f
+ * and u minus the integral of f from 0 to u, which drives the lag. */
+const shape = (curve: number, u: number): [number, number, number] => {
+  const e = 4 ** Math.abs(f(curve)), h = (1 - u) ** e;
+  return f(curve) < 0 ? [1 - h, h, (1 - (1 - u) * h) / (e + 1)] : [u ** e, 1 - u ** e, u - (u * u ** e) / (e + 1)];
+};
 
 /** The tape stop of c/effects/tape_stop.h in double: output, plus the lag and rate of every slowdown and spin-up
  * sample and the head gain of every crossfade sample (NaN elsewhere). `events` are [frame, stop] pairs; `stop0` is
@@ -18,15 +24,15 @@ const exponent = (s: Settings) => 4 ** f(s.curve);
 function model(x: Float32Array, events: [number, number][], s: Settings, stop0 = 0) {
   const n0 = x.length, y = new Float64Array(n0);
   const lags = new Float64Array(n0).fill(NaN), rates = new Float64Array(n0).fill(NaN), heads = new Float64Array(n0).fill(NaN);
-  let stop = stop0, state = stop0 ? 'stopped' : 'play', pending = false, k = 0, n = 0, lag0 = 0, rate0 = 0, p = 1;
+  let stop = stop0, state = stop0 ? 'stopped' : 'play', pending = false, k = 0, n = 0, lag0 = 0, rate0 = 0, curve = 0;
   const at = (kk: number): [number, number] => {
     if (state === 'fade') return [lag0 + kk * (1 - rate0), rate0];
-    const u = kk / n, up = u ** p;
-    if (state === 'slow') return [lag0 + n * (u - rate0 * (u - (u * up) / (p + 1))), rate0 * (1 - up)];
-    return [lag0 + n * (1 - rate0) * (u - (u * up) / (p + 1)), rate0 + (1 - rate0) * up];
+    const u = kk / n, [fu, h, g] = shape(curve, u);
+    if (state === 'slow') return [lag0 + n * (u - rate0 * g), rate0 * h];
+    return [lag0 + n * (1 - rate0) * g, rate0 + (1 - rate0) * fu];
   };
   const begin = (next: string, lag: number, rate: number) => {
-    [state, k, lag0, rate0, pending, p] = [next, 0, lag, rate, false, exponent(s)];
+    [state, k, lag0, rate0, pending, curve] = [next, 0, lag, rate, false, s.curve];
     if (next === 'slow') n = slowLength(s);
     if (next === 'spin' && !(n = spinLength(s, rate))) state = 'fade';
     if (state === 'fade') n = X;
@@ -167,7 +173,7 @@ describe('tape_stop', () => {
           spin++;
         }
       }
-      // curve -1 falls early (177 periods in the first 0.6 s), curve 1 rises late (50 periods in the 0.5 s spin-up).
+      // curve -1 falls early (197 periods in the first 0.6 s), curve 1 rises late (50 periods in the 0.5 s spin-up).
       expect([slow > 100, spin > 40]).toEqual([true, true]);
     }
   });
@@ -198,6 +204,22 @@ describe('tape_stop', () => {
     expect(y3![fade + X]).toBe(x[fade + X]!); // the slowdown's first sample is the input itself
     expect(allZero(y3!, fade + X + N, y3!.length)).toBe(true);
     expect(y3![fade + X + N - 1]).not.toBe(0);
+  });
+
+  test('no ramp steps the rate at any curve: a stop, a start and a start during a slowdown do not click', async () => {
+    // A 220 Hz sine at 0.5, events on its peaks (frame 24,055 is 110.25 cycles), the card's stopTime 1 and startTime
+    // 0.5. Slowed, the sine's second difference stays below its own 0.5 w^2, and the equal-power crossfade sums two
+    // copies (up to sqrt 2 times that); the bound is 3 times it. A step of the rate, and of the level that follows it,
+    // exceeds it. Regression: shaped u^(1/4), curve -1 stepped the rate by (1/N)^(1/4) on a ramp's first sample (0.068
+    // at N = 48,000); the 7981963 build reached 0.040 here at curve -1 (32 times the bound) and 0.0032 at -0.5 (2.6).
+    const x = sine(3 * SR, 220, 0.5), bound = 3 * 0.5 * ((2 * Math.PI * 220) / SR) ** 2;
+    for (const curve of [-1, -0.5, 0, 1])
+      for (const ev of [[[24055, 1], [96055, 0]], [[24055, 1], [48055, 0]]] as [number, number][][]) {
+        const [y] = await tapeStop.render({ sampleRate: SR, input: [x], params: { stopTime: 1, startTime: 0.5, curve }, events: events(...ev) });
+        let worst = 0;
+        for (let i = 2; i < y!.length; i++) worst = Math.max(worst, Math.abs(y![i]! - 2 * y![i - 1]! + y![i - 2]!));
+        expect({ curve, start: ev[1]![0], click: worst >= bound }).toEqual({ curve, start: ev[1]![0], click: false });
+      }
   });
 
   test('startTime 0 fades the input in over X samples; channels share one transport', async () => {

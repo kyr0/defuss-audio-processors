@@ -1,4 +1,4 @@
-import { R as RECORD, a as RingBuffer, D as DSP, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-BVcw92xz.js';
+import { R as RECORD, a as RingBuffer, D as DSP, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-ORLYOZOX.js';
 import { E as Engine } from './spec-Bbv9TSF_.js';
 
 const f32 = (sab) => new RingBuffer(sab, Float32Array);
@@ -32,7 +32,7 @@ class DspProcessor extends AudioWorkletProcessor {
     }
   }
   process() {
-    const { engine } = this;
+    const { engine } = this, started = Date.now();
     for (let budget = this.input.length ? MAX_FRAMES : QUANTUM; budget > 0; ) {
       let n = Math.min(engine.block, budget);
       for (const r of this.input) n = Math.min(n, r.available_read());
@@ -46,6 +46,7 @@ class DspProcessor extends AudioWorkletProcessor {
     }
     this.drain();
     this.status[0] = engine.position;
+    this.status[2] += Date.now() - started;
     return true;
   }
   /** Moves control records into the engine queue as far as it has room; true if some remain in the ring. */

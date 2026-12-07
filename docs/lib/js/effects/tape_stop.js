@@ -1,7 +1,7 @@
 import { defineProcessor } from '../index.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-BVcw92xz.js';
+import '../rings-ORLYOZOX.js';
 
 const tapeStop = defineProcessor({
   name: "tape_stop",

@@ -110,5 +110,5 @@ export const MODULE_ICONS: Record<string, string> = {
   'utilities/resampler': x('M6 32c8-20 18-20 26 0s18 20 26 0') + dot(6, 32) + dot(15, 18) + dot(24, 21) + dot(32, 32) + dot(41, 46) + dot(50, 43) + dot(58, 32) + a('M6 56h52M6 52v8M32 52v8M58 52v8'),
 };
 
-/** A picture in its svg element; `cls` sizes it. */
-export const icon = (inner: string, cls: string) => `<svg class="${cls}" viewBox="0 0 64 64" aria-hidden="true">${inner}</svg>`;
+/** A picture in its svg element; `cls` sizes it, `attrs` adds attributes. */
+export const icon = (inner: string, cls: string, attrs = '') => `<svg class="${cls}" viewBox="0 0 64 64" aria-hidden="true"${attrs ? ` ${attrs}` : ''}>${inner}</svg>`;

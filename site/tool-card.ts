@@ -135,6 +135,7 @@ export class ToolCard extends Card {
         const start = performance.now();
         for (let at = 0; at + size <= x.length; at += size / 2) cols.push(bands(fft, x.subarray(at, at + size), RATE, 160, win));
         const ms = performance.now() - start;
+        g.rendered = { ms, frames: x.length };
         draw = () => heatmap(this.canvas, cols, 160, t());
         this.screenLabel.textContent = `offline · spectrogram, ${size}-point FFT, 30 Hz to 24 kHz (log)`;
         this.say(`${cols.length} transforms of ${size} points in ${ms.toFixed(1)} ms · ${((ms * 1000) / cols.length).toFixed(1)} µs each with windowing`);
@@ -142,6 +143,7 @@ export class ToolCard extends Card {
       }
       case 'tapping': {
         const taps = await detectTaps(x, await roomProfile()), ms = performance.now() - t0;
+        g.rendered = { ms, frames: x.length };
         const pulse = estimatePulse(taps.map((k) => k.time)), bpm = pulse.candidates[0]?.bpm;
         if (bpm) shadcn().tacho.value(this.el.querySelector('[data-tacho="bpm"]')!, bpm);
         const marks = taps.map((k) => k.time / duration);
@@ -159,6 +161,7 @@ export class ToolCard extends Card {
           list.push({ at, ranking: await rankAudio({ sampleRate: RATE, channels: channels.map((c) => c.subarray(a, b)) }, { engine }) });
         }
         const ms = performance.now() - t0;
+        g.rendered = { ms, frames: x.length };
         let shown = -1;
         draw = () => {
           const p = t();
@@ -186,6 +189,7 @@ export class ToolCard extends Card {
         }
         cols.length = Math.min(cols.length, Math.round(r.channels[0]!.length / HOP));
         const ms = performance.now() - start;
+        g.rendered = { ms, frames: x.length };
         draw = () => {
           const p = t();
           heatmap(this.canvas, cols, NOTES, p, 15, 72);
@@ -197,6 +201,7 @@ export class ToolCard extends Card {
       }
       case 'sung_notes': {
         const result = await sungNotes(x, { sampleRate: RATE }), ms = performance.now() - t0;
+        g.rendered = { ms, frames: x.length };
         const chord = result.notes.length ? rankNotes(result.notes.map((n) => n.midi), { bass: result.lowest }).choices : [];
         draw = () => {
           const p = t();
@@ -211,6 +216,7 @@ export class ToolCard extends Card {
       }
       case 'key': {
         const result = await detectKey({ sampleRate: RATE, channels }, this.keyOptions()), ms = performance.now() - t0;
+        g.rendered = { ms, frames: x.length };
         this.show(keyView(result, `${duration.toFixed(1)} s`));
         this.screenLabel.textContent = 'offline · the recording; the key of the whole of it below';
         this.say(`${duration.toFixed(1)} s ranked in ${ms.toFixed(1)} ms`);
@@ -218,6 +224,7 @@ export class ToolCard extends Card {
       }
       case 'tempo': {
         const tempo = await detectTempo({ sampleRate: RATE, channels }, this.tempoOptions()), ms = performance.now() - t0;
+        g.rendered = { ms, frames: x.length };
         if (tempo.bpm) shadcn().tacho.value(this.el.querySelector('[data-tacho="bpm"]')!, tempo.bpm);
         const marks: number[] = [];
         if (tempo.bpm) for (let b = tempo.beatOffset; b < duration; b += 60 / tempo.bpm) if (b >= 0) marks.push(b / duration);
@@ -230,6 +237,7 @@ export class ToolCard extends Card {
       case 'resampler': {
         const rate = Number(this.option('rate')), quality = this.option('quality') as Quality;
         const out = await resample({ sampleRate: RATE, channels }, rate, { quality }), ms = performance.now() - t0;
+        g.rendered = { ms, frames: x.length };
         // Heard at the page's rate, converted back by this module: a buffer at `rate` would be converted up by the
         // browser's own interpolation, which lets the images of the conversion through (reported 2026-12-05).
         const back = await resample({ sampleRate: rate, channels: out.channels }, RATE, { quality: 'high' });
@@ -362,6 +370,7 @@ export class ToolCard extends Card {
       case 'key': {
         const detector = await KeyDetector.open({ sampleRate: RATE, ...this.keyOptions() });
         let pushed = 0, shown = 0, spent = 0, open = true;
+        g.meters.push(() => ({ ms: spent, frames: pushed }));
         tick = () => {
           const block = input.read();
           if (block.length && open) { const t0 = performance.now(); detector.push(block); spent += performance.now() - t0; pushed += block.length; }
@@ -439,7 +448,7 @@ export class ToolCard extends Card {
           }
           spectrum(this.canvas, g.analyser);
         };
-        this.screenLabel.textContent = `live · the input at ${rate / 1000} kHz (0.6 s behind)`;
+        this.screenLabel.textContent = `live · in at ${rate / 1000} kHz (0.6 s behind)`;
         break;
       }
       default:

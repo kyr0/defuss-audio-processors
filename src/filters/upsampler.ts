@@ -1,8 +1,9 @@
 // VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
 import { defineProcessor } from '../processor.ts';
 
-/** Upsampler ported from Vital: repeats every 2^oversampling-th input sample 2^oversampling times (a zero-order hold,
- * which at one sample rate is sample and hold). `oversampling` applies every 64 samples; 0 passes the input. */
+/** Upsampler ported from Vital, with its sample repetition (a zero-order hold) replaced by interpolation: reads every
+ * 2^oversampling-th input sample as the low-rate signal and interpolates 2^oversampling samples from each through IIR
+ * half-band stages, without images. `oversampling` applies every 64 samples; 0 passes the input. */
 export const upsampler = defineProcessor({
   name: 'upsampler',
   wasm: new URL('../../wasm/filters/upsampler.wasm', import.meta.url),

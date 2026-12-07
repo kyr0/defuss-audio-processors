@@ -75,6 +75,10 @@ export const liveReady = () => globalThis.crossOriginIsolated === true && typeof
 /** The page-wide output settings. */
 export const output = { volumeDb: -6 };
 
+/** Adds a live processor to the session's SHARE readers (site/share.ts). */
+export const meter = (g: Graph, live: { control: { busy: number; position: number } }) =>
+  void g.meters.push(() => ({ ms: live.control.busy, frames: live.control.position }));
+
 export interface Graph {
   context: AudioContext;
   /** Everything a session plays goes here: the volume, the overload guard, then the analyser the screens and the
@@ -84,6 +88,10 @@ export interface Graph {
   /** Views drawn on every frame from the session's audio: the card's before screen (its input) and the stereo field,
    * added by site/routing.ts for a card that has them. */
   views: (() => void)[];
+  /** The footer's SHARE (site/share.ts): live, the processing time of the card's modules so far, one reader per
+   * module; offline, the render's time and the frames it made. */
+  meters: (() => { ms: number; frames: number })[];
+  rendered: { ms: number; frames: number } | null;
 }
 
 const GUARD_RANGE = 4, GUARD_KNEE = 0.9;
@@ -110,7 +118,7 @@ export async function graph(): Promise<Graph> {
   const guard = new WaveShaperNode(context, { curve: guardCurve(), oversample: 'none' });
   master.connect(scale).connect(guard).connect(analyser).connect(context.destination);
   await context.resume();
-  return { context, master, analyser, views: [] };
+  return { context, master, analyser, views: [], meters: [], rendered: null };
 }
 
 export interface Source {

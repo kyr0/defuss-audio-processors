@@ -12,6 +12,7 @@ import { bindTempoKnob } from './tempo.ts';
 import { resetPalette } from './draw.ts';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
+import { BUFFERS, DEFAULT_BUFFER, formatShare, renderShare, trim, windowShare, type Load } from './share.ts';
 
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
@@ -29,6 +30,7 @@ shadcn().knob.format('note', (v) => {
 const browser = document.querySelector<HTMLElement>('[data-browser-view]')!;
 const browserTitle = document.querySelector<HTMLElement>('[data-browser-title]')!;
 const back = document.querySelector<HTMLAnchorElement>('[data-back]')!;
+const headIcons = [...document.querySelectorAll<SVGElement>('[data-head-icon]')];
 const views = new Map([...document.querySelectorAll<HTMLTemplateElement>('template[data-view]')].map((t) => [t.dataset.view!, t]));
 const pageTitle = document.title;
 /** The card of the module shown, if one is. */
@@ -48,6 +50,8 @@ async function show(key: string, focus: boolean): Promise<void> {
   browserTitle.textContent = view.dataset.title!;
   back.hidden = !view.dataset.view;
   back.href = `#/${view.dataset.back ?? ''}`;
+  // a section's view shows its picture in front of its title; the home view and the modules' views show none
+  for (const i of headIcons) i.toggleAttribute('hidden', i.dataset.headIcon !== view.dataset.view);
   icons();
   if (focus) browserTitle.focus({ preventScroll: true });
   const el = browser.querySelector<HTMLElement>('.dap-card');
@@ -64,7 +68,14 @@ async function show(key: string, focus: boolean): Promise<void> {
 // The transport.
 const stopAll = document.querySelector<HTMLButtonElement>('[data-action="stop-all"]')!;
 const master = document.querySelector<HTMLElement>('#dap-master')!;
-const delay = document.querySelector<HTMLElement>('#dap-delay span')!;
+const shareOut = document.querySelector<HTMLOutputElement>('#dap-share')!, shareText = shareOut.querySelector('span')!;
+const buffer = document.querySelector<HTMLSelectElement>('#dap-buffer')!;
+// the chosen buffer stays across visits
+const storedBuffer = localStorage.getItem('dap-buffer');
+if (storedBuffer && BUFFERS.includes(Number(storedBuffer) as (typeof BUFFERS)[number])) buffer.value = storedBuffer;
+buffer.addEventListener('change', () => localStorage.setItem('dap-buffer', buffer.value));
+/** The session's load since it started, one sample per animation frame (site/share.ts). */
+let loads: Load[] = [];
 document.querySelector('#dap-volume')!.closest('.knob')!.addEventListener('knob-change', (e) => setVolume((e as CustomEvent).detail.value));
 bindTempoKnob(document.querySelector('#dap-tempo')!.closest('.knob')!);
 // Stop ends whatever plays; it is disabled while nothing does.
@@ -73,6 +84,7 @@ onSession((s) => {
   current?.sessionChanged(s);
   stopAll.disabled = !s;
   if (!s) shadcn().tacho.value(master, -60);
+  loads = [];
 });
 
 /** Records `seconds` of what the page plays (the master after the guard, mixed to mono) with the frames at which an
@@ -116,9 +128,24 @@ const frame = () => {
     shadcn().tacho.value(master, Math.max(-60, 20 * Math.log10(peak + 1e-9)));
     docs.peak = Math.max(docs.peak, peak);
   }
-  // The live chain's delay behind its input, while a session measures one.
-  const d = s?.delay?.() ?? null, text = d === null ? '-' : `${(d * 1000).toFixed(1)} ms`;
-  if (delay.textContent !== text) delay.textContent = text;
+  // SHARE: the modules' processing over the last BUFFER, live from their counters, offline from the render.
+  const windowMs = Number(buffer.value) || DEFAULT_BUFFER;
+  let share: ReturnType<typeof windowShare> = null;
+  if (s?.mode === 'offline' && s.graph.rendered) share = renderShare(s.graph.rendered, windowMs, RATE);
+  else if (s?.graph.meters.length) {
+    const now = s.graph.meters.map((m) => m());
+    loads.push({ ms: now.reduce((a, m) => a + m.ms, 0), frames: Math.max(...now.map((m) => m.frames)) });
+    trim(loads, RATE);
+    share = windowShare(loads, windowMs, RATE);
+  }
+  const text = share ? formatShare(share) : '-';
+  if (shareText.textContent !== text) shareText.textContent = text;
+  // The live chain's delay behind its input, while a session measures one, in the readout's data and title.
+  const d = s?.delay?.() ?? null, delay = d === null ? '' : `${(d * 1000).toFixed(1)} ms`;
+  if (shareOut.dataset.delay !== delay) {
+    shareOut.dataset.delay = delay;
+    shareOut.title = `${shareOut.title.split(' Live chain delay')[0]}${delay ? ` Live chain delay: ${delay} (ring buffers, the module's AudioWorklet and the loudness match stage, from the rings' frame counters; a module's own lookahead is not part of it).` : ''}`;
+  }
   docs.session = s ? `${s.card}:${s.mode}` : null;
   requestAnimationFrame(frame);
 };

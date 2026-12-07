@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { catalog, controls, renderBrowser, renderCard } from '../../site/catalog.ts';
-import { MODULE_ICONS } from '../../site/icons.ts';
+import { MODULE_ICONS, SECTION_ICONS } from '../../site/icons.ts';
 import { OSCILLATORS } from '../../site/pulse.ts';
 import { grouped } from '../../site/layouts.ts';
 
@@ -173,6 +173,16 @@ describe('docs catalog', () => {
     // the oscillators' cards have the pattern switch, on by default
     for (const card of cards.filter((c) => c.group === 'producers' && OSCILLATORS.has(c.name)))
       expect(renderCard(card)).toContain('data-auto checked /><label for="producers-' + card.name + '-auto">pattern pulsed</label>');
+    // a section's picture sits between Back and the title, hidden until its view shows, and in front of each menu
+    // link of the header (requested 2026-12-07)
+    const { index } = renderBrowser(cards);
+    const head = browser.slice(browser.indexOf('<header'), browser.indexOf('</header>'));
+    for (const g of new Set(cards.map((c) => c.group))) {
+      expect(head).toContain(`data-head-icon="${g}" hidden>${SECTION_ICONS[g]}</svg><`);
+      expect(index).toMatch(new RegExp(`href="#/${g}" data-router-link><svg class="dap-section-icon dap-nav-icon"[^>]*>`));
+    }
+    expect(head.indexOf('data-back')).toBeLessThan(head.indexOf('data-head-icon'));
+    expect(head.lastIndexOf('data-head-icon')).toBeLessThan(head.indexOf('<h2'));
     // each module link carries a Demo button (requested 2026-12-06)
     expect(browser.match(/class="btn dap-demo"/g)!.length).toBe(cards.length);
     // the page starts on the sections: no card's controls outside a template

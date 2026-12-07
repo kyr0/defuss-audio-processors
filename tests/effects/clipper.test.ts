@@ -109,11 +109,11 @@ describe('clipper', () => {
         }
   });
 
-  test('with safety off (the default) the oversampled output overshoots the ceiling by the halfbands\' ringing', async () => {
+  test('with safety off the oversampled output overshoots the ceiling by the halfbands\' ringing', async () => {
     // 48 kHz, hard knee, ceiling 0 dBFS, +18 dB drive on a sine at 0.5: at most +2.6 dB at 5 kHz, +0.1 dB at 110 Hz.
     for (const [hz, bound] of [[5000, 2.6], [110, 0.1]] as const)
       for (const oversampling of [1, 2, 3]) {
-        const [y] = await clipper.render({ sampleRate: SR, input: [sine(SR / 2, hz, 0.5)], params: { drive: 18, oversampling } });
+        const [y] = await clipper.render({ sampleRate: SR, input: [sine(SR / 2, hz, 0.5)], params: { drive: 18, oversampling, safety: 0 } });
         const peak = 20 * Math.log10(Math.max(...y!.subarray(SR / 4).map(Math.abs)));
         expect({ hz, oversampling, over: peak > 0 && peak <= bound }).toEqual({ hz, oversampling, over: true });
       }
@@ -178,7 +178,7 @@ describe('clipper', () => {
     const cases: [Record<string, number>, number][] = [[{ drive: 18, oversampling: 1 }, 16384], [{ drive: 18, oversampling: 2 }, 16384],
       [{ drive: 18, oversampling: 3 }, 16384], [{ drive: 18, knee: 0.5 }, 16384], [{ drive: 12, knee: 0.3 }, 144000]];
     for (const [params, lead] of cases) {
-      const off = await planAliasing(clipper, params, BINS.k5, lead), on = await planAliasing(clipper, { ...params, safety: 1 }, BINS.k5, lead);
+      const off = await planAliasing(clipper, { ...params, safety: 0 }, BINS.k5, lead), on = await planAliasing(clipper, { ...params, safety: 1 }, BINS.k5, lead);
       // Measured 2026-12-06: off -49.3, -70.5, -80.8, -82.2, -90.5 dB; on -49.3, -70.4, -80.0, -81.4, -89.8 dB.
       expect({ ...params, within: on - off <= 6 }).toEqual({ ...params, within: true });
       // 1 kHz: measured -72.4 to -117.1 dB with safety on (-91.3 at 4x), against the clamp's -44.8.
@@ -191,14 +191,32 @@ describe('clipper', () => {
       const L = clipperLatency(sr, { safety: 1 }), x = noise(4096, 5, 0.45); // under the 0 dBFS ceiling, even after the halfbands
       expect(L).toBe(Math.round(sr / 1000));
       for (const oversampling of [1, 2, 3]) {
-        const [off] = await clipper.render({ sampleRate: sr, input: [x], params: { oversampling } });
+        const [off] = await clipper.render({ sampleRate: sr, input: [x], params: { oversampling, safety: 0 } });
         const [on] = await clipper.render({ sampleRate: sr, input: [x], params: { oversampling, safety: 1 }, tail: L / sr });
         expect(clipperLatency(sr, { oversampling, safety: 1 })).toBe(L);
         expect(on!.subarray(0, L).every((v) => v === 0)).toBe(true);
         expect(same(on!.subarray(L), off!)).toBe(true);
       }
       expect(clipperLatency(sr, { oversampling: 0, safety: 1 })).toBe(0);
-      expect(clipperLatency(sr, {})).toBe(0);
+      expect(clipperLatency(sr, {})).toBe(L); // the defaults: safety on at 4x
+      expect(clipperLatency(sr, { safety: 0 })).toBe(0);
+    }
+  });
+
+  // Requested 2026-12-07: "clipper should have 'Safety' default on".
+  test('a fresh clipper without params has safety on: the lookahead\'s latency, and a hot signal held at the ceiling', async () => {
+    const peak = (ys: Float32Array[]) => Math.max(...ys.map((y) => Math.max(...y.map(Math.abs))));
+    for (const sr of [44100, 48000]) {
+      const L = clipperLatency(sr), x = noise(4096, 5, 0.45); // under the 0 dBFS ceiling, even after the halfbands
+      expect(L).toBe(Math.round(sr / 1000));
+      const [fresh] = await clipper.render({ sampleRate: sr, input: [x], tail: L / sr });
+      const [off] = await clipper.render({ sampleRate: sr, input: [x], params: { safety: 0 } });
+      expect(fresh!.subarray(0, L).every((v) => v === 0)).toBe(true);
+      expect(same(fresh!.subarray(L), off!)).toBe(true);
+      // +12 dBFS: clipped at 0 dBFS, where the halfbands' ringing overshoots without the stage
+      const hot = [sine(9600, 5000, 4), noise(9600, 2, 4)];
+      expect(peak(await clipper.render({ sampleRate: sr, input: hot, tail: L / sr }))).toBeLessThanOrEqual(1);
+      expect(peak(await clipper.render({ sampleRate: sr, input: hot, params: { safety: 0 } }))).toBeGreaterThan(1);
     }
   });
 
@@ -207,14 +225,14 @@ describe('clipper', () => {
     const fade = 480; // 10 ms
     // A hot 5 kHz sine at +18 dB overshoots by 2.5 dB without the stage; on from frame 12,000, off from 30,000.
     const events = [{ frame: 12000, param: 'safety', value: 1 }, { frame: 30000, param: 'safety', value: 0 }];
-    const [y] = await clipper.render({ sampleRate: SR, input: [x], params: { drive: 18 }, events });
-    const [free] = await clipper.render({ sampleRate: SR, input: [x], params: { drive: 18 } });
+    const [y] = await clipper.render({ sampleRate: SR, input: [x], params: { drive: 18, safety: 0 }, events });
+    const [free] = await clipper.render({ sampleRate: SR, input: [x], params: { drive: 18, safety: 0 } });
     expect(same(y!.subarray(0, 12000 + L), free!.subarray(0, 12000 + L))).toBe(true); // nothing changes while it fills
     expect(Math.max(...y!.subarray(12000 + L + fade, 30000).map(Math.abs))).toBeLessThanOrEqual(1);
     expect(same(y!.subarray(30000 + fade), free!.subarray(30000 + fade))).toBe(true); // off again: the plain output
     // On a 220 Hz sine under the ceiling the two paths differ by the 1 ms delay only: the largest second difference
     // across both crossfades stays at the steady sine's (measured 1.01 of it switching on, 1.09 switching off).
-    const [z] = await clipper.render({ sampleRate: SR, input: [y0], params: {}, events });
+    const [z] = await clipper.render({ sampleRate: SR, input: [y0], params: { safety: 0 }, events });
     const d2 = (i: number) => Math.abs(z![i]! - 2 * z![i - 1]! + z![i - 2]!);
     let steady = 0, moving = 0;
     for (let i = 2000; i < 10000; i++) steady = Math.max(steady, d2(i));
@@ -226,9 +244,9 @@ describe('clipper', () => {
   test('a parameter jump from the default to 25% and 75% of its range scores a click below 3', async () => {
     const jumps: [string, number, Record<string, number>][] = [
       ['output', -12, {}], ['output', 12, {}], ['mix', 0.25, {}], ['mix', 0.75, {}], ['mix', 0.25, { drive: 12 }],
-      ['safety', 1, {}], ['safety', 0, { safety: 1 }], ['delta', 1, {}], ['delta', 0, { delta: 1 }],
+      ['safety', 0, {}], ['safety', 1, { safety: 0 }], ['delta', 1, {}], ['delta', 0, { delta: 1 }],
     ];
-    // Measured 2026-12-06: 0.30 to 1.03.
+    // Measured 2026-12-07 from the defaults, safety on: 0.32 to 1.03 (2026-12-06, safety off then: 0.30 to 1.03).
     for (const [param, value, params] of jumps) expect({ param, value, score: (await clickScore(clipper, param, value, params)) < 3 }).toEqual({ param, value, score: true });
   });
 
@@ -238,10 +256,10 @@ describe('clipper', () => {
   // stages, also through the safety stage and at every oversampling.
   test('drive, ceiling, knee and output: jumps and slow turns score below 3, with safety on and off', async () => {
     const cases: [string, number, number, Record<string, number>][] = [
-      ['drive', 0, 6, {}], ['drive', 24, 0, { safety: 1 }], ['drive', 0, 24, { oversampling: 0, knee: 0.5 }],
-      ['ceiling', 0, -24, {}], ['ceiling', -24, 0, { safety: 1, drive: 12 }], ['ceiling', 0, -12, { oversampling: 3, drive: 24 }],
-      ['knee', 0, 1, {}], ['knee', 1, 0, { oversampling: 1, drive: 18 }], ['knee', 0, 1, { oversampling: 0, safety: 1, drive: 12 }],
-      ['output', 24, -24, {}], ['output', -24, 24, { safety: 1, mix: 0.5 }],
+      ['drive', 0, 6, { safety: 0 }], ['drive', 24, 0, { safety: 1 }], ['drive', 0, 24, { oversampling: 0, knee: 0.5, safety: 0 }],
+      ['ceiling', 0, -24, { safety: 0 }], ['ceiling', -24, 0, { safety: 1, drive: 12 }], ['ceiling', 0, -12, { oversampling: 3, drive: 24, safety: 0 }],
+      ['knee', 0, 1, { safety: 0 }], ['knee', 1, 0, { oversampling: 1, drive: 18, safety: 0 }], ['knee', 0, 1, { oversampling: 0, safety: 1, drive: 12 }],
+      ['output', 24, -24, { safety: 0 }], ['output', -24, 24, { safety: 1, mix: 0.5 }],
     ];
     for (const [param, from, to, params] of cases) {
       const s = await jumpScores(clipper, param, from, to, { params });
@@ -252,9 +270,9 @@ describe('clipper', () => {
   test('delta outputs what the clipping removes: silence below the knee, the driven input minus the output above it', async () => {
     const quiet = noise(6000, 11, 0.4), hot = sine(6000, 1000, 0.5);
     for (const oversampling of [0, 1, 2, 3]) {
-      const [silent] = await clipper.render({ sampleRate: SR, input: [quiet], params: { oversampling, delta: 1 } });
+      const [silent] = await clipper.render({ sampleRate: SR, input: [quiet], params: { oversampling, delta: 1, safety: 0 } });
       expect(silent!.every((v) => v === 0)).toBe(true); // drive 0: the dry and clipped paths compute the same bits
-      const params = { oversampling, drive: 12, knee: 0.3 };
+      const params = { oversampling, drive: 12, knee: 0.3, safety: 0 }; // delta and mix act before the safety stage
       const [wet] = await clipper.render({ sampleRate: SR, input: [hot], params });
       const [dry] = await clipper.render({ sampleRate: SR, input: [hot], params: { ...params, mix: 0 } });
       const [delta] = await clipper.render({ sampleRate: SR, input: [hot], params: { ...params, delta: 1 } });
@@ -268,7 +286,7 @@ describe('clipper', () => {
   test('mix blends the clipped signal with the driven input at its level, without a comb', async () => {
     const x = sine(9600, 1000, 0.5);
     for (const oversampling of [0, 1, 2, 3]) {
-      const params = { oversampling, drive: 12 };
+      const params = { oversampling, drive: 12, safety: 0 };
       const [wet] = await clipper.render({ sampleRate: SR, input: [x], params });
       const [dry] = await clipper.render({ sampleRate: SR, input: [x], params: { ...params, mix: 0 } });
       const [half] = await clipper.render({ sampleRate: SR, input: [x], params: { ...params, mix: 0.5 } });
@@ -280,8 +298,8 @@ describe('clipper', () => {
       expect(e).toBeLessThan(2e-6); // measured 6.0e-8
       // below the knee mix changes nothing: the paths are the same bits
       const quiet = noise(4000, 2, 0.2);
-      const [a] = await clipper.render({ sampleRate: SR, input: [quiet], params: { oversampling } });
-      const [b] = await clipper.render({ sampleRate: SR, input: [quiet], params: { oversampling, mix: 0.3 } });
+      const [a] = await clipper.render({ sampleRate: SR, input: [quiet], params: { oversampling, safety: 0 } });
+      const [b] = await clipper.render({ sampleRate: SR, input: [quiet], params: { oversampling, mix: 0.3, safety: 0 } });
       expect(same(a!, b!)).toBe(true);
     }
   });
@@ -289,8 +307,8 @@ describe('clipper', () => {
   test('output scales the result by its gain, before the safety stage', async () => {
     const x = noise(4000, 4, 0.9);
     for (const oversampling of [0, 2]) {
-      const [y] = await clipper.render({ sampleRate: SR, input: [x], params: { oversampling, drive: 6 } });
-      const [up] = await clipper.render({ sampleRate: SR, input: [x], params: { oversampling, drive: 6, output: 6 } });
+      const [y] = await clipper.render({ sampleRate: SR, input: [x], params: { oversampling, drive: 6, safety: 0 } });
+      const [up] = await clipper.render({ sampleRate: SR, input: [x], params: { oversampling, drive: 6, output: 6, safety: 0 } });
       let e = 0;
       for (let i = 0; i < x.length; i++) e = Math.max(e, Math.abs(up![i]! - dbGain(6) * y![i]!));
       expect(e).toBeLessThan(1e-6); // measured 6.0e-8 (1x) and 2.2e-7 (4x)
@@ -303,7 +321,7 @@ describe('clipper', () => {
     const x = sine(SR, 1000, 0.3);
     x[100] = Number.NaN;
     x[200] = Number.POSITIVE_INFINITY;
-    for (const params of [{ safety: 1 }, { mix: 0.5 }, { delta: 1, safety: 1 }, { mix: 0.3, output: 3, oversampling: 3, safety: 1 }] as Record<string, number>[]) {
+    for (const params of [{ safety: 1 }, { mix: 0.5, safety: 0 }, { delta: 1, safety: 1 }, { mix: 0.3, output: 3, oversampling: 3, safety: 1 }] as Record<string, number>[]) {
       const [y] = await clipper.render({ sampleRate: SR, input: [x], params: { drive: 12, ...params }, tail: 0.002 });
       const [clean] = await clipper.render({ sampleRate: SR, input: [sine(SR, 1000, 0.3)], params: { drive: 12, ...params }, tail: 0.002 });
       expect(y!.subarray(512).every(Number.isFinite)).toBe(true);
@@ -317,7 +335,7 @@ describe('clipper', () => {
     const delays = STAGES.map(([c, t]) => groupDelayDc(design(c, t)));
     for (const oversampling of [1, 2, 3]) {
       const F = 2 ** oversampling;
-      const [y] = await clipper.render({ sampleRate: SR, input: [x], params: { oversampling } });
+      const [y] = await clipper.render({ sampleRate: SR, input: [x], params: { oversampling, safety: 0 } }); // no lookahead
       for (let i = 0; i <= 45; i++) {
         const hz = (i / 100) * SR, [re, im] = response(y!, hz);
         const droop = 20 * Math.log10(Math.abs(Math.cos((Math.PI * hz) / (F * SR))));
@@ -332,16 +350,18 @@ describe('clipper', () => {
   });
 
   // Six channels run as a group of four lanes and a group of two, which packs both halfband paths in one vector; a
-  // mono render packs too, so equal channels show both layouts compute the same bits at every oversampling.
+  // mono render packs too, so equal channels show both layouts compute the same bits at every oversampling, through the
+  // safety stage's lanes too.
   test('channels run in SIMD lanes independently, beyond four channels too', async () => {
     const input = Array.from({ length: 6 }, (_, c) => noise(3000, c + 1, 0.3 * (c + 1)));
-    for (const oversampling of [0, 1, 2, 3]) {
-      const params = { drive: 12, knee: 0.5, oversampling };
-      const all = await clipper.render({ sampleRate: SR, input, params });
-      for (let c = 0; c < input.length; c++) {
-        const [mono] = await clipper.render({ sampleRate: SR, input: [input[c]!], params });
-        expect(same(all[c]!, mono!)).toBe(true);
+    for (const oversampling of [0, 1, 2, 3])
+      for (const safety of [0, 1]) {
+        const params = { drive: 12, knee: 0.5, oversampling, safety };
+        const all = await clipper.render({ sampleRate: SR, input, params });
+        for (let c = 0; c < input.length; c++) {
+          const [mono] = await clipper.render({ sampleRate: SR, input: [input[c]!], params });
+          expect({ oversampling, safety, c, same: same(all[c]!, mono!) }).toEqual({ oversampling, safety, c, same: true });
+        }
       }
-    }
   });
 });

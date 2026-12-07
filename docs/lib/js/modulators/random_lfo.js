@@ -2,7 +2,7 @@ import { defineProcessor } from '../index.js';
 import { T as TEMPO_NOTES } from '../tempo-BCaGSfCP.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-BVcw92xz.js';
+import '../rings-ORLYOZOX.js';
 
 const randomLfo = defineProcessor({
   name: "random_lfo",

@@ -13,10 +13,15 @@ export const LEVELS = Float64Array.from({ length: 121 }, (_, i) => -SPAN + (2 * 
 const HOLD = 2048;
 
 /** The module's output at each of LEVELS, at `params`. */
+/** Settings the measurement overrides: the clipper's safety stage (on by default since 2026-12-07) holds a gain
+ * reduction for 0.5 s, so one step's overshoot would lower the next levels' readings (by up to 0.148 at the docs
+ * preset), while at a held level it changes the output by at most 5.3e-5 (the clipper unit's probe, 2026-12-07). */
+const STATIC: Record<string, Record<string, number>> = { clipper: { safety: 0 } };
+
 export async function measureTransfer(processor: Processor, params: Record<string, number>, rate: number): Promise<Float64Array> {
   const x = new Float32Array(LEVELS.length * HOLD);
   LEVELS.forEach((v, i) => x.fill(v, i * HOLD, (i + 1) * HOLD));
-  const [y] = await processor.render({ sampleRate: rate, input: [x], params });
+  const [y] = await processor.render({ sampleRate: rate, input: [x], params: { ...params, ...STATIC[processor.spec.name] } });
   return LEVELS.map((_, i) => y![(i + 1) * HOLD - 1]!);
 }
 

@@ -438,11 +438,16 @@ const MATCHED: readonly Kind[] = ['effect', 'keyed', 'split', 'modulator', 'foll
 /** A card's screens: what it plays, and before it, for a card with an input, the input (requested 2026-12-06: every
  * spectrum and waveform shows before and after); site/routing.ts draws the input, the card its output. */
 function screens(card: Card): string {
-  const screen = (tag: string, label: string, attrs = '') =>
-    `<div class="dap-screen"${attrs}><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label"${attrs ? '' : ' data-screen-label'}>${label}</span>${tag ? `<span class="dap-screen-tag">${tag}</span>` : ''}</div>`;
-  const idle = 'idle · Live runs it in an AudioWorklet, Render renders the input';
+  const screen = (tag: string, label: string, attrs = '', center = '') =>
+    `<div class="dap-screen"${attrs}><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label"${attrs ? '' : ' data-screen-label'}>${label}</span>${tag ? `<span class="dap-screen-tag">${tag}</span>` : ''}${center ? `<div class="dap-screen-center">${center}</div>` : ''}</div>`;
+  // While nothing plays (requested 2026-12-07): the in screen holds the Live and Render buttons at its centre (site/card.ts
+  // moves them there and back), the out screen the hint; a card with one screen holds both, the buttons above.
+  const hint = '<p class="dap-screen-hint" data-idle-hint>Live runs it in an AudioWorklet, Render renders the input</p>';
+  const slot = '<div class="dap-idle-actions" data-idle-actions></div>';
   // a card without an input (a generator, a tool) has one screen, which is neither before nor after
-  return card.processor && MATCHED.includes(card.kind) ? `<div class="dap-screens">${screen('before', 'the input', ' data-before')}${screen('after', idle)}</div>` : screen('', idle);
+  return card.processor && MATCHED.includes(card.kind)
+    ? `<div class="dap-screens">${screen('before', 'in', ' data-before', slot)}${screen('after', 'idle', '', hint)}</div>`
+    : screen('', 'idle', '', slot + hint);
 }
 
 /** The row under a card's screen, one line with the labels beside their controls (requested 2026-12-06): the on/off
@@ -501,7 +506,7 @@ export function renderCard(card: Card): string {
 }
 
 /** The sections of the page and the index links of the header. */
-const sectionIcon = (id: string) => icon(SECTION_ICONS[id] ?? '', 'dap-section-icon');
+const sectionIcon = (id: string, cls = 'dap-section-icon', attrs = '') => icon(SECTION_ICONS[id] ?? '', cls, attrs);
 /** A module's picture (site/icons.ts), at the size `cls` gives it. */
 const moduleIcon = (card: Card, cls: string) => icon(MODULE_ICONS[card.path] ?? '', cls);
 
@@ -525,7 +530,9 @@ export function renderBrowser(cards: Card[]): { browser: string; index: string }
     ...groups.map((g) => view(g.id, g.title, '', `<div class="dap-modules">${g.list.map(moduleLink).join('')}</div>`)),
     ...cards.map((c) => view(c.path, c.name, c.group, renderCard(c))),
   ].join('\n');
-  const browser = `<section class="dap-browser" id="modules" aria-labelledby="dap-browser-title"><header class="dap-browser-head"><a class="btn" data-variant="outline" data-size="sm" href="#/" data-router-link data-back hidden>${ICON('arrow-left')} Back</a><h2 id="dap-browser-title" data-browser-title tabindex="-1">Modules</h2></header><div class="dap-browser-view" data-browser-view>${home}</div>${templates}</section>`;
-  const index = GROUPS.map((g) => `<li class="nav-menu-item"><a class="nav-menu-link" href="#/${g.id}" data-router-link>${g.title}</a></li>`).join('');
+  // a section's view shows its picture between Back and its title (requested 2026-12-07); site/app.ts unhides it
+  const headIcons = groups.map((g) => sectionIcon(g.id, 'dap-section-icon dap-head-icon', `data-head-icon="${g.id}" hidden`)).join('');
+  const browser = `<section class="dap-browser" id="modules" aria-labelledby="dap-browser-title"><header class="dap-browser-head"><a class="btn" data-variant="outline" data-size="sm" href="#/" data-router-link data-back hidden>${ICON('arrow-left')} Back</a>${headIcons}<h2 id="dap-browser-title" data-browser-title tabindex="-1">Modules</h2></header><div class="dap-browser-view" data-browser-view>${home}</div>${templates}</section>`;
+  const index = GROUPS.map((g) => `<li class="nav-menu-item"><a class="nav-menu-link" href="#/${g.id}" data-router-link>${sectionIcon(g.id, 'dap-section-icon dap-nav-icon')}${g.title}</a></li>`).join('');
   return { browser, index };
 }

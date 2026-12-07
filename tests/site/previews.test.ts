@@ -6,14 +6,16 @@ import { tapeSpeed, transientHit } from '../../site/previews.ts';
 import { SR } from '../dsp.ts';
 
 describe('shape views', () => {
-  test("tape_stop's view is the rate model of its header: 1 - u^p through the stop, u^p through the start", async () => {
+  // The ramp f of the header: u^q at curve >= 0, 1 - (1 - u)^q below, q = 4^|curve| (since 2026-12-07; u^p with p < 1
+  // stepped the rate on a ramp's first sample).
+  test("tape_stop's view is the rate model of its header: 1 - f(u) through the stop, f(u) through the start", async () => {
     for (const curve of [-1, 0, 1]) {
-      const stop = 0.5, start = 0.25, p = 4 ** curve;
+      const stop = 0.5, start = 0.25, q = 4 ** Math.abs(curve), f = (u: number) => (curve < 0 ? 1 - (1 - u) ** q : u ** q);
       const y = await tapeSpeed(tapeStop, { stopTime: stop, startTime: start, curve }, SR, Infinity);
       const s0 = Math.round(0.1 * SR), e0 = Math.round((0.1 + stop + 0.2) * SR), N = Math.round(stop * SR), M = Math.round(start * SR);
       let worst = 0;
-      for (let n = 0; n < N; n += 7) worst = Math.max(worst, Math.abs(y[s0 + n]! - (1 - (n / N) ** p)));
-      for (let n = 0; n < M; n += 7) worst = Math.max(worst, Math.abs(y[e0 + n]! - (n / M) ** p));
+      for (let n = 0; n < N; n += 7) worst = Math.max(worst, Math.abs(y[s0 + n]! - (1 - f(n / N))));
+      for (let n = 0; n < M; n += 7) worst = Math.max(worst, Math.abs(y[e0 + n]! - f(n / M)));
       expect(`curve ${curve}: ${worst < 2e-3}`).toBe(`curve ${curve}: true`);
       expect(y[s0 - 1]).toBe(1);
       expect(y[s0 + N + 10]).toBe(0);

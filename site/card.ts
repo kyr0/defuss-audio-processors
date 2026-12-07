@@ -41,6 +41,9 @@ export abstract class Card {
   readonly liveButton: HTMLButtonElement;
   readonly offlineButton: HTMLButtonElement;
   session: Session | null = null;
+  /** The header's place for the Live and Render buttons while the card plays, and the in screen's while it does not. */
+  private readonly actions: HTMLElement;
+  private readonly idleSlot: HTMLElement | null;
   private url: string | null = null;
   /** Bumped by every start, so a slow start that a newer one overtook ends itself. */
 
@@ -54,6 +57,9 @@ export abstract class Card {
     this.download = el.querySelector('[data-action="download"]')!;
     this.liveButton = el.querySelector('[data-action="live"]')!;
     this.offlineButton = el.querySelector('[data-action="offline"]')!;
+    this.actions = el.querySelector('.dap-card-actions')!;
+    this.idleSlot = el.querySelector('[data-idle-actions]');
+    this.placeButtons();
     this.liveButton.addEventListener('click', () => void this.toggle('live'));
     this.offlineButton.addEventListener('click', () => void this.toggle('offline'));
     this.picker = el.querySelector<HTMLSelectElement>('[data-card-input]');
@@ -138,6 +144,18 @@ export abstract class Card {
     else delete this.el.dataset.active;
     this.liveButton.setAttribute('aria-pressed', String(mine?.mode === 'live'));
     this.liveButton.querySelector('span')!.textContent = mine?.mode === 'live' ? 'Stop live demo' : 'Live demo';
+    if (!mine) this.screenLabel.textContent = 'idle';
+    this.placeButtons();
+  }
+
+  /** Idle, the buttons sit at the centre of the in screen, Live above Render (requested 2026-12-07); playing, in the
+   * header, where Live stops the run. */
+  private placeButtons(): void {
+    if (!this.idleSlot) return;
+    const idle = !this.session, target = idle ? this.idleSlot : this.actions;
+    if (this.liveButton.parentElement === target) return;
+    if (idle) target.append(this.liveButton, this.offlineButton);
+    else target.append(this.offlineButton, this.liveButton);
   }
 
   /** Called once when the card's session ends. */

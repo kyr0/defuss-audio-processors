@@ -519,8 +519,16 @@ try {
     // Live: the bar reads the chain's delay, and off plays the input.
     await exercise('effects/multiband_compressor', 'live');
     await page.waitForTimeout(1_000);
-    const delay = (await page.textContent('#dap-delay span')) ?? '';
-    checks.push(expect('the bar shows the live chain\'s delay', /^\d+\.\d ms$/.test(delay) && parseFloat(delay) > 0 && parseFloat(delay) < 100, delay));
+    const delay = (await page.getAttribute('#dap-share', 'data-delay')) ?? '';
+    checks.push(expect('the bar keeps the live chain\'s delay', /^\d+\.\d ms$/.test(delay) && parseFloat(delay) > 0 && parseFloat(delay) < 100, delay));
+    // SHARE (requested 2026-12-07): the module's processing over the last BUFFER, a time and its percentage
+    // the audio thread counts whole milliseconds: over 4 s at this module's ~0.2% about 9 ticks, so none (e^-9) is
+    // not a flake to expect
+    await page.selectOption('#dap-buffer', '8192');
+    await page.waitForTimeout(4_000);
+    const share = (await page.textContent('#dap-share span')) ?? '';
+    const pct = Number(/\(([\d.]+)%\)$/.exec(share)?.[1]);
+    checks.push(expect('the bar shows the module\'s share of the buffer', /^[\d.]+ (ms|µs|ns) \([\d.]+%\)$/.test(share) && pct > 0 && pct < 100, share));
     await page.click('#effects-multiband_compressor label[for$="-power"]');
     await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; });
     await page.waitForTimeout(500);

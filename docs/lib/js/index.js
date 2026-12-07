@@ -2,8 +2,8 @@ import { p as paramId } from './spec-Bbv9TSF_.js';
 export { E as Engine, R as RESET, r as ramp } from './spec-Bbv9TSF_.js';
 import { l as load, c as capacitySeconds, r as render } from './offline-CaLPeepB.js';
 export { a as createEngine } from './offline-CaLPeepB.js';
-import { c as audioRings, d as controlRing, s as statusBuffer, D as DSP, C as Control, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-BVcw92xz.js';
-export { R as RECORD, a as RingBuffer } from './rings-BVcw92xz.js';
+import { c as audioRings, d as controlRing, s as statusBuffer, D as DSP, C as Control, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-ORLYOZOX.js';
+export { R as RECORD, a as RingBuffer } from './rings-ORLYOZOX.js';
 
 const installed = /* @__PURE__ */ new WeakMap();
 function install(context) {

@@ -241,3 +241,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-07T00:08:13Z s=4f09d0b7 FINDING tests/cc.ts, scripts/basic-pitch-eval.mjs learn=none: Same toolchain everywhere.
 2026-12-07T00:38:34Z s=4f09d0b7 FINDING c/lib/dynamics.h (tried, reverted) learn=none: Recorded in the plan's M2 so nobody repeats it blind: the stub upper bound (x0.62) overstated the reachable gain.
 2026-12-07T00:38:34Z s=4f09d0b7 FINDING plans/2026-12-06_22-30_clicks-everywhere.md, plans/2026-12-06_17-57_sound-controls-speed.md, README.md learn=none: Docs follow the code.
+2026-12-07T12:43:57Z s=4f09d0b7 FINDING scripts/docs-audio.ts, docs/audio/groove.wav learn=none: Recording fix; e2e covers its consumers.

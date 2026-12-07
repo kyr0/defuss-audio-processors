@@ -89,6 +89,16 @@ export function keys(): Float32Array[] {
   return mix;
 }
 
+/** Fades the last 30 ms of a one-shot with a half cosine. VERIFIED (2026-12-07, the tape_stop unit's probe of
+ * groove.wav): the kick, cut at 0.5 s at 10% of its level, and the bass notes, cut 50 ms after their release at 8%,
+ * ended in a step, 17 clicks in the four bars that every module played through; with the fade none is left. It calls no
+ * rnd(), so the noise sequence stays the same. */
+function fadeEnd(out: Float32Array, seconds = 0.03): Float32Array {
+  const n = Math.round(seconds * SR);
+  for (let j = 0; j < n; j++) out[out.length - 1 - j]! *= 0.5 - 0.5 * Math.cos((Math.PI * (j + 0.5)) / n);
+  return out;
+}
+
 /** Drums and bass at 100 BPM, four bars. */
 export function groove(): Float32Array[] {
   const beat = 0.6, bars = 4, mix = stereo(bars * 4 * beat + 1), rnd = random(7);
@@ -101,7 +111,7 @@ export function groove(): Float32Array[] {
       phase += (TAU * (46 + 120 * Math.exp(-t / 0.028))) / SR;
       out[i] = Math.tanh(1.6 * Math.sin(phase) * Math.exp(-t / 0.22)) + (i < 96 ? 0.5 * (rnd() - 0.5) * (1 - i / 96) : 0);
     }
-    return out;
+    return fadeEnd(out);
   };
   const snare = () => {
     const body = noise(0.3);
@@ -123,7 +133,7 @@ export function groove(): Float32Array[] {
       const t = i / SR, env = Math.min(1, t / 0.004) * (t < seconds ? Math.exp(-t / 0.9) : Math.exp(-seconds / 0.9) * Math.exp(-(t - seconds) / 0.02));
       out[i] = Math.tanh(1.8 * env * (Math.sin(TAU * f * t) + 0.3 * Math.sin(2 * TAU * f * t)));
     }
-    return out;
+    return fadeEnd(out);
   };
   const line = [33, 33, 36, 38];
   for (let bar = 0; bar < bars; bar++) {

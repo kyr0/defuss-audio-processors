@@ -30,8 +30,8 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/filters/linkwitz_riley_filter` | `linkwitzRileyFilter` | Crossover into a low and a high band that sum to an allpass | 2 in; 4 out: low left, low right, high left, high right | Vital |
 | `defuss-audio-processors/filters/iir_halfband_decimator` | `iirHalfbandDecimator` | Decimation by 2 through allpass chains, each output held for 2 frames | one per input | Vital |
 | `defuss-audio-processors/filters/fir_halfband_decimator` | `firHalfbandDecimator` | Decimation by 2 through a linear-phase FIR, each output held for 2 frames | one per input | Vital |
-| `defuss-audio-processors/filters/decimator` | `decimator` | Decimation by 1, 2, 4 or 8, each output held for as many frames | one per input | Vital |
-| `defuss-audio-processors/filters/upsampler` | `upsampler` | Upsampling by 1, 2, 4 or 8 through sample repetition | one per input | Vital |
+| `defuss-audio-processors/filters/decimator` | `decimator` | Decimation by 1, 2, 4 or 8, each output interpolated back to the input rate | one per input | Vital |
+| `defuss-audio-processors/filters/upsampler` | `upsampler` | Upsampling by 1, 2, 4 or 8 through half-band interpolation | one per input | Vital |
 
 ### Effects ([c/effects/ARCH.md](c/effects/ARCH.md))
 
@@ -55,7 +55,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/effects/sidechain_compressor` | `sidechainCompressor` | Compressor whose key input (or the audio itself) drives the gain: soft knee, key highpass, makeup, parallel mix and a lookahead of up to 10 ms (its latency), for ducking and pumping | 4 in: audio left, right, key left, right; 2 out | this library, after Giannoulis, Massberg and Reiss (JAES 2012) |
 | `defuss-audio-processors/effects/sidechain_eq` | `sidechainEq` | The dynamic EQ's band moved by a key (or the audio): carves a bass's low band only while the kick plays | 4 in: audio left, right, key left, right; 2 out | this library, the core of dynamic_eq |
 | `defuss-audio-processors/effects/transient_shaper` | `transientShaper` | Raises or lowers attack and sustain independently of level, with differential envelopes, detection linked, and a mix for parallel shaping | one per input | this library, on the principle of SPL's Transient Designer |
-| `defuss-audio-processors/effects/clipper` | `clipper` | Clipper with a variable knee, antiderivative antialiasing and 1x to 8x IIR-halfband oversampling; output gain, parallel mix and a delta monitor; an optional safety stage holds the ceiling with a 1 ms lookahead | one per input | this library, halfbands after L. de Soras' HIIR |
+| `defuss-audio-processors/effects/clipper` | `clipper` | Clipper with a variable knee, antiderivative antialiasing and 1x to 8x IIR-halfband oversampling; output gain, parallel mix and a delta monitor; a safety stage, on by default, holds the ceiling with a 1 ms lookahead | one per input | this library, halfbands after L. de Soras' HIIR |
 | `defuss-audio-processors/effects/exciter` | `exciter` | Harmonic exciter: the band above a frequency, at a set level whatever its own, through an antialiased odd/even saturator at 2x, lowpassed by a tone control and added to the dry signal; listen solos what it adds | one per input | this library |
 | `defuss-audio-processors/effects/stereo_imager` | `stereoImager` | Mid/side width from mono to double, in up to three bands (low and high width multipliers at Linkwitz-Riley crossovers, the mid through the matching allpasses), optional mono low end (Linkwitz-Riley 24 dB/octave side highpass with the matching mid allpass), mid or side solo; every control glides | 2 in, 2 out | this library |
 | `defuss-audio-processors/effects/frequency_shifter` | `frequencyShifter` | Frequency shifter (single sideband up or down, or ring modulation) with feedback and stereo spread | 2 in, 2 out | this library, after O. Niemitalo's allpass pair |
@@ -144,7 +144,7 @@ const [left, right] = await trapezoidalSvf.render({
 const wet = await plate.render({ sampleRate: 48000, input: [left], params: { decay: 2.5 }, tail: 3 });
 ```
 
-A processor with latency, the limiter (its lookahead), the clipper with `safety` on at 2x and above (`clipperLatency(sampleRate, params)` frames, 48 at 48 kHz), sidechain_compressor (its `lookahead` parameter, round(lookahead × sample rate) frames, 0 by default) and pitch_shifter (`pitchShifterLatency(sampleRate)` frames, 2,047 at 48 kHz), needs a `tail` of at least that latency, or the end of the input stays inside it.
+A processor with latency, the limiter (its lookahead), the clipper with `safety` on (the default) at 2x and above (`clipperLatency(sampleRate, params)` frames, 48 at 48 kHz), sidechain_compressor (its `lookahead` parameter, round(lookahead × sample rate) frames, 0 by default) and pitch_shifter (`pitchShifterLatency(sampleRate)` frames, 2,047 at 48 kHz), needs a `tail` of at least that latency, or the end of the input stays inside it.
 
 Events on one frame apply in the order you list them, so a reset listed after a note-on of its frame cancels that note-on. A reset keeps the parameters. A reset clears all audio state, so silence after a reset gives exactly a fresh instance's output (`tests/runtime.test.ts` checks every processor). A port from Vital keeps the control state Vital's reset keeps: its 64-sample grid, parameter glides and LFO phases. `render` rejects an event whose frame is not a finite number and a reset event that also carries `param` or `value`.
 
@@ -409,7 +409,7 @@ tone.control.set('q', 4);                              // at the next processed 
 tone.control.reset();                                  // clear the filter memory
 ```
 
-`control.set(name, value, frame)` takes an absolute frame of the processor's input stream, and `control.position` reports how many frames the processor has consumed. Setters return `false` when the control ring is full. `graphOutput` starts playing once `prefill` frames are queued (default 256) and counts in `lost` the frames of silence it plays for lack of data; `graphInput` counts in `lost` the frames it drops because its rings are full.
+`control.set(name, value, frame)` takes an absolute frame of the processor's input stream, and `control.position` reports how many frames the processor has consumed. `control.busy` reports the milliseconds the audio thread has spent in the processor; the AudioWorklet scope has no high-resolution clock, so each render quantum adds the whole `Date.now()` ticks its work spans, which is exact on average and noisy over a few quanta. Setters return `false` when the control ring is full. `graphOutput` starts playing once `prefill` frames are queued (default 256) and counts in `lost` the frames of silence it plays for lack of data; `graphInput` counts in `lost` the frames it drops because its rings are full.
 
 `loadSample(recording)` swaps the recording of a running sample_source. Playback goes on at the same position in the new recording. The worklet loads it between two render quanta, and the promise resolves with the frame from which the new recording plays. You cannot choose that frame, because it depends on when the message reaches the audio thread. The guarantee is exactness: every frame before it came from the previous recording, every frame from it on from the new one, as with an `Engine` that loads the recording after that many frames. The capacity stays what the node was created with, sized to the first `sample` unless you pass `capacity`. A longer recording is rejected with a `RangeError`, and the previous one keeps playing.
 
@@ -457,7 +457,7 @@ VERIFIED: `make bench` on an Apple M5 Max (Node 26.13.1 and Bun 1.4.3, 2026-12-0
 
 VERIFIED: the rows of the fifteen processors of the EDM plan (correlation_meter, clipper, dynamic_eq, exciter, frequency_shifter, parametric_eq, pitch_shifter, sidechain_compressor, stereo_imager, stutter, tape_stop, transient_shaper, vocoder, envelope_follower and step_gate) come from `make bench` on the same machine on 2026-12-05 (Node 26.13.1 and Bun 1.4.3), while other jobs held the load average near 8, so they may read up to 20% high as well: in that run the older rows' processors measured a median 5% slower than in the table (from 15% faster to 16% slower). The modules whose defaults leave the input untouched run with settings from `scripts/bench.mjs`: parametric_eq with all eight bands on, stereo_imager at width 1.5 with mono below 120 Hz, stutter repeating, and tape_stop stopping every 5 s and starting 2 s later, so its ramps fill 80% of the render. dynamic_eq runs its defaults, under which the cut on noise mostly holds at the range, so its coefficients are reused; with a gain that moves on every sample it measured 14.3 ns per sample in Node and 10.7 in Bun in the A/B of its header.
 
-VERIFIED: transient_shaper and vocoder changed after their rows were measured: the transient shaper's 1 ms gain smoother and the vocoder's amplitude envelopes (fixes for crackle, 2026-12-05) cost x1.08 and x1.23 in interleaved A/B runs against the previous builds (`scripts/ab.mjs`, Node 26.13.1; the numbers are in each header), so their rows read that much low.
+VERIFIED: transient_shaper and vocoder changed after their rows were measured: the transient shaper's 1 ms gain smoother and the vocoder's amplitude envelopes (fixes for crackle, 2026-12-05) cost x1.08 and x1.23 in interleaved A/B runs against the previous builds (`scripts/ab.mjs`, Node 26.13.1; the numbers are in each header), so their rows read that much low; the transient shaper's 3 ms two-stage gain glide (clicks on the groove, 2026-12-07) cost another x1.02 to x1.10 (Node and Bun, `scripts/ab.mjs`).
 
 VERIFIED: the rows of the six Vital filter models with a drive (svf, sallen_key, ladder, diode, dirty, phaser), distortion, exciter and delay_line, and the new sidechain_eq and volume_shaper, come from `make bench`'s render timings on the same machine on 2026-12-06 (Node 26.13.1 and Bun 1.4.3, load average 5 to 9). The filters, distortion and exciter now run at 2x by default (plans/2026-12-06_17-57_sound-controls-speed.md, decision 2), which costs x2.2 to x3.4 their 1x rows; `oversampling: 0` gives back the 1x cost. delay_line's crossfade replaced the 50 ms glide and runs x0.77 its old row. In the same run every other row measured within x0.8 to x1.25 of the table: the other modules of that plan glide only while a parameter moves. The table predates two later changes. Builds no longer run wasm-opt (2026-12-07): in an A/B without it, six modules measured x0.95 to x1.04, and reverb x0.90 in Bun. pitch_shifter's atan2 is now a polynomial: x0.97 in both runtimes. Every other change of the click plan measured within the A/A spread at rest (plans/2026-12-06_22-30_clicks-everywhere.md).
 
@@ -469,7 +469,7 @@ VERIFIED: the rows of the six Vital filter models with a drive (svf, sallen_key,
 | effects/adaa_saturate, tanh | 9.3 | 8.7 | 1,122 |
 | effects/adaa_saturate, cubic | 5.0 | 5.3 | 2,095 |
 | effects/chorus | 21.8 | 21.6 | 477 |
-| effects/clipper (4x oversampling) | 17.0 | 16.7 | 612 |
+| effects/clipper (4x oversampling, safety off) | 17.0 | 16.7 | 612 |
 | effects/delay | 4.9 | 5.0 | 2,125 |
 | effects/delay_line | 2.1 | 2.4 | 4,978 |
 | effects/distortion (2x default) | 6.1 | 6.5 | 1,711 |
@@ -496,7 +496,7 @@ VERIFIED: the rows of the six Vital filter models with a drive (svf, sallen_key,
 | effects/volume_shaper | 1.0 | 1.0 | 10,641 |
 | filters/comb_filter | 3.7 | 3.6 | 2,822 |
 | filters/dc_filter | 3.0 | 3.2 | 3,510 |
-| filters/decimator | 4.8 | 4.8 | 2,152 |
+| filters/decimator (held output, before 2026-12-07) | 4.8 | 4.8 | 2,152 |
 | filters/diode_filter (2x default) | 33.6 | 36.7 | 310 |
 | filters/dirty_filter (2x default) | 30.9 | 31.2 | 338 |
 | filters/fir_halfband_decimator | 2.8 | 2.5 | 3,695 |
@@ -509,7 +509,7 @@ VERIFIED: the rows of the six Vital filter models with a drive (svf, sallen_key,
 | filters/sallen_key_filter (2x default) | 18.8 | 18.6 | 554 |
 | filters/svf_filter (2x default) | 9.4 | 9.2 | 1,103 |
 | filters/trapezoidal_svf | 3.4 | 3.6 | 3,025 |
-| filters/upsampler | 0.8 | 0.9 | 12,996 |
+| filters/upsampler (repetition, before 2026-12-07) | 0.8 | 0.9 | 12,996 |
 | modulators/envelope | 5.4 | 4.9 | 3,829 |
 | modulators/envelope_follower (stereo in, 1 out, per input sample) | 2.5 | 2.8 | 4,142 |
 | modulators/random_lfo | 2.0 | 2.0 | 10,648 |

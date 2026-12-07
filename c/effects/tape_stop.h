@@ -11,21 +11,32 @@
    playback head or a phono cartridge), so the output reaches 0 together with the rate and leaves 0 with it. Why: a
    head that slows to rate 0 at full level rests on one sample, a DC value that steps to 0 when the stop completes.
 
+   Ramp shape: with q = 4^|curve|, f(u) = u^q for curve >= 0 and f(u) = 1 - (1 - u)^q for curve < 0, and its integral
+   F(u) from 0 (u^(q+1) / (q + 1), or u - (1 - (1 - u)^(q+1)) / (q + 1)). F(1) = 1 / (p + 1) in both cases, p = 4^curve.
+
    Slowdown, N = max(1, round(stopTime * fs)) samples, from rate r0 and lag l0 (r0 = 1, l0 = 0 from play). On its k-th
    sample, k = 0 on the sample of the event, u = k / N and
-     rate(u) = r0 (1 - u^p),  lag(u) = l0 + N (u - r0 (u - u^(p+1) / (p + 1))),  p = 4^curve,
+     rate(u) = r0 (1 - f(u)),  lag(u) = l0 + N (u - r0 (u - F(u))),
    so the lag is l0 plus the sum of 1 - rate: the write head moves 1 per sample, the read head `rate`. curve 0 is a
-   linear fall of the rate (constant deceleration), curve 1 (p = 4) keeps the speed long and slows late, like a heavy
-   platter, curve -1 (p = 1/4) slows early. From sample N on the output is 0 (stopped). From play, the stop ends
-   N / (p + 1) samples behind the write head.
+   linear fall of the rate (constant deceleration), curve 1 (u^4) keeps the speed long and slows late, like a heavy
+   platter, curve -1 (a rate of (1 - u)^4 from play) slows early. From sample N on the output is 0 (stopped). From
+   play, the stop ends N F(1) = N / (p + 1) samples behind the write head.
 
    Spin-up from rate r0 and lag l0 (r0 = 0, l0 = 0 from stopped: the head starts at the write head, on the live input
    of that moment), M = round(startTime * fs * (1 - r0)) samples, so the rate rises at the same pace from any start:
-     rate(u) = r0 + (1 - r0) u^p,  lag(u) = l0 + M (1 - r0) (u - u^(p+1) / (p + 1)),  p = 4^curve.
-   The change of rate follows u^p in both directions, so the same curve means the same inertia: curve 1 stays slow
+     rate(u) = r0 + (1 - r0) f(u),  lag(u) = l0 + M (1 - r0) (u - F(u)).
+   The change of rate follows f in both directions, so the same curve means the same inertia: curve 1 stays slow
    long and speeds up late, as a heavy platter resists both changes, curve -1 changes early. The rate stays in [r0, 1].
    The spin-up ends L = l0 + M (1 - r0) p / (p + 1) samples behind the write head; from stopped L = M p / (p + 1)
    (M / 2 at curve 0: 0.125 s at the default startTime of 0.25 s).
+
+   Why curves below 0 use 1 - (1 - u)^q, the curve above 0 turned end for end: f must start with a finite slope. u^p
+   with p < 1, the shape before 2026-12-07, has an infinite slope at u = 0, so a ramp's first sample stepped the rate,
+   and the level that follows it, by (1/N)^p: 0.068 at curve -1 and N = 48,000, an audible click on every stop and
+   start. The turned shape starts with slope q <= 4, keeps F(1), so the lags and the buffer bound below stay as they
+   were, and stays in closed form, which a glide of the rate (dap_smooth2 on the rate) would not: the lag would no
+   longer be the sum the equations give, and every lag above would need a running sum instead. 1 - f is computed as
+   (1 - u)^q itself, not as 1 - f: in double, 1 - (1 - 3e-18) is 0, which silenced a slowdown's last samples early.
 
    Crossfade, X = max(1, round(0.02 * fs)) samples, from the head (moving on at the rate the spin-up ended with,
    normally 1, at that rate as its gain) to the live input, equal-power: on its j-th sample, v = (j + 0.5) / X,
@@ -72,7 +83,25 @@
    end) follow the model and end on the input bit for bit, or in silence on time. startTime 0 fades the input in as
    sin(pi v / 2) * x within 1e-7 over X samples and passes it bit for bit from then on; two channels follow one
    transport. Ending the spin-up on the
-   input without the crossfade, or shaping the spin-up rate as 1 - (1 - u)^p, fails these tests. */
+   input without the crossfade, or shaping the spin-up rate as 1 - (1 - u)^p at curve 1, fails these tests.
+
+   VERIFIED (2026-12-07): the docs card's default adds no click. Rendered offline as the card does (the groove
+   recording, stopTime 1, startTime 0.5, curve 0, a stop at 1 s and a start 1.5 s later every 4 s), the largest
+   second differences are 1.3e-6 within 200 samples of the stop's end and 1e-5 of the start, against 0.015 to 0.37 in
+   the input there; in 1 ms windows above 2 kHz, no window of a slowdown, stop or spin-up rises more than 12 dB over
+   the median of its 18 neighbours, except where the head plays the recording's own step at 5.3 s (a kick cut off at
+   10% of its level) at rate 0.63. The other steps in that render are the recording's own, which play passes bit for bit.
+   VERIFIED (2026-12-07): on a 220 Hz sine at 0.5 with the card's times and events on the sine's peaks, the largest
+   second difference stays below 3 times the sine's own at curves -1, -0.5, 0 and 1 (tests/effects/tape_stop.test.ts);
+   the u^(1/4) shape reached 32 times at curve -1 and 2.6 at -0.5. In 30 random stop and start sequences of 24 s each
+   (stopTime 0.05 to 2 s, startTime 0 or 0.05 to 1.55 s, interruptions, buffer wraps) it stays within 1.7 times the
+   sine's own at curves -1, -0.5 and -0.2 (the old shape: 128, 18 and 2.4 times) and 1.8 at curve 0, unchanged.
+   VERIFIED (2026-12-07): renders bit for bit what 7981963 renders without events (the defaults; stop 1; stopTime 0.05,
+   1 and 4; startTime 0, 1 and 4; curve -1, -0.3, 0.5 and 1), with stops and starts at curves 0, 0.25 and 1, and for
+   the card's default; only ramps at curves below 0 differ. Speed (scripts/ab.mjs, 20 interleaved rounds, stereo
+   noise): at rest 0.49 vs 0.48 ns/sample in Node 26, 0.50 vs 0.52 in Bun 1.4; with ramps on 7 of every 8 samples,
+   11.7 vs 12.0 and 13.3 vs 12.9 (Node, curve 0), 11.9 vs 11.4 and 11.1 vs 11.5 (Bun), 11.7 vs 11.6 (Node) and 11.2 vs
+   11.6 (Bun) at curve -1: within run-to-run noise. */
 #ifndef DAP_TAPE_STOP_H
 #define DAP_TAPE_STOP_H
 
@@ -92,8 +121,9 @@ enum { DAP_TAPE_STOP_PLAY, DAP_TAPE_STOP_SLOW, DAP_TAPE_STOP_STOPPED, DAP_TAPE_S
 typedef struct {
   float sample_rate, stop_time, start_time, curve;
   uint32_t stop, state, fresh, pending; /* pending: a stop during the crossfade */
+  uint32_t early;                       /* the running ramp's shape: 1 - (1 - u)^p (curve < 0), else u^p */
   uint32_t k, n;                        /* sample of the running ramp or crossfade, its length */
-  double lag0, rate0, p;                /* its start lag and rate, and the curve's exponent */
+  double lag0, rate0, p;                /* its start lag and rate, and the curve's exponent 4^|curve| */
   float *buf;                           /* channels * (mask + 1) floats */
   uint32_t mask, w, channels;
   double max_lag;
@@ -112,13 +142,23 @@ DAP_INLINE void dap_tape_stop_at(const dap_tape_stop *t, uint32_t k, double *lag
     *lag = t->lag0 + (double)k * (1.0 - t->rate0);
     return;
   }
-  double up = u > 0.0 ? exp(t->p * log(u)) : 0.0; /* u^p */
-  if (t->state == DAP_TAPE_STOP_SLOW) {
-    *rate = t->rate0 * (1.0 - up);
-    *lag = t->lag0 + n * (u - t->rate0 * (u - u * up / (t->p + 1.0)));
+  double f, h, g; /* the shape f(u), 1 - f(u) (not rounded to 0 near u = 1), and u minus the integral of f */
+  if (t->early) {
+    double v = 1.0 - u;
+    h = v > 0.0 ? exp(t->p * log(v)) : 0.0; /* (1 - u)^q */
+    f = 1.0 - h;
+    g = (1.0 - v * h) / (t->p + 1.0);
   } else {
-    *rate = t->rate0 + (1.0 - t->rate0) * up;
-    *lag = t->lag0 + n * (1.0 - t->rate0) * (u - u * up / (t->p + 1.0));
+    f = u > 0.0 ? exp(t->p * log(u)) : 0.0; /* u^p */
+    h = 1.0 - f;
+    g = u - u * f / (t->p + 1.0);
+  }
+  if (t->state == DAP_TAPE_STOP_SLOW) {
+    *rate = t->rate0 * h;
+    *lag = t->lag0 + n * (u - t->rate0 * g);
+  } else {
+    *rate = t->rate0 + (1.0 - t->rate0) * f;
+    *lag = t->lag0 + n * (1.0 - t->rate0) * g;
   }
 }
 
@@ -129,7 +169,8 @@ DAP_INLINE void dap_tape_stop_begin(dap_tape_stop *t, uint32_t state, double lag
   t->rate0 = rate;
   t->pending = 0;
   double fs = (double)t->sample_rate;
-  t->p = exp((double)t->curve * 1.3862943611198906); /* 4^curve */
+  t->early = t->curve < 0.0f;
+  t->p = exp((double)(t->early ? -t->curve : t->curve) * 1.3862943611198906); /* 4^|curve| */
   if (state == DAP_TAPE_STOP_SLOW) t->n = (uint32_t)((double)t->stop_time * fs + 0.5);
   if (state == DAP_TAPE_STOP_SPIN) t->n = (uint32_t)((double)t->start_time * fs * (1.0 - rate) + 0.5);
   if (state == DAP_TAPE_STOP_SPIN && !t->n) t->state = state = DAP_TAPE_STOP_FADE; /* startTime 0: fade at once */
@@ -191,6 +232,7 @@ DAP_INLINE void dap_tape_stop_init(dap_tape_stop *t, float sample_rate, float *b
   t->curve = 0.0f;
   t->lag0 = t->rate0 = 0.0;
   t->p = 1.0;
+  t->early = 0;
   dap_tape_stop_reset(t);
 }
 

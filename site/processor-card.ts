@@ -9,7 +9,7 @@ import { clipperLatency } from 'defuss-audio-processors/effects/clipper';
 import { bindCardTempo } from './tempo.ts';
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
-import { encodeWav, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
+import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { bindModes, filterParams, moduleParams, processorAt, liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
 import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
@@ -462,6 +462,7 @@ export class ProcessorCard extends Card {
     else if (bridge && key) key.node.connect(bridge.node);
     else if (bridge && src) src.node.connect(bridge.node);
     const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: bridge?.rings, frames: 16384, sample });
+    meter(g, live);
     this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
     stops.push(() => { this.control = null; });
     const inputTap = new AnalyserNode(ctx, { fftSize: 2048 });
@@ -483,7 +484,7 @@ export class ProcessorCard extends Card {
     switch (kind) {
       case 'effect': case 'keyed': case 'generator': {
         tick = screen;
-        this.screenLabel.textContent = 'the output';
+        this.screenLabel.textContent = 'out';
         if (!src || !bridge) route = await routeLive(g, this.el, { dry: null, wet: live.output });
         else if (spec.name === 'delay_line') {
           // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
@@ -554,7 +555,7 @@ export class ProcessorCard extends Card {
           if (r[0]!.length) this.reading(r.map((c) => c[c.length - 1]!));
           spectrum(this.canvas, g.analyser);
         };
-        this.screenLabel.textContent = 'live · the input; its readings move the meters';
+        this.screenLabel.textContent = 'live · in; its readings move the meters';
         break;
       }
     }
@@ -679,10 +680,11 @@ export class ProcessorCard extends Card {
         ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : []) : pattern(spec.name, seconds), sample, tail,
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
+    g.rendered = { ms, frames: out[0]!.length };
     // The pitch shifter's output comes `latency` frames late; dropping them lines it up with the input, so the on/off
     // switch and the match compare the same moment.
     if (latency) out = out.map((c) => c.subarray(latency));
-    let play: Float32Array[] = out, draw: () => void, label = 'offline · the rendered output';
+    let play: Float32Array[] = out, draw: () => void, label = 'offline · out, rendered';
     switch (kind) {
       case 'modulator': case 'follower': {
         const mod = out[0]!;
