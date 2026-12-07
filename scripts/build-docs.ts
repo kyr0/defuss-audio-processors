@@ -21,7 +21,7 @@ const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.log(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
 /** The defuss-shadcn parts the page uses: core, then components (CSS) and their scripts, in load order. */
-const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders', 'search-box', 'kbd', 'command'];
+const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders', 'search-box', 'kbd', 'command', 'progress'];
 const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders', 'command'];
 const FONTS = ['bricolage-grotesque', 'instrument-sans', 'jetbrains-mono'];
 /** The search worker's packages (site/search-worker.ts), whose licenses ship with the page. */

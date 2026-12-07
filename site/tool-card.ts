@@ -1,7 +1,8 @@
 /** The analysis tools' cards. Offline, each tool reads the whole selected recording; live, the input reaches the main
  * thread through the package's graphInput rings, block by block as it plays, and the tool's streaming API takes the
  * blocks: the same calls an app makes with a microphone. VERIFIED: e2e/docs.ts runs each tool offline and live and
- * checks the chords of keys.wav (C, Am, F, G) and its key (C major, 8B), the nine notes of voice.wav, at least 16 taps
+ * checks the chords of keys.wav (C, Am, F, G, with the chords card's fusion and simple chords) and the live detection's
+ * progress bar, the key (C major, 8B), the nine notes of voice.wav, at least 16 taps
  * in groove.wav and its tempo (100 BPM within 1). */
 import { audioRings, graphInput, graphOutput, RingBuffer } from 'defuss-audio-processors';
 import { FRAMES, HOP, LOWEST_MIDI, NOTES, noteActivations, SAMPLE_RATE, SAMPLES, sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
@@ -34,6 +35,12 @@ async function liveInput(g: Graph, input: Input, monitor = true): Promise<{ read
   src.node.connect(tap);
   const reader = new RingReader(bridge.rings);
   return { read: () => reader.read()[0]!.slice(), stop: () => src.stop(), tap };
+}
+
+/** The chord detection's progress over its ranking (requested 2026-12-07): offline the windows ranked so far, live
+ * how much of the current window has been heard. VERIFIED: e2e/docs.ts reads the live bar. */
+function progressMarkup(label: string, value: number, max: number): string {
+  return `<div class="progress-field dap-progress"><div class="progress-header"><span class="progress-label">${esc(label)}</span></div><progress class="progress" data-progress value="${value}" max="${max}"></progress></div>`;
 }
 
 /** The band the chord ranking hears: Basic Pitch's 88 notes, A0 (27.5 Hz) to C8 (4186 Hz). */
@@ -111,7 +118,8 @@ export class ToolCard extends Card {
   }
 
   private option(name: string): string {
-    return this.el.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-option="${name}"]`)?.value ?? '';
+    const input = this.el.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-option="${name}"]`);
+    return input instanceof HTMLInputElement && input.type === 'checkbox' ? (input.checked ? '1' : '') : input?.value ?? '';
   }
 
   /** The key detector's options from the card's selects. */
@@ -163,9 +171,13 @@ export class ToolCard extends Card {
       }
       case 'chords': {
         const engine = this.option('engine') as 'basic-pitch', win = Number(this.option('window')), minLevel = Number(this.option('level')), list: { at: number; ranking: AudioRanking }[] = [];
+        const simple = this.option('simple') === '1', windows = Math.floor((duration - win * 0.5) / win) + 1;
         for (let at = 0; at + win * 0.5 <= duration; at += win) {
+          // the bar, painted before each window is ranked
+          this.show(progressMarkup(`Detecting chords: window ${list.length + 1} of ${windows}`, list.length, windows));
+          await new Promise((r) => setTimeout(r, 0));
           const a = Math.round(at * RATE), b = Math.min(x.length, Math.round((at + win) * RATE));
-          list.push({ at, ranking: await rankAudio({ sampleRate: RATE, channels: channels.map((c) => c.subarray(a, b)) }, { engine, minLevel }) });
+          list.push({ at, ranking: await rankAudio({ sampleRate: RATE, channels: channels.map((c) => c.subarray(a, b)) }, { engine, minLevel, simple }) });
         }
         const ms = performance.now() - t0;
         g.rendered = { ms, frames: x.length };
@@ -307,24 +319,28 @@ export class ToolCard extends Card {
         break;
       }
       case 'chords': {
-        const engine = this.option('engine') as 'basic-pitch', win = Number(this.option('window'));
+        const engine = this.option('engine') as 'basic-pitch', win = Number(this.option('window')), simple = this.option('simple') === '1';
         let gesture: ChordGesture | null = null, opening: Promise<ChordGesture> | null = null, pushed = 0, history: string[] = [];
         const pending: Float32Array[] = [];
         let stopped = false;
         const minLevel = Number(this.option('level'));
-        const open = () => (opening = ChordGesture.open({ sampleRate: RATE, engine, minLevel }).then((g2) => { gesture = g2; opening = null; return g2; }));
+        const open = () => (opening = ChordGesture.open({ sampleRate: RATE, engine, minLevel, simple }).then((g2) => { gesture = g2; opening = null; return g2; }));
         open();
         tick = () => {
           pending.push(input.read());
           spectrum(this.canvas, input.tap, CHORD_BAND);
           if (!gesture || stopped) return;
           for (const b of pending.splice(0)) { gesture.push(b); pushed += b.length; }
+          const bar = this.result.querySelector<HTMLProgressElement>('[data-progress]');
+          if (bar) bar.value = Math.min(pushed / RATE, win);
+          else this.show(progressMarkup(`Detecting chords: listening to the first ${win} s`, 0, win));
           if (pushed >= win * RATE) {
             const ranking = gesture.finish();
             gesture = null;
             pushed = 0;
             history = [...history.slice(-11), ranking.choices[0]?.chord ?? '-'];
-            this.show(`<div class="dap-pills">${history.map((c, i) => `<span class="badge" data-variant="outline"${i === history.length - 1 ? ' data-current' : ''}>${esc(c)}</span>`).join('')}</div>${rankingTable(ranking.choices, 'status' in ranking ? ranking.status : undefined, minLevel)}`);
+            this.show(progressMarkup(`Detecting chords: listening to the next ${win} s`, 0, win)
+              + `<div class="dap-pills">${history.map((c, i) => `<span class="badge" data-variant="outline"${i === history.length - 1 ? ' data-current' : ''}>${esc(c)}</span>`).join('')}</div>${rankingTable(ranking.choices, 'status' in ranking ? ranking.status : undefined, minLevel)}`);
             if (!opening) open();
           }
         };

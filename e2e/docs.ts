@@ -171,7 +171,14 @@ try {
     await page.selectOption('#analysis-chords [data-card-input]', 'keys');
     await exercise('analysis/chords', 'offline');
     const pills = await page.$$eval('#analysis-chords [data-result] .dap-pills .badge', (b) => b.map((x) => x.textContent));
-    checks.push(expect('chords of keys.wav', JSON.stringify(pills.slice(0, 4)) === JSON.stringify(['C:maj', 'A:min', 'F:maj', 'G:maj']), JSON.stringify(pills)));
+    // the card's defaults (requested 2026-12-07): fusion, simple chords
+    const defaults = await page.evaluate(() => [document.querySelector<HTMLSelectElement>('#analysis-chords [data-option="engine"]')!.value, document.querySelector<HTMLInputElement>('#analysis-chords [data-option="simple"]')!.checked]);
+    checks.push(expect('chords of keys.wav with fusion and simple chords', JSON.stringify(pills.slice(0, 4)) === JSON.stringify(['C:maj', 'A:min', 'F:maj', 'G:maj']) && defaults[0] === 'fusion' && defaults[1] === true, `${JSON.stringify(pills)} ${JSON.stringify(defaults)}`));
+    // live, a bar shows how much of the window it ranks next has been heard (requested 2026-12-07)
+    await exercise('analysis/chords', 'live');
+    const heard = await page.$eval('#analysis-chords [data-result] progress[data-progress]', (p) => (p as HTMLProgressElement).value).catch(() => -1);
+    await stopAll();
+    checks.push(expect('the chords card shows its detection progress live', heard > 0, `heard ${heard} s of the window`));
   }
   if (!only || only.includes('analysis/sung_notes')) {
     await open('analysis/sung_notes');

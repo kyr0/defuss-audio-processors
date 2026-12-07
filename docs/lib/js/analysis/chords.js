@@ -50,6 +50,30 @@ const QUALITIES = [
   "min9"
 ];
 const KEYS = 240;
+const BASE = {
+  7: "maj",
+  maj7: "maj",
+  maj6: "maj",
+  add9: "maj",
+  9: "maj",
+  maj9: "maj",
+  min7: "min",
+  minmaj7: "min",
+  min6: "min",
+  madd9: "min",
+  min9: "min",
+  hdim7: "dim",
+  dim7: "dim"
+};
+function baseKey(key) {
+  const base = BASE[QUALITIES[Math.floor(key / 12)]];
+  return base ? QUALITIES.indexOf(base) * 12 + key % 12 : key;
+}
+function simpleChord(chord) {
+  const [root, quality] = chord.split(":");
+  if (!root || !quality || !QUALITIES.includes(quality)) throw new RangeError(`Unknown chord ${chord}; expected root:quality, e.g. D:7`);
+  return `${root}:${BASE[quality] ?? quality}`;
+}
 function chordName(index) {
   if (!Number.isInteger(index) || index < 0 || index >= KEYS) throw new RangeError(`No chord key ${index}`);
   return `${NAMES[index % 12]}:${QUALITIES[Math.floor(index / 12)]}`;
@@ -120,7 +144,7 @@ function checkOptions(options) {
   if (!(engine in SLOT) && engine !== "basic-pitch") throw new RangeError(`Unknown engine ${String(engine)}; use basic-pitch, fusion, nnls or chroma`);
   const minLevel = options.minLevel ?? MIN_LEVEL;
   if (Number.isNaN(minLevel)) throw new RangeError("minLevel must be a number of dBFS or -Infinity");
-  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first), minLevel };
+  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first), minLevel, simple: Boolean(options.simple) };
 }
 function checkRate(rate) {
   if (!Number.isInteger(rate) || rate < 8e3 || rate > 192e3) throw new RangeError("Sample rate must be an integer from 8000 to 192000 Hz");
@@ -312,15 +336,19 @@ async function using(run) {
     idle.push(k);
   }
 }
-function ranking(k, slot, palette) {
+function ranking(k, slot, palette, simple = false) {
   const { any, scores: scores2, order: order2 } = k.decode(slot, palette);
   if (!any) return { status: "no_pitch_evidence", choices: [] };
   const { bass } = k.evidence(slot);
-  return {
-    palette,
-    bass_hint: NAMES[argmax(bass)],
-    choices: Array.from(order2.subarray(0, 5), (i) => ({ chord: chordName(i), score: scores2[i] }))
-  };
+  const choices = [], seen = /* @__PURE__ */ new Set();
+  for (const i of order2) {
+    const key = simple ? baseKey(i) : i;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    choices.push({ chord: chordName(key), score: scores2[i] });
+    if (choices.length === 5) break;
+  }
+  return { palette, bass_hint: NAMES[argmax(bass)], choices };
 }
 const neural = (engine) => engine === "basic-pitch" ? basicPitch.shared() : null;
 function rankStored(k, n, options, bp) {
@@ -331,10 +359,10 @@ function rankStored(k, n, options, bp) {
     if (!bp) throw new Error("Basic Pitch is not loaded");
     const slices = k.slices(start, stop - start, options.first ? FIRST : POOLED), store = k.stored();
     k.fold(slices.map((s) => ({ activation: bp.sliceActivation(store.subarray(start + s.start, start + s.start + s.length)), rms: s.rms })));
-    return ranking(k, FOLDED, options.palette);
+    return ranking(k, FOLDED, options.palette, options.simple);
   }
   k.analyze(start, stop - start, options.first ? FIRST : POOLED);
-  return ranking(k, SLOT[options.engine], options.palette);
+  return ranking(k, SLOT[options.engine], options.palette, options.simple);
 }
 const argmax = (v) => v.reduce((best, x, i) => x > v[best] ? i : best, 0);
 async function rankAudio(recording, options = {}) {
@@ -621,4 +649,4 @@ const internals = {
 };
 const chords = { wasm, load };
 
-export { CHORDS, ChordGesture, NAMES, QUALITIES, SAMPLE_RATE, SLICE, analyze, chordName, chords, clipBounds, fitTemperature, foldActivations, gestureSlices, internals, learnProfile, order, pitchClass, profileProbabilities, rankActivations, rankAudio, rankNotes, rankWithProfile, scores, spectral, toAnalysisRate };
+export { CHORDS, ChordGesture, NAMES, QUALITIES, SAMPLE_RATE, SLICE, analyze, chordName, chords, clipBounds, fitTemperature, foldActivations, gestureSlices, internals, learnProfile, order, pitchClass, profileProbabilities, rankActivations, rankAudio, rankNotes, rankWithProfile, scores, simpleChord, spectral, toAnalysisRate };

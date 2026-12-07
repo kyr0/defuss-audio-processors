@@ -34,6 +34,28 @@ export const CHORDS: Readonly<Record<string, readonly number[]>> = {
 export const QUALITIES = ['maj', 'min', '5', 'sus2', 'sus4', 'dim', 'aug', '7', 'maj7', 'min7', 'hdim7', 'dim7', 'minmaj7',
   'maj6', 'min6', 'add9', 'madd9', '9', 'maj9', 'min9'] as const;
 const KEYS = 240;
+/** The base form of each extended quality (requested 2026-12-07, "simple chords": D:7 and D:7add9 read as D:maj):
+ * sevenths, sixths and added or stacked ninths reduce to their triad, the diminished sevenths to dim. The triads,
+ * sus chords and the power chord are base forms already. Why a reduction rather than a bonus on triads' scores: a
+ * bonus would still name D:9 whenever its score led by more than the bonus, and a size for it has no measure behind it;
+ * the reduction names the triad the extensions sit on. VERIFIED: tests/analysis/chords.test.ts (simpleChord, and a
+ * D7add9 that ranks D:maj first on every spectral engine). */
+const BASE: Readonly<Record<string, string>> = {
+  7: 'maj', maj7: 'maj', maj6: 'maj', add9: 'maj', 9: 'maj', maj9: 'maj',
+  min7: 'min', minmaj7: 'min', min6: 'min', madd9: 'min', min9: 'min', hdim7: 'dim', dim7: 'dim',
+};
+/** The key of `key`'s base form: the same root with its quality's base. */
+function baseKey(key: number): number {
+  const base = BASE[QUALITIES[Math.floor(key / 12)]!];
+  return base ? QUALITIES.indexOf(base as (typeof QUALITIES)[number]) * 12 + (key % 12) : key;
+}
+/** A chord name's base form: "D:7" and "D:9" (7add9) give "D:maj", "B:hdim7" gives "B:dim"; a triad, a sus chord or
+ * a power chord is its own. */
+export function simpleChord(chord: string): string {
+  const [root, quality] = chord.split(':');
+  if (!root || !quality || !(QUALITIES as readonly string[]).includes(quality)) throw new RangeError(`Unknown chord ${chord}; expected root:quality, e.g. D:7`);
+  return `${root}:${BASE[quality] ?? quality}`;
+}
 
 /** The spectral front ends of this module. */
 export type SpectralEngine = 'fusion' | 'nnls' | 'chroma';
@@ -59,6 +81,10 @@ export interface RankOptions {
    * microphone's noise floor was ranked as chords (reported 2026-12-07); -Infinity keeps only rank.py's test for
    * digital silence. */
   minLevel?: number;
+  /** Rank base forms only (default false, as rank.py): each chord reads as its triad (simpleChord), and a base form
+   * takes the place and score of the best chord that reduces to it, so the five choices are five distinct base
+   * forms. A D major played with a seventh and a ninth ranks D:maj, not D:9. */
+  simple?: boolean;
 }
 export interface ChordChoice {
   /** Root and quality, e.g. "C:maj", "Db:min7". */
@@ -179,7 +205,7 @@ function checkOptions(options: RankOptions): Required<RankOptions> {
   if (!(engine in SLOT) && engine !== 'basic-pitch') throw new RangeError(`Unknown engine ${String(engine)}; use basic-pitch, fusion, nnls or chroma`);
   const minLevel = options.minLevel ?? MIN_LEVEL;
   if (Number.isNaN(minLevel)) throw new RangeError('minLevel must be a number of dBFS or -Infinity');
-  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first), minLevel };
+  return { engine, palette: checkPalette(options.palette ?? 240), first: Boolean(options.first), minLevel, simple: Boolean(options.simple) };
 }
 
 function checkRate(rate: number): void {
@@ -433,15 +459,20 @@ async function using<T>(run: (k: Kernel) => T): Promise<T> {
   }
 }
 
-function ranking(k: Kernel, slot: number, palette: Palette): AudioRanking {
+function ranking(k: Kernel, slot: number, palette: Palette, simple = false): AudioRanking {
   const { any, scores, order } = k.decode(slot, palette);
   if (!any) return { status: 'no_pitch_evidence', choices: [] };
   const { bass } = k.evidence(slot);
-  return {
-    palette,
-    bass_hint: NAMES[argmax(bass)]!,
-    choices: Array.from(order.subarray(0, 5), (i) => ({ chord: chordName(i), score: scores[i]! })),
-  };
+  // the first five distinct keys of the order, each read as its base form when simple
+  const choices: ChordChoice[] = [], seen = new Set<number>();
+  for (const i of order) {
+    const key = simple ? baseKey(i) : i;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    choices.push({ chord: chordName(key), score: scores[i]! });
+    if (choices.length === 5) break;
+  }
+  return { palette, bass_hint: NAMES[argmax(bass)]!, choices };
 }
 
 /** The Basic Pitch instance of the engine "basic-pitch": analysis/basic_pitch's shared one, created on first use (a
@@ -458,10 +489,10 @@ function rankStored(k: Kernel, n: number, options: Required<RankOptions>, bp: Ba
     if (!bp) throw new Error('Basic Pitch is not loaded');
     const slices = k.slices(start, stop - start, options.first ? FIRST : POOLED), store = k.stored();
     k.fold(slices.map((s) => ({ activation: bp.sliceActivation(store.subarray(start + s.start, start + s.start + s.length)), rms: s.rms })));
-    return ranking(k, FOLDED, options.palette);
+    return ranking(k, FOLDED, options.palette, options.simple);
   }
   k.analyze(start, stop - start, options.first ? FIRST : POOLED);
-  return ranking(k, SLOT[options.engine], options.palette);
+  return ranking(k, SLOT[options.engine], options.palette, options.simple);
 }
 
 const argmax = (v: readonly number[]) => v.reduce((best, x, i) => (x > v[best]! ? i : best), 0);

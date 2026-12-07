@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   analyze, chordName, ChordGesture, clipBounds, fitTemperature, foldActivations, gestureSlices, internals, learnProfile,
   NAMES, order, pitchClass, profileProbabilities, QUALITIES, CHORDS, rankActivations, rankAudio, rankNotes,
-  rankWithProfile, scores, spectral, toAnalysisRate, type AudioRanking, type ChordProfile, type Evidence, type Recording, type SpectralEngine,
+  rankWithProfile, scores, simpleChord, spectral, toAnalysisRate, type AudioRanking, type ChordProfile, type Evidence, type Recording, type SpectralEngine,
 } from '../../src/analysis/chords.ts';
 
 const fixtures = new URL('../fixtures/analysis/chords/', import.meta.url);
@@ -271,6 +271,34 @@ describe('chords: analytic behavior', () => {
       }
       const a = await rankAudio({ sampleRate: rate, channels: [tones([45, 57, 60, 64], rate)] }, { palette: 24 });
       expect({ rate, top: a.choices[0]?.chord }).toEqual({ rate, top: 'A:min' });
+    }
+  });
+
+  // requested 2026-12-07: "simple chords", D:7 and D:7add9 read as D:maj
+  test('simpleChord: sevenths, sixths and ninths read as their triad, the diminished sevenths as dim', () => {
+    expect(['D:7', 'D:9', 'D:maj7', 'D:add9', 'D:maj6', 'D:maj9'].map(simpleChord)).toEqual(Array(6).fill('D:maj'));
+    expect(['B:min7', 'B:min9', 'B:minmaj7', 'B:madd9', 'B:min6'].map(simpleChord)).toEqual(Array(5).fill('B:min'));
+    expect(['F:hdim7', 'F:dim7', 'F:dim'].map(simpleChord)).toEqual(Array(3).fill('F:dim'));
+    expect(['G:maj', 'G:min', 'G:5', 'G:sus2', 'G:sus4', 'G:aug'].map(simpleChord)).toEqual(['G:maj', 'G:min', 'G:5', 'G:sus2', 'G:sus4', 'G:aug']);
+    expect(() => simpleChord('D:13')).toThrow(RangeError);
+  });
+
+  test('simple: five distinct base forms, each with the place and score of its best chord', async () => {
+    // D F# A C E: a D7add9 (D:9)
+    const x = { sampleRate: 48000, channels: [tones([38, 50, 54, 57, 60, 64], 48000)] };
+    for (const engine of ENGINES) {
+      const full = await rankAudio(x, { engine }), simple = await rankAudio(x, { engine, simple: true });
+      const names = simple.choices.map((c) => c.chord);
+      expect(names.length).toBe(5);
+      expect(new Set(names).size).toBe(5);
+      expect(names.every((n) => simpleChord(n) === n)).toBe(true);
+      expect(names[0]).toBe(simpleChord(full.choices[0]!.chord));
+      expect(simple.choices[0]!.score).toBe(full.choices[0]!.score);
+      // every chord of the full top five that reduces to a base form scores no higher than that form
+      for (const c of full.choices) {
+        const form = simple.choices.find((s) => s.chord === simpleChord(c.chord));
+        if (form) expect(form.score).toBeGreaterThanOrEqual(c.score);
+      }
     }
   });
 
