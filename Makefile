@@ -71,8 +71,12 @@ CC_WASM  := $(WASI_SDK)/bin/clang
 # Modules are discovered: wasm/<group>/<name>.c wraps the core c/<group>/<name>.h. The analysis group and
 # effects/pitch_shifter link PFFFT.
 # -DNDEBUG: the vendored PFFFT asserts, and an assert would import WASI's fd_write for its message.
+# --no-wasm-opt: clang runs any wasm-opt it finds on PATH after linking (Homebrew's binaryen 133 here), which nothing
+# pins, so a build depended on the machine. VERIFIED (2026-12-07, scripts/ab.mjs, 10 rounds, Node / Bun): without it
+# svf_filter x0.98 / x1.02, reverb x1.04 / x0.90, exciter x1.00 / x1.00, chorus x0.99 / x1.00, clipper x0.98 / x1.01,
+# saw x1.02 / x0.95; no consistent gain to keep it for.
 MODULES  := $(patsubst wasm/%.c,%,$(wildcard wasm/*/*.c))
-WASM_CFLAGS  := --target=wasm32-wasip1 -std=c11 -O3 -msimd128 -fno-slp-vectorize -DNDEBUG -Wall -Wextra -Werror
+WASM_CFLAGS  := --target=wasm32-wasip1 -std=c11 -O3 -msimd128 -fno-slp-vectorize -DNDEBUG -Wall -Wextra -Werror --no-wasm-opt
 WASM_LDFLAGS := -nostartfiles -Wl,--no-entry -Wl,--gc-sections -Wl,--strip-all -Wl,-z,stack-size=16384 -lm
 PFFFT := c/pffft/pffft.c
 PFFFT_DEPS := $(wildcard c/pffft/*.c c/pffft/*.h c/pffft/simd/*.h) c/analysis/fft.h

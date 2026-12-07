@@ -128,7 +128,7 @@ function build(name, flags) {
   const sdk = process.env.WASI_SDK || spawnSync('mise', ['where', 'github:WebAssembly/wasi-sdk'], { cwd: root }).stdout.toString().trim();
   mkdirSync(join(root, 'tmp'), { recursive: true });
   const file = join(root, 'tmp', `basic_pitch-${name}.wasm`);
-  const cc = spawnSync(join(sdk, 'bin/clang'), ['--target=wasm32-wasip1', '-std=c11', '-O3', ...flags, '-fno-slp-vectorize', '-DNDEBUG',
+  const cc = spawnSync(join(sdk, 'bin/clang'), ['--target=wasm32-wasip1', '-std=c11', '-O3', '--no-wasm-opt', ...flags, '-fno-slp-vectorize', '-DNDEBUG',
     '-Wall', '-Wextra', '-Werror', '-o', file, 'wasm/analysis/basic_pitch.c', 'c/pffft/pffft.c', '-nostartfiles', '-Wl,--no-entry',
     '-Wl,--gc-sections', '-Wl,--strip-all', '-Wl,-z,stack-size=16384', '-lm'], { cwd: root });
   if (cc.status !== 0) throw new Error(`${name} build failed: ${cc.stderr}`);

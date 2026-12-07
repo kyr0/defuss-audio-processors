@@ -9,7 +9,7 @@ export function compileWasm(source: string, flags: string[] = []): { wasm: strin
   const sdk = process.env.WASI_SDK || Bun.spawnSync(['mise', 'where', 'github:WebAssembly/wasi-sdk'], { cwd: root }).stdout.toString().trim();
   mkdirSync(join(root, 'tmp'), { recursive: true });
   const wasm = join(root, 'tmp', basename(source).replace(/\.c$/, '.wasm'));
-  const cc = Bun.spawnSync([join(sdk, 'bin/clang'), '--target=wasm32-wasip1', '-std=c11', '-O3', '-Wall', '-Wextra', '-Werror',
+  const cc = Bun.spawnSync([join(sdk, 'bin/clang'), '--target=wasm32-wasip1', '-std=c11', '-O3', '--no-wasm-opt', '-Wall', '-Wextra', '-Werror',
     '-nostartfiles', '-Wl,--no-entry', ...flags, '-o', wasm, join(root, source), '-lm'], { stderr: 'pipe' });
   return { wasm, stderr: cc.stderr.toString() };
 }

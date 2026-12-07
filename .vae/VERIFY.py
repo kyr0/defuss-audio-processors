@@ -68,4 +68,12 @@ RULES = [{
     # (defuss-drum-machine's engine test timed out in make test, 2026-12-05). `./tests` is a path.
     "pattern": r"bun test (?:--\S+ )*tests\b",
     "claim": "make test and make coverage run only this repo's tests/ (a ./tests path, not a substring filter)",
+}, {
+    "id": "build.no-wasm-opt",
+    "kind": "regex",
+    "path": "Makefile",
+    # clang runs any wasm-opt found on PATH after linking, which mise does not pin: Homebrew's binaryen 133 rewrote
+    # every module on one machine and not on others (2026-12-07). The flag keeps builds to the pinned wasi-sdk.
+    "pattern": r"WASM_CFLAGS\s*:=.*--no-wasm-opt",
+    "claim": "the wasm build does not run an unpinned wasm-opt from PATH",
 }]

@@ -238,3 +238,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-06T23:50:01Z s=4f09d0b7 FINDING README.md, c/filters/ARCH.md, c/lib/ARCH.md, c/effects/ARCH.md learn=none: Docs follow the code.
 2026-12-06T23:50:01Z s=4f09d0b7 FINDING evidence paths learn=none: Same handling as the earlier worktree removal.
 2026-12-06T23:58:42Z s=4f09d0b7 FINDING worktree evidence learn=none: Evidence stays reachable after worktree removal.
+2026-12-07T00:08:13Z s=4f09d0b7 FINDING tests/cc.ts, scripts/basic-pitch-eval.mjs learn=none: Same toolchain everywhere.
