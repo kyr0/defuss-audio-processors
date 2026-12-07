@@ -222,9 +222,14 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 /* idle: the in screen's Live and Render buttons and the out screen's hint at the centre; hidden while the card plays */
 .dap-screen-center { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.5rem; padding: 1.6rem 0.75rem 0.75rem; text-align: center; pointer-events: none; }
 .dap-screen-center > * { pointer-events: auto; }
-.dap-idle-actions { display: grid; justify-items: stretch; gap: 0.4rem; }
+.dap-screen { --dap-idle-row: 2rem; --dap-idle-gap: 0.4rem; }
+.dap-idle-actions { display: grid; grid-auto-rows: var(--dap-idle-row); justify-items: stretch; gap: var(--dap-idle-gap); }
+.dap-idle-actions .btn { block-size: var(--dap-idle-row); }
 .dap-idle-actions:empty { display: none; }
-.dap-screen-hint { margin: 0; max-width: 22rem; color: oklch(0.84 0.06 220 / 0.7); font: 500 0.75rem/1.4 var(--font-mono); }
+/* the hint's two rows share the buttons' rows: both screens are as tall and centred alike, so each line sits level with
+   its button; a one-screen card puts the hint right of the buttons */
+.dap-screen-hint { display: grid; grid-auto-rows: var(--dap-idle-row); gap: var(--dap-idle-gap); align-items: center; justify-items: start; margin: 0; color: oklch(0.84 0.06 220 / 0.7); font: 500 0.75rem/1.2 var(--font-mono); text-align: start; }
+.dap-screen-center:has(> .dap-idle-actions:not(:empty)):has(> .dap-screen-hint) { grid-auto-flow: column; column-gap: 0.9rem; align-items: center; }
 .dap-card[data-active] .dap-screen-hint { display: none; }
 .dap-screen-tag { position: absolute; inset-inline-end: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.55); font: 600 0.62rem/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; }
 .dap-screen-label { position: absolute; inset-inline: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.8); font: 500 0.7rem/1.2 var(--font-mono); pointer-events: none; }

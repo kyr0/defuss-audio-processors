@@ -107,7 +107,7 @@ const PRESETS: Record<string, Record<string, number>> = {
   noise: { level: -24 },
   // The EDM modules, with the settings their authors measured on these recordings (the units' handoffs, 2026-12-05).
   sidechain_compressor: { threshold: -30, ratio: 10, attack: 0.002, release: 0.15 },
-  transient_shaper: { attack: 0.5, sustain: -0.5, output: -6 },
+  transient_shaper: { attack: 0.7, sustain: -0.5, output: -6 },
   envelope_follower: { attack: 0.002, release: 0.15, low: -40, high: -6, invert: 1 },
   dynamic_eq: { type: 2, frequency: 4000, q: 0.707, threshold: -40, ratio: 10, range: -18, attack: 0.001, release: 0.1, detectorFrequency: 8000, detectorQ: 1 },
   parametric_eq: { b1Type: 4, b1Frequency: 80, b3Type: 1, b3Gain: -6, b3Q: 1.4, b6Type: 1, b6Gain: 8, b6Q: 2, b7Type: 3, b7Gain: 6 },
@@ -441,8 +441,9 @@ function screens(card: Card): string {
   const screen = (tag: string, label: string, attrs = '', center = '') =>
     `<div class="dap-screen"${attrs}><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label"${attrs ? '' : ' data-screen-label'}>${label}</span>${tag ? `<span class="dap-screen-tag">${tag}</span>` : ''}${center ? `<div class="dap-screen-center">${center}</div>` : ''}</div>`;
   // While nothing plays (requested 2026-12-07): the in screen holds the Live and Render buttons at its centre (site/card.ts
-  // moves them there and back), the out screen the hint; a card with one screen holds both, the buttons above.
-  const hint = '<p class="dap-screen-hint" data-idle-hint>Live runs it in an AudioWorklet, Render renders the input</p>';
+  // moves them there and back), the out screen the hint; a card with one screen holds both, the hint right of the buttons.
+  // one row per button, level with it (requested 2026-12-07): what Live and Render do
+  const hint = '<p class="dap-screen-hint" data-idle-hint><span>…runs live in an AudioWorklet</span><span>…renders the output to a WAV file</span></p>';
   const slot = '<div class="dap-idle-actions" data-idle-actions></div>';
   // a card without an input (a generator, a tool) has one screen, which is neither before nor after
   return card.processor && MATCHED.includes(card.kind)

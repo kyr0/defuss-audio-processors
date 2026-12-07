@@ -56,7 +56,8 @@
    attack 1, sustain -1); over 4 ms the attack lost more. The price is a gentler attack: the attack contrast on the
    groove (the RMS of the first 10 ms after each beat over that of 30 to 60 ms after it, the output's minus the
    input's, in dB) fell from 5.55 to 3.39 dB at the card's settings (two stages over 2 and 4 ms: 4.32 and 2.45 dB);
-   attack 0.7 gives 5.32 dB back with no frame louder than the masker (3 within 6 dB).
+   attack 0.7 gives 5.32 dB back with no frame louder than the masker (3 within 6 dB), so the card uses it since
+   2026-12-07 (requested).
    VERIFIED (scripts/ab.mjs against the build with the one-pole, 2026-12-07, Apple M5 Max, stereo noise, median ns
    per sample, 20 to 30 rounds of 1 s after 20 s of warm-up; load average 4.3 to 4.7): Node 26.13.1, card's settings
    9.38 -> 10.16, 9.46 -> 10.29 and 9.65 -> 10.57 (x1.08 to x1.10), defaults 9.45 -> 10.08 and 9.65 -> 10.26 (x1.06,

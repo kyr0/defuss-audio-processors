@@ -201,21 +201,24 @@ describe('transient_shaper', () => {
   // the gain's movement adds above 500 Hz, HP(y) - gain HP(x), its loudest 2 ms. Measured 2026-12-07: the gain's
   // largest second difference 0.153 dB and the residual -28.7 dBFS before (1 ms one-pole), 0.0022 dB and -40.7 dBFS
   // with the 3 ms two-stage glide.
+  // The card's attack went from 0.5 to 0.7 the same day (requested), to win back the attack contrast; both stay smooth
+  // (attack 0.7: 0.0030 dB and -36.1 dBFS measured; the residual grows with the attack, as the gain moves more).
   test('no clicks on a bass under drums at the docs card\'s setting: the gain has no corners', async () => {
     const x = bassAndDrums(), tiny = 2 ** -24;
-    const [y, probe] = await render([x, new Float32Array(x.length).fill(tiny)], { attack: 0.5, sustain: -0.5, output: -6 });
-    const gain = Array.from(probe!, (v) => v / tiny), g = gain.map(toDb);
-    let corner = 0;
-    for (let n = 2; n < g.length; n++) corner = Math.max(corner, Math.abs(g[n]! - 2 * g[n - 1]! + g[n - 2]!));
-    const hy = highpass(y!), hx = highpass(x);
-    let residual = -Infinity;
-    for (let at = 0; at + 96 <= x.length; at += 96) {
-      let e = 0;
-      for (let n = at; n < at + 96; n++) e += (hy[n]! - gain[n]! * hx[n]!) ** 2;
-      residual = Math.max(residual, toDb(Math.sqrt(e / 96)));
+    for (const attack of [0.5, 0.7]) {
+      const [y, probe] = await render([x, new Float32Array(x.length).fill(tiny)], { attack, sustain: -0.5, output: -6 });
+      const gain = Array.from(probe!, (v) => v / tiny), g = gain.map(toDb);
+      let corner = 0;
+      for (let n = 2; n < g.length; n++) corner = Math.max(corner, Math.abs(g[n]! - 2 * g[n - 1]! + g[n - 2]!));
+      const hy = highpass(y!), hx = highpass(x);
+      let residual = -Infinity;
+      for (let at = 0; at + 96 <= x.length; at += 96) {
+        let e = 0;
+        for (let n = at; n < at + 96; n++) e += (hy[n]! - gain[n]! * hx[n]!) ** 2;
+        residual = Math.max(residual, toDb(Math.sqrt(e / 96)));
+      }
+      expect({ attack, corner: corner < 0.01, residual: residual < -35 }).toEqual({ attack, corner: true, residual: true });
     }
-    expect(corner).toBeLessThan(0.01);
-    expect(residual).toBeLessThan(-35);
   });
 
   test('detection is linked: a burst in one channel sets the gain of the other', async () => {
