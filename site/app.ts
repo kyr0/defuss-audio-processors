@@ -4,11 +4,12 @@
  * built then from its template, so the page holds one card's controls at a time. VERIFIED: e2e/docs.ts opens the page from a header-less static server, waits for
  * __docs.ready, and drives every card through these listeners. */
 import { createRouter } from 'defuss-dom-router';
-import { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Radio, Square, Sun, Zap, createIcons } from 'lucide';
+import { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Radio, Search, Square, Sun, Zap, createIcons } from 'lucide';
 import { graphInput } from 'defuss-audio-processors';
 import { active, end, liveReady, onSession, RATE, RingReader } from './audio.ts';
 import { setVolume, shadcn, supersede, type Card } from './card.ts';
 import { bindTempoKnob } from './tempo.ts';
+import { bindSearch } from './search.ts';
 import { resetPalette } from './draw.ts';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
@@ -17,7 +18,7 @@ import { BUFFERS, DEFAULT_BUFFER, formatShare, holdPeak, renderShare, trim, wind
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
-const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Radio, Square, Sun, Zap } });
+const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Radio, Search, Square, Sun, Zap } });
 icons();
 
 // Knob readouts for MIDI-note parameters: the frequency, as the knob's unit says nothing about Hz.
@@ -79,6 +80,7 @@ let loads: Load[] = [], peak: Share | null = null;
 buffer.addEventListener('change', () => { localStorage.setItem('dap-buffer', buffer.value); peak = null; });
 document.querySelector('#dap-volume')!.closest('.knob')!.addEventListener('knob-change', (e) => setVolume((e as CustomEvent).detail.value));
 bindTempoKnob(document.querySelector('#dap-tempo')!.closest('.knob')!);
+bindSearch();
 // Stop ends whatever plays; it is disabled while nothing does.
 stopAll.addEventListener('click', () => end());
 onSession((s) => {

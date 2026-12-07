@@ -50,7 +50,8 @@ try {
   page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('response', (r) => r.status() >= 400 && problems.push(`HTTP ${r.status()}: ${r.url()}`));
-  // The page loads its own files only: no font service, CDN or analytics.
+  // The page loads its own files only: no font service, CDN or analytics. (The search's model and runtime come from
+  // Hugging Face and jsDelivr once a reader opens it; the search check below turns them off with ?models=off.)
   const origin = `http://127.0.0.1:${server.port}`;
   page.on('request', (r) => !r.url().startsWith(origin) && !r.url().startsWith('blob:') && !r.url().startsWith('data:') && problems.push(`third-party request: ${r.url()}`));
   await page.goto(`${origin}/`);
@@ -613,6 +614,30 @@ try {
     const session = (await state()).session ?? '';
     const status = (await page.textContent('#effects-chorus [data-status]')) ?? '';
     checks.push(expect('a new input restarts a live run', restarted && session === 'effects/chorus:live', `${session} ${status}`));
+  }
+  // The search (requested 2026-12-07): ⌘K opens the palette, a query lists the module and Enter opens its card; typing in
+  // the header's field opens the palette with the text. ?models=off keeps it lexical, so this run, like the rest, loads
+  // only the page's own files.
+  if (!only || only.includes('search')) {
+    await stopAll();
+    await page.goto(`${origin}/?models=off#/`);
+    await page.waitForFunction(() => crossOriginIsolated && (window as unknown as { __docs?: { ready: boolean } }).__docs?.ready, null, { timeout: 30_000 });
+    await page.keyboard.press('ControlOrMeta+k');
+    const opened = await page.waitForSelector('#dap-command[open]', { timeout: 5_000 }).then(() => true, () => false);
+    await page.fill('#dap-command .command-input', 'tape stop');
+    await page.waitForSelector('#dap-command .command-item[data-href="#/effects/tape_stop"]', { timeout: 10_000 }).catch(() => {});
+    const first = await page.getAttribute('#dap-command .command-item', 'data-href').catch(() => null);
+    await page.keyboard.press('Enter');
+    const card = await page.waitForSelector('#effects-tape_stop[data-ready]', { timeout: 10_000 }).then(() => true, () => false);
+    const closed = await page.evaluate(() => !document.querySelector<HTMLDialogElement>('#dap-command')!.open);
+    await page.focus('#dap-search');
+    await page.keyboard.type('mixer');
+    const listed = await page.waitForSelector('#dap-command .command-item[data-href="#/utilities/mixer"]', { timeout: 10_000 }).then(() => true, () => false);
+    const typed = await page.inputValue('#dap-command .command-input');
+    const mode = (await page.textContent('[data-search-mode]')) ?? '';
+    await page.keyboard.press('Escape');
+    checks.push(expect('⌘K and the header field search the modules, and a result opens its card', opened && first === '#/effects/tape_stop' && card && closed && listed && typed === 'mixer' && /models off/.test(mode),
+      JSON.stringify({ opened, first, card, closed, listed, typed, mode })));
   }
   await stopAll();
   failures.push(...problems);

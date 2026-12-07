@@ -248,3 +248,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-07T14:54:11Z s=4f09d0b7 FINDING site/processor-card.ts, site/catalog.ts, site/icons.ts, tests/site/catalog.test.ts learn=none: e2e docs covers the card.
 2026-12-07T15:17:06Z s=4f09d0b7 FINDING site/coi.js, site/card.ts learn=none: Browser state; e2e covers the isolated path.
 2026-12-07T15:17:06Z s=4f09d0b7 FINDING site/index.html learn=none: Copy edit.
+2026-12-07T15:41:34Z s=4f09d0b7 FINDING scripts/build-docs.ts, THIRD_PARTY.txt, site/licenses/onnxruntime-web.txt, package.json, bun.lock learn=none: Build output checked.

@@ -112,6 +112,15 @@ docs/vendor/licenses/)
   Octicons mark-github, MIT, Copyright GitHub Inc.: the GitHub mark of the header's source link, inline in docs/index.html.
   Bricolage Grotesque, Instrument Sans and JetBrains Mono (npm @fontsource-variable/* 5.3.0), SIL Open Font License
   1.1: the font files in docs/vendor/fonts/, unmodified.
+  defuss-search 0.5.0, defuss-lexicalsearch 0.4.0, defuss-vectorsearch 0.4.0 and defuss-brotli 0.3.0, MIT, Copyright
+  2026 Aron Homberg: bundled into docs/search-worker.js; the Brotli decoder's WASM in docs/vendor/brotli/.
+  onnxruntime-web 1.30.0, MIT, Copyright Microsoft Corporation: its JavaScript bundled into docs/search-worker.js; its
+  WASM is not in docs/, the worker loads it from jsDelivr when the search opens.
+  @huggingface/tokenizers 0.2.0, Apache-2.0, Copyright Hugging Face: bundled into docs/search-worker.js through
+  defuss-vectorsearch.
+  The MoEdernColBERT 1.5M model is not in docs/: the browser downloads it from Hugging Face
+  (kyr0/winzling-embed-SauerkrautLM-MoEdernColBERT-1.5M-weight-space-programming, pinned revision) when the search
+  opens.
   docs/audio/*.wav are synthesized by scripts/docs-audio.ts (this repository, GPL-3.0-or-later); no recording is
   sampled.
 

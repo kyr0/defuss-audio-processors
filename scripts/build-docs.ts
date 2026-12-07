@@ -8,7 +8,9 @@
 // VERIFIED: two builds on one machine write identical bytes; make e2e rebuilds into tmp/ and fails when docs/ differs.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { catalog, renderBrowser } from '../site/catalog.ts';
+import { catalog, GROUPS, renderBrowser } from '../site/catalog.ts';
+import { icon, MODULE_ICONS, SECTION_ICONS } from '../site/icons.ts';
+import { searchDocuments } from '../site/search-docs.ts';
 import { highlighter } from '../site/highlight.ts';
 import { recordings, wav16 } from './docs-audio.ts';
 
@@ -19,9 +21,11 @@ const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.log(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
 /** The defuss-shadcn parts the page uses: core, then components (CSS) and their scripts, in load order. */
-const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders'];
-const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders'];
+const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders', 'search-box', 'kbd', 'command'];
+const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders', 'command'];
 const FONTS = ['bricolage-grotesque', 'instrument-sans', 'jetbrains-mono'];
+/** The search worker's packages (site/search-worker.ts), whose licenses ship with the page. */
+const SEARCH_PACKAGES = ['defuss-search', 'defuss-lexicalsearch', 'defuss-vectorsearch', 'defuss-brotli', 'onnxruntime-web', '@huggingface/tokenizers'];
 
 function run(cmd: string[]): void {
   const p = Bun.spawnSync(cmd, { cwd: root, stdout: 'pipe', stderr: 'pipe' });
@@ -62,10 +66,13 @@ for (const name of new Set([...SHADCN_CSS.map((n) => file(n, 'css')), ...SHADCN_
   cpSync(join(shadcn, name), join(out, 'vendor/shadcn', name));
 }
 cpSync(join(shadcn, 'NOTICE.txt'), join(out, 'vendor/shadcn/NOTICE.txt'));
-// The licenses of what the page ships: shadcn (with its NOTICE above), the router and lucide in app.js, the fonts.
-for (const name of ['defuss-shadcn', 'defuss-dom-router', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`)]) {
+// The licenses of what the page ships: shadcn (with its NOTICE above), the router and lucide in app.js, the fonts, and
+// the search worker's packages (search-worker.js; ONNX Runtime Web's WASM it loads from jsDelivr).
+for (const name of ['defuss-shadcn', 'defuss-dom-router', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`), ...SEARCH_PACKAGES]) {
   mkdirSync(join(out, 'vendor/licenses'), { recursive: true });
-  cpSync(join(root, 'node_modules', name, 'LICENSE'), join(out, 'vendor/licenses', `${name.replace('@fontsource-variable/', 'font-')}.txt`));
+  // onnxruntime-web's package carries no license file: site/licenses/ holds its MIT text from microsoft/onnxruntime
+  const own = join(root, 'site/licenses', `${name.replace('/', '-')}.txt`), text = statSync(own, { throwIfNoEntry: false }) ? own : join(root, 'node_modules', name, 'LICENSE');
+  cpSync(text, join(out, 'vendor/licenses', `${name.replace('@fontsource-variable/', 'font-').replace('/', '-')}.txt`));
 }
 cpSync(join(root, 'THIRD_PARTY.txt'), join(out, 'THIRD_PARTY.txt'));
 cpSync(join(root, 'LICENSE'), join(out, 'LICENSE.txt'));
@@ -90,9 +97,25 @@ const bundle = await Bun.build({
 if (!bundle.success) throw new AggregateError(bundle.logs, 'site bundle failed');
 writeFileSync(join(out, 'app.js'), await bundle.outputs[0]!.text());
 
+// The search worker (site/search-worker.ts): ONNX Runtime Web without its WASM inside (the export condition), which
+// the worker loads from jsDelivr at the installed version; the Brotli decoder's WASM beside the page.
+const ortVersion = JSON.parse(readFileSync(join(root, 'node_modules/onnxruntime-web/package.json'), 'utf8')).version as string;
+const searchBundle = await Bun.build({
+  entrypoints: [join(root, 'site/search-worker.ts')], target: 'browser', format: 'esm', minify: true, sourcemap: 'none',
+  conditions: ['onnxruntime-web-use-extern-wasm'], define: { ORT_VERSION: JSON.stringify(ortVersion) },
+});
+if (!searchBundle.success) throw new AggregateError(searchBundle.logs, 'search worker bundle failed');
+writeFileSync(join(out, 'search-worker.js'), await searchBundle.outputs[0]!.text());
+mkdirSync(join(out, 'vendor/brotli'), { recursive: true });
+cpSync(join(root, 'node_modules/defuss-brotli/dist/decompressor.wasm'), join(out, 'vendor/brotli/decompressor.wasm'));
+
 // The cards, rendered from the package's own specs and doc comments.
 const cards = await catalog(root, (path) => import(join(root, 'src', `${path}.ts`)));
 const { browser, index } = renderBrowser(cards);
+// The search corpus: every card and section (site/search-docs.ts).
+writeFileSync(join(out, 'search.json'), JSON.stringify(searchDocuments(cards, GROUPS, {
+  module: (path) => icon(MODULE_ICONS[path] ?? '', 'dap-search-icon'), section: (id) => icon(SECTION_ICONS[id] ?? '', 'dap-search-icon'),
+})));
 const processors = cards.filter((c) => c.processor).length, tools = cards.length - processors;
 const facts = `<li><b>${processors}</b> audio processors</li><li><b>${tools}</b> analysis processors</li><li><b>${cards.length * 2}</b> live and offline demos</li><li><b>v${pkg.version}</b> GPL-3.0</li>`;
 const css = SHADCN_CSS.map((n) => `<link rel="stylesheet" href="./vendor/shadcn/${file(n, 'css')}" />`).join('\n');

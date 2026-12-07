@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>defuss-audio-processors: every module, live and offline</title>
-<meta name="description" content="Single-purpose audio processors in C, ported to WebAssembly. Try every one in the browser, live in an AudioWorklet or rendered offline, on four example recordings or your microphone." />
+<meta name="description" content="Single-purpose audio processors, originally written in C, ported to WebAssembly. Try every one in the browser, live in an AudioWorklet or rendered offline, on four example recordings or your microphone." />
 <meta name="color-scheme" content="dark light" />
 <script src="./coi.js"></script>
 <link rel="stylesheet" href="./vendor/fonts.css" />
@@ -17,6 +17,7 @@
 <header class="mk-header">
   <div class="mk-header-inner">
     <a class="mk-header-brand" href="#/" data-router-link aria-label="defuss-audio-processors, top of the page"><span class="dap-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="mk-header-name">defuss<b>audio processors</b></span></a>
+    <search class="mk-search-box dap-search" data-variant="expand" title="Search the modules (⌘K)"><form action="#" method="get" role="search"><label class="sr-only" for="dap-search">Search the modules</label><span class="mk-search-box-field"><i data-lucide="search" aria-hidden="true"></i><input class="input" id="dap-search" type="search" name="q" placeholder="Search modules" autocomplete="off" enterkeyhint="search" /><kbd class="kbd">⌘K</kbd></span></form></search>
     <nav class="mk-header-nav" aria-label="Module groups"><ul class="nav-menu-list"><!--INDEX--></ul></nav>
     <div class="mk-header-actions">
       <a class="btn" data-variant="ghost" data-size="icon" href="https://github.com/kyr0/defuss-audio-processors" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub"><svg class="dap-github" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
@@ -62,6 +63,14 @@
   <p><b>defuss-audio-processors</b>, <a href="./LICENSE.txt">GPL-3.0-or-later</a>, source on <a href="https://github.com/kyr0/defuss-audio-processors" rel="noopener">GitHub</a>. The ported synthesizer DSP by Matt Tytel, PFFFT, Spotify's Basic Pitch weights and the other sources are listed in <a href="./THIRD_PARTY.txt">THIRD_PARTY.txt</a>. Page built with defuss-shadcn (its core runtime is defuss-query on defuss-morph), defuss-dom-router, lucide icons and self-hosted fonts, whose licenses ship in <code>vendor/licenses/</code>; the three input recordings are synthesized by <code>scripts/docs-audio.ts</code> through this package's own effects.</p>
 </footer>
 </div>
+<dialog id="dap-command" class="command dap-command" data-filter="none" role="dialog" aria-modal="true" aria-label="Search the modules">
+  <div class="command-content">
+    <div class="command-input-wrapper"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="command-input" type="text" placeholder="Search the modules, or describe what you want to do to a sound…" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Search the modules" /></div>
+    <div class="command-list"></div>
+    <div class="command-empty" hidden>No module found.</div>
+    <p class="dap-search-mode" data-search-mode aria-live="polite"></p>
+  </div>
+</dialog>
 <!--SHADCN_JS-->
 <script type="module" src="./app.js"></script>
 </body>

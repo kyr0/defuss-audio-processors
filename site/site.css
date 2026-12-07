@@ -75,6 +75,22 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .mk-header-name { display: grid; font: 800 1.35rem/1 'Bricolage Grotesque Variable', sans-serif; letter-spacing: -0.02em; }
 .mk-header-name b { color: var(--primary); font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.02em; }
 .mk-header-nav { display: flex; margin-inline-start: auto; }
+/* the search (requested 2026-12-07): an icon that widens on focus, right before the section links; its ⌘K hint shows
+   while it is open */
+.dap-search { margin-inline-start: auto; }
+.dap-search + .mk-header-nav { margin-inline-start: 0; }
+.dap-search .kbd { display: none; }
+/* typing opens the palette at once, so the field needs little room, and the header keeps one line */
+.dap-search[data-variant='expand']:focus-within .input { inline-size: min(13rem, 28vw); }
+.dap-search:focus-within .kbd { display: inline-flex; }
+/* the palette's results: the module's picture, its name over its section and sentence */
+.dap-command .dap-search-item { align-items: center; gap: 0.75rem; text-align: start; }
+.dap-command .dap-search-icon { flex: none; inline-size: 1.75rem; block-size: 1.75rem; }
+.dap-search-text { display: grid; gap: 0.1rem; min-inline-size: 0; }
+.dap-search-text b { font-weight: 600; }
+.dap-search-text small { overflow: hidden; color: var(--muted-foreground); font-size: 0.75rem; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.dap-search-mode { margin: 0; padding: 0.5rem 0.75rem; border-block-start: 1px solid var(--border); color: var(--muted-foreground); font-size: 0.72rem; }
+.dap-search-mode:empty { display: none; }
 .mk-header-nav .nav-menu-list { flex-wrap: wrap; }
 .mk-header-nav .nav-menu-link { font-size: 0.9375rem; font-weight: 500; white-space: nowrap; }
 .mk-header-actions { gap: 0.5rem; }
