@@ -296,7 +296,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
    that shape the sound carry one */
 .envelope .envelope-band-curve[data-off] { stroke: var(--muted-foreground); opacity: 0.3; }
 .envelope .envelope-handle[data-off] { border-color: var(--muted-foreground); background: var(--background); opacity: 0.35; }
-/* a waveshaper's transfer curve (site/transfer.ts): a square plot beside the knobs */
+/* a waveshaper's transfer curve (src/ui/transfer.ts): a square plot beside the knobs */
 .dap-transfer-figure { max-width: 15rem; }
 .dap-transfer { width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); }
 .dap-transfer-grid { fill: none; stroke: var(--border); stroke-width: 1; }

@@ -371,6 +371,26 @@
     "./ui/filters/formant_filter": {
       "types": "./dist/ui/filters/formant_filter.d.ts",
       "import": "./dist/ui/filters/formant_filter.js"
+    },
+    "./ui/effects/adaa_saturate": {
+      "types": "./dist/ui/effects/adaa_saturate.d.ts",
+      "import": "./dist/ui/effects/adaa_saturate.js"
+    },
+    "./ui/effects/reverb": {
+      "types": "./dist/ui/effects/reverb.d.ts",
+      "import": "./dist/ui/effects/reverb.js"
+    },
+    "./ui/transfer": {
+      "types": "./dist/ui/transfer.d.ts",
+      "import": "./dist/ui/transfer.js"
+    },
+    "./ui/units": {
+      "types": "./dist/ui/units.d.ts",
+      "import": "./dist/ui/units.js"
+    },
+    "./ui/utilities/mixer": {
+      "types": "./dist/ui/utilities/mixer.d.ts",
+      "import": "./dist/ui/utilities/mixer.js"
     }
   },
   "files": [

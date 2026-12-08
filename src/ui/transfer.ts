@@ -3,7 +3,7 @@
  * each level's output read at the end of its hold, so drive, knee, ceiling, output and mix all show as the module
  * applies them. VERIFIED: a 2026-12-06 probe found clipper, adaa_saturate and distortion settled on their static curve
  * within half of a 2048-sample hold; tests/site/transfer.test.ts checks adaa_saturate's tanh curve. */
-import type { Processor } from 'defuss-audio-processors';
+import type { Processor } from '../processor.ts';
 
 /** The input span drawn, plus and minus: past full scale, where the shaping happens. */
 export const SPAN = 1.5;

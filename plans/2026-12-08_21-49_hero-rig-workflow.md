@@ -173,7 +173,7 @@ One owner per concern. Every other module asks the owner through its API.
 ## Milestones
 
 - [x] P0 Probes: recorded above. Device labels stay UNKNOWN for real browsers; the design covers both cases.
-- [ ] P1 Foundation and pilot. In order:
+- [x] P1 Foundation and pilot (2026-12-08; the views of reverb, adaa_saturate, mixer and formant_filter in `src/ui/<group>/`, `tests/ui/views.test.ts`). In order:
   1. [x] (2026-12-08: 74 of 74 cards equal, `tmp/migration/compare.ts`) Move the card markup builders and their tables from `site/catalog.ts`, `site/layouts.ts`, `site/beats.ts` and
      `site/pads.ts` into `src/ui/` as TSX: `Knob`, `Controls` (rack and events), `Screens`, `RoutingRow`, `XYPad` and
      `ModuleView`. `renderCard` then renders the body from `ModuleView` through `defuss/server`.

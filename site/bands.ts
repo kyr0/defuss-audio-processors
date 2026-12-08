@@ -8,7 +8,7 @@
  * VERIFIED: tests/site/bands.test.ts checks the ranges for each module; Playwright screenshots (2026-12-07) showed the
  * exciter's two overlapping columns from 1.5 and 3 kHz and the parametric EQ preset's cut, bell and shelf. */
 import { PARAMETRIC_EQ_TYPES } from 'defuss-audio-processors/effects/parametric_eq';
-import { eqQ, noteHz } from './units.ts';
+import { eqQ, noteHz } from 'defuss-audio-processors/ui/units';
 
 export type Band = readonly [lo: number, hi: number];
 

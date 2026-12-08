@@ -12,11 +12,13 @@ import { Knob } from 'defuss-audio-processors/ui/knob';
 import { ModuleView } from 'defuss-audio-processors/ui/module-view';
 import { html } from './ssr.ts';
 import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
-import { transferMarkup } from './transfer.ts';
+import { transferMarkup } from 'defuss-audio-processors/ui/transfer';
 import { Steps } from 'defuss-audio-processors/ui/pads';
 import { Figures as FormantFigures } from 'defuss-audio-processors/ui/filters/formant_filter';
+import { Figures as ReverbFigures } from 'defuss-audio-processors/ui/effects/reverb';
+import { Figures as SaturatorFigures } from 'defuss-audio-processors/ui/effects/adaa_saturate';
 import { pointsMarkup } from './points.ts';
-import { resonanceDb } from './units.ts';
+import { resonanceDb } from 'defuss-audio-processors/ui/units';
 import { highlighter } from './highlight.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
 
@@ -209,7 +211,9 @@ function extras(card: Card): string {
       return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>A drum hit's level before (input) and after (output) the shaper at the current settings, peaks per 5 ms from -48 dB: attack lifts or cuts the start, sustain the tail</figcaption></figure>`;
     case 'modulators/synth_lfo': case 'modulators/random_lfo':
       return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the output after a note starts, both channels, rendered at the current settings</figcaption></figure>`;
-    case 'effects/clipper': case 'effects/adaa_saturate':
+    case 'effects/adaa_saturate':
+      return html(SaturatorFigures());
+    case 'effects/clipper':
       return `<figure class="dap-curve dap-transfer-figure">${transferMarkup('Transfer curve')}<figcaption>Output against input from -1.5 to 1.5, full scale marked, the straight line dashed: the module's curve at its settings, measured from held levels</figcaption></figure>`;
     case 'effects/sidechain_compressor':
       return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="Compressor curve">${source({ threshold: -24, ratio: 4, knee: 6, makeup: 0, attack: 0.002, release: 0.15 })}</div><figcaption>Output level against the detector's level: drag the threshold (up and down sets the knee) and the ratio; makeup lifts the curve</figcaption></figure></div>`;
@@ -218,9 +222,7 @@ function extras(card: Card): string {
     case 'effects/parametric_eq':
       return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-measured-response aria-label="Equalizer response">${source({ bands: Array.from({ length: 8 }, (_, k) => ({ id: `b${k + 1}`, label: `Band ${k + 1}`, type: 'peaking', frequency: 100 * 2 ** k, gain: 0, Q: 0.7071, on: false })) })}</div><figcaption>The equalizer's own response, measured from an impulse; a handle per band: drag for frequency and gain, the wheel sets Q</figcaption></figure>${tabs('Band to edit', Array.from({ length: 8 }, (_, k) => `Band ${k + 1}`))}`;
     case 'effects/reverb':
-      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Reverb filters">${source({ bands: [
-        { id: 'preLow', label: 'Low cut', type: 'highpass', frequency: 20, Q: 0, slope: 12 }, { id: 'preHigh', label: 'High cut', type: 'lowpass', frequency: 16000, Q: 0, slope: 12 },
-        { id: 'low', label: 'Low damping', type: 'lowshelf', frequency: 20, gain: 0 }, { id: 'high', label: 'High damping', type: 'highshelf', frequency: 6000, gain: -1 }] })}</div><figcaption>The input filter (low and high cut) and the damping shelves, drawn as standard filters: their settings and shapes, not the reverb's response; drag them</figcaption></figure>`;
+      return html(ReverbFigures({ id }));
     case 'effects/gate':
       return levelChange(card);
     case 'utilities/peak_meter':

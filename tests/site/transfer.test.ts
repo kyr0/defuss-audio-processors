@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { adaaSaturate } from '../../src/effects/adaa_saturate.ts';
 import { clipper } from '../../src/effects/clipper.ts';
-import { LEVELS, measureTransfer } from '../../site/transfer.ts';
+import { LEVELS, measureTransfer } from '../../src/ui/transfer.ts';
 import { SR } from '../dsp.ts';
 
 const worst = (out: Float64Array, f: (x: number) => number) => Math.max(...LEVELS.map((x, i) => Math.abs(out[i]! - f(x))));

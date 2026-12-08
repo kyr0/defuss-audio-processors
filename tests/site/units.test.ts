@@ -1,7 +1,7 @@
 // The unit conversions between the modules' parameters and the envelope views (site/units.ts), requested with the
 // interactive views on 2026-12-05 (plans/2026-12-05_22-48_card-ux.md, Contracts).
 import { describe, expect, test } from 'bun:test';
-import { db, eqQ, eqResonance, hzNote, noteHz, undb } from '../../site/units.ts';
+import { db, eqQ, eqResonance, hzNote, noteHz, undb } from '../../src/ui/units.ts';
 
 describe('site units', () => {
   test('MIDI notes and Hz: A4 is 440 Hz, an octave doubles, and the pair round trips', () => {

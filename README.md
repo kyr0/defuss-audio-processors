@@ -433,7 +433,8 @@ The channels are copied on the main thread and their buffers transferred, so the
 - `ui/bind`: `bindModuleView(root, host)` wires the rendered view to a host with `set(name, value)` and `send(name, value)`, which plays the module where the app runs it.
 - `ui/pads`: the XY pad (`XYPad`, `bindXYPad`: any two parameters over their ranges, corner labels that can follow other parameters) and the step grid (`Steps`, `bindSteps`).
 - `ui/draw`: the screens' spectrum, waveform, series and heat map drawing.
-- `ui/filters/formant_filter`: a module's own view, tied to its processor (`processor`), with its figures (`Figures`, the vowel pad) and their binder (`bind`).
+- `ui/<group>/<module>`: a module's own view, tied to its processor (`processor`), with its figures (`Figures`) and their binder (`bind`): `ui/filters/formant_filter` (the vowel on the XY pad), `ui/effects/reverb` (its input filter and damping shelves on a filter chart that sets the knobs), `ui/effects/adaa_saturate` (its transfer curve, measured through the module) and `ui/utilities/mixer` (its controls only).
+- `ui/transfer` and `ui/units`: the transfer-curve measurement and drawing, and the unit conversions (MIDI notes and Hz, dB) the views use.
 
 ```ts
 import { renderSync, renderToString } from 'defuss/server';

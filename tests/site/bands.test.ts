@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { affectedBands, bell, crossoverBands } from '../../site/bands.ts';
-import { noteHz } from '../../site/units.ts';
+import { noteHz } from '../../src/ui/units.ts';
 
 const close = (a: readonly number[], b: readonly number[]) => a.every((v, i) => Math.abs(v / b[i]! - 1) < 1e-9);
 

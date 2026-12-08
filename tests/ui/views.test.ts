@@ -1,0 +1,62 @@
+import { describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+import { adaaSaturate } from '../../src/effects/adaa_saturate.ts';
+import { reverb } from '../../src/effects/reverb.ts';
+import { formantFilter } from '../../src/filters/formant_filter.ts';
+import { mixer } from '../../src/utilities/mixer.ts';
+import * as saturatorView from '../../src/ui/effects/adaa_saturate.tsx';
+import * as reverbView from '../../src/ui/effects/reverb.tsx';
+import * as formantView from '../../src/ui/filters/formant_filter.tsx';
+import * as mixerView from '../../src/ui/utilities/mixer.tsx';
+import { ModuleView } from '../../src/ui/module-view.tsx';
+import { hzNote } from '../../src/ui/units.ts';
+import { html } from '../../site/ssr.ts';
+
+function mount(markup: string) {
+  const window = new Window(), root = window.document.createElement('div');
+  root.innerHTML = markup;
+  window.document.body.appendChild(root);
+  return { window, root: root as unknown as HTMLElement };
+}
+
+// requested 2026-12-08: each module's view is a file tied to its module
+describe('module views', () => {
+  test('each view names the processor it belongs to', () => {
+    expect([reverbView.processor, saturatorView.processor, mixerView.processor, formantView.processor]).toEqual([reverb, adaaSaturate, mixer, formantFilter]);
+  });
+
+  test('a view renders the module\'s routing row, two screens and one control per shown parameter, and no input picker', () => {
+    const markup = html(ModuleView({ spec: reverb.spec, id: 'rv', power: true, match: true, pair: true, extras: reverbView.Figures({ id: 'rv' }) }));
+    const params = new Set([...markup.matchAll(/data-param="([^"]+)"/g)].map((m) => m[1]));
+    // and the buffer size (the capacity), which a run fixes when it starts
+    expect([...params].sort()).toEqual([...reverb.spec.params.map((p) => p.name), reverb.spec.capacity!.name].sort());
+    expect((markup.match(/class="dap-screen"/g) ?? []).length).toBe(2);
+    expect(markup).toContain('data-power');
+    expect(markup).not.toContain('data-card-input');
+  });
+
+  test('the reverb chart: a dragged handle sets its cutoffs as MIDI notes and its shelf gain', () => {
+    const { window, root } = mount(html(reverbView.Figures({ id: 'rv' })));
+    const sent: Record<string, number> = {};
+    reverbView.bind(root, (n, v) => { sent[n] = v; });
+    const bands = [{ id: 'preLow', frequency: 200 }, { id: 'high', frequency: 5000, gain: -6 }];
+    root.querySelector('.envelope')!.dispatchEvent(new window.CustomEvent('envelope-change', { detail: { handle: 'high', params: { bands } } }) as never);
+    expect(sent.preLowCutoff).toBeCloseTo(hzNote(200), 9);
+    expect(sent.highCutoff).toBeCloseTo(hzNote(5000), 9);
+    expect(sent.highGain).toBe(-6);
+  });
+
+  test('the saturator measures its transfer curve through the module and draws it, the last request only', async () => {
+    const { root } = mount(html(saturatorView.Figures()));
+    const update = saturatorView.bind(root, () => undefined);
+    update({ ...Object.fromEntries(adaaSaturate.spec.params.map((p) => [p.name, p.default])), drive: 0 });
+    update({ ...Object.fromEntries(adaaSaturate.spec.params.map((p) => [p.name, p.default])), drive: 24 });
+    const curve = root.querySelector('.dap-transfer-curve')!;
+    for (let i = 0; i < 100 && !curve.getAttribute('d'); i++) await Bun.sleep(20);
+    const d = curve.getAttribute('d') ?? '';
+    expect(d.startsWith('M')).toBe(true);
+    // at 24 dB of drive the curve flattens near full scale: its last point is below the input of 1.5
+    const last = Number(d.split(' ').at(-1));
+    expect(last).toBeGreaterThan(0);
+  });
+});

@@ -17,16 +17,18 @@ import { series, spectrum } from 'defuss-audio-processors/ui/draw';
 import { affectedBands, crossoverBands } from './bands.ts';
 import { draw as drawResponse, drawLevels, measure } from './response.ts';
 import { compressorCurve } from './curves.ts';
-import { drawTransfer, measureTransfer } from './transfer.ts';
+import { drawTransfer, measureTransfer } from 'defuss-audio-processors/ui/transfer';
 import { bindModuleView, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
 import { bind as bindFormant } from 'defuss-audio-processors/ui/filters/formant_filter';
+import { bind as bindReverb } from 'defuss-audio-processors/ui/effects/reverb';
+import { bind as bindSaturator } from 'defuss-audio-processors/ui/effects/adaa_saturate';
 
-/** The modules whose view has a pad of its own (src/ui/<path>.tsx `bind`). */
-const PADS: Record<string, typeof bindFormant> = { 'filters/formant_filter': bindFormant };
+/** The modules whose view binds figures of its own (src/ui/<path>.tsx `bind`): a pad, a chart, a measured curve. */
+const PADS: Record<string, typeof bindFormant> = { 'filters/formant_filter': bindFormant, 'effects/reverb': bindReverb, 'effects/adaa_saturate': bindSaturator };
 import { bindPoints } from './points.ts';
 import { tapeSpeed, transientHit, shaperCurve } from './previews.ts';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
-import { db, dbResonance, eqQ, eqResonance, hzNote, noteHz, resonanceDb, undb } from './units.ts';
+import { db, dbResonance, eqQ, eqResonance, hzNote, noteHz, resonanceDb, undb } from 'defuss-audio-processors/ui/units';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
 const SVF_TYPES = ['lowpass', 'highpass', 'bandpass', 'notch', 'allpass', 'peaking', 'lowshelf', 'highshelf'];
@@ -169,7 +171,7 @@ export class ProcessorCard extends Card {
    * response under a view whose curve, the browser's biquads, differs from it (site/response.ts), and a waveshaper's
    * transfer curve (site/transfer.ts). */
   private measureResponse(tries = 20): void {
-    const view = this.el.querySelector<HTMLElement>('[data-measured-response]'), transfer = this.el.querySelector<SVGSVGElement>('svg.dap-transfer');
+    const view = this.el.querySelector<HTMLElement>('[data-measured-response]'), transfer = PADS[this.path] ? null : this.el.querySelector<SVGSVGElement>('svg.dap-transfer'); // a view that binds its curve measures it
     const shape = this.el.querySelector<HTMLCanvasElement>('canvas[data-shape]');
     if (!view && !transfer && !shape) return;
     clearTimeout(this.measuring);
@@ -304,14 +306,6 @@ export class ProcessorCard extends Card {
           { id: 'dyn', label: 'Dynamic', type, frequency: p.frequency, gain: p.gain! + p.range!, Q: p.q }] });
         break;
       }
-      case 'effects/reverb':
-        env.params(el()!, { bands: [
-          { id: 'preLow', label: 'Low cut', type: 'highpass', frequency: noteHz(p.preLowCutoff!), Q: 0, slope: 12 },
-          { id: 'preHigh', label: 'High cut', type: 'lowpass', frequency: noteHz(p.preHighCutoff!), Q: 0, slope: 12 },
-          { id: 'low', label: 'Low damping', type: 'lowshelf', frequency: noteHz(p.lowCutoff!), gain: p.lowGain },
-          { id: 'high', label: 'High damping', type: 'highshelf', frequency: noteHz(p.highCutoff!), gain: p.highGain },
-        ] });
-        break;
       case 'effects/multiband_compressor': {
         for (const b of ['low', 'band', 'high']) {
           const r = p[`${b}UpperRatio`]!;
@@ -403,13 +397,6 @@ export class ProcessorCard extends Card {
         this.selectGroup(id === 'dyn' ? 'Dynamics' : 'Band');
         break;
       }
-      case 'effects/reverb':
-        for (const b of bands) {
-          if (b.id === 'preLow') set('preLowCutoff', hzNote(b.frequency));
-          if (b.id === 'preHigh') set('preHighCutoff', hzNote(b.frequency));
-          if (b.id === 'low' || b.id === 'high') { set(`${b.id}Cutoff`, hzNote(b.frequency)); set(`${b.id}Gain`, b.gain); }
-        }
-        break;
       case 'effects/multiband_compressor': {
         const b = /-(low|band|high)$/.exec(view.id)?.[1];
         if (!b) break;
