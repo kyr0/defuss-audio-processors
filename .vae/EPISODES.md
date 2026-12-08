@@ -250,3 +250,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-07T15:17:06Z s=4f09d0b7 FINDING site/index.html learn=none: Copy edit.
 2026-12-07T15:41:34Z s=4f09d0b7 FINDING scripts/build-docs.ts, THIRD_PARTY.txt, site/licenses/onnxruntime-web.txt, package.json, bun.lock learn=none: Build output checked.
 2026-12-07T18:11:34Z s=4f09d0b7 FINDING site/processor-card.ts live/offline modulator, follower, split, delay_line, pitch, steps, value, meter learn=none: a canvas look is not mechanically checkable beyond the e2e drawn-canvas check; the e2e delay-line check now measures dry sound in the first 1.2 s at a 1.5 s del
+2026-12-08T22:49:34Z s=4f09d0b7 FINDING src/ui/module-view.tsx Raw learn=none: layout is checked by screenshots, not mechanically; the wrapper goes away as P3 moves the figures

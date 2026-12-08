@@ -5,8 +5,8 @@
  * VERIFIED: tests/site/pulse.test.ts renders the saw through its module with these events. */
 import type { ParamEvent } from 'defuss-audio-processors';
 
-/** The cards that get the switch. */
-export const OSCILLATORS: ReadonlySet<string> = new Set(['sine', 'saw', 'triangle', 'square']);
+/** The cards that get the switch (src/ui/config.ts). */
+export { OSCILLATORS } from 'defuss-audio-processors/ui/config';
 export const STEP = 0.25, GATE = 0.15;
 /** Semitones above the note knob, one per step: root, fifth, octave, fifth, third, sixth, tenth, sixth. */
 const ARPEGGIO = [0, 7, 12, 7, 4, 9, 16, 9];

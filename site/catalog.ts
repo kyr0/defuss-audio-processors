@@ -7,16 +7,18 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParamSpec, Processor } from '../src/index.ts';
-import { BEAT_LENGTHS, BEATS } from './beats.ts';
+import { controls as moduleControls } from 'defuss-audio-processors/ui/controls';
+import { Knob } from 'defuss-audio-processors/ui/knob';
+import { ModuleView } from 'defuss-audio-processors/ui/module-view';
+import { html } from './ssr.ts';
 import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
-import { groups, shortName } from './layouts.ts';
 import { transferMarkup } from './transfer.ts';
-import { stepsMarkup, xyMarkup } from './pads.ts';
+import { Steps } from 'defuss-audio-processors/ui/pads';
+import { Figures as FormantFigures } from 'defuss-audio-processors/ui/filters/formant_filter';
 import { pointsMarkup } from './points.ts';
 import { resonanceDb } from './units.ts';
 import { highlighter } from './highlight.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
-import { OSCILLATORS } from './pulse.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
@@ -71,94 +73,6 @@ const KINDS: Record<string, Kind> = {
   peak_meter: 'meter', loudness_meter: 'meter', yin: 'meter', correlation_meter: 'meter',
   linkwitz_riley_filter: 'split', loudness_match: 'match',
 };
-
-/** Modulators whose card plays an event pattern, offline and live (site/processor-card.ts, pattern()). */
-export const PATTERNED: ReadonlySet<string> = new Set(['envelope', 'synth_lfo', 'random_lfo', 'trigger_random', 'portamento_slope']);
-
-/** Parameters a card does not show: synth_lfo's custom shape is drawn by customShape events, not knobs. */
-const HIDDEN: Record<string, readonly string[]> = {
-  synth_lfo: ['customPoints', 'customIndex', 'customX', 'customY', 'customPower', 'customSmooth'],
-  volume_shaper: ['customPoints', 'customIndex', 'customX', 'customY', 'customPower', 'customSmooth'],
-  // its card plays a melody that sends the triggers (site/demos.ts)
-  legato_filter: ['trigger'],
-  // its card shows one knob per type instead, each in that type's unit (site/distortion-modes.ts)
-  distortion: ['drive'],
-  // the default pattern has 16 steps; 16 more knobs would crowd the card, and stepPattern() sets them in code
-  step_gate: Array.from({ length: 16 }, (_, k) => `step${k + 17}`),
-  // its card feeds it no input, so its value drives it (the input is for a parameter_producer, in code)
-  interpolator: ['source'],
-  // the card fills four slots
-  mixer: ['in5', 'in6', 'in7', 'in8'],
-  // the envelope editor sets the points (site/points.ts)
-  parameter_producer: ['points', ...Array.from({ length: 16 }, (_, k) => [`point${k + 1}Time`, `point${k + 1}Value`, `point${k + 1}Curve`]).flat()],
-};
-
-/** Parameters that are events, not settings: a button sends them. */
-const EVENTS: Record<string, { label: string; value: number; hold?: boolean }[]> = {
-  gate: [{ label: 'Gate', value: 1, hold: true }],
-  noteOn: [{ label: 'Note on', value: 1 }],
-  kill: [{ label: 'Kill', value: 1 }],
-  trigger: [{ label: 'Note on', value: 2 }, { label: 'Note off', value: 5 }],
-  restart: [{ label: 'Restart', value: 1 }],
-  // volume_shaper: beat 0 of the bar now, as a host sends it at a bar line
-  position: [{ label: 'Sync', value: 0 }],
-};
-/** The events an effect's card shows as buttons. */
-const EFFECT_EVENTS = new Set(['position']);
-
-/** Starting values that make a module audible on the example recordings; the knobs reset (double click) to the
- * spec's defaults. */
-const PRESETS: Record<string, Record<string, number>> = {
-  // the interpolator's static value in, as requested (2026-12-07: "a static value fed in (e.g. 33)")
-  interpolator: { value: 33, time: 0.5 },
-  // a range of MIDI notes, so the values are heard: C3, G3, D4, A4 in fifths
-  arp: { from: 48, to: 72, step: 7 }, parameter_producer: { from: 48, to: 72, step: 7 },
-  // the song in stereo and the voice in mono over it; the groove and the phase trap wait
-  mixer: { in1: 2, in3: 1 },
-  adaa_saturate: { drive: 6 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -24, hysteresis: 3, hold: 0.01, release: 0.05 },
-  reverb: { wet: 0.35, decay: 2.5 }, plate: { decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
-  svf_filter: { cutoff: 800, resonance: 0.6 }, ladder_filter: { cutoff: 800, resonance: 0.6 }, sallen_key_filter: { cutoff: 800, resonance: 0.6 },
-  dirty_filter: { cutoff: 800, resonance: 0.6 }, diode_filter: { cutoff: 800, resonance: 0.6 }, onepole_filter: { cutoff: 500 },
-  trapezoidal_svf: { cutoff: 800, q: 2 }, equalizer: { lowGain: 6, bandGain: 6, highGain: 4 },
-  envelope: { attack: 0.02, decay: 0.4, sustain: 0.4, release: 0.5 }, random_lfo: { sync: 0, frequency: 8 }, portamento_slope: { time: 0.3, notesHeld: 2, target: 67 },
-  noise: { level: -24 },
-  // The EDM modules, with the settings their authors measured on these recordings (the units' handoffs, 2026-12-05).
-  sidechain_compressor: { threshold: -30, ratio: 10, attack: 0.002, release: 0.15 },
-  transient_shaper: { attack: 0.7, sustain: -0.5, output: -6 },
-  envelope_follower: { attack: 0.002, release: 0.15, low: -40, high: -6, invert: 1 },
-  dynamic_eq: { type: 2, frequency: 4000, q: 0.707, threshold: -40, ratio: 10, range: -18, attack: 0.001, release: 0.1, detectorFrequency: 8000, detectorQ: 1 },
-  parametric_eq: { b1Type: 4, b1Frequency: 80, b3Type: 1, b3Gain: -6, b3Q: 1.4, b6Type: 1, b6Gain: 8, b6Q: 2, b7Type: 3, b7Gain: 6 },
-  clipper: { drive: 12, knee: 0.3 },
-  // the voice from 1.5 kHz at full drive and amount: the keys hold -61 dBFS RMS above 3 kHz, too little to excite audibly;
-  // this raises the voice's content above 8 kHz by 6.2 dB at the 2x default (5.8 dB at 1x; measured 2026-12-06, the user's choice)
-  exciter: { frequency: 1500, amount: 1, drive: 24, even: 0.5 },
-  // wide highs over a narrow low-mid and a mono bass, the usual master imaging
-  stereo_imager: { width: 1, monoBelow: 120, lowWidth: 0.5, highWidth: 1.6, lowCrossover: 250, highCrossover: 4000 },
-  // measured on the keys with the groove as key (tmp/carve.ts of the q-dynamics unit): -8.1 dB below 200 Hz in kick beats
-  sidechain_eq: { frequency: 150, q: 0.7, range: -12, threshold: -30, ratio: 10, release: 0.1, detectorFrequency: 130, detectorQ: 4 },
-  // the keys are 100 BPM with chords from frame 0: the duck pumps them on every beat
-  volume_shaper: { bpm: 100 },
-  frequency_shifter: { shift: 4, mix: 0.5, feedback: 0.6, spread: 1 },
-  tape_stop: { stopTime: 1, startTime: 0.5 },
-  stutter: { bpm: 100, division: 3, pitch: 1 },
-  pitch_shifter: { semitones: 12 },
-};
-
-/** Parameters a module reads for one value of another only: the card shows their control while that value is set. */
-const WHEN: Record<string, Record<string, [string, number]>> = { noise: { density: ['color', 5] } };
-
-/** Whole-number parameters (voice counts, MIDI notes, seeds), by name in every module and by module where the name
- * also stands for a fraction elsewhere (synth_lfo's stereo is a phase offset, step_gate's a step count). */
-const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits']);
-const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'] };
-
-/** Solo and listen modes: a parameter value that plays one part of the signal (the imager's mid or side, the dynamic
- * EQ's detector band) on purpose at that part's own level. Match loudness would undo the level difference that the
- * mode exists to show, so site/routing.ts pauses the match while one is selected (decided 2026-12-06,
- * plans/2026-12-06_17-57_sound-controls-speed.md: on the keys the imager's mid and side played 1.4 dB apart with the
- * match on). The control carries the values as data-solo. */
-const SOLO: Record<string, Record<string, readonly number[]>> = { stereo_imager: { output: [1, 2] }, dynamic_eq: { listen: [1] }, sidechain_eq: { listen: [1] },
-  clipper: { delta: [1] }, exciter: { listen: [1] } };
 
 /** Cards that start on a recording of their own, each with its own input picker: time effects and the gate need short
  * sounds with silence between, which the dense page recordings lack; the drum effects and the tempo detector need a
@@ -236,100 +150,19 @@ export async function catalog(root: string, load: (path: string) => Promise<Reco
   return cards.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.name.localeCompare(b.name));
 }
 
-/** The knob attributes for a parameter: its scale and readout from its unit and range. */
-export function knobStyle(p: ParamSpec, integer = INTEGER.has(p.name)): { scale: string; format: string; unit: string; exponent?: number; step: string; origin?: number } {
-  const step = integer ? '1' : 'any';
-  const span = p.min > 0 && p.max / p.min >= 50;
-  const origin = p.min < 0 && p.max > 0 ? 0 : undefined;
-  switch (p.unit) {
-    case 'Hz': return { scale: span ? 'exponential' : 'linear', format: 'si', unit: 'Hz', step };
-    case 'note': return { scale: 'linear', format: 'note', unit: '', step };
-    case 's': return p.min > 0 && span ? { scale: 'exponential', format: 'time', unit: '', step } : { scale: 'power', exponent: 3, format: 'time', unit: '', step };
-    // Levels and thresholds over 60 dB or more: the useful settings sit near 0 dB, so the turn is finer there.
-    case 'dB': case 'dBTP': return /^(threshold|range|ceiling|level)$/.test(p.name) && p.max - p.min >= 60
-      ? { scale: 'power', exponent: 0.5, format: 'signed', unit: p.unit, step }
-      : { scale: 'linear', format: 'signed', unit: p.unit, step, origin };
-    case 'semitone': case 'semitones': case 'st': return { scale: 'linear', format: 'signed', unit: 'st', step, origin };
-    case 'bpm': return { scale: 'exponential', format: 'number', unit: 'BPM', step };
-    case 'ms': return { scale: 'linear', format: 'number', unit: 'ms', step };
-    case '×': return { scale: 'exponential', format: 'number', unit: '×', step };
-  }
-  if (p.min === 0 && p.max === 1) return { scale: 'linear', format: 'percent', unit: '', step };
-  return { scale: span ? 'exponential' : 'linear', format: 'number', unit: '', step, origin };
-}
-
-const label = (name: string) => name.replace(/([a-z])([A-Z0-9])/g, '$1 $2').toLowerCase();
-
-function knob(id: string, p: ParamSpec, size: string, extra = '', value = p.default, integer?: boolean, text = label(p.name)): string {
-  const s = knobStyle(p, integer), inputId = `${id}-${p.name}`;
-  const attrs = [
-    `class="knob"`, size && `data-size="${size}"`, `data-scale="${s.scale}"`, `data-format="${s.format}"`,
-    s.unit && `data-unit="${s.unit}"`, s.exponent && `data-exponent="${s.exponent}"`, s.origin !== undefined && `data-origin="${s.origin}"`,
-    `data-default="${p.default}"`, s.step === '1' && p.max - p.min <= 48 && 'data-ticks', extra,
-  ].filter(Boolean).join(' ');
-  return `<div ${attrs}><input class="knob-input" type="range" id="${inputId}" name="${p.name}" data-param="${p.name}" min="${p.min}" max="${p.max}" step="${s.step}" value="${value}" /><label class="knob-label" for="${inputId}">${esc(text)}</label><output class="knob-value" for="${inputId}">${value}</output></div>`;
-}
-
-/** One control per parameter: a knob, a select for an enum, a switch for off|on, buttons for events, a number field
- * for a seed. */
+/** A card's rack and events as markup (src/ui/controls.tsx), for the tests that read them. */
 export function controls(card: Card): { rack: string; events: string } {
-  const spec = card.processor!.spec, id = card.path.replace('/', '-');
-  const shown = spec.params.filter((p) => !HIDDEN[spec.name]?.includes(p.name));
-  const size = shown.length > 8 ? 'sm' : '';
-  const control = new Map<string, string>(), events: string[] = [], preset = PRESETS[spec.name] ?? {};
-  const text = (name: string) => label(shortName(spec.name, name));
-  for (const p of shown) {
-    const start = preset[p.name] ?? p.default;
-    const ev = EVENTS[p.name];
-    // an effect's parameters share names with the generators' events (stutter's gate is a length), so an effect gets
-    // only the events named for effects
-    if (ev && (card.kind !== 'effect' || EFFECT_EVENTS.has(p.name)) && card.kind !== 'meter') {
-      for (const e of ev)
-        events.push(`<button class="btn" data-variant="secondary" data-size="sm" type="button" data-event="${p.name}" data-value="${e.value}"${e.hold ? ' data-hold' : ''}>${e.label}</button>`);
-      continue;
-    }
-    const inputId = `${id}-${p.name}`;
-    const solo = SOLO[spec.name]?.[p.name], soloAttr = solo ? ` data-solo="${solo.join(',')}"` : '';
-    if (p.values && p.values.length === 2 && /^(off|standby)$/.test(p.values[0]!)) {
-      control.set(p.name, `<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${inputId}" data-param="${p.name}"${soloAttr}${start ? ' checked' : ''} /><label for="${inputId}">${esc(text(p.name))}</label></div>`);
-    } else if (p.values) {
-      const options = p.values.map((v, i) => `<option value="${i}"${i === start ? ' selected' : ''}>${esc(v)}</option>`).join('');
-      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">${esc(text(p.name))}</label><select class="select" data-size="sm" id="${inputId}" data-param="${p.name}"${soloAttr}>${options}</select></div>`);
-    } else if (NUMBER_FIELDS[spec.name]?.includes(p.name)) {
-      // a value typed in, not turned: the interpolator's target spans ±1,000,000
-      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">${esc(text(p.name))}</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="${p.name}" min="${p.min}" max="${p.max}" step="any" value="${start}" /></div>`);
-    } else if (p.name === 'seed') {
-      control.set(p.name, `<div class="dap-field"><label class="label" for="${inputId}">seed</label><input class="input" data-size="sm" type="number" id="${inputId}" data-param="seed" min="${p.min}" max="${p.max}" step="1" value="${p.default}" /></div>`);
-    } else {
-      const when = WHEN[spec.name]?.[p.name];
-      const beats = BEATS[spec.name]?.includes(p.name)
-        ? `<div class="dap-field"><label class="label" for="${inputId}-beats">${esc(text(p.name))} in beats</label><select class="select" data-size="sm" id="${inputId}-beats" data-beats="${p.name}"><option value="">free (seconds)</option>${BEAT_LENGTHS.map(([t, b]) => `<option value="${b}">${t}</option>`).join('')}</select></div>`
-        : '';
-      control.set(p.name, knob(id, p, size, when ? `data-when="${when[0]}=${when[1]}"` : '', start, INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name), text(p.name)) + beats);
-    }
-  }
-  // The controls in their groups (site/layouts.ts): a titled fieldset each, or the bare controls for one untitled group.
-  const rack = groups(spec.name, [...control.keys()]).map((g) => g.title
-    ? `<fieldset class="dap-group" data-group="${esc(g.title)}"><legend>${esc(g.title)}</legend>${g.params.map((n) => control.get(n)).join('')}</fieldset>`
-    : g.params.map((n) => control.get(n)).join(''));
-  // sample_source sizes its capacity to the sample it gets; the others show theirs.
-  if (spec.capacity && spec.name !== 'sample_source') {
-    const c = spec.capacity;
-    const buffer = knob(id, { name: c.name, default: c.default, min: 0, max: c.max, unit: 's' }, size, 'data-capacity title="Buffer size, fixed when a run starts"');
-    rack.push(rack.some((g) => g.startsWith('<fieldset')) ? `<fieldset class="dap-group"><legend>Buffer</legend>${buffer}</fieldset>` : buffer);
-  }
-  // The oscillators play a pulsed note pattern by default, a steady tone with this switch off (site/pulse.ts).
-  if (OSCILLATORS.has(spec.name))
-    events.push(`<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${id}-auto" data-auto checked /><label for="${id}-auto">pattern pulsed</label></div>`);
-  // Live, these cards play Render's event pattern too, until this switch stops it (site/processor-card.ts).
-  if (events.length && PATTERNED.has(spec.name))
-    events.push(`<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id="${id}-auto" data-auto checked /><label for="${id}-auto">play the pattern live</label></div>`);
-  return { rack: rack.join(''), events: events.join('') };
+  const { rack, events } = moduleControls({ spec: card.processor!.spec, id: card.path.replace('/', '-'), kind: card.kind });
+  return { rack: rack.map(html).join(''), events: events.map(html).join('') };
 }
+
+/** A knob's markup for the figures still built as strings here (src/ui/knob.tsx). */
+const knob = (id: string, param: ParamSpec, size: string, extra = '', value = param.default, integer?: boolean, text?: string) =>
+  html(Knob({ id, param, size, attrs: extra ? { [extra]: true } : {}, value, integer, text }));
 
 /** An envelope's parameters as its markup holds them. */
 const source = (params: object) => `<script type="application/json" class="envelope-source">${JSON.stringify(params)}</script>`;
-/** Tabs over a card's groups (site/layouts.ts titles): one group shows at a time, the first at start; the card's other
+/** Tabs over a card's groups (src/ui/layouts.ts titles): one group shows at a time, the first at start; the card's other
  * groups stay (site/processor-card.ts, selectGroup). */
 const tabs = (label: string, titles: readonly string[]) =>
   `<div class="toggle-group dap-band-select" role="group" aria-label="${label}" data-type="single" data-variant="outline" data-size="sm" data-band-select>${titles.map((t, k) => `<button class="toggle" type="button" aria-pressed="${k === 0}" value="${t}">${t}</button>`).join('')}</div>`;
@@ -357,7 +190,7 @@ function extras(card: Card): string {
     case 'filters/sallen_key_filter': case 'filters/phaser_filter': case 'filters/comb_filter':
       return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Filter response">${source({ bands: [{ id: 'f', label: 'Cutoff', type: 'lowpass', frequency: 261.6, Q: 10.5, slope: 12 }] })}</div><figcaption>The filter's own response, measured from a quiet impulse, so drive shows only as its tone; drag the handle: left and right for the cutoff, up and down for the resonance</figcaption></figure>`;
     case 'modulators/step_gate':
-      return stepsMarkup(16);
+      return html(Steps({ count: 16 }));
     case 'utilities/mixer':
       return `<p class="dap-mode-hint">in1 plays the song, in2 the groove, in3 the voice (its left channel as a mono slot) and in4 a phase trap: the groove with its right channel inverted, whose bass a plain (L + R) / 2 cancels. Switch in4 to stereo and the mode to mono: Render compares the low end below 200 Hz with a plain (L + R) / 2 of the same slots.</p>`;
     case 'producers/arp':
@@ -365,7 +198,7 @@ function extras(card: Card): string {
     case 'producers/parameter_producer':
       return `<figure class="dap-curve" data-when="modulationType=0"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the values at the current settings, rendered through the module: one value of the range per step</figcaption></figure>${pointsMarkup(Object.fromEntries(card.processor!.spec.params.map((q) => [q.name, q.default])))}`;
     case 'filters/formant_filter':
-      return xyMarkup('Vowel position');
+      return html(FormantFigures());
     case 'effects/stereo_imager':
       return `<figure class="dap-curve"><canvas class="dap-shape dap-field-view" data-stereo-field aria-hidden="true"></canvas><figcaption>The stereo field while it plays, the input above the output: where the energy sits, each sample at its direction on a polar vectorscope. Mono is a line at C, a hard-panned sound sits at L or R, and beyond them the sound is out of phase; widening spreads it out</figcaption></figure>`;
     case 'effects/volume_shaper':
@@ -442,8 +275,6 @@ const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'ut
 
 /** Cards whose module or tool hears no input: generators, the portamento slope and the legato filter's synth. */
 const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events', 'value', 'steps', 'mix'];
-/** Parameters typed into a number field rather than turned on a knob. */
-const NUMBER_FIELDS: Record<string, readonly string[]> = { interpolator: ['value'], arp: ['from', 'to', 'step'], parameter_producer: ['from', 'to', 'step'] };
 
 /** A card's own input picker (requested 2026-12-06: every card with an input has one, and the page none): its
  * recording of CARD_INPUTS first, else the keys; the analyzers also take the microphone. The keyed and follower cards
@@ -465,38 +296,6 @@ function inputPicker(card: Card): string[] {
  * (site/routing.ts). Meters play their input, the legato and loudness_match cards their own A/B, tools no module. */
 const SWITCHED: readonly Kind[] = ['effect', 'keyed', 'generator', 'split', 'modulator', 'follower', 'pitch'];
 const MATCHED: readonly Kind[] = ['effect', 'keyed', 'split', 'modulator', 'follower'];
-
-/** A card's screens: what it plays, and before it, for a card with an input, the input (requested 2026-12-06: every
- * spectrum and waveform shows before and after); site/routing.ts draws the input, the card its output. */
-function screens(card: Card): string {
-  const screen = (tag: string, label: string, attrs = '', center = '') =>
-    `<div class="dap-screen"${attrs}><canvas class="dap-canvas" aria-hidden="true"></canvas><span class="dap-screen-label"${attrs ? '' : ' data-screen-label'}>${label}</span>${tag ? `<span class="dap-screen-tag">${tag}</span>` : ''}${center ? `<div class="dap-screen-center">${center}</div>` : ''}</div>`;
-  // While nothing plays (requested 2026-12-07): the in screen holds the Live and Render buttons at its centre (site/card.ts
-  // moves them there and back), the out screen the hint; a card with one screen holds both, the hint right of the buttons.
-  // one row per button, level with it (requested 2026-12-07): what Live and Render do; the input pickers take the rows
-  // above the buttons, so the hint leaves as many rows empty
-  const pickers = inputPicker(card);
-  const hint = `<p class="dap-screen-hint" data-idle-hint>${'<span></span>'.repeat(pickers.length)}<span>…runs live in an AudioWorklet</span><span>…renders the output to a WAV file</span></p>`;
-  const slot = `<div class="dap-idle-actions" data-idle-actions>${pickers.join('')}</div>`;
-  // a card without an input (a generator, a tool) has one screen, which is neither before nor after
-  // the interpolator's in screen shows the value fed in, its out screen the glide (requested 2026-12-07)
-  return card.processor && (MATCHED.includes(card.kind) || card.kind === 'value')
-    ? `<div class="dap-screens">${screen('before', 'in', ' data-before', slot)}${screen('after', 'idle', '', hint)}</div>`
-    : screen('', 'idle', '', slot + hint);
-}
-
-/** The row over a card's screens (requested 2026-12-07): the on/off switch at the left, over the in screen, and the
- * gain compensation (the loudness match) at the right, over the out screen. */
-function routing(card: Card): string {
-  const id = card.path.replace('/', '-');
-  const toggle = (key: string, title: string, label: string, checked: boolean) =>
-    `<div class="dap-switch" title="${esc(title)}"><input class="switch" type="checkbox" role="switch" id="${id}-${key}" data-${key}${checked ? ' checked' : ''} /><label for="${id}-${key}">${label}</label></div>`;
-  const parts = [
-    SWITCHED.includes(card.kind) ? toggle('power', 'Off plays the input without the module; the switch crossfades, so it never clicks', 'on', true) : '',
-    MATCHED.includes(card.kind) ? toggle('match', 'Plays the module at the input\'s loudness (loudness_match, ITU-R BS.1770), so on/off compares sound, not level; paused while a solo or listen mode plays', 'Gain compensation', true) : '',
-  ].join('');
-  return parts ? `<div class="dap-routing">${parts}</div>` : '';
-}
 
 /** Controls of the analysis tools, which have no spec. */
 function toolControls(card: Card): string {
@@ -535,11 +334,15 @@ const channels = (card: Card) => { const spec = card.processor?.spec; return spe
 export function renderCard(card: Card): string {
   const id = card.path.replace('/', '-');
   const spec = card.processor?.spec, io = channels(card);
-  const { rack, events } = spec ? controls(card) : { rack: toolControls(card), events: '' };
 
   return `<article class="card dap-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}"${spec ? ` data-inputs="${spec.inputs ?? 2}" data-outputs="${spec.outputs ?? 2}"` : ''}>
 <div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title">${moduleIcon(card, 'dap-module-icon dap-card-icon')}<h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${io}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions"><button class="btn" data-variant="outline" data-size="sm" type="button" data-action="offline">${ICON('cpu')} <span>Render offline demo</span></button><button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
-<div class="card-content dap-card-body">${routing(card)}${screens(card)}${card.path === 'effects/distortion' ? `<div class="dap-rack">${rack}</div>${extras(card)}` : `${extras(card)}${rack ? `<div class="dap-rack">${rack}</div>` : ''}`}${events ? `<div class="dap-events">${events}</div>` : ''}<div class="dap-result" data-result hidden></div></div>
+${html(ModuleView({
+  spec, id, kind: card.kind, power: SWITCHED.includes(card.kind), match: MATCHED.includes(card.kind),
+  // a card without an input (a generator, a tool) has one screen; the interpolator's in screen shows the value fed in
+  pair: !!spec && (MATCHED.includes(card.kind) || card.kind === 'value'), idle: { pickers: inputPicker(card) },
+  extras: extras(card), extrasLast: card.path === 'effects/distortion', rack: spec ? undefined : toolControls(card),
+}))}
 <div class="card-footer dap-card-foot"><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;
 }

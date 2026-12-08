@@ -6,7 +6,7 @@
 //     bun scripts/build-docs.ts [outDir]     (default docs; runs `bun run build` first unless --no-package)
 //
 // VERIFIED: two builds on one machine write identical bytes; make e2e rebuilds into tmp/ and fails when docs/ differs.
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { catalog, GROUPS, renderBrowser } from '../site/catalog.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from '../site/icons.ts';
@@ -90,9 +90,30 @@ for (const font of FONTS) {
 writeFileSync(join(out, 'vendor/fonts.css'), fontsCss);
 
 // The page's script: site/app.ts with the package left to the import map.
+/** The bundler resolves the package's own name through package.json, not tsconfig's paths, so the views are pointed at
+ * their sources here. */
+const uiSource: import('bun').BunPlugin = {
+  name: 'ui-source',
+  setup(build) {
+    // a view's import of its module (../../filters/formant_filter.ts) is the published module, not a second copy
+    build.onResolve({ filter: /^\.\.?\// }, ({ path, importer }) => {
+      const ui = join(root, 'src/ui'), target = join(importer, '..', path);
+      if (!importer.startsWith(ui) || target.startsWith(ui) || !target.startsWith(join(root, 'src'))) return undefined;
+      return { path: `defuss-audio-processors/${target.slice(join(root, 'src').length + 1).replace(/\.ts$/, '')}`, external: true };
+    });
+    build.onResolve({ filter: /^defuss-audio-processors\/ui\// }, ({ path }) => {
+      const base = join(root, 'src', path.slice('defuss-audio-processors/'.length));
+      return { path: existsSync(`${base}.tsx`) ? `${base}.tsx` : `${base}.ts` };
+    });
+  },
+};
+/** The package's module folders; src/ui is not one of them. */
+const GROUP_DIRS = ['effects', 'filters', 'modulators', 'producers', 'utilities', 'analysis'];
 const bundle = await Bun.build({
   entrypoints: [join(root, 'site/app.ts')], target: 'browser', format: 'esm', minify: true, sourcemap: 'none',
-  external: ['defuss-audio-processors', 'defuss-audio-processors/*'],
+  // the page loads the package's modules as published (docs/lib, the import map); its views (src/ui) are bundled
+  external: ['defuss-audio-processors', 'defuss-audio-processors/worklet', ...GROUP_DIRS.map((g) => `defuss-audio-processors/${g}/*`)],
+  plugins: [uiSource],
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, 'site bundle failed');
 writeFileSync(join(out, 'app.js'), await bundle.outputs[0]!.text());

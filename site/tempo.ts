@@ -7,7 +7,7 @@
  * a length sets the knob to that many beats at the page's tempo and follows the tempo, and moving the knob by hand
  * sets the picker back to free seconds. VERIFIED: e2e/docs.ts opens the step gate at 100 BPM, moves the page to 140 and
  * finds the step gate and then the stutter at 140 (2026-12-06). */
-import { BEATS } from './beats.ts';
+import { BEATS } from 'defuss-audio-processors/ui/beats';
 import { shadcn } from './card.ts';
 
 export const DEFAULT_BPM = 100;

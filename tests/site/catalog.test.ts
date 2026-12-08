@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { catalog, controls, renderBrowser, renderCard } from '../../site/catalog.ts';
 import { MODULE_ICONS, SECTION_ICONS } from '../../site/icons.ts';
 import { OSCILLATORS } from '../../site/pulse.ts';
-import { grouped } from '../../site/layouts.ts';
+import { grouped } from '../../src/ui/layouts.ts';
 
 const root = join(import.meta.dir, '../..');
 const cards = await catalog(root, (path) => import(join(root, 'src', `${path}.ts`)));
@@ -66,7 +66,7 @@ describe('docs catalog', () => {
     // Requested 2026-12-07: on/off and the gain compensation in a row over the screens, the input pickers in the in
     // screen over the Live and Render buttons, on every card with an input
     for (const path of ['effects/reverb', 'effects/vocoder', 'effects/dynamic_eq', 'analysis/key_detect', 'utilities/peak_meter']) {
-      const html = renderCard(cards.find((c) => c.path === path)!), slot = /<div class="dap-idle-actions" data-idle-actions>(.*?)<\/div><\/div>/.exec(html)?.[1] ?? '';
+      const html = renderCard(cards.find((c) => c.path === path)!), slot = /<div class="dap-idle-actions" data-idle-actions(?:="")?>(.*?)<\/div><\/div>/.exec(html)?.[1] ?? '';
       const row = html.indexOf('class="dap-routing"'), screen = html.indexOf('class="dap-screen"');
       expect(`${path} ${slot.includes('data-card-input')} ${row < 0 || row < screen} ${/Gain compensation/.test(html) === html.includes('data-match')}`).toBe(`${path} true true true`);
     }
@@ -131,7 +131,7 @@ describe('docs catalog', () => {
     const tabs = (path: string) => [...html(path).matchAll(/data-band-select[\s\S]*?<\/div>/g)][0]![0].match(/value="[^"]*"/g)!.join(' ');
     expect(tabs('effects/parametric_eq')).toBe(Array.from({ length: 8 }, (_, k) => `value="Band ${k + 1}"`).join(' '));
     // Requested 2026-12-06: the equalizer and the dynamic EQ get the same tabs, over its bands and over its groups; each
-    // tab names a group of the card (site/layouts.ts), which selectGroup shows.
+    // tab names a group of the card (src/ui/layouts.ts), which selectGroup shows.
     expect(tabs('effects/equalizer')).toBe('value="Low" value="Mid" value="High"');
     expect(tabs('effects/dynamic_eq')).toBe('value="Band" value="Dynamics" value="Detector"');
     for (const path of ['effects/parametric_eq', 'effects/equalizer', 'effects/dynamic_eq'])
@@ -176,7 +176,7 @@ describe('docs catalog', () => {
     expect(browser.match(/class="dap-module-icon"/g)!.length).toBe(cards.length);
     // the oscillators' cards have the pattern switch, on by default
     for (const card of cards.filter((c) => c.group === 'producers' && OSCILLATORS.has(c.name)))
-      expect(renderCard(card)).toContain('data-auto checked /><label for="producers-' + card.name + '-auto">pattern pulsed</label>');
+      expect(renderCard(card)).toMatch(new RegExp(`<input [^>]*data-auto[^>]*checked[^>]*><label for="producers-${card.name}-auto">pattern pulsed</label>`));
     // a section's picture sits between Back and the title, hidden until its view shows, and in front of each menu
     // link of the header (requested 2026-12-07)
     const { index } = renderBrowser(cards);

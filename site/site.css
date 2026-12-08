@@ -258,11 +258,11 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-screen-label { position: absolute; inset-inline: 0.6rem; inset-block-start: 0.4rem; color: oklch(0.84 0.06 220 / 0.8); font: 500 0.7rem/1.2 var(--font-mono); pointer-events: none; }
 .dap-rack { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.9rem 1.4rem; --knob-reserve: 0; }
 .dap-rack .dap-field { min-width: 9rem; }
-/* groups of controls by meaning (site/layouts.ts): a quiet frame with a small title, the controls wrapping inside */
+/* groups of controls by meaning (src/ui/layouts.ts): a quiet frame with a small title, the controls wrapping inside */
 .dap-rack:has(> .dap-group) { align-items: stretch; gap: 0.75rem; }
 .dap-group { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.9rem 1.2rem; min-width: 0; margin: 0; padding: 0.35rem 0.85rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); }
 .dap-group > legend { padding: 0 0.35rem; font: 600 0.68rem/1.4 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-foreground); }
-/* multiband_compressor: one band per row, High on top (site/layouts.ts); Global and Crossovers share the last row */
+/* multiband_compressor: one band per row, High on top (src/ui/layouts.ts); Global and Crossovers share the last row */
 #effects-multiband_compressor .dap-group { flex: 1 1 0; }
 #effects-multiband_compressor .dap-group[data-group="Global"] { flex-grow: 2; }
 #effects-multiband_compressor .dap-group:is([data-group="High"], [data-group="Mid"], [data-group="Low"]) { flex-basis: 100%; }
@@ -280,7 +280,9 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-dynamics > .dap-curve { flex: 1 1 0; min-width: 0; margin: 0; display: grid; gap: 0.35rem; }
 .dap-curve figcaption { color: var(--muted-foreground); font-size: 0.75rem; line-height: 1.35; }
 .dap-curve figcaption b { color: var(--foreground); text-transform: capitalize; }
-.dap-card-body > .dap-curve { margin: 0; display: grid; gap: 0.35rem; }
+/* figures the card still builds as markup sit in a wrapper (src/ui/module-view.tsx Raw) that takes no box */
+.dap-raw { display: contents; }
+:is(.dap-card-body, .dap-card-body > .dap-raw) > .dap-curve { margin: 0; display: grid; gap: 0.35rem; }
 /* a view that draws the module's own response (site/response.ts) hides the browser's biquad curves under it */
 .envelope[data-measured] :is(.envelope-curve, .envelope-fill, .envelope-band-curve) { visibility: hidden; }
 .dap-response { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; }
@@ -300,7 +302,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-transfer-grid { fill: none; stroke: var(--border); stroke-width: 1; }
 .dap-transfer-identity { fill: none; stroke: var(--muted-foreground); stroke-width: 1; stroke-dasharray: 4 4; opacity: 0.6; }
 .dap-transfer-curve { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; }
-/* the step gate's pattern and the formant filter's vowel pad (site/pads.ts) */
+/* the step gate's pattern and the formant filter's vowel pad (src/ui/pads.tsx) */
 .dap-steps { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; height: 7rem; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); touch-action: none; cursor: crosshair; }
 .dap-step { position: relative; display: block; border-radius: 3px; background: color-mix(in oklch, var(--foreground) 6%, transparent); outline-offset: 2px; }
 .dap-step-level { position: absolute; inset: auto 0 0 0; height: calc(var(--level, 0) * 100%); border-radius: 3px; background: var(--primary); }

@@ -1,10 +1,16 @@
 {
   "compilerOptions": {
-    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "target": "ES2022",
     "module": "Preserve",
     "moduleDetection": "force",
-    "types": ["bun"],
+    "types": [
+      "bun"
+    ],
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
@@ -15,10 +21,28 @@
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "paths": {
-      "defuss-audio-processors": ["./src/index.ts"],
-      "defuss-audio-processors/*": ["./src/*.ts"]
-    }
+      "defuss-audio-processors": [
+        "./src/index.ts"
+      ],
+      "defuss-audio-processors/ui/*": [
+        "./src/ui/*.ts",
+        "./src/ui/*.tsx"
+      ],
+      "defuss-audio-processors/*": [
+        "./src/*.ts"
+      ]
+    },
+    "jsx": "react-jsx",
+    "jsxImportSource": "defuss"
   },
-  "include": ["src", "tests", "scripts", "e2e", "site"],
-  "exclude": ["e2e/consumer"]
+  "include": [
+    "src",
+    "tests",
+    "scripts",
+    "e2e",
+    "site"
+  ],
+  "exclude": [
+    "e2e/consumer"
+  ]
 }

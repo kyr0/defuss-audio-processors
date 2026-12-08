@@ -18,7 +18,8 @@ import { affectedBands, crossoverBands } from './bands.ts';
 import { draw as drawResponse, drawLevels, measure } from './response.ts';
 import { compressorCurve } from './curves.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
-import { bindSteps, bindXY } from './pads.ts';
+import { bindSteps } from 'defuss-audio-processors/ui/pads';
+import { bind as bindFormant } from 'defuss-audio-processors/ui/filters/formant_filter';
 import { bindPoints } from './points.ts';
 import { tapeSpeed, transientHit, shaperCurve } from './previews.ts';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
@@ -149,7 +150,7 @@ export class ProcessorCard extends Card {
       this.pads = bindSteps(el, (name, v) => this.setKnob(name, v));
       for (const f of el.querySelectorAll<HTMLElement>('fieldset[data-group="Steps"]')) f.hidden = true;
     }
-    if (el.querySelector('[data-xy]')) this.pads = bindXY(el, (name, v) => this.setKnob(name, v));
+    if (el.querySelector('[data-xy]')) this.pads = bindFormant(el, (name, v) => this.setKnob(name, v));
     if (el.querySelector('[data-points]')) this.pads = bindPoints(el);
     // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
     bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
