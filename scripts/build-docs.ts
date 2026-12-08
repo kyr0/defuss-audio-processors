@@ -37,7 +37,8 @@ function copyTree(from: string, to: string, keep: (name: string) => boolean): nu
   let n = 0;
   for (const name of readdirSync(from).sort()) {
     const src = join(from, name);
-    if (statSync(src).isDirectory()) n += copyTree(src, join(to, name), keep);
+    // the views (dist/ui) are bundled into app.js from source, so the page needs no copy of them
+    if (statSync(src).isDirectory()) { if (src !== join(root, 'dist/ui')) n += copyTree(src, join(to, name), keep); }
     else if (keep(name)) {
       mkdirSync(to, { recursive: true });
       cpSync(src, join(to, name));
@@ -55,7 +56,8 @@ mkdirSync(out, { recursive: true });
 // modules beside it, so dist's relative URLs (../../wasm/<group>/<name>.wasm, ./worklet.js) resolve unchanged.
 const libFiles = copyTree(join(root, 'dist'), join(out, 'lib/js'), (n) => n.endsWith('.js')) + copyTree(join(root, 'wasm'), join(out, 'lib/wasm'), (n) => n.endsWith('.wasm'));
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, { import: string }>; version: string };
-const imports = Object.fromEntries(Object.entries(pkg.exports).map(([key, e]) => [`defuss-audio-processors${key.slice(1)}`, `./lib/js/${e.import.slice('./dist/'.length)}`]));
+// the views are bundled into app.js (uiSource), so the import map holds the modules only
+const imports = Object.fromEntries(Object.entries(pkg.exports).filter(([key]) => !key.startsWith('./ui/')).map(([key, e]) => [`defuss-audio-processors${key.slice(1)}`, `./lib/js/${e.import.slice('./dist/'.length)}`]));
 
 // defuss-shadcn: the minified core and components, unchanged.
 const shadcn = join(root, 'node_modules/defuss-shadcn/dist/components');

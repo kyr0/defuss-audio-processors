@@ -10,7 +10,7 @@ import { grouped } from '../../src/ui/layouts.ts';
 
 const root = join(import.meta.dir, '../..');
 const cards = await catalog(root, (path) => import(join(root, 'src', `${path}.ts`)));
-const exports = Object.keys(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).exports).filter((k) => k !== '.' && k !== './worklet');
+const exports = Object.keys(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).exports).filter((k) => k !== '.' && k !== './worklet' && !k.startsWith('./ui/'));
 
 describe('docs catalog', () => {
   test('the distortion card has a panel with its own knob for each of the six types', () => {

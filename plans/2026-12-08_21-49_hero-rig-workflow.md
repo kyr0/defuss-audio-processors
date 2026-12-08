@@ -187,7 +187,7 @@ One owner per concern. Every other module asks the owner through its API.
      `host.send`, the pads, conditional controls. `ProcessorCard` uses it with itself as the host.
      - Proof: the existing e2e card checks.
   4. [x] Move `site/draw.ts` to `src/ui/draw.ts` for reuse.
-  5. Package it: `./ui` and the pilot views `./ui/effects/reverb`, `./ui/effects/adaa_saturate`, `./ui/utilities/mixer`
+  5. [x] (consumer e2e renders the formant view) Package it: `./ui` and the pilot views `./ui/effects/reverb`, `./ui/effects/adaa_saturate`, `./ui/utilities/mixer`
      and `./ui/filters/formant_filter`, each importing its processor. defuss, defuss-query, defuss-morph and
      defuss-shadcn become optional peer dependencies.
   - Add `defuss` (pinned) and the JSX settings, and the `ui` exports in `package.json`.

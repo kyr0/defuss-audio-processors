@@ -129,7 +129,7 @@ export async function catalog(root: string, load: (path: string) => Promise<Reco
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, unknown> };
   const cards: Card[] = [];
   for (const key of Object.keys(pkg.exports)) {
-    if (key === '.' || key === './worklet') continue;
+    if (key === '.' || key === './worklet' || key.startsWith('./ui/')) continue; // the views are no cards
     const path = key.slice(2), [group, name] = path.split('/') as [string, string];
     const module = await load(path), file = join(root, 'src', `${path}.ts`);
     const tool = TOOLS[path];

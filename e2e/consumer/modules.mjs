@@ -5,7 +5,8 @@
 export async function processors(pkg, load) {
   const found = [];
   for (const key of Object.keys(pkg.exports)) {
-    if (key === '.' || key === './worklet') continue;
+    // the views (./ui/*) are not processors and need their peers (defuss), which ui.mjs exercises
+    if (key === '.' || key === './worklet' || key.startsWith('./ui/')) continue;
     for (const value of Object.values(await load(`defuss-audio-processors/${key.slice(2)}`)))
       if (value && value.spec && typeof value.render === 'function' && !found.includes(value)) found.push(value);
   }

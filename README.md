@@ -425,6 +425,28 @@ player.control.set('noteOn', 1);             // then restart it from its beginni
 
 The channels are copied on the main thread and their buffers transferred, so the audio thread receives them without a copy. It still copies them into the module and builds the band-limited copies there, which is the same work as loading `sample` at creation.
 
+## Module views
+
+`defuss-audio-processors/ui/*` exports the controls the docs site shows for each module, as [defuss](https://www.npmjs.com/package/defuss) TSX components, so an app can show a module the way its card does. They need the optional peer dependencies `defuss` (3.4.9) and `defuss-query` (0.2.0) to render, and the styles and scripts of `defuss-shadcn` (0.10.2) to look and behave like the site. The processors themselves need none of them.
+
+- `ui/module-view`: `ModuleView({ spec, id, power, match, pair, extras })`, the routing row (on and Gain compensation), the screens and the controls of a module.
+- `ui/bind`: `bindModuleView(root, host)` wires the rendered view to a host with `set(name, value)` and `send(name, value)`, which plays the module where the app runs it.
+- `ui/pads`: the XY pad (`XYPad`, `bindXYPad`: any two parameters over their ranges, corner labels that can follow other parameters) and the step grid (`Steps`, `bindSteps`).
+- `ui/draw`: the screens' spectrum, waveform, series and heat map drawing.
+- `ui/filters/formant_filter`: a module's own view, tied to its processor (`processor`), with its figures (`Figures`, the vowel pad) and their binder (`bind`).
+
+```ts
+import { renderSync, renderToString } from 'defuss/server';
+import { formantFilter } from 'defuss-audio-processors/filters/formant_filter';
+import { ModuleView } from 'defuss-audio-processors/ui/module-view';
+import { Figures } from 'defuss-audio-processors/ui/filters/formant_filter';
+
+const el = renderSync(ModuleView({ spec: formantFilter.spec, id: 'formant', power: true, pair: true, extras: Figures() }));
+const html = renderToString(el); // static markup; in the page, bindModuleView(root, host) gives it behaviour
+```
+
+Components return markup only, and the binders add the behaviour, because the docs site renders the views at build time and morphs them into the page, and a morph does not run defuss's mount hooks. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer and renders the formant filter's view there with one control per shown parameter and no input picker; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges.
+
 ## C cores for glue code
 
 The DSP lives in header-only C under `c/` in the published package. Each core is a struct plus `static inline` functions: `init(state, sample_rate)`, `set(state, param, value)`, `reset(state)`, a per-sample `tick` and a block `process`. Cores allocate nothing (cores with delay lines, coefficient tables, histograms or a recording take caller-owned memory), so glue code embeds them by value and the compiler fuses their ticks into one loop:

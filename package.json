@@ -331,6 +331,46 @@
     "./worklet": {
       "types": "./dist/worklet.d.ts",
       "import": "./dist/worklet.js"
+    },
+    "./ui/bind": {
+      "types": "./dist/ui/bind.d.ts",
+      "import": "./dist/ui/bind.js"
+    },
+    "./ui/beats": {
+      "types": "./dist/ui/beats.d.ts",
+      "import": "./dist/ui/beats.js"
+    },
+    "./ui/config": {
+      "types": "./dist/ui/config.d.ts",
+      "import": "./dist/ui/config.js"
+    },
+    "./ui/controls": {
+      "types": "./dist/ui/controls.d.ts",
+      "import": "./dist/ui/controls.js"
+    },
+    "./ui/draw": {
+      "types": "./dist/ui/draw.d.ts",
+      "import": "./dist/ui/draw.js"
+    },
+    "./ui/knob": {
+      "types": "./dist/ui/knob.d.ts",
+      "import": "./dist/ui/knob.js"
+    },
+    "./ui/layouts": {
+      "types": "./dist/ui/layouts.d.ts",
+      "import": "./dist/ui/layouts.js"
+    },
+    "./ui/module-view": {
+      "types": "./dist/ui/module-view.d.ts",
+      "import": "./dist/ui/module-view.js"
+    },
+    "./ui/pads": {
+      "types": "./dist/ui/pads.d.ts",
+      "import": "./dist/ui/pads.js"
+    },
+    "./ui/filters/formant_filter": {
+      "types": "./dist/ui/filters/formant_filter.d.ts",
+      "import": "./dist/ui/filters/formant_filter.js"
     }
   },
   "files": [
@@ -366,5 +406,21 @@
     "ringbuf.js": "0.4.0",
     "shiki": "4.6.0",
     "typescript": "5.9.3"
+  },
+  "peerDependencies": {
+    "defuss": "3.4.9",
+    "defuss-query": "0.2.0",
+    "defuss-shadcn": "0.10.2"
+  },
+  "peerDependenciesMeta": {
+    "defuss": {
+      "optional": true
+    },
+    "defuss-query": {
+      "optional": true
+    },
+    "defuss-shadcn": {
+      "optional": true
+    }
   }
 }

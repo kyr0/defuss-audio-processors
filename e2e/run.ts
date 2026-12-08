@@ -31,6 +31,8 @@ const tarball = readdirSync(work).find((f) => f.endsWith('.tgz'))!;
 log('packed', { tarball });
 writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }));
 run(['bun', 'add', join(work, tarball)], consumer);
+// the views' optional peer, as an app that uses them installs it (the version the package names)
+run(['bun', 'add', '--exact', `defuss@${JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).peerDependencies.defuss}`], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
 for (const file of ['tap-example.wav', 'tap-example-profile.json', 'c-major.wav']) cpSync(join(root, 'input', file), join(consumer, file));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
@@ -45,6 +47,10 @@ log('offline renders', { processors: Object.keys(offline).length });
 run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUncheckedIndexedAccess', '--module', 'NodeNext',
   '--target', 'ES2022', '--lib', 'ES2022,DOM', '--skipLibCheck', 'false', 'check.ts'], consumer);
 log('consumer typecheck passed');
+// The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
+const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker)) throw new Error(`views: ${JSON.stringify(ui)}`);
+log('consumer views rendered', ui);
 
 const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wav': 'audio/wav' };
 const server = Bun.serve({
