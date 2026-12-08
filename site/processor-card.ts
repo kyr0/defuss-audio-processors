@@ -13,13 +13,16 @@ import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, t
 import { bindModes, filterParams, moduleParams, processorAt, liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
 import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
-import { series, spectrum } from './draw.ts';
+import { series, spectrum } from 'defuss-audio-processors/ui/draw';
 import { affectedBands, crossoverBands } from './bands.ts';
 import { draw as drawResponse, drawLevels, measure } from './response.ts';
 import { compressorCurve } from './curves.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
-import { bindSteps } from 'defuss-audio-processors/ui/pads';
+import { bindModuleView, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
 import { bind as bindFormant } from 'defuss-audio-processors/ui/filters/formant_filter';
+
+/** The modules whose view has a pad of its own (src/ui/<path>.tsx `bind`). */
+const PADS: Record<string, typeof bindFormant> = { 'filters/formant_filter': bindFormant };
 import { bindPoints } from './points.ts';
 import { tapeSpeed, transientHit, shaperCurve } from './previews.ts';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
@@ -116,25 +119,9 @@ export class ProcessorCard extends Card {
   constructor(el: HTMLElement) {
     super(el);
     this.kind = el.dataset.kind!;
-    for (const input of el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-param]')) {
-      const knob = input.closest('.knob');
-      // a card's own control (data-site), such as the crossover's band levels, never reaches the module
-      const changed = () => (input.closest('[data-site]') ? this.bands?.() : this.changed(input.dataset.param!, this.value(input)));
-      if (knob) knob.addEventListener('knob-change', changed);
-      else input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', changed);
-    }
-    for (const button of el.querySelectorAll<HTMLButtonElement>('[data-event]')) {
-      const send = (value: number) => this.send(button.dataset.event!, value);
-      if (button.hasAttribute('data-hold')) {
-        const up = () => { if (button.getAttribute('aria-pressed') === 'true') { button.setAttribute('aria-pressed', 'false'); send(0); } };
-        button.setAttribute('aria-pressed', 'false');
-        button.addEventListener('pointerdown', (e) => { try { button.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ } button.setAttribute('aria-pressed', 'true'); send(Number(button.dataset.value)); });
-        button.addEventListener('pointerup', up);
-        button.addEventListener('pointercancel', up);
-        button.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { button.setAttribute('aria-pressed', 'true'); send(1); } });
-        button.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') up(); });
-      } else button.addEventListener('click', () => send(Number(button.dataset.value)));
-    }
+    // the module's view (src/ui/bind.ts): its controls report here, and this card plays them in its own session
+    this.view = bindModuleView(el, { set: (name, v) => this.changed(name, v), send: (name, v) => this.send(name, v), site: () => this.bands?.() },
+      { pad: PADS[this.path] });
     for (const env of el.querySelectorAll<HTMLElement>('.envelope:not([data-readonly])'))
       env.addEventListener('envelope-change', (e) => { const d = (e as CustomEvent).detail; if (d.handle !== null) this.fromEnvelope(d.params, env, String(d.handle)); });
     // The EQs edit one group at a time: the tabs (or a band's handle) show that group's controls.
@@ -145,12 +132,6 @@ export class ProcessorCard extends Card {
     // clicks the crossover's, the equalizer's and loudness_match's groups and requires the clicked button pressed.
     for (const t of tabs) t.addEventListener('click', (e) => { e.stopPropagation(); this.selectGroup(t.value); });
     if (tabs[0]) this.selectGroup(tabs[0].value);
-    // the step grid and the vowel pad set their knobs; the step knobs hide behind the grid
-    if (el.querySelector('[data-steps]')) {
-      this.pads = bindSteps(el, (name, v) => this.setKnob(name, v));
-      for (const f of el.querySelectorAll<HTMLElement>('fieldset[data-group="Steps"]')) f.hidden = true;
-    }
-    if (el.querySelector('[data-xy]')) this.pads = bindFormant(el, (name, v) => this.setKnob(name, v));
     if (el.querySelector('[data-points]')) this.pads = bindPoints(el);
     // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
     bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
@@ -162,14 +143,6 @@ export class ProcessorCard extends Card {
       });
     this.syncEnvelope();
     if (this.path === 'effects/distortion') bindModes(el);
-    // Controls a module reads for one value of another parameter only (catalog WHEN) show while that value is set.
-    const conditional = [...el.querySelectorAll<HTMLElement>('[data-when]')];
-    const showConditional = () => {
-      const p = this.params();
-      for (const c of conditional) { const [name, value] = c.dataset.when!.split('='); c.hidden = p[name!] !== Number(value); }
-    };
-    if (conditional.length) for (const input of el.querySelectorAll('[data-param]')) input.addEventListener('change', showConditional);
-    showConditional();
     // The chain pickers of the demos and the key picker restart a running session with the new choice.
     for (const select of el.querySelectorAll<HTMLSelectElement>('[data-chain], [data-shaper], [data-card-key]'))
       select.addEventListener('change', () => { if (this.session) void this.toggle(this.session.mode as 'live' | 'offline', true); });
@@ -178,13 +151,11 @@ export class ProcessorCard extends Card {
   private bands: (() => void) | null = null;
   private measuring = 0;
   private pads: ((params: Record<string, number>) => void) | null = null;
+  private readonly view: ModuleViewBinding;
 
   /** Moves a knob to `v`; the knob's change event updates the processor and the views. */
   private setKnob(name: string, v: unknown): void {
-    const input = this.el.querySelector<HTMLInputElement>(`[data-param="${name}"]`);
-    if (!input || typeof v !== 'number' || !Number.isFinite(v)) return;
-    const knob = input.closest('.knob');
-    if (knob) shadcn().knob.value(knob, v);
+    this.view.setKnob(name, v);
   }
 
   /** Shows the group titled `title` of a card with tabs and hides the other tabs' groups; groups without a tab stay. */
@@ -245,16 +216,9 @@ export class ProcessorCard extends Card {
     return (this.el.querySelector<HTMLSelectElement>('[data-card-key]')?.value ?? 'groove') as RecordingName;
   }
 
-  private value(input: HTMLInputElement | HTMLSelectElement): number {
-    return input instanceof HTMLInputElement && input.type === 'checkbox' ? Number(input.checked) : Number(input.value);
-  }
-
   /** The parameter values the controls show now. */
   params(): Record<string, number> {
-    const out: Record<string, number> = {};
-    for (const input of this.el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-param]'))
-      if (!input.closest('[data-capacity], [data-site]')) out[input.dataset.param!] = this.value(input);
-    return out;
+    return this.view.params();
   }
 
   /** The capacity knob's seconds; none (the module's own choice) without the knob or at 0. */

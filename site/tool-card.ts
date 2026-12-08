@@ -15,7 +15,7 @@ import { detectTempo, TempoDetector, type Tempo } from 'defuss-audio-processors/
 import { create as createResampler, resample, type Quality } from 'defuss-audio-processors/utilities/resampler';
 import { mono, playing, RingReader, RATE, source, type Graph, type Input, type Session } from './audio.ts';
 import { Card, morph, shadcn } from './card.ts';
-import { heatmap, notes as drawNotes, series, spectrum, waveform } from './draw.ts';
+import { heatmap, notes as drawNotes, series, spectrum, waveform } from 'defuss-audio-processors/ui/draw';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

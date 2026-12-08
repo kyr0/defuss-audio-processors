@@ -5,7 +5,7 @@
  * the level balance per frequency: widening raises the side signal, which shows in phase, not level; measured on
  * keys.wav through stereo_imager (2026-12-06), the level balance looked the same at widths 1 and 1.8, the angle
  * spread visibly. VERIFIED: tests/site/stereo-field.test.ts places mono, left-only and out-of-phase pairs. */
-import { colors, surface } from './draw.ts';
+import { colors, surface } from 'defuss-audio-processors/ui/draw';
 
 export const BINS = 41;
 

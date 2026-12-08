@@ -1,4 +1,5 @@
-/** The card screens: canvases in the theme's neon colours. Every function draws one whole frame, so a screen holds no
+/** The screens of the module views: canvases in the theme's neon colours, shared by the cards, the rig's windows and the
+ * analysis tools (in src/ui since 2026-12-08 so the library exports them for reuse; plans/2026-12-08_21-49_hero-rig-workflow.md). Every function draws one whole frame, so a screen holds no
  * state between frames. VERIFIED: the docs e2e screenshots and runs show each card's screen while it plays. */
 
 export interface Palette {

@@ -183,10 +183,10 @@ One owner per concern. Every other module asks the owner through its API.
      `bindXYPad(root, set, options)` with parameter names and corner labels as options. The formant filter uses it
      with its vowels.
      - Proof: a unit test renders it on the server; the e2e vowel check passes.
-  3. Extract `bindModuleView(root, host)` from `ProcessorCard`'s constructor: parameters to `host.set`, events to
+  3. [x] (e2e card checks) Extract `bindModuleView(root, host)` from `ProcessorCard`'s constructor: parameters to `host.set`, events to
      `host.send`, the pads, conditional controls. `ProcessorCard` uses it with itself as the host.
      - Proof: the existing e2e card checks.
-  4. Move `site/draw.ts` to `src/ui/draw.ts` for reuse.
+  4. [x] Move `site/draw.ts` to `src/ui/draw.ts` for reuse.
   5. Package it: `./ui` and the pilot views `./ui/effects/reverb`, `./ui/effects/adaa_saturate`, `./ui/utilities/mixer`
      and `./ui/filters/formant_filter`, each importing its processor. defuss, defuss-query, defuss-morph and
      defuss-shadcn become optional peer dependencies.

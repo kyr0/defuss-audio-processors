@@ -18,7 +18,7 @@
 import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { encodeWav, meter, playing, RATE, RingReader, source, type Graph, type Input, type Session } from './audio.ts';
 import { amountOf, describeMode, driveFor } from './distortion-modes.ts';
-import { spectrum, waveform } from './draw.ts';
+import { spectrum, waveform } from 'defuss-audio-processors/ui/draw';
 import { integrated, routeLive, routeOffline } from './routing.ts';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;

@@ -24,7 +24,7 @@ import { graphInput, graphOutput, type Bridge } from 'defuss-audio-processors';
 import { render as loudness } from 'defuss-audio-processors/analysis/loudness_meter';
 import { loudnessMatch } from 'defuss-audio-processors/utilities/loudness_match';
 import { playing, RATE, type Graph } from './audio.ts';
-import { spectrum, waveform } from './draw.ts';
+import { spectrum, waveform } from 'defuss-audio-processors/ui/draw';
 import { tap, violins } from './stereo-field.ts';
 
 /** The card's stereo field view, when it has one: the input's and the output's balance as violins. */

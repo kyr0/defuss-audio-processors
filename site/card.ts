@@ -2,7 +2,7 @@
  * most one session (live or offline); starting one ends whatever else plays on the page. VERIFIED: e2e/docs.ts starts
  * every card's two modes one after the other and checks each session takes over and sounds. */
 import { active, begin, end, graph, liveReady, output, recording, take, type Graph, type Input, type RecordingName, type Session } from './audio.ts';
-import { waveform } from './draw.ts';
+import { waveform } from 'defuss-audio-processors/ui/draw';
 
 declare const df$: ShadcnGlobal;
 
