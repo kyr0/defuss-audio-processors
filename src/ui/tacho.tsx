@@ -32,3 +32,18 @@ export const LevelChange = () => (
 export const Stats = ({ items }: { items: readonly (readonly [string, string])[] }) => (
   <dl class="dap-stats" data-stats>{items.map(([title, name]) => <div><dt>{title}</dt><dd data-stat={name}>-</dd></div>)}</dl>
 );
+
+interface TachoApi { value(el: Element, v: number): void; tune(el: Element, hz: number | null): void }
+const tachos = () => (globalThis as { df$?: { shadcn?: { tacho?: TachoApi } } }).df$?.shadcn?.tacho;
+
+/** Where a view's figures are written while it plays (a card, a patch window): a tacho's needle by its name, its tuner,
+ * its caption, and a stat's text. A figure the view lacks is skipped. */
+export function readout(root: ParentNode) {
+  const t = (name: string) => root.querySelector(`[data-tacho="${name}"]`);
+  return {
+    value(name: string, v: number) { const el = t(name); if (el) tachos()?.value(el, v); },
+    tune(name: string, hz: number | null) { const el = t(name); if (el) tachos()?.tune(el, hz); },
+    caption(name: string, text: string) { const c = t(name)?.querySelector('.tacho-caption'); if (c) c.textContent = text; },
+    stat(key: string, text: string) { const el = root.querySelector(`[data-stat="${key}"]`); if (el) el.textContent = text; },
+  };
+}

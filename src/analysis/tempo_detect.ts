@@ -127,10 +127,10 @@ class Kernel {
     if (this.ex.tempo_end() < 0) throw new Error('tempo_detect: out of memory');
   }
 
-  /** Onset strengths (even entries) and kick strengths (odd entries), two per frame. */
-  envelope(): Float32Array {
-    const at = this.ex.tempo_store() >> 2;
-    return new Float32Array(this.ex.memory.buffer).slice(at, at + 2 * this.ex.tempo_length());
+  /** Onset strengths (even entries) and kick strengths (odd entries), two per frame, of the last `last` frames. */
+  envelope(last = Infinity): Float32Array {
+    const at = this.ex.tempo_store() >> 2, n = this.ex.tempo_length(), from = n - Math.min(n, Math.max(0, last));
+    return new Float32Array(this.ex.memory.buffer).slice(at + 2 * from, at + 2 * n);
   }
 
   estimate(o: Required<TempoOptions>): Tempo {
@@ -217,9 +217,10 @@ export class TempoDetector {
   }
 
   /** The envelopes so far, one value per frame each; frame t belongs to time t / fps. `onset`: the logarithmic
-   * spectral flux the tempo comes from; `kick`: the spectral flux below 150 Hz that places the beat. */
-  envelope(): { onset: Float32Array; kick: Float32Array } {
-    const both = this.k.envelope(), n = both.length / 2;
+   * spectral flux the tempo comes from; `kick`: the spectral flux below 150 Hz that places the beat. `last` keeps the
+   * newest frames only: a screen of the last seconds then copies those, not the whole session. */
+  envelope(last?: number): { onset: Float32Array; kick: Float32Array } {
+    const both = this.k.envelope(last), n = both.length / 2;
     return { onset: Float32Array.from({ length: n }, (_, t) => both[2 * t]!), kick: Float32Array.from({ length: n }, (_, t) => both[2 * t + 1]!) };
   }
 

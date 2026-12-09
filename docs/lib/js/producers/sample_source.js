@@ -1,7 +1,7 @@
-import { d as defineProcessor } from '../processor-Bsh1TmjY.js';
+import { d as defineProcessor } from '../processor-Bo69mWtO.js';
 import '../offline-Crq_LDG7.js';
 import '../spec-Bbv9TSF_.js';
-import '../rings-Bq_Xbm7o.js';
+import '../rings-Ct_YhiAQ.js';
 
 const base = defineProcessor({
   name: "sample_source",

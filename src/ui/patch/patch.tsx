@@ -13,8 +13,8 @@ export interface PatchEditorViewProps {
   title: string;
   /** The status line before anything plays. */
   hint?: string;
-  /** The palette's module paths, as the workflow's outlet filters them (default: effects, filters, utilities and
-   * modulators). */
+  /** The palette's module paths, as the workflow's outlet filters them (default: effects, filters, utilities,
+   * modulators and analysis). */
   types?: string;
 }
 
@@ -24,7 +24,7 @@ const icon = (name: string) => <i data-lucide={name} aria-hidden="true"></i>;
 const tool = (flow: string, action: string, text: string, name: string) =>
   <button class="btn" data-variant="ghost" data-size="icon" type="button" data-workflow-for={flow} data-workflow-action={action} aria-label={text} title={text}>{icon(name)}</button>;
 
-export function PatchEditorView({ id, title, hint = 'Play runs the patch on your default input. Double-click a module, or press Details, for its controls; drag from a port to cable; double-click a cable, or drag it off its input, to remove it; right-click for more.', types = 'effects/* filters/* utilities/* modulators/*' }: PatchEditorViewProps) {
+export function PatchEditorView({ id, title, hint = 'Play runs the patch on your default input. Double-click a module, or press Details, for its controls; drag from a port to cable; double-click a cable, or drag it off its input, to remove it; right-click for more.', types = 'effects/* filters/* utilities/* modulators/* analysis/*' }: PatchEditorViewProps) {
   const flow = `${id}-flow`, palette = `${id}-palette`, files = `${id}-files`, menu = `${id}-menu`;
   return (
     <div class="dap-rig" id={id} role="region" aria-labelledby={`${id}-title`}>

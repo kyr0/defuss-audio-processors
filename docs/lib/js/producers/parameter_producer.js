@@ -1,8 +1,8 @@
-import { d as defineProcessor } from '../processor-Bsh1TmjY.js';
+import { d as defineProcessor } from '../processor-Bo69mWtO.js';
 import { RANGE_PARAMS, PATTERN_PARAMS } from './arp.js';
 import '../offline-Crq_LDG7.js';
 import '../spec-Bbv9TSF_.js';
-import '../rings-Bq_Xbm7o.js';
+import '../rings-Ct_YhiAQ.js';
 
 const POINTS = 16;
 const DEFAULT_POINTS = [{ time: 0, value: 0 }, { time: 2, value: 1 }];

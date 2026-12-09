@@ -69,7 +69,7 @@ export interface LivePaths {
 export interface LiveRoute {
   /** Seconds the heard path lags the input (the live chain's rings and worklets); null without an input. */
   delay(): number | null;
-  /** Called every animation frame: reads the chain's lag, starts the paths once it is known, and draws the before
+  /** Called every screen frame (ui/draw animate): reads the chain's lag, starts the paths once it is known, and draws the before
    * screen. */
   tick(): void;
   stop(): void;

@@ -68,13 +68,15 @@ export interface PatchModule {
   /** The palette group. */
   group: string;
   /** effect: audio in and out; keyed: and a key input; mix: the mixer's slots; modulator: a control signal out (an
-   * LFO); follower: audio in, a control signal out (an envelope follower). */
+   * LFO); follower: audio in, a control signal out (an envelope follower); meter: an analyzer that runs in the
+   * AudioWorklet (its view maps its readings); analyzer: a tool that runs on the main thread (its view's live
+   * analysis). Both pass their input on unchanged. */
   kind: ModuleKind;
   /** The module's picture, as SVG markup. */
   icon: string;
 }
 
-export type ModuleKind = 'effect' | 'keyed' | 'mix' | 'modulator' | 'follower';
+export type ModuleKind = 'effect' | 'keyed' | 'mix' | 'modulator' | 'follower' | 'meter' | 'analyzer';
 
 export const INPUT = 'patch/input', OUTPUT = 'patch/output';
 /** The mixer's slots a patch shows as inputs (of its eight). */
@@ -96,6 +98,9 @@ export function modulePorts(kind: ModuleKind): PatchPort[] {
   if (kind === 'mix') return [...Array.from({ length: MIX_PORTS }, (_, k) => port(`in${k + 1}`, `in ${k + 1}`, 'input')), out];
   if (kind === 'modulator') return [params, mod];
   if (kind === 'follower') return [port('in', 'in L+R', 'input'), params, mod];
+  // an analyzer measures what it hears and passes it on, like an analyzer insert: a cable moving its settings would
+  // measure nothing useful (requested 2026-12-09)
+  if (kind === 'meter' || kind === 'analyzer') return [port('in', 'in L+R', 'input'), out];
   return [port('in', 'in L+R', 'input'), params, out];
 }
 

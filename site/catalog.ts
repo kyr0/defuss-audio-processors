@@ -232,23 +232,27 @@ const channels = (card: Card) => { const spec = card.processor?.spec; return spe
  * as in the browser's cards (requested 2026-12-06), then the screens, controls and footer. Card scripts find the
  * buttons by data-action anywhere in the card, so their place is free. */
 /** Words a module's name spells in capitals. */
-const ACRONYMS = new Set(['svf', 'dc', 'eq', 'fir', 'iir', 'lfo', 'adaa']);
+const ACRONYMS = new Set(['svf', 'dc', 'eq', 'fir', 'iir', 'lfo', 'adaa', 'fft', 'yin']);
 /** Names the rig shows instead of the module's (the request's words). */
-const RIG_LABELS: Record<string, string> = { 'effects/adaa_saturate': 'Saturator', 'modulators/synth_lfo': 'LFO', 'modulators/random_lfo': 'Random LFO' };
+const RIG_LABELS: Record<string, string> = { 'effects/adaa_saturate': 'Saturator', 'modulators/synth_lfo': 'LFO', 'modulators/random_lfo': 'Random LFO', 'analysis/basic_pitch': 'Basic Pitch' };
 /** Modules whose card plays glue around them (site/demos.ts), so the module alone is not what its card shows. */
 const RIG_SKIP = new Set(['effects/distortion', 'filters/upsampler']);
 /** The modulators that run on their own (no notes or triggers needed): the LFOs, the step gate and the envelope
  * follower, the sources of the rig's parameter cables (requested 2026-12-09). */
 const RIG_MODULATORS = new Set(['modulators/synth_lfo', 'modulators/random_lfo', 'modulators/step_gate', 'modulators/envelope_follower']);
 
+/** The analyzers (requested 2026-12-09): the meters, which run in the AudioWorklet, and the analysis tools, which run
+ * on the main thread; the resampler is a tool too, but it makes audio, not a reading. */
+const RIG_ANALYZERS: Partial<Record<Kind, PatchModule['kind']>> = { meter: 'meter', fft: 'analyzer', tapping: 'analyzer', chords: 'analyzer', basic_pitch: 'analyzer', sung_notes: 'analyzer', key: 'analyzer', tempo: 'analyzer' };
+
 /** The modules the hero's rig offers (src/ui/patch/model.ts PatchModule): the audio effects and filters, the keyed
- * effects with their key input, the mixer, and the free-running modulators. */
+ * effects with their key input, the mixer, the free-running modulators and the analyzers. */
 export function rigModules(cards: readonly Card[]): PatchModule[] {
-  return cards.filter((c) => ((c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)) || RIG_MODULATORS.has(c.path)).map((c) => ({
+  return cards.filter((c) => ((c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)) || RIG_MODULATORS.has(c.path) || RIG_ANALYZERS[c.kind]).map((c) => ({
     path: c.path,
     label: RIG_LABELS[c.path] ?? c.name.split('_').map((w, k) => (ACRONYMS.has(w) ? w.toUpperCase() : k ? w : w[0]!.toUpperCase() + w.slice(1))).join(' '),
     group: GROUPS.find((g) => g.id === c.group)!.title,
-    kind: c.kind as PatchModule['kind'],
+    kind: RIG_ANALYZERS[c.kind] ?? c.kind as PatchModule['kind'],
     icon: icon(MODULE_ICONS[c.path] ?? '', 'dap-rig-icon'),
   }));
 }

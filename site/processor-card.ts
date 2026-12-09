@@ -104,7 +104,7 @@ export class ProcessorCard extends Card {
     // the module's view (src/ui/bind.ts): its controls report here, and this card plays them in its own session
     this.view = bindModuleView(el, { set: (name, v) => this.changed(name, v), send: (name, v) => this.send(name, v), site: () => this.bands?.() });
     // the module's own figures (its view file, src/ui/<path>.tsx): charts, measured curves, pads
-    this.ready = (VIEWS[this.path]?.() ?? Promise.resolve({} as ViewFile)).then((file) => { if (file.bind) this.view.attach(file.bind); });
+    this.ready = (VIEWS[this.path]?.() ?? Promise.resolve({} as ViewFile)).then((file) => { this.file = file; if (file.bind) this.view.attach(file.bind); });
     // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
     bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
     for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
@@ -119,6 +119,7 @@ export class ProcessorCard extends Card {
   }
 
   private bands: (() => void) | null = null;
+  private file: ViewFile | null = null;
   private readonly view: ModuleViewBinding;
 
   /** Moves a knob to `v`; the knob's change event updates the processor and the views. */
@@ -448,42 +449,9 @@ export class ProcessorCard extends Card {
     return { tick, stop: () => stops.forEach((f) => f()), delay: route ? () => route!.delay() : undefined };
   }
 
-  /** Shows one frame of a meter's outputs on its tachos. */
+  /** Shows one frame of a meter's outputs on its tachos (the meter's view file maps them). */
   private reading(v: number[]): void {
-    const t = (key: string) => this.el.querySelector(`[data-tacho="${key}"]`);
-    const stat = (key: string, text: string) => { const el = this.el.querySelector(`[data-stat="${key}"]`); if (el) el.textContent = text; };
-    const lufs = (x: number) => (x <= -119 ? '-' : `${x.toFixed(1)}`);
-    switch (this.path) {
-      case 'utilities/peak_meter':
-        shadcn().tacho.value(t('peakL')!, Math.max(-60, db(v[0]!)));
-        shadcn().tacho.value(t('peakR')!, Math.max(-60, db(v[1]!)));
-        for (const [key, rms, held] of [['peakL', v[2]!, v[4]!], ['peakR', v[3]!, v[5]!]] as const) {
-          const caption = t(key)?.querySelector('.tacho-caption');
-          if (caption) caption.textContent = `RMS ${db(rms).toFixed(1)}, held ${db(held).toFixed(1)} dB`;
-        }
-        break;
-      case 'analysis/loudness_meter':
-        shadcn().tacho.value(t('momentary')!, Math.max(-60, v[0]!));
-        shadcn().tacho.value(t('shortTerm')!, Math.max(-60, v[1]!));
-        stat('integrated', `${lufs(v[2]!)} LUFS`);
-        stat('range', `${v[3]!.toFixed(1)} LU`);
-        stat('truePeak', `${lufs(v[4]!)} dBTP`);
-        stat('maxMomentary', `${lufs(v[5]!)} LUFS`);
-        break;
-      case 'analysis/correlation_meter':
-        shadcn().tacho.value(t('correlation')!, v[0]!);
-        stat('correlation', v[0]!.toFixed(2));
-        stat('balance', `${v[1]!.toFixed(1)} dB`);
-        stat('sideMid', `${v[2]!.toFixed(1)} dB`);
-        break;
-      case 'analysis/yin': {
-        const tuner = t('tuner')!;
-        shadcn().tacho.tune(tuner, v[1]! >= 0.5 && v[0]! > 0 ? v[0]! : null);
-        const caption = tuner.querySelector('.tacho-caption');
-        if (caption && v[1]! >= 0.5 && v[0]! > 0) caption.textContent = `${v[0]!.toFixed(1)} Hz, confidence ${v[1]!.toFixed(2)}`;
-        break;
-      }
-    }
+    this.file?.reading?.(this.el, v);
   }
 
   protected async offline(g: Graph): Promise<Parts> {

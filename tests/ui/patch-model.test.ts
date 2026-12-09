@@ -40,6 +40,11 @@ describe('patch model', () => {
     expect(modulePorts('effect').filter((p) => p.direction === 'input').every((p) => p.maxConnections === 0)).toBe(true);
   });
 
+  // requested 2026-12-09: an analyzer hears its input and passes it on, with no parameters for a cable
+  test('an analyzer, a meter or a tool, has an audio input and passes it on', () => {
+    for (const kind of ['meter', 'analyzer'] as const) expect(modulePorts(kind).map((p) => `${p.id}:${p.type}:${p.direction}`)).toEqual(['in:audio:input', 'out:audio:output']);
+  });
+
   test('diff: a module added and cabled in, then removed with its cables', () => {
     const a = defaultRig(), b = clone(a);
     b.nodes.push({ ...b.nodes[1]!, id: 'chorus', type: 'effects/chorus', title: 'Chorus' });

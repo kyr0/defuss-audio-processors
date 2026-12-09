@@ -2,6 +2,22 @@
  * analysis tools (in src/ui since 2026-12-08 so the library exports them for reuse; plans/2026-12-08_21-49_hero-rig-workflow.md). Every function draws one whole frame, so a screen holds no
  * state between frames. VERIFIED: the docs e2e screenshots and runs show each card's screen while it plays. */
 
+/** How often screens redraw: 20 frames a second shows a meter's or a chart's motion smoothly, and each frame's work
+ * (reading rings, analysing, drawing) is main-thread time an app shares with everything else (requested 2026-12-09). */
+export const CHART_FPS = 20;
+
+/** Calls `draw` on animation frames, at most `fps` times a second; returns a stop function. A frame is due 5 ms early,
+ * so a 60 Hz display draws every third frame (50 ms) rather than drifting to every fourth. */
+export function animate(draw: (now: number) => void, fps = CHART_FPS): () => void {
+  let last = -Infinity, id = 0;
+  const frame = (now: number) => {
+    if (now - last >= 1000 / fps - 5) { last = now; draw(now); }
+    id = requestAnimationFrame(frame);
+  };
+  id = requestAnimationFrame(frame);
+  return () => cancelAnimationFrame(id);
+}
+
 export interface Palette {
   primary: string;
   magenta: string;
@@ -145,11 +161,15 @@ export function series(canvas: HTMLCanvasElement, lines: readonly ArrayLike<numb
     g.stroke();
   });
   g.shadowBlur = 0;
-  g.font = `${Math.round(h / 12)}px ui-monospace, monospace`;
+  // the names at the top right, inside a margin of most of a line, so they clear the screen's border and corner
+  const size = Math.round(h / 12), pad = Math.max(8, Math.round(size * 0.8));
+  g.font = `${size}px ui-monospace, monospace`;
+  g.textBaseline = 'top';
   names.forEach((s, k) => {
     g.fillStyle = palette[k % palette.length]!;
-    g.fillText(s, w - 8 - g.measureText(s).width, 14 + k * (h / 10));
+    g.fillText(s, w - pad - g.measureText(s).width, pad + k * Math.round(size * 1.3));
   });
+  g.textBaseline = 'alphabetic';
   if (position !== null) {
     g.fillStyle = 'oklch(1 0 0 / 0.9)';
     g.fillRect(position * w, 0, Math.max(1, w / 400), h);

@@ -3,7 +3,9 @@
  * AudioWorklet processors it started. VERIFIED: the package's processors (src/worklet.ts) return true from every
  * process() call, so a live node runs until its context closes; one shared context would keep every node a visitor
  * ever started. */
-import { graphInput, RingBuffer } from 'defuss-audio-processors';
+import { graphInput, RingReader } from 'defuss-audio-processors';
+
+export { RingReader };
 
 export const RATE = 48000;
 export type Input = 'keys' | 'groove' | 'voice' | 'plucks' | 'song' | 'mic';
@@ -167,30 +169,11 @@ export function playing(g: Graph, channels: readonly Float32Array[], loop: boole
   return { node, started: g.context.currentTime, duration: buffer.duration, stop: () => { try { node.stop(); } catch { /* already stopped */ } } };
 }
 
-/** Pops every frame waiting in output rings; the last frames hold a meter's latest readings. */
-export class RingReader {
-  private readonly rings: RingBuffer[];
-  private buffer = new Float32Array(0);
-  constructor(rings: SharedArrayBuffer[]) {
-    this.rings = rings.map((r) => new RingBuffer(r, Float32Array));
-  }
-  /** One array per ring with the frames read now (all rings read the same count). */
-  read(): Float32Array[] {
-    const n = Math.min(...this.rings.map((r) => r.available_read()));
-    if (this.buffer.length < n * this.rings.length) this.buffer = new Float32Array(n * this.rings.length * 2);
-    return this.rings.map((r, c) => {
-      const out = this.buffer.subarray(c * n, (c + 1) * n);
-      r.pop(out, n);
-      return out;
-    });
-  }
-}
-
 export interface Session {
   card: string;
   mode: 'live' | 'offline';
   graph: Graph;
-  /** Called on every animation frame while the session runs. */
+  /** Called on every screen frame (20 a second, ui/draw animate) while the session runs. */
   tick?(): void;
   /** Seconds the live chain delays what is heard behind its input, when the session measures it (site/routing.ts). */
   delay?(): number | null;

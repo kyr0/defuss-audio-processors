@@ -393,7 +393,7 @@ const clips = recordings.map((r) => converter.resample(r, 44100)); // recordings
 
 Live use needs a cross-origin-isolated page (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`), because the rings are `SharedArrayBuffer`s.
 
-`live` starts a processor on the audio thread. It reads its input rings and writes its output rings; any thread may feed or drain them with ringbuf.js (`RingBuffer` is re-exported). Passing one processor's `output` as the next one's `input` chains them without a trip through the audio graph.
+`live` starts a processor on the audio thread. It reads its input rings and writes its output rings; any thread may feed or drain them with ringbuf.js (`RingBuffer` is re-exported), and `RingReader` pops every frame waiting in a set of output rings, such as a meter's readings. Passing one processor's `output` as the next one's `input` chains them without a trip through the audio graph.
 
 ```ts
 import { graphInput, graphOutput } from 'defuss-audio-processors';
@@ -449,8 +449,9 @@ VERIFIED: `make e2e` modulates a 200 Hz lowpass on noise in Chromium by a whole 
 - `ui/module-view`: `ModuleView({ spec, id, power, match, pair, extras })`, the routing row (on and Gain compensation), the screens and the controls of a module.
 - `ui/bind`: `bindModuleView(root, host)` wires the rendered view to a host with `set(name, value)` and `send(name, value)`, which plays the module where the app runs it; `attach(bind)` adds a module's own figures, and tabbed views show one group of controls at a time.
 - `ui/pads`: the XY pad (`XYPad`, `bindXYPad`: any two parameters over their ranges, corner labels that can follow other parameters) and the step grid (`Steps`, `bindSteps`).
-- `ui/draw`: the screens' spectrum, waveform, series and heat map drawing.
-- `ui/<group>/<module>`: every module's and tool's view, one file each, tied to its processor (`processor`) or its tool's entry (`tool`), with its figures (`Figures`) and their binder (`bind`) where it has some, and a tool's own controls (`Controls`). The EQs and dynamics draw their charts and set the knobs from their handles, the Vital filters and EQs measure their own response, the waveshapers their transfer curve, and the shaped effects, LFOs and producers render their curves through the module; a module without a figure exports only its processor.
+- `ui/<group>/<module>`: every module's and tool's view, one file each, tied to its processor (`processor`) or its tool's entry (`tool`), with its figures (`Figures`) and their binder (`bind`) where it has some, a tool's own controls (`Controls`), a meter's mapping of its readings onto its figures (`reading(root, values)`) and a tool's live analysis (`live(host)`, which reads mono blocks of a live input from its host, see `ui/analysis/live`). The EQs and dynamics draw their charts and set the knobs from their handles, the Vital filters and EQs measure their own response, the waveshapers their transfer curve, and the shaped effects, LFOs and producers render their curves through the module; a module without a figure exports only its processor.
+- `ui/draw`: the screens' drawings (spectrum, waveform, series, heat map, notes) and `animate(draw, fps)`, the loop that redraws them at most `CHART_FPS` (20) times a second.
+- `ui/analysis/live`: what the tools' views share: the `ToolHost` a tool's live analysis runs in (the input's rate, its mono blocks and analyser, the view, a status line) and the tables and helpers of their readouts.
 - `ui/views`: `VIEWS`, every view file by its export path, each a loader, so an app imports only the views (and with them the modules) it shows.
 - `ui/patch/*`: a patch editor, the docs site's hero rig, for an app such as a DAW (below).
 - `ui/charts`: the shared figure binders (`onDrag`, `chart`, `measured`, `transferCurve`, `shape`); `ui/transfer`, `ui/response`, `ui/previews`, `ui/curves` and `ui/points`: the measurements and drawings they use; `ui/units`: the unit conversions (MIDI notes and Hz, dB).
@@ -472,7 +473,7 @@ Components return markup only, and the binders add the behaviour, because the do
 `defuss-audio-processors/ui/patch/*` edits and plays patches: modules between an input and an output, which move like the modules but cannot be deleted, joined by audio cables (stereo, summed at an input) and parameter cables (a modulator's control signal to a module's parameters, each with its amount), in defuss-shadcn's workflow editor. They need the optional peers `defuss-dson` (1.5.1), `defuss-storage` (0.4.1) and `defuss-store` (0.1.0) besides the views' own.
 
 - `model`: the patch document, its nodes, ports and cables (`patchNode`, `audioCable`, `paramCable`), `validate`, and `diff`, the operations that turn one document into another.
-- `engine`: `PatchEngine.start(host, doc)` plays a document in the host's context and `apply(doc, ops)` applies each edit while it plays; a cable fades in and out, so an edit does not click. The host gives the context, the destination, the module views and the input's source. While it plays, a modulator's window draws its output's last 2 s, and every knob a parameter cable moves carries the cable's ring (defuss-shadcn's knob): its range, and where the source moves the knob now.
+- `engine`: `PatchEngine.start(host, doc)` plays a document in the host's context and `apply(doc, ops)` applies each edit while it plays; a cable fades in and out, so an edit does not click. The host gives the context, the destination, the module views and the input's source. While it plays, a modulator's window draws its output's last 2 s, and every knob a parameter cable moves carries the cable's ring (defuss-shadcn's knob): its range, and where the source moves the knob now. An analyzer node (module kind `meter` or `analyzer`) passes its input on unchanged, so it sits in a chain or ends a branch: a meter runs in the AudioWorklet and its window shows its readings, an analysis tool runs on the main thread and its window shows its live analysis, as their cards do; a tool's options restart it and are saved with the patch.
 - `route`: the on/off crossfade and the loudness match around a module, as the docs cards play it.
 - `windows`: each module's view in a defuss-shadcn window, without an input picker.
 - `patch`: `PatchEditorView`, the editor's markup: Play, Add module, Patches, undo, redo, full screen, the canvas with its zoom controls, the parameter cable panel, the patches panel and the canvas's context menu.
@@ -487,12 +488,12 @@ import { mountPatch } from 'defuss-audio-processors/ui/patch/editor';
 import { PatchEngine } from 'defuss-audio-processors/ui/patch/engine';
 import { openInput, rememberInput } from 'defuss-audio-processors/ui/patch/devices';
 import { viewFile } from 'defuss-audio-processors/ui/patch/windows';
+import { animate } from 'defuss-audio-processors/ui/draw';
 
 const context = new AudioContext();
 let engine: PatchEngine | null = null;
-// the engine reads the chain's delay and draws the windows' screens on every animation frame
-const frame = () => { engine?.tick(); requestAnimationFrame(frame); };
-requestAnimationFrame(frame);
+// the engine reads the chain's delay and draws the windows' screens 20 times a second (CHART_FPS)
+animate(() => engine?.tick());
 mountPatch({
   root, desktop, modules, doc, remembered: rememberInput(),   // root: PatchEditorView's markup in the page
   play: async (doc, view) => (engine = await PatchEngine.start({
@@ -504,7 +505,7 @@ mountPatch({
 });
 ```
 
-VERIFIED: `make e2e` imports every patch module in a clean consumer, renders the editor's markup, round-trips a patch file and saves one on defuss-storage's memory adapter; the docs site's e2e plays its hero patch, cables an LFO to a lowpass's cutoff and hears it open (the output's brightness 0.73 against 0.0008 at amount 0, 2026-12-09), saves a patch in the browser's OPFS, opens it after an edit, exports and imports it, zooms, goes full screen, uses each context menu, removes cables with a double click and by pulling one off its input, and keeps a remembered input across a reload; `tests/ui/patch-*.test.ts` check the model, the format, the store and the remembered input. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer, renders the formant filter's view there with one control per shown parameter and no input picker, and loads all 74 view files, each naming its module or tool; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges; the docs site renders every card from these views, equal to its markup before them.
+VERIFIED: `make e2e` imports every patch module in a clean consumer, renders the editor's markup, round-trips a patch file and saves one on defuss-storage's memory adapter; the docs site's e2e plays its hero patch, cables an LFO to a lowpass's cutoff and hears it open (the output's brightness 0.73 against 0.0008 at amount 0, 2026-12-09), saves a patch in the browser's OPFS, opens it after an edit, exports and imports it, runs all eleven analyzers in a playing patch and reads their windows, zooms, goes full screen, uses each context menu, removes cables with a double click and by pulling one off its input, and keeps a remembered input across a reload; `tests/ui/patch-*.test.ts` check the model, the format, the store and the remembered input. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer, renders the formant filter's view there with one control per shown parameter and no input picker, and loads all 74 view files, each naming its module or tool; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges; the docs site renders every card from these views, equal to its markup before them.
 
 ## C cores for glue code
 

@@ -134,7 +134,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
   for (const m of modules.values()) {
     const ports = modulePorts(m.kind);
     W.register(flow, {
-      type: m.path, label: m.label, category: m.group, color: m.kind === 'mix' ? 'chart-3' : m.kind === 'modulator' || m.kind === 'follower' ? 'chart-4' : m.group === 'Filters' ? 'chart-2' : 'chart-1',
+      type: m.path, label: m.label, category: m.group, color: m.kind === 'mix' ? 'chart-3' : m.kind === 'modulator' || m.kind === 'follower' ? 'chart-4' : m.kind === 'meter' || m.kind === 'analyzer' ? 'chart-5' : m.group === 'Filters' ? 'chart-2' : 'chart-1',
       ports, width: 190, height: heightFor(ports),
       mount(host, node) {
         let id = node.id;

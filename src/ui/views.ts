@@ -6,6 +6,7 @@
 import type { Processor } from '../processor.ts';
 import type { ViewContext } from './bind.ts';
 import type { SetParam } from './pads.tsx';
+import type { ToolHost, ToolRun } from './analysis/live.ts';
 
 /** What a view file exports: its module (or its tool's entry), the figures beside the module's controls, the binder
  * that gives them behaviour, and a tool's own controls. */
@@ -15,6 +16,10 @@ export interface ViewFile {
   Figures?: (props: { id: string }) => JSX.Element | JSX.Element[];
   bind?: (root: HTMLElement, set: SetParam, view: ViewContext) => (params: Record<string, number>) => void;
   Controls?: (props: { id: string }) => JSX.Element | JSX.Element[];
+  /** A meter's newest frame of outputs on its figures. */
+  reading?: (root: HTMLElement, values: readonly number[]) => void;
+  /** A tool's streaming analysis of a live input, with its screen and result panel. */
+  live?: (host: ToolHost) => Promise<ToolRun>;
 }
 
 export const VIEWS: Readonly<Record<string, () => Promise<ViewFile>>> = {

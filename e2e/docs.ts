@@ -913,6 +913,51 @@ try {
     await page.keyboard.press('Escape');
     checks.push(expect('a patch saved under a name opens again after an edit, exports as a DSON file, imports from it, and is deleted; one with a module the editor does not offer is refused', listed && edited === 3 && reopened.doc.nodes.length === 4 && text.includes('defuss-patch') && text.includes('cutoff') && imported.doc.nodes.some((n) => n.id === 'svf') && (await title()) === 'E2E patch' && deleted && refused && unchanged,
       JSON.stringify({ listed, edited, reopened: reopened.doc.nodes.length, exported: text.length, imported: imported.doc.nodes.map((n) => n.id), deleted, refused, unchanged })));
+    // Analyzers in the patch (requested 2026-12-09, plans/2026-12-09_16-30_rig-analyzers.md): the palette offers the
+    // eleven (the analysis group and the peak meter); a patch of the keys runs them all, the loudness meter between
+    // the input and the output (it passes its input on), the rest on branches of the input. Each window shows its
+    // readings as its card does; a tool's option restarts it and is saved with the patch.
+    await W(`(() => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = { ...d.nodes.find((n) => n.type === 'patch/input'), data: { source: 'rec:keys' } }, output = d.nodes.find((n) => n.type === 'patch/output');
+      const types = [...document.querySelectorAll('#dap-rig-palette [data-workflow-type]')].map((b) => b.dataset.workflowType).filter((t) => t.startsWith('analysis/') || t === 'utilities/peak_meter');
+      const nodes = types.map((t, k) => ({ ...W.node(el, t, { x: 230, y: k * 120 }), id: t.split('/')[1] }));
+      const edges = [{ id: 'in', source: { node: 'input', port: 'out' }, target: { node: 'loudness_meter', port: 'in' } }, { id: 'out', source: { node: 'loudness_meter', port: 'out' }, target: { node: 'output', port: 'in' } },
+        ...nodes.filter((n) => n.id !== 'loudness_meter').map((n) => ({ id: 'e-' + n.id, source: { node: 'input', port: 'out' }, target: { node: n.id, port: 'in' } }))];
+      window.__analyzers = types;
+      window.__loaded = __rig.editor.load({ schemaVersion: 1, id: 'an', title: 'Analyzers', groups: [], nodes: [input, ...nodes, output], edges }, 'Analyzers');
+    })()`);
+    await W('window.__loaded');
+    const analyzers = await page.evaluate(() => (window as unknown as { __analyzers: string[] }).__analyzers);
+    await page.click('[data-rig-play]');
+    const anPlaying = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 30_000 }).then(() => true, () => false);
+    await W(`Promise.all(__rig.doc().nodes.filter((n) => n.type !== 'patch/input' && n.type !== 'patch/output').map((n) => __rig.details(n.id)))`);
+    await page.waitForTimeout(6000);
+    const passed = await listen(800);
+    const read = () => page.evaluate(() => {
+      const q = (id: string, s: string) => document.querySelector(`#dap-win-${id} ${s}`);
+      const tacho = (id: string, name: string) => { const t = q(id, `[data-tacho="${name}"]`); return t ? (window as unknown as { df$: { shadcn: { tacho: { value(el: Element): number } } } }).df$.shadcn.tacho.value(t) : NaN; };
+      return {
+        delays: Object.keys((window as unknown as { __rig: { delays(): Record<string, unknown> | null } }).__rig.delays() ?? {}).length,
+        momentary: tacho('loudness_meter', 'momentary'), integrated: q('loudness_meter', '[data-stat="integrated"]')?.textContent ?? '',
+        peak: tacho('peak_meter', 'peakL'), correlation: q('correlation_meter', '[data-stat="correlation"]')?.textContent ?? '',
+        key: (q('key_detect', '[data-key]') as HTMLElement | null)?.dataset.key ?? '', tempo: q('tempo_detect', '[data-status]')?.textContent ?? '',
+        fft: q('fft', '[data-status]')?.textContent ?? '', pitch: q('basic_pitch', '[data-status]')?.textContent ?? '', chords: !!q('chords', '[data-result] [data-progress]'),
+        labels: ['tapping', 'sung_notes', 'yin'].map((id) => q(id, '[data-screen-label]')?.textContent ?? '').join('|'),
+      };
+    });
+    const an = await read();
+    // the tempo detector's range restarts it and goes into the saved patch
+    await page.selectOption('#dap-win-tempo_detect [data-option="range"]', '70-140');
+    await page.waitForTimeout(800);
+    const restarted = (await read()).tempo;
+    const options = await page.evaluate(async () => ((await (window as unknown as { __rig: { editor: { snapshot(): Promise<{ nodes: { id: string; data: { options?: Record<string, string> } }[] }> } } }).__rig.editor.snapshot()).nodes.find((n) => n.id === 'tempo_detect')?.data.options?.range));
+    await page.click('[data-rig-play]');
+    await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
+    checks.push(expect('the palette offers the eleven analyzers; in a playing patch each window reads its input (loudness, peak, correlation, the key, the tempo, the FFT, Basic Pitch, the chords\' progress, taps, notes, pitch), the loudness meter passes its input on, and a tool\'s option restarts it and is saved',
+      analyzers.length === 11 && anPlaying && an.delays === 13 && passed > 1e-3 && an.momentary > -40 && /LUFS/.test(an.integrated) && an.peak > -40 && an.correlation !== '' && an.key !== '' && /BPM/.test(an.tempo)
+        && /transforms/.test(an.fft) && an.pitch.startsWith('Live:') && an.chords && an.labels.split('|').every((l) => /^live|^in$/.test(l)) && /^Listening…$|^Live: [01]\.\d s heard/.test(restarted) && options === '70-140',
+      JSON.stringify({ analyzers, anPlaying, passed, ...an, restarted, options })));
     // The input choice persists (requested 2026-12-09, R3): a device the browser does not list (a remembered one before
     // the microphone is allowed) stays chosen after a reload, Play falls back to the default device for it, and the
     // devices are listed again by name with the choice kept.

@@ -22,6 +22,7 @@ interface Win {
   create(o: { title: string; content: Node; parent: HTMLElement; x?: number; y?: number; width: number | string; height?: number | string; focus?: boolean; flush?: boolean; id?: string }): HTMLDialogElement;
 }
 const win = () => (globalThis as unknown as { df$: { shadcn: { win: Win } } }).df$.shadcn.win;
+const shadcnKnob = () => (globalThis as { df$?: { shadcn?: { knob?: { value(el: Element, v: number): void } } } }).df$?.shadcn?.knob;
 
 export interface ModuleWindow extends NodeView {
   binding: ModuleViewBinding;
@@ -33,6 +34,8 @@ export interface NodeSettings {
   params: Record<string, number>;
   power?: boolean;
   match?: boolean;
+  /** An analysis tool's options (data-option), by name. */
+  options?: Record<string, string>;
 }
 
 export interface PatchWindowsOptions {
@@ -47,12 +50,15 @@ export interface PatchWindowsOptions {
   origin?: { x: number; y: number };
 }
 
-/** The file a module's view comes from: its processor and its figures. */
+/** The file a module's view comes from: its processor (or an analysis tool's live analysis) and its figures. */
 export async function viewFile(path: string): Promise<ViewFile> {
   const file = await VIEWS[path]?.();
-  if (!file?.processor) throw new Error(`${path}: no module view`);
+  if (!file?.processor && !file?.live) throw new Error(`${path}: no module view`);
   return file;
 }
+
+/** The value of an option control: a switch's '1' or '', else its value. */
+const optionValue = (input: HTMLInputElement | HTMLSelectElement) => (input instanceof HTMLInputElement && input.type === 'checkbox' ? (input.checked ? '1' : '') : input.value);
 
 export class PatchWindows {
   private readonly views = new Map<string, Promise<ModuleWindow>>();
@@ -103,7 +109,8 @@ export class PatchWindows {
     const v = await this.views.get(id)?.catch(() => null);
     if (!v) return null;
     const power = v.el.querySelector<HTMLInputElement>('[data-power]'), match = v.el.querySelector<HTMLInputElement>('[data-match]');
-    return { params: v.binding.params(), ...(power ? { power: power.checked } : {}), ...(match ? { match: match.checked } : {}) };
+    const options = [...v.el.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-option]')].map((o) => [o.dataset.option!, optionValue(o)] as const);
+    return { params: v.binding.params(), ...(power ? { power: power.checked } : {}), ...(match ? { match: match.checked } : {}), ...(options.length ? { options: Object.fromEntries(options) } : {}) };
   }
 
   /** The title of node `id`'s window follows the node's. */
@@ -116,7 +123,7 @@ export class PatchWindows {
   private async create(node: PatchNode): Promise<ModuleWindow> {
     const mod = this.o.modules.get(node.type);
     if (!mod) throw new Error(`${node.type}: not a module of this patch`);
-    const file = await viewFile(node.type), spec = file.processor!.spec, id = `patch-${node.id}`;
+    const file = await viewFile(node.type), spec = file.processor?.spec, id = `patch-${node.id}`;
     const el = document.createElement('div');
     el.className = 'dap-rig-view';
     el.dataset.node = node.id;
@@ -124,8 +131,17 @@ export class PatchWindows {
     el.dataset.path = node.type;
     // the card's view, less its input picker: a node hears its cables. An effect switches and matches its output; a
     // mixer has nothing to switch to, and a modulator's output is a control signal.
+    // An analyzer shows its figures (a tool also its options, its screen's analysis and its result panel) and a status
+    // line for what it reports.
     const effect = mod.kind === 'effect' || mod.kind === 'keyed';
-    df$(el).morph(<ModuleView spec={spec} id={id} kind={mod.kind} power={effect} match={effect} pair={effect} extras={file.Figures?.({ id })} />);
+    df$(el).morph(<ModuleView spec={spec} id={id} kind={mod.kind} power={effect} match={effect} pair={effect} extras={file.Figures?.({ id })} rack={spec ? undefined : file.Controls?.({ id }) ?? ''} />);
+    if (mod.kind === 'analyzer') {
+      const status = document.createElement('output');
+      status.className = 'dap-status';
+      status.dataset.status = '';
+      status.setAttribute('aria-live', 'polite');
+      el.append(status);
+    }
     const send = this.o.host(node.id);
     const binding = bindModuleView(el, { set: send, send }, { pad: file.bind });
     const step = 28 * (this.views.size - 1), { x, y } = this.o.origin ?? { x: 24, y: 104 };
@@ -136,12 +152,23 @@ export class PatchWindows {
     win().close(window);
     // the settings the node was saved with, then the ones the patch sets (the mixer's slots)
     const saved = node.data as Partial<NodeSettings>;
-    for (const [name, value] of Object.entries({ ...saved.params, ...this.o.initial?.(node.id) })) if (spec.params.some((p) => p.name === name) && Number.isFinite(value)) binding.setValue(name, value);
+    for (const [name, value] of Object.entries({ ...saved.params, ...this.o.initial?.(node.id) })) if (spec?.params.some((p) => p.name === name) && Number.isFinite(value)) binding.setValue(name, value);
+    for (const [name, value] of Object.entries(saved.options ?? {})) {
+      const input = el.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-option="${CSS.escape(name)}"]`), knob = input?.closest('.knob');
+      if (!input || typeof value !== 'string') continue;
+      if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = value === '1';
+      else if (knob) shadcnKnob()?.value(knob, Number(value));
+      else input.value = value;
+    }
     for (const key of ['power', 'match'] as const) {
       const box = el.querySelector<HTMLInputElement>(`[data-${key}]`);
       if (box && typeof saved[key] === 'boolean') box.checked = saved[key];
     }
     const capacity = () => { const input = el.querySelector<HTMLInputElement>('[data-capacity] input'); return input && Number(input.value) > 0 ? Number(input.value) : undefined; };
-    return { el, binding, window, params: () => binding.params(), capacity };
+    return {
+      el, binding, window, params: () => binding.params(), capacity,
+      ...(file.reading ? { reading: (values: readonly number[]) => file.reading!(el, values) } : {}),
+      ...(file.live ? { live: file.live } : {}),
+    };
   }
 }

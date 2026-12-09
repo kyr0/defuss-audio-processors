@@ -10,7 +10,7 @@ import { active, end, liveReady, onSession, RATE, RingReader } from './audio.ts'
 import { setVolume, shadcn, supersede, type Card } from './card.ts';
 import { bindTempoKnob } from './tempo.ts';
 import { bindSearch } from './search.ts';
-import { resetPalette } from 'defuss-audio-processors/ui/draw';
+import { animate, resetPalette } from 'defuss-audio-processors/ui/draw';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
 import { mountRig } from './rig/editor.ts';
@@ -123,9 +123,10 @@ async function record(seconds: number): Promise<{ samples: number[]; switches: n
 const docs = { cards: [...views.keys()].filter((k) => k.includes('/')), ready: false, isolated: liveReady(), session: null as string | null, peak: 0, record };
 (globalThis as { __docs?: typeof docs }).__docs = docs;
 
-// One animation loop: the playing session draws its card and the output meter follows the master.
+// One animation loop at the screens' rate (ui/draw animate, 20 frames a second): the playing session draws its card
+// and the output meter follows the master.
 const level = new Float32Array(2048);
-const frame = () => {
+animate(() => {
   const s = active();
   if (s) {
     try { s.tick?.(); for (const view of s.graph.views) view(); } catch (e) { log('tick failed', { card: s.card, error: (e as Error).message }); }
@@ -153,9 +154,7 @@ const frame = () => {
     shareOut.title = `${shareOut.title.split(' Live chain delay')[0]}${delay ? ` Live chain delay: ${delay} (ring buffers, the module's AudioWorklet and the loudness match stage, from the rings' frame counters; a module's own lookahead is not part of it).` : ''}`;
   }
   docs.session = s ? `${s.card}:${s.mode}` : null;
-  requestAnimationFrame(frame);
-};
-requestAnimationFrame(frame);
+});
 
 // Copy the install command.
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]'))

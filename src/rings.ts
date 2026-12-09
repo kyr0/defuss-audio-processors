@@ -99,3 +99,23 @@ export class Control {
     return this.ring.push(this.record, RECORD) === RECORD;
   }
 }
+
+/** Pops every frame waiting in output rings on the main thread (moved from the docs site on 2026-12-09, for the patch
+ * engine's meters); the last frames hold a meter's latest readings. */
+export class RingReader {
+  private readonly rings: RingBuffer[];
+  private buffer = new Float32Array(0);
+  constructor(rings: SharedArrayBuffer[]) {
+    this.rings = rings.map((r) => new RingBuffer(r, Float32Array));
+  }
+  /** One array per ring with the frames read now (all rings read the same count). */
+  read(): Float32Array[] {
+    const n = Math.min(...this.rings.map((r) => r.available_read()));
+    if (this.buffer.length < n * this.rings.length) this.buffer = new Float32Array(n * this.rings.length * 2);
+    return this.rings.map((r, c) => {
+      const out = this.buffer.subarray(c * n, (c + 1) * n);
+      r.pop(out, n);
+      return out;
+    });
+  }
+}

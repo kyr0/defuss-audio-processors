@@ -11,7 +11,8 @@
  * plans/2026-12-08_21-49_hero-rig-workflow.md), under its 30 ms bound.
  * VERIFIED: e2e/docs.ts plays the hero's patch on a recording, mutes it, switches a module off, adds and deletes a
  * module while it plays, and cables an LFO to a parameter. */
-import { audioRings } from '../../rings.ts';
+import { audioRings, RingReader } from '../../rings.ts';
+import type { ToolHost, ToolRun } from '../analysis/live.ts';
 import { graphInput, graphOutput, type Bridge, type Live } from '../../live.ts';
 import type { Processor } from '../../processor.ts';
 import { series, spectrum } from '../draw.ts';
@@ -25,6 +26,10 @@ export interface NodeView {
   el: HTMLElement;
   params(): Record<string, number>;
   capacity(): number | undefined;
+  /** A meter's newest readings on its figures (its view file's `reading`). */
+  reading?(values: readonly number[]): void;
+  /** A tool's live analysis (its view file's `live`). */
+  live?(host: ToolHost): Promise<ToolRun>;
 }
 
 /** What the engine asks of the app that plays the patch. */
@@ -275,6 +280,88 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView): Pr
   }
 }
 
+/** An analyzer's input, passed on unchanged: where its cables end and start. */
+function through(ctx: BaseAudioContext): { inputs: Record<string, AudioNode>; output: AudioNode; bus: GainNode } {
+  const b = bus(ctx);
+  return { inputs: { in: b }, output: b, bus: b };
+}
+
+/** A meter node (peak, loudness, correlation, pitch): the module hears the node's input in the AudioWorklet, and its
+ * view shows the newest frame of its outputs; the input passes on unchanged. */
+async function meterChain(host: PatchHost, node: PatchNode, view: NodeView): Promise<Chain> {
+  const ctx = host.context, processor = await host.processor(node.type), channels = processor.spec.inputs ?? 2, { inputs, output, bus: input } = through(ctx);
+  const rings = audioRings(channels, 16384);
+  const live = await processor.live(ctx, { channels: 2, params: view.params(), capacity: view.capacity(), input: rings, frames: 16384 });
+  host.started?.(live);
+  const readings = new RingReader(live.output), feed = bus(ctx, Math.min(2, channels));
+  // the bridge last, once the module runs (see moduleChain)
+  const bridge = await graphInput(ctx, { rings }).catch((e: unknown) => { live.close(); throw e; });
+  input.connect(feed).connect(bridge.node);
+  // its screen shows what it hears, as its card's does
+  const tap = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.6 }), canvas = view.el.querySelector<HTMLCanvasElement>('.dap-screen canvas'), label = view.el.querySelector('[data-screen-label]');
+  input.connect(tap);
+  if (label) label.textContent = 'in';
+  return {
+    inputs, output, delay: () => 0,
+    tick: () => {
+      const r = readings.read();
+      if (r[0]!.length) view.reading?.(r.map((c) => c[c.length - 1]!));
+      if (canvas?.isConnected) spectrum(canvas, tap);
+    },
+    set: (name, value) => void live.control.set(name, value),
+    async data() { /* a module's settings live in its view */ },
+    stop: () => { live.close(); bridge.close(); feed.disconnect(); input.disconnect(); },
+  };
+}
+
+/** An analysis tool's node (FFT, taps, chords, notes, key, tempo): the node's input, mixed to mono, reaches the main
+ * thread through a ring, and the tool's live analysis (its view file's) reads it on every frame, as its docs card
+ * does; an option changed in the window restarts the analysis with it. The input passes on unchanged. */
+async function toolChain(host: PatchHost, view: NodeView, live: (h: ToolHost) => Promise<ToolRun>): Promise<Chain> {
+  const ctx = host.context, { inputs, output, bus: input } = through(ctx), el = view.el;
+  const bridge = await graphInput(ctx, { channels: 1, frames: 65536 }), mono = bus(ctx, 1), reader = new RingReader(bridge.rings);
+  input.connect(mono).connect(bridge.node);
+  const tap = new AnalyserNode(ctx, { fftSize: 2048 });
+  input.connect(tap);
+  const status = el.querySelector('[data-status]'), label = el.querySelector('[data-screen-label]');
+  const toolHost: ToolHost = {
+    rate: ctx.sampleRate, read: () => reader.read()[0]!.slice(), tap, root: el,
+    canvas: el.querySelector<HTMLCanvasElement>('.dap-screen canvas')!, result: el.querySelector<HTMLElement>('[data-result]')!,
+    say: (text) => { if (status) status.textContent = text; }, label: (text) => { if (label) label.textContent = text; },
+  };
+  let run: ToolRun | null = null, stopped = false, starting: Promise<void> = Promise.resolve();
+  const start = () => (starting = starting.then(async () => {
+    run?.stop();
+    run = null;
+    if (stopped) return;
+    const next = await live(toolHost);
+    if (stopped) next.stop();
+    else { run = next; toolHost.say('Listening…'); }
+  }).catch((e: Error) => toolHost.say(`Could not start: ${e.message}`)));
+  // a select or a switch changes once; a knob reports its committed turn (knob-change), as the card listens
+  const changed = (e: Event) => {
+    const target = e.target as Element, knob = target.closest('.knob');
+    if ((e as CustomEvent).detail?.committed === false) return;
+    if (e.type === 'change' ? !knob && target.matches('[data-option]') : !!knob?.querySelector('[data-option]')) void start();
+  };
+  el.addEventListener('change', changed);
+  el.addEventListener('knob-change', changed);
+  try { await start(); } catch { /* reported on the view */ }
+  return {
+    inputs, output, delay: () => 0, tick: () => run?.tick(), set: () => undefined,
+    async data() { /* a tool's options live in its view */ },
+    stop: () => {
+      stopped = true;
+      run?.stop();
+      el.removeEventListener('change', changed);
+      el.removeEventListener('knob-change', changed);
+      bridge.close();
+      mono.disconnect();
+      input.disconnect();
+    },
+  };
+}
+
 const knobOf = (view: NodeView, param: string) => view.el.querySelector(`[data-param="${CSS.escape(param)}"]`)?.closest<HTMLElement>('.knob') ?? null;
 
 /** A cable as it plays: audio, one gain; parameters, one gain per target parameter. */
@@ -329,7 +416,7 @@ export class PatchEngine {
     return run;
   }
 
-  /** Called on every animation frame: the routes' delay readings, the level readouts, the out screens, and where each
+  /** Called on every screen frame (ui/draw `animate`, 20 a second): the routes' delay readings, the level readouts, the out screens, and where each
    * cable moves the knobs it targets now. */
   tick(): void {
     for (const c of this.chains.values()) c.tick();
@@ -374,9 +461,15 @@ export class PatchEngine {
   }
 
   private async add(node: PatchNode): Promise<void> {
-    const chain = node.type === INPUT ? await inputChain(this.host, node) : node.type === OUTPUT ? outputChain(this.host, node) : await moduleChain(this.host, node, await this.host.view(node.id));
+    const chain = node.type === INPUT ? await inputChain(this.host, node) : node.type === OUTPUT ? outputChain(this.host, node) : await this.module(node);
     if (this.stopped) return chain.stop();
     this.chains.set(node.id, chain);
+  }
+
+  /** A module node's chain: a tool's, a meter's, or a module's that plays (its view says which). */
+  private async module(node: PatchNode): Promise<Chain> {
+    const view = await this.host.view(node.id);
+    return view.live ? toolChain(this.host, view, view.live) : view.reading ? meterChain(this.host, node, view) : moduleChain(this.host, node, view);
   }
 
   private async plug(edge: PatchEdge): Promise<void> {

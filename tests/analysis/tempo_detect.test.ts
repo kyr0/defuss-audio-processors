@@ -116,6 +116,11 @@ test('TempoDetector: any split of the input gives the envelope and the tempo of 
     at += n;
   }
   expect(split.envelope()).toEqual(envelope);
+  // the newest frames alone, for a screen of the last seconds (2026-12-09)
+  const tail = split.envelope(100);
+  expect(tail.onset).toEqual(envelope.onset.slice(-100));
+  expect(tail.kick).toEqual(envelope.kick.slice(-100));
+  expect(split.envelope(0).onset.length).toBe(0);
   expect(Math.abs(split.result().bpm - 138)).toBeLessThan(0.1);
   expect(split.finish()).toEqual(expected);
   expect(() => split.push(x)).toThrow('already finished');
