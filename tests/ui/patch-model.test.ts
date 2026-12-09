@@ -5,11 +5,11 @@ import { audioCable, chainDelay, diff, INPUT, INPUT_PORTS, isParamCable, mixSlot
 const defaultRig = (): PatchDoc => ({
   schemaVersion: 1, id: 'rig', title: 'Rig', groups: [],
   nodes: [
-    patchNode('input', INPUT, 'Input', 0, 70, INPUT_PORTS, { source: 'default' }, true),
+    patchNode('input', INPUT, 'Input', 0, 70, INPUT_PORTS, { source: 'default' }),
     patchNode('reverb', 'effects/reverb', 'Reverb', 230, 0, modulePorts('effect')),
     patchNode('saturator', 'effects/adaa_saturate', 'Saturator', 230, 160, modulePorts('effect')),
     patchNode('mixer', 'utilities/mixer', 'Mixer', 460, 40, modulePorts('mix')),
-    patchNode('output', OUTPUT, 'Output', 500, 262, OUTPUT_PORTS, { muted: false }, true),
+    patchNode('output', OUTPUT, 'Output', 500, 262, OUTPUT_PORTS, { muted: false }),
   ],
   edges: [audioCable('e1', 'input', 'reverb'), audioCable('e2', 'input', 'saturator'), audioCable('e3', 'reverb', 'mixer', 'in1'), audioCable('e4', 'saturator', 'mixer', 'in2'), audioCable('e5', 'mixer', 'output')],
 });
@@ -18,12 +18,14 @@ const clone = (d: PatchDoc): PatchDoc => structuredClone(d);
 
 // requested 2026-12-08 (plans/2026-12-08_21-49_hero-rig-workflow.md R1 to R4)
 describe('patch model', () => {
-  test('the input and the output are locked, one of each', () => {
+  // the input and the output move like the modules (requested 2026-12-09): a patch needs one of each, not a lock
+  test('one input and one output, neither locked', () => {
     const rig = defaultRig();
-    expect(rig.nodes.filter((n) => n.locked).map((n) => n.type)).toEqual([INPUT, OUTPUT]);
-    const unlocked = clone(rig);
-    delete unlocked.nodes[0]!.locked;
-    expect(validate(unlocked)).toContain('must be locked');
+    expect(rig.nodes.some((n) => n.locked)).toBe(false);
+    expect(validate(rig)).toBeNull();
+    const twice = clone(rig);
+    twice.nodes.push({ ...twice.nodes[0]!, id: 'input2' });
+    expect(validate(twice)).toContain('exactly one input');
     const without = clone(rig);
     without.nodes = without.nodes.filter((n) => n.type !== OUTPUT);
     expect(validate(without)).toContain('exactly one output');

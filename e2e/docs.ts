@@ -649,8 +649,8 @@ try {
     const status = (await page.textContent('#effects-chorus [data-status]')) ?? '';
     checks.push(expect('a new input restarts a live run', restarted && session === 'effects/chorus:live', `${session} ${status}`));
   }
-  // The hero's rig (requested 2026-12-08, plans/2026-12-08_21-49_hero-rig-workflow.md P2): the default rig, its locked
-  // input and output, Play on a recording, mute, a module's window, a module off, and edits while it plays. Each
+  // The hero's rig (requested 2026-12-08, plans/2026-12-08_21-49_hero-rig-workflow.md P2): the default rig, its input
+  // and output (moved, never deleted: requested 2026-12-09), Play on a recording, mute, a module's window, a module off, and edits while it plays. Each
   // check reads the master's loudest sample since a reset (__docs.peak).
   if (!only || only.includes('rig')) {
     await stopAll();
@@ -670,7 +670,7 @@ try {
     checks.push(expect('the zoom buttons at the canvas\'s bottom right zoom in and out', Math.abs(z1 / z0 - 1.25) < 0.01 && Math.abs(z2 - z0) < 0.01 && corner.right < 24 && corner.bottom < 24 && corner.left > 200, JSON.stringify({ z0, z1, z2, corner })));
     // The canvas's gestures (requested 2026-12-09): full screen lays the editor over the page and back; a right click
     // opens defuss-shadcn's context menu: the palette on the canvas (adding where it opened), Details and Delete on a
-    // module, the palette on the locked input, Delete on a cable; a double click removes a cable and elsewhere fits; a
+    // module, the palette on the input (which stays), Delete on a cable; a double click removes a cable and elsewhere fits; a
     // cable pulled off its input into the void is removed. The default rig is loaded again afterwards.
     const saved = await page.evaluate(() => (window as unknown as { __rig: Rig }).__rig.doc());
     const box = (sel: string) => page.evaluate((s) => { const r = document.querySelector(s)!.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height, vw: document.documentElement.clientWidth, vh: innerHeight }; }, sel);
@@ -707,7 +707,7 @@ try {
     await page.click('#dap-rig-menu .context-menu-item:has-text("Delete")');
     await page.waitForTimeout(300);
     const chorusGone = !(await rig()).doc.nodes.some((n) => n.id === placed?.id);
-    // the locked input: no Delete, the palette
+    // the input: no Delete, the palette
     const inputBox = await box('#dap-rig-flow [data-node-id="input"]');
     await page.mouse.click(inputBox.left + inputBox.width / 2, inputBox.top + 10, { button: 'right' });
     await menuOpen();
@@ -747,11 +747,23 @@ try {
       JSON.stringify({ paletteOpen, placed, spot: spot.x, moduleItems, chorusGone, inputItems, inputPalette, cableMenu, afterMenu, afterDouble, afterPull, zoomed, fitted })));
     await page.evaluate((d) => (window as unknown as { __rig: { editor: { load(doc: unknown, title: string): Promise<void> } } }).__rig.editor.load(d, 'Guitar rig'), saved);
     const start = await rig();
-    const locked = start.doc.nodes.filter((n) => n.locked).map((n) => n.type).join(',');
-    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['output']); W.action(el, 'delete'); W.select(el, ['input']); W.action(el, 'delete'); })()`);
-    const kept = (await rig()).doc.nodes.length;
-    checks.push(expect('the rig: 5 nodes and 5 cables, the input and output locked and kept on delete', start.doc.nodes.length === 5 && start.doc.edges.length === 5 && locked === 'patch/input,patch/output' && kept === 5,
-      JSON.stringify({ nodes: start.doc.nodes.length, edges: start.doc.edges.length, locked, kept })));
+    const locked = start.doc.nodes.filter((n) => n.locked).length;
+    const at = (d: Awaited<ReturnType<typeof rig>>, id: string) => { const n = d.doc.nodes.find((x) => x.id === id) as unknown as { x: number; y: number }; return `${n.x},${n.y}`; };
+    // the output dragged by its title moves; Delete then leaves it, and so does the input deleted through the API
+    const outCard = await page.evaluate(() => { const r = document.querySelector('#dap-rig-flow [data-node-id="output"]')!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 10 }; });
+    await page.mouse.move(outCard.x, outCard.y);
+    await page.mouse.down();
+    await page.mouse.move(outCard.x + 60, outCard.y + 40, { steps: 6 });
+    await page.mouse.up();
+    const dragged = await rig();
+    await page.keyboard.press('Delete');
+    const stays = (await page.textContent('#dap-rig [data-rig-status]')) ?? '';
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['input']); W.action(el, 'delete'); })()`);
+    await page.waitForTimeout(200);
+    const kept = await rig();
+    checks.push(expect('the rig: 5 nodes and 5 cables; the input and output move when dragged and stay on Delete and on a delete through the API', start.doc.nodes.length === 5 && start.doc.edges.length === 5 && locked === 0
+      && at(dragged, 'output') !== at(start, 'output') && /stay in the patch/.test(stays) && kept.doc.nodes.length === 5 && kept.doc.edges.length === 5,
+      JSON.stringify({ nodes: start.doc.nodes.length, edges: start.doc.edges.length, locked, from: at(start, 'output'), to: at(dragged, 'output'), stays, kept: [kept.doc.nodes.length, kept.doc.edges.length] })));
     await page.selectOption('[data-rig-source]', 'rec:plucks');
     await page.waitForFunction(() => (window as unknown as { __rig: Rig }).__rig.doc().nodes.some((n) => (n as { data?: { source?: string } }).data?.source === 'rec:plucks'));
     await page.click('[data-rig-play]');

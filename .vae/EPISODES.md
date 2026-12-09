@@ -255,3 +255,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-09T00:55:02Z s=4f09d0b7 FINDING e2e/docs.ts final log learn=none: one-line guard; the full e2e always has runs
 2026-12-09T12:05:18Z s=4f09d0b7 FINDING site/site.css .dap-patch-files learn=none: a style rule; no check reads a closed popover's visibility, and one would pin this panel's CSS
 2026-12-09T15:17:03Z s=4f09d0b7 FINDING src/ui/patch/editor.ts:canvas pointerup (pulled cable) learn=none: found by reading the workflow up() path; the e2e covers the drag that begins on the input, and a two-step-then-pan sequence is a gesture order no test drives ye
+2026-12-09T16:27:03Z s=4f09d0b7 FINDING src/ui/patch/editor.ts:canvas keydown (input and output stay) learn=none: found by reading the listener scope; a key test on the panel would pin which element hosts the listener rather than a requirement

@@ -106,9 +106,9 @@ export const OUTPUT_PORTS = [port('in', 'in L+R', 'input')];
 export const heightFor = (ports: readonly PatchPort[]) =>
   HEAD + ROW * Math.max(ports.filter((p) => p.direction === 'input').length, ports.filter((p) => p.direction === 'output').length) + BODY;
 
-/** A node at (x, y) with its ports; the input and output nodes are locked. */
-export const patchNode = (id: string, type: string, title: string, x: number, y: number, ports: PatchPort[], data: Record<string, unknown> = {}, locked = false): PatchNode =>
-  ({ id, type, title, x, y, width: WIDTH, height: heightFor(ports), ports, data, ...(locked ? { locked } : {}) });
+/** A node at (x, y) with its ports. */
+export const patchNode = (id: string, type: string, title: string, x: number, y: number, ports: PatchPort[], data: Record<string, unknown> = {}): PatchNode =>
+  ({ id, type, title, x, y, width: WIDTH, height: heightFor(ports), ports, data });
 
 /** An audio cable from `from`'s output to `to`'s input `port`. */
 export const audioCable = (id: string, from: string, to: string, port = 'in'): PatchEdge => ({ id, source: { node: from, port: 'out' }, target: { node: to, port } });
@@ -126,13 +126,12 @@ const portOf = (doc: Pick<PatchDoc, 'nodes'>, end: PatchEdge['source']) => doc.n
 /** Whether `edge` carries a control signal (it leaves a parameter output). */
 export const isParamCable = (doc: Pick<PatchDoc, 'nodes'>, edge: PatchEdge): boolean => portOf(doc, edge.source)?.type === 'param';
 
-/** Null when the document is a patch: one input and one output node, both locked, cables from an output to an input
- * of the same type, and a parameter cable's amounts in -1 to 1. */
+/** Null when the document is a patch: one input and one output node, cables from an output to an input of the same
+ * type, and a parameter cable's amounts in -1 to 1. */
 export function validate(doc: Pick<PatchDoc, 'nodes' | 'edges'>): string | null {
   for (const type of [INPUT, OUTPUT]) {
     const found = doc.nodes.filter((n) => n.type === type);
     if (found.length !== 1) return `the patch needs exactly one ${type === INPUT ? 'input' : 'output'} node, it has ${found.length}`;
-    if (!found[0]!.locked) return `the ${type === INPUT ? 'input' : 'output'} node must be locked`;
   }
   for (const e of doc.edges) {
     const from = portOf(doc, e.source), to = portOf(doc, e.target);

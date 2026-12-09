@@ -51,6 +51,10 @@ interface Canvas {
 }
 const canvasOf = (flow: HTMLElement) => (flow as HTMLElement & { _workflow?: { canvas?: Canvas } })._workflow?.canvas;
 const workflow = () => (globalThis as unknown as { df$: { shadcn: { workflow: Workflow } } }).df$.shadcn.workflow;
+const isIo = (n: PatchNode | undefined) => n?.type === INPUT || n?.type === OUTPUT;
+/** The input and the output move like the modules (requested 2026-12-09); the workflow's lock would also hold them in
+ * place, so a patch that locked them (saved before then) opens with them free. */
+const movable = (d: PatchDoc): PatchDoc => ({ ...d, nodes: d.nodes.map((n) => (n.locked && isIo(n) ? { ...n, locked: false } : n)) });
 /** The knobs a new parameter cable takes first, in this order. */
 const AUDIBLE = ['cutoff', 'drive', 'wet', 'mix'];
 
@@ -114,7 +118,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
   const titleEl = root.querySelector<HTMLElement>('[data-patch-title]');
   const modules = new Map(o.modules.map((m) => [m.path, m]));
   const icons = () => queueMicrotask(() => o.icons?.());
-  let doc: PatchDoc = o.doc, engine: PatchEngine | null = null, loading = false, title = o.doc.title;
+  let doc: PatchDoc = movable(o.doc), engine: PatchEngine | null = null, loading = false, title = o.doc.title;
   const say = (text: string) => { status.textContent = text; };
   const nodeOf = (id: string) => doc.nodes.find((n) => n.id === id);
   const kindOf = (id: string) => modules.get(nodeOf(id)?.type ?? '')?.kind;
@@ -307,6 +311,15 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
     W.commit(flow, 'Disconnect', [{ kind: 'edges', id }]);
     say(`Removed the cable from ${nodeOf(edge.source.node)?.title} to ${nodeOf(edge.target.node)?.title}.`);
   };
+  // The input and the output stay: Delete removes the rest of the selection (and any other way to drop them is undone
+  // by the check of each edit).
+  canvas.addEventListener('keydown', (e) => {
+    if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.ctrlKey || e.metaKey || !flow.contains(e.target as Node) || (e.target as Element).closest('input, select, textarea, [contenteditable="true"]')) return;
+    const ids = flow.dataset.selected?.split(' ').filter(Boolean) ?? [];
+    if (!ids.some((id) => isIo(nodeOf(id)))) return;
+    W.select(flow, ids.filter((id) => !isIo(nodeOf(id))));
+    say('The input and the output stay in the patch; drag them anywhere.');
+  }, true);
   // where the last press began, for the double click and the pulled cable (a captured pointer's events target the editor)
   let press: { x: number; y: number; target: Element } | null = null;
   canvas.addEventListener('pointerdown', (e) => { press = { x: e.clientX, y: e.clientY, target: e.target as Element }; }, true);
@@ -346,7 +359,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
       if (target.closest('input, select, textarea, [data-patch-cable], .workflow-controls')) { e.stopPropagation(); return; }
       at = world(e.clientX, e.clientY);
       const n = nodeOf(target.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId ?? '');
-      if (n && !n.locked) {
+      if (n && !isIo(n)) {
         W.select(flow, [n.id]);
         show([item('Details', 'sliders-horizontal', () => void details(n.id)), item(`Delete ${n.title}`, 'trash-2', () => { W.select(flow, [n.id]); W.action(flow, 'delete'); }, true)]);
         return;
@@ -467,7 +480,8 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
     }));
     return { ...now, title, nodes };
   };
-  const load = async (next: PatchDoc, name = next.title) => {
+  const load = async (given: PatchDoc, name = given.title) => {
+    const next = movable(given);
     // refused before the current patch is touched: a patch of another editor may use modules this one does not offer
     const problem = validate(next), missing = [...new Set(next.nodes.filter((n) => n.type !== INPUT && n.type !== OUTPUT && !modules.has(n.type)).map((n) => n.type))];
     if (problem) throw new Error(problem);

@@ -7,7 +7,7 @@ import { INPUT, INPUT_PORTS, OUTPUT, OUTPUT_PORTS, patchNode, type PatchDoc } fr
 
 const doc = (title: string): PatchDoc => ({
   schemaVersion: 1, id: 'p', title, groups: [],
-  nodes: [patchNode('input', INPUT, 'Input', 0, 0, INPUT_PORTS, {}, true), patchNode('output', OUTPUT, 'Output', 200, 0, OUTPUT_PORTS, {}, true)],
+  nodes: [patchNode('input', INPUT, 'Input', 0, 0, INPUT_PORTS), patchNode('output', OUTPUT, 'Output', 200, 0, OUTPUT_PORTS)],
   edges: [],
 });
 

@@ -7,10 +7,10 @@ import { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, para
 const doc = (): PatchDoc => ({
   schemaVersion: 1, id: 'p', title: 'Patch', groups: [],
   nodes: [
-    patchNode('input', INPUT, 'Input', 0, 0, INPUT_PORTS, { source: 'rec:keys' }, true),
+    patchNode('input', INPUT, 'Input', 0, 0, INPUT_PORTS, { source: 'rec:keys' }),
     patchNode('fx', 'effects/chorus', 'Chorus', 200, 0, modulePorts('effect')),
     patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 200, modulePorts('modulator')),
-    patchNode('output', OUTPUT, 'Output', 400, 0, OUTPUT_PORTS, { muted: false }, true),
+    patchNode('output', OUTPUT, 'Output', 400, 0, OUTPUT_PORTS, { muted: false }),
   ],
   edges: [audioCable('a', 'input', 'fx'), audioCable('b', 'fx', 'output'), paramCable('c', 'lfo', 'fx', [{ param: 'mix', amount: -0.5 }])],
 });

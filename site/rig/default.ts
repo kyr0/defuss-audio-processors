@@ -7,11 +7,11 @@ export function defaultRig(source = 'default'): PatchDoc {
   return {
     schemaVersion: 1, id: 'rig', title: 'Guitar rig', groups: [],
     nodes: [
-      patchNode('input', INPUT, 'Input', 0, 70, INPUT_PORTS, { source }, true),
+      patchNode('input', INPUT, 'Input', 0, 70, INPUT_PORTS, { source }),
       patchNode('reverb', 'effects/reverb', 'Reverb', 230, 0, modulePorts('effect')),
       patchNode('saturator', 'effects/adaa_saturate', 'Saturator', 230, 160, modulePorts('effect')),
       patchNode('mixer', 'utilities/mixer', 'Mixer', 460, 40, modulePorts('mix')),
-      patchNode('output', OUTPUT, 'Output', 500, 262, OUTPUT_PORTS, { muted: false }, true),
+      patchNode('output', OUTPUT, 'Output', 500, 262, OUTPUT_PORTS, { muted: false }),
     ],
     edges: [audioCable('e1', 'input', 'reverb'), audioCable('e2', 'input', 'saturator'), audioCable('e3', 'reverb', 'mixer', 'in1'), audioCable('e4', 'saturator', 'mixer', 'in2'), audioCable('e5', 'mixer', 'output')],
   };

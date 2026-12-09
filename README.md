@@ -469,7 +469,7 @@ Components return markup only, and the binders add the behaviour, because the do
 
 ### Patches
 
-`defuss-audio-processors/ui/patch/*` edits and plays patches: modules between a locked input and output, joined by audio cables (stereo, summed at an input) and parameter cables (a modulator's control signal to a module's parameters, each with its amount), in defuss-shadcn's workflow editor. They need the optional peers `defuss-dson` (1.5.1), `defuss-storage` (0.4.1) and `defuss-store` (0.1.0) besides the views' own.
+`defuss-audio-processors/ui/patch/*` edits and plays patches: modules between an input and an output, which move like the modules but cannot be deleted, joined by audio cables (stereo, summed at an input) and parameter cables (a modulator's control signal to a module's parameters, each with its amount), in defuss-shadcn's workflow editor. They need the optional peers `defuss-dson` (1.5.1), `defuss-storage` (0.4.1) and `defuss-store` (0.1.0) besides the views' own.
 
 - `model`: the patch document, its nodes, ports and cables (`patchNode`, `audioCable`, `paramCable`), `validate`, and `diff`, the operations that turn one document into another.
 - `engine`: `PatchEngine.start(host, doc)` plays a document in the host's context and `apply(doc, ops)` applies each edit while it plays; a cable fades in and out, so an edit does not click. The host gives the context, the destination, the module views and the input's source. While it plays, a modulator's window draws its output's last 2 s, and every knob a parameter cable moves carries the cable's ring (defuss-shadcn's knob): its range, and where the source moves the knob now.
