@@ -32,7 +32,7 @@ describe('patch model', () => {
   test('ports: audio in and out, a key for keyed modules, the mixer\'s slots, parameters on every module, a modulator\'s control out; inputs sum any number of cables', () => {
     expect(modulePorts('effect').map((p) => p.id)).toEqual(['in', 'params', 'out']);
     expect(modulePorts('keyed').map((p) => p.id)).toEqual(['in', 'key', 'params', 'out']);
-    expect(modulePorts('mix').map((p) => p.id)).toEqual(['in1', 'in2', 'in3', 'in4', 'params', 'out']);
+    expect(modulePorts('mix').map((p) => p.id)).toEqual(['in1', 'in2', 'in3', 'in4', 'out']);
     expect(modulePorts('modulator').map((p) => `${p.id}:${p.type}`)).toEqual(['params:param', 'mod:param']);
     expect(modulePorts('follower').map((p) => `${p.id}:${p.type}`)).toEqual(['in:audio', 'params:param', 'mod:param']);
     expect(modulePorts('effect').filter((p) => p.direction === 'input').every((p) => p.maxConnections === 0)).toBe(true);
@@ -106,7 +106,7 @@ describe('patch model', () => {
   test('the chain delay follows audio cables only', () => {
     const rig = defaultRig(), ms: Record<string, number | null> = { reverb: 3, saturator: 5, mixer: 2, lfo: 100 };
     rig.nodes.push(patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 250, modulePorts('modulator')));
-    rig.edges.push(paramCable('p1', 'lfo', 'mixer', [{ param: 'gain1', amount: 0.5 }]));
+    rig.edges.push(paramCable('p1', 'lfo', 'reverb', [{ param: 'wet', amount: 0.5 }]));
     expect(chainDelay(rig, (id) => ms[id] ?? null)).toBe(7);
   });
 });

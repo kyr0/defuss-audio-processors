@@ -5,6 +5,14 @@
   "type": "module",
   "license": "GPL-3.0-or-later",
   "author": "Aron Homberg and contributors",
+  "homepage": "https://audio-processors.defuss.org",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kyr0/defuss-audio-processors.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kyr0/defuss-audio-processors/issues"
+  },
   "packageManager": "bun@1.4.3",
   "keywords": [
     "audio",

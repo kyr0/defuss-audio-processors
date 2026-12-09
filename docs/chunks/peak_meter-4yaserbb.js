@@ -1,0 +1,1 @@
+import{t}from"./app-zptfrnpf.js";import{N}from"./app-njh1j44r.js";import{peakMeter as e}from"defuss-audio-processors/utilities/peak_meter";var p=e,r=()=>t("div",{class:"dap-tachos",children:[t(N,{name:"peakL",title:"Peak L"},void 0,!1,void 0,this),t(N,{name:"peakR",title:"Peak R"},void 0,!1,void 0,this)]},void 0,!0,void 0,this);export{r as Figures,p as processor};

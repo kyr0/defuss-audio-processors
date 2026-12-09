@@ -36,6 +36,8 @@ interface Workflow {
   fit(target: HTMLElement): void;
 }
 const workflow = () => (globalThis as unknown as { df$: { shadcn: { workflow: Workflow } } }).df$.shadcn.workflow;
+/** The knobs a new parameter cable takes first, in this order. */
+const AUDIBLE = ['cutoff', 'drive', 'wet', 'mix'];
 
 export interface PatchEditorOptions {
   /** The editor's markup (PatchEditorView). */
@@ -260,9 +262,10 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
   });
   cablePanel.querySelector('[data-patch-cable-close]')!.addEventListener('click', () => { shownCable = null; cablePanel.hidden = true; });
   flow.addEventListener('workflow-select', (e) => void showCable((e as CustomEvent<{ edge: string | null }>).detail.edge));
-  /** A new parameter cable moves the target's first knob by half its turn, and shows its panel. */
+  /** A new parameter cable moves the target's most audible knob by half its turn (a cutoff, a drive, the wet or the
+   * mix, else the first knob: a reverb's first, its decay, barely changes under modulation), and shows its panel. */
   const target = async (edge: PatchEdge) => {
-    const first = (await knobsOf(edge.target.node))[0];
+    const knobs = await knobsOf(edge.target.node), first = AUDIBLE.map((name) => knobs.find((p) => p.name === name)).find(Boolean) ?? knobs[0];
     if (!first || !edgeOf(edge.id) || edgeOf(edge.id)!.data?.targets) return;
     commitTargets(edge, [{ param: first.name, amount: 0.5 }]);
     W.select(flow, [], edge.id);

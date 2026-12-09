@@ -14,7 +14,7 @@
 import { audioRings } from '../../rings.ts';
 import { graphInput, graphOutput, type Bridge, type Live } from '../../live.ts';
 import type { Processor } from '../../processor.ts';
-import { spectrum } from '../draw.ts';
+import { series, spectrum } from '../draw.ts';
 import { paramRange } from '../knob.tsx';
 import { chainDelay, INPUT, isParamCable, MIX_PORTS, OUTPUT, type PatchDoc, type PatchEdge, type PatchNode, type PatchOp } from './model.ts';
 import { routeLive, type LiveRoute } from './route.ts';
@@ -42,8 +42,17 @@ export interface PatchHost {
   started?(live: Live): void;
 }
 
-/** defuss-shadcn's tacho runtime. */
-const tacho = () => (globalThis as { df$?: { shadcn?: { tacho?: { value(el: Element, v: number): void } } } }).df$?.shadcn?.tacho;
+/** A ring around a knob: a cable's source and how far it moves the knob, as defuss-shadcn's knob draws it. */
+interface KnobRing { id: string; label: string; amount: number }
+interface Shadcn {
+  tacho?: { value(el: Element, v: number): void };
+  knob?: { rings(el: Element, list: KnobRing[]): unknown; modulate(el: Element, values: Record<string, number | null> | null): number };
+}
+/** defuss-shadcn's runtime: the tachos, and the knobs' rings of the cables that move them. */
+const shadcn = () => (globalThis as { df$?: { shadcn?: Shadcn } }).df$?.shadcn;
+const tacho = () => shadcn()?.tacho;
+/** A control signal's history on its window's screen: every 64th sample of the last 2 s at 48 kHz. */
+const STRIDE = 64, HISTORY = 1500;
 
 /** Time constant of a cable's fade in seconds (99% after 69 ms), the on/off switch's fade. */
 const FADE = 0.015;
@@ -57,6 +66,10 @@ interface Chain {
   output?: AudioNode;
   /** Where parameter cables start: a modulator's control signal, one channel. */
   control?: AudioNode;
+  /** A control signal's newest value (a modulator's output), for the rings of the knobs it moves. */
+  value?(): number;
+  /** The knob of parameter `param` in the node's view. */
+  knob?(param: string): HTMLElement | null;
   /** Where parameter cables to `param` end, made on first use; `release` drops one use. */
   param?(name: string): Promise<AudioNode>;
   release?(name: string): void;
@@ -185,8 +198,29 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView): Pr
         bridge = await graphInput(ctx, { rings });
         into.connect(bridge.node);
       }
+      // the window's screen: the signal's last 2 s, from the samples that arrived since the frame before (an analyser
+      // holds the newest 4096, 85 ms, more than a frame's)
+      const reader = new AnalyserNode(ctx, { fftSize: 4096 }), sample = new Float32Array(4096), history = new Float32Array(HISTORY);
+      const canvas = view.el.querySelector<HTMLCanvasElement>('.dap-screen canvas');
+      signal.connect(reader);
+      let latest = 0, read = ctx.currentTime, carry = 0;
+      const value = () => latest;
+      const tick = () => {
+        reader.getFloatTimeDomainData(sample);
+        latest = Number.isFinite(sample[4095]!) ? sample[4095]! : 0;
+        const fresh = Math.min(4096, Math.round((ctx.currentTime - read) * ctx.sampleRate) + carry);
+        read = ctx.currentTime;
+        const points = Math.floor(fresh / STRIDE);
+        carry = fresh - points * STRIDE;
+        history.copyWithin(0, points);
+        for (let k = 0; k < points; k++) { const v = sample[4096 - fresh + (k + 1) * STRIDE - 1]!; history[HISTORY - points + k] = Number.isFinite(v) ? v : 0; }
+        if (!canvas?.isConnected) return;
+        let lo = 0, hi = 1;
+        for (const v of history) { if (v < lo) lo = v; if (v > hi) hi = v; }
+        series(canvas, [history], lo, hi, null, ['mod out']);
+      };
       return {
-        inputs, control: signal, ...params, delay: () => null, tick: () => undefined,
+        inputs, control: signal, value, ...params, knob: (param) => knobOf(view, param), delay: () => null, tick,
         set: (name, value) => void live.control.set(name, value),
         async data() { /* a module's settings live in its view */ },
         stop: () => { for (const c of closeAll) c(); signal.disconnect(); for (const n of Object.values(inputs)) n.disconnect(); },
@@ -225,7 +259,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView): Pr
     const tap = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.6 }), canvas = view.el.querySelector<HTMLCanvasElement>('.dap-screen:not([data-before]) canvas');
     output.connect(tap);
     return {
-      inputs, output, ...params, delay: () => route.delay(),
+      inputs, output, ...params, knob: (param) => knobOf(view, param), delay: () => route.delay(),
       tick: () => { route.tick(); level?.(); if (canvas?.isConnected) spectrum(canvas, tap); },
       set: (name, value) => void live.control.set(name, value),
       async data() { /* a module's settings live in its view */ },
@@ -241,11 +275,14 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView): Pr
   }
 }
 
+const knobOf = (view: NodeView, param: string) => view.el.querySelector(`[data-param="${CSS.escape(param)}"]`)?.closest<HTMLElement>('.knob') ?? null;
+
 /** A cable as it plays: audio, one gain; parameters, one gain per target parameter. */
 interface Cable {
   from: AudioNode;
   gains: Map<string, GainNode>;
-  /** The node the parameter gains end at, to release its parameters. */
+  /** A parameter cable's ends: the modulator, and the node whose parameters it moves. */
+  source?: string;
   to?: string;
 }
 
@@ -254,6 +291,8 @@ export class PatchEngine {
   private readonly cables = new Map<string, Cable>();
   private queue: Promise<void> = Promise.resolve();
   private stopped = false;
+  /** The knobs that show rings, by node and parameter. */
+  private readonly ringed = new Map<string, Set<string>>();
   private doc: PatchDoc;
 
   private constructor(private readonly host: PatchHost, doc: PatchDoc) {
@@ -279,7 +318,7 @@ export class PatchEngine {
       for (const o of ops) {
         if (this.stopped) return;
         if (o.op === 'disconnect') this.unplug(o.edge.id);
-        else if (o.op === 'remove') { this.chains.get(o.node.id)?.stop(); this.chains.delete(o.node.id); }
+        else if (o.op === 'remove') { this.showRings(o.node.id, true); this.chains.get(o.node.id)?.stop(); this.chains.delete(o.node.id); }
         else if (o.op === 'add') await this.add(o.node);
         else if (o.op === 'connect') await this.plug(o.edge);
         else if (o.op === 'retarget') await this.retarget(o.edge);
@@ -290,9 +329,19 @@ export class PatchEngine {
     return run;
   }
 
-  /** Called on every animation frame: the routes' delay readings, the level readouts and the out screens. */
+  /** Called on every animation frame: the routes' delay readings, the level readouts, the out screens, and where each
+   * cable moves the knobs it targets now. */
   tick(): void {
     for (const c of this.chains.values()) c.tick();
+    const knob = shadcn()?.knob;
+    if (!knob) return;
+    for (const [node, params] of this.ringed) for (const param of params) {
+      const el = this.chains.get(node)?.knob?.(param);
+      if (!el) continue;
+      const values: Record<string, number | null> = {};
+      for (const [id, c] of this.cables) if (c.to === node && c.gains.has(param)) values[id] = this.chains.get(c.source!)?.value?.() ?? null;
+      knob.modulate(el, values);
+    }
   }
 
   /** Seconds from the input to the output along the slowest audio path; null before it is known. */
@@ -317,6 +366,8 @@ export class PatchEngine {
   /** Stops every node; the host closes its context or keeps it. */
   stop(): void {
     this.stopped = true;
+    // showRings deletes the entry it clears, which a Map's iteration allows
+    for (const node of this.ringed.keys()) this.showRings(node, true);
     for (const c of this.chains.values()) { try { c.stop(); } catch { /* a node of a closed context */ } }
     this.chains.clear();
     this.cables.clear();
@@ -334,7 +385,7 @@ export class PatchEngine {
     if (!source || !target) return;
     if (isParamCable(this.doc, edge)) {
       if (!source.control || !target.param) return;
-      const cable: Cable = { from: source.control, gains: new Map(), to: edge.target.node };
+      const cable: Cable = { from: source.control, gains: new Map(), source: edge.source.node, to: edge.target.node };
       this.cables.set(edge.id, cable);
       await this.retarget(edge);
       return;
@@ -366,6 +417,28 @@ export class PatchEngine {
       g.gain.setTargetAtTime(amount, this.host.context.currentTime, FADE);
       cable.gains.set(param, g);
     }
+    this.showRings(edge.target.node);
+  }
+
+  /** The rings on node `node`'s knobs: one per parameter cable that moves the knob, its source's title and its amount
+   * (defuss-shadcn's knob draws the range and, from tick, where the source moves the knob now). `clear` takes them all
+   * off, for a node or an engine that stops. */
+  private showRings(node: string, clear = false): void {
+    const chain = this.chains.get(node), knob = shadcn()?.knob;
+    if (!chain?.knob || !knob) return;
+    const want = new Map<string, KnobRing[]>();
+    if (!clear) for (const [id, c] of this.cables) if (c.to === node) {
+      const edge = this.doc.edges.find((e) => e.id === id), title = this.doc.nodes.find((n) => n.id === c.source)?.title ?? c.source!;
+      for (const t of edge?.data?.targets ?? []) if (c.gains.has(t.param)) want.set(t.param, [...(want.get(t.param) ?? []), { id, label: title, amount: t.amount }]);
+    }
+    for (const param of new Set([...(this.ringed.get(node) ?? []), ...want.keys()])) {
+      const el = chain.knob(param);
+      if (!el) continue;
+      knob.rings(el, want.get(param) ?? []);
+      if (!want.has(param)) knob.modulate(el, null);
+    }
+    if (want.size) this.ringed.set(node, new Set(want.keys()));
+    else this.ringed.delete(node);
   }
 
   private unplug(id: string): void {
@@ -374,6 +447,7 @@ export class PatchEngine {
     this.cables.delete(id);
     const target = cable.to ? this.chains.get(cable.to) : undefined;
     for (const [param, gain] of cable.gains) this.fadeOut(cable.from, gain, () => { if (param) target?.release?.(param); });
+    if (cable.to) this.showRings(cable.to);
   }
 
   /** Fades `gain` out and takes it out of the graph after the fade (8 time constants: below -69 dB). */

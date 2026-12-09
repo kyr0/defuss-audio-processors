@@ -87,11 +87,13 @@ const WIDTH = 190, HEAD = 44, ROW = 26, BODY = 58;
 const port = (id: string, label: string, direction: PatchPort['direction'], type: PortType = 'audio'): PatchPort =>
   direction === 'input' ? { id, label, direction, type, maxConnections: 0 } : { id, label, direction, type };
 
-/** A module node type's ports: its audio ports, the parameter input every module has, and a modulator's output. */
+/** A module node type's ports: its audio ports, the parameter input of every module with knobs, and a modulator's
+ * output. */
 export function modulePorts(kind: ModuleKind): PatchPort[] {
   const out = port('out', 'out L+R', 'output'), params = port(PARAMS, 'params', 'input', 'param'), mod = port(MOD, 'mod out', 'output', 'param');
   if (kind === 'keyed') return [port('in', 'in L+R', 'input'), port('key', 'key L+R', 'input'), params, out];
-  if (kind === 'mix') return [...Array.from({ length: MIX_PORTS }, (_, k) => port(`in${k + 1}`, `in ${k + 1}`, 'input')), params, out];
+  // the mixer's slots are switches, no knob a cable could move
+  if (kind === 'mix') return [...Array.from({ length: MIX_PORTS }, (_, k) => port(`in${k + 1}`, `in ${k + 1}`, 'input')), out];
   if (kind === 'modulator') return [params, mod];
   if (kind === 'follower') return [port('in', 'in L+R', 'input'), params, mod];
   return [port('in', 'in L+R', 'input'), params, out];

@@ -731,6 +731,11 @@ try {
     // 262 Hz) with an LFO cabled to its cutoff by a whole turn, loaded into the editor. The LFO opens the filter in its rhythm, so the output's brightness (the energy of its first difference
     // over its energy, a 2048-sample window at a time) peaks high; the cable's panel sets the amount to 0 and the filter
     // stays closed.
+    // a new cable takes the module's most audible knob: on the reverb its wet, not its first knob (the decay)
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; window.__rnd = W.addNode(el, 'modulators/random_lfo', { x: -10, y: 260 }); })()`);
+    await page.waitForTimeout(200);
+    await W(`df$.shadcn.workflow.connect(__rig.element, { node: window.__rnd, port: 'mod' }, { node: 'reverb', port: 'params' })`);
+    const reverbTarget = await page.waitForFunction(() => (window as unknown as { __rig: { doc(): { edges: { type?: string; label?: string }[] } } }).__rig.doc().edges.find((e) => e.type === 'param')?.label ?? null, null, { timeout: 5_000 }).then((h) => h.jsonValue(), () => null);
     await W(`(() => {
       const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
       const input = { ...d.nodes.find((n) => n.id === 'input'), data: { source: 'rec:groove' } }, output = d.nodes.find((n) => n.id === 'output');
@@ -756,6 +761,21 @@ try {
       return best;
     };
     const swept = await brightness();
+    // the windows show it: the LFO's screen, once its window is open, draws its output as it moves, and the cutoff knob
+    // carries the cable's ring
+    const look = () => page.evaluate(() => {
+      const c = document.querySelector<HTMLCanvasElement>('#dap-win-lfo .dap-screen canvas'), x = c?.getContext('2d');
+      let sum = 0;
+      if (c && x) { const px = x.getImageData(0, 0, c.width, c.height).data; for (let i = 1; i < px.length; i += 53) sum += px[i]!; }
+      const knob = document.querySelector('#dap-win-svf [data-param="cutoff"]')?.closest('.knob');
+      const rings = knob ? (window as unknown as { df$: { shadcn: { knob: { rings(el: Element): { label: string; amount: number }[] } } } }).df$.shadcn.knob.rings(knob) : [];
+      return { sum, rings: rings.map((r) => `${r.label} ${r.amount}`).join() };
+    });
+    await W(`__rig.details('lfo')`);
+    await page.waitForTimeout(500);
+    const look1 = await look();
+    await page.waitForTimeout(700);
+    const look2 = await look();
     await W(`df$.shadcn.workflow.select(__rig.element, [], 'c')`);
     const panel = await page.waitForSelector('[data-patch-cable]:not([hidden]) [data-cable-param]', { timeout: 5_000 }).then(() => true, () => false);
     const target = await page.$eval('[data-cable-param]', (e) => (e as HTMLSelectElement).value).catch(() => '');
@@ -763,8 +783,9 @@ try {
     await page.waitForTimeout(800);
     const label = await page.evaluate(() => ((window as unknown as { __rig: { doc(): { edges: { id: string; label?: string }[] } } }).__rig.doc().edges.find((e) => e.id === 'c')?.label));
     const still = await brightness();
-    checks.push(expect('an LFO cabled to a lowpass\'s cutoff opens it in its rhythm; its panel sets the amount to 0 and the lowpass stays closed', modPlaying && panel && target === 'cutoff' && label === 'cutoff +0%' && swept > 20 * still && swept > 0.05,
-      JSON.stringify({ modPlaying, panel, target, label, swept, still })));
+    checks.push(expect('an LFO cabled to a lowpass\'s cutoff opens it in its rhythm, its screen draws it moving and the cutoff knob shows its ring; its panel sets the amount to 0 and the lowpass stays closed; a cable to the reverb takes its wet', modPlaying && panel && target === 'cutoff' && label === 'cutoff +0%' && swept > 20 * still && swept > 0.05
+      && look1.sum > 0 && look1.sum !== look2.sum && look1.rings === 'LFO 1' && reverbTarget === 'wet +50%',
+      JSON.stringify({ modPlaying, panel, target, label, swept, still, look1, look2, reverbTarget })));
     await page.click('[data-rig-play]');
     await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
     // Saved patches (requested 2026-12-09, R5): saved under a name in the browser's OPFS, opened again after an edit,
