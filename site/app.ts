@@ -4,7 +4,7 @@
  * built then from its template, so the page holds one card's controls at a time. VERIFIED: e2e/docs.ts opens the page from a header-less static server, waits for
  * __docs.ready, and drives every card through these listeners. */
 import { createRouter } from 'defuss-dom-router';
-import { ArrowLeft, ArrowRight, Copy, Cpu, Download, FolderOpen, Maximize, Mic, Minimize, Moon, Play, Plus, Radio, Redo2, Save, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Unplug, Upload, Volume2, VolumeX, X, Zap, createIcons } from 'lucide';
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Circle, Copy, Cpu, Crosshair, Download, FileUp, FolderOpen, KeyboardMusic, Maximize, Mic, Minimize, Moon, MoveHorizontal, Pause, Piano, Play, Plus, Radio, Redo2, Repeat, Save, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Unplug, Upload, Volume2, VolumeX, X, Zap, ZoomIn, ZoomOut, createIcons } from 'lucide';
 import { graphInput } from 'defuss-audio-processors';
 import { active, end, liveReady, onSession, RATE, RingReader } from './audio.ts';
 import { setVolume, shadcn, supersede, type Card } from './card.ts';
@@ -12,6 +12,7 @@ import { bindTempoKnob } from './tempo.ts';
 import { bindSearch } from './search.ts';
 import { animate, resetPalette } from 'defuss-audio-processors/ui/draw';
 import { ProcessorCard } from './processor-card.ts';
+import { RecorderCard } from './recorder-card.ts';
 import { ToolCard } from './tool-card.ts';
 import { mountRig } from './rig/editor.ts';
 import { BUFFERS, DEFAULT_BUFFER, formatShare, holdPeak, renderShare, trim, windowShare, type Load, type Share } from './share.ts';
@@ -19,7 +20,7 @@ import { BUFFERS, DEFAULT_BUFFER, formatShare, holdPeak, renderShare, trim, wind
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
-const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, FolderOpen, Maximize, Mic, Minimize, Moon, Play, Plus, Radio, Redo2, Save, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Unplug, Upload, Volume2, VolumeX, X, Zap } });
+const icons = () => createIcons({ icons: { ArrowLeft, ArrowLeftRight, ArrowRight, Circle, Copy, Cpu, Crosshair, Download, FileUp, FolderOpen, KeyboardMusic, Maximize, Mic, Minimize, Moon, MoveHorizontal, Pause, Piano, Play, Plus, Radio, Redo2, Repeat, Save, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Unplug, Upload, Volume2, VolumeX, X, Zap, ZoomIn, ZoomOut } });
 icons();
 
 // Knob readouts for MIDI-note parameters: the frequency, as the knob's unit says nothing about Hz.
@@ -36,7 +37,7 @@ const headIcons = [...document.querySelectorAll<SVGElement>('[data-head-icon]')]
 const views = new Map([...document.querySelectorAll<HTMLTemplateElement>('template[data-view]')].map((t) => [t.dataset.view!, t]));
 const pageTitle = document.title;
 /** The card of the module shown, if one is. */
-let current: Card | null = null;
+let current: Card | RecorderCard | null = null;
 let shown = 0;
 
 /** Shows the view of `key` ('' the sections, a section's id, or a module's path); leaving a module ends its demo and
@@ -62,7 +63,7 @@ async function show(key: string, focus: boolean): Promise<void> {
   // the knobs, envelopes and tachos initialise markup as it enters the page; the card binds to them after
   await new Promise((r) => requestAnimationFrame(r));
   if (ticket !== shown) return;
-  current = el.dataset.inputs !== undefined ? new ProcessorCard(el) : new ToolCard(el);
+  current = el.dataset.inputs !== undefined ? new ProcessorCard(el) : el.dataset.kind?.endsWith('recorder') ? new RecorderCard(el) : new ToolCard(el);
   current.sessionChanged(active());
   await current.ready;
   if (ticket !== shown) return;
@@ -120,7 +121,7 @@ async function record(seconds: number): Promise<{ samples: number[]; switches: n
 
 /** What the page exposes for make e2e: its cards, readiness, the session, the loudest output sample since the last
  * reset of `peak`, and a recorder of the output. */
-const docs = { cards: [...views.keys()].filter((k) => k.includes('/')), ready: false, isolated: liveReady(), session: null as string | null, peak: 0, record };
+const docs = { cards: [...views.keys()].filter((k) => k.includes('/') && !k.startsWith('recorders/')), recorders: [...views.keys()].filter((k) => k.startsWith('recorders/')), ready: false, isolated: liveReady(), session: null as string | null, peak: 0, record };
 (globalThis as { __docs?: typeof docs }).__docs = docs;
 
 // One animation loop at the screens' rate (ui/draw animate, 20 frames a second): the playing session draws its card

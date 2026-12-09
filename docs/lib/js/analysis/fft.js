@@ -1,5 +1,6 @@
-import { l as load } from '../offline-Crq_LDG7.js';
-import '../spec-Bbv9TSF_.js';
+import { l as load } from '../offline-DEPWny7A.js';
+import '../engine-CPoA2AI7.js';
+import '../spec-Bbndk8nJ.js';
 
 const wasm = new URL("../../wasm/analysis/fft.wasm", import.meta.url);
 class FFT {

@@ -9,7 +9,7 @@ import {
   DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
   type SampleMessage, type SampleReply,
 } from './protocol.ts';
-import { audioRings, CLOSED, Control, controlRing, statusBuffer } from './rings.ts';
+import { audioRings, CLOSED, Control, controlRing, FIRST_FRAME, statusBuffer } from './rings.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
 const installed = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -124,6 +124,9 @@ export interface Bridge {
   readonly frames: number;
   /** Graph input: frames dropped because the rings were full. Graph output: frames of silence played for lack of data. */
   readonly lost: number;
+  /** Graph input: the context frame of its first frame (frame k of the rings, without drops, played at first + k);
+   * null before the first one. */
+  readonly first: number | null;
   /** Stops the bridge for good, as Live.close does. */
   close(): void;
 }
@@ -142,6 +145,7 @@ function bridge(node: AudioWorkletNode, rings: SharedArrayBuffer[], status: Shar
     close: closer(node, status),
     get frames() { return counters[0]!; },
     get lost() { return counters[1]!; },
+    get first() { return counters[FIRST_FRAME]! > 0 ? counters[FIRST_FRAME]! - 1 : null; },
   };
 }
 

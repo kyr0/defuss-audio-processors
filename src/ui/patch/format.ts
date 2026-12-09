@@ -44,7 +44,7 @@ const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
 function checkPort(p: unknown): p is PatchPort {
-  return obj(p) && str(p.id) && typeof p.label === 'string' && (p.direction === 'input' || p.direction === 'output') && (p.type === 'audio' || p.type === 'param')
+  return obj(p) && str(p.id) && typeof p.label === 'string' && (p.direction === 'input' || p.direction === 'output') && (p.type === 'audio' || p.type === 'param' || p.type === 'midi')
     && (p.maxConnections === undefined || (Number.isInteger(p.maxConnections) && (p.maxConnections as number) >= 0));
 }
 

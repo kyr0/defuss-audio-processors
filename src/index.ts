@@ -11,3 +11,11 @@ export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */
 export { RingBuffer } from 'ringbuf.js';
 export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec, type ResetEvent } from './spec.ts';
+// The recorders' stores, codecs and transport (plans/2026-12-09_17-05_recorders.md): pure, so an app such as a DAW can
+// keep and play takes without the recorder views.
+export { PcmStore } from './recorders/pcm.ts';
+export { MidiStore, type MidiMessage, type MidiNote } from './recorders/midi.ts';
+export { readSmf, writeSmf, PPQ, TICKS_PER_SECOND } from './recorders/smf.ts';
+export { encodeWav } from './recorders/wav.ts';
+export { nextPass, passFrom, positionIn, span, startAt, type Pass, type Playback } from './recorders/passes.ts';
+export { Transport, type Piece } from './recorders/transport.ts';

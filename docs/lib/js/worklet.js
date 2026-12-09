@@ -1,6 +1,8 @@
-import { R as RECORD, a as RingBuffer, e as CLOSED, D as DSP, G as GRAPH_INPUT, f as GRAPH_OUTPUT } from './rings-Ct_YhiAQ.js';
-import { E as Engine } from './spec-Bbv9TSF_.js';
+import { R as RECORD, a as RingBuffer, e as CLOSED, F as FIRST_FRAME } from './rings-Beh1ngaQ.js';
+import { E as Engine } from './engine-CPoA2AI7.js';
 import { m as modulated } from './modulation-Ekg8DyOe.js';
+import { D as DSP, G as GRAPH_INPUT, a as GRAPH_OUTPUT } from './protocol-96zQJdNa.js';
+import './spec-Bbndk8nJ.js';
 
 const f32 = (sab) => new RingBuffer(sab, Float32Array);
 const MAX_FRAMES = 8192;
@@ -119,6 +121,7 @@ class GraphInputProcessor extends AudioWorkletProcessor {
     }
     if (this.silence.length < n) this.silence = new Float32Array(n);
     this.rings.forEach((r, c) => r.push(channels[c] ?? this.silence, n));
+    if (this.status[FIRST_FRAME] === 0) this.status[FIRST_FRAME] = currentFrame + 1;
     this.status[0] += n;
     return this.status[CLOSED] === 0;
   }

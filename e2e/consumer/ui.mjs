@@ -10,9 +10,11 @@ import { Figures, processor } from 'defuss-audio-processors/ui/filters/formant_f
 import { HIDDEN } from 'defuss-audio-processors/ui/config';
 import { VIEWS } from 'defuss-audio-processors/ui/views';
 import { createMemoryStorage } from 'defuss-storage';
+import { MidiStore, PcmStore, readSmf, writeSmf } from 'defuss-audio-processors';
+import * as sampleRecorder from 'defuss-audio-processors/ui/recorders/sample_recorder';
 
 // every patch component, as an app such as a DAW imports it (plans/2026-12-09_02-10_patch-components-param-cables.md R4)
-const patch = Object.fromEntries(await Promise.all(['model', 'route', 'engine', 'windows', 'editor', 'format', 'store', 'devices', 'patch']
+const patch = Object.fromEntries(await Promise.all(['model', 'route', 'engine', 'windows', 'editor', 'format', 'store', 'devices', 'midi', 'patch']
   .map(async (n) => [n, await import(`defuss-audio-processors/ui/patch/${n}`)])));
 const { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, paramCable, patchNode } = patch.model;
 const doc = {
@@ -26,6 +28,19 @@ renderSync(ModuleView({ spec: formantFilter.spec, id: 'formant', power: true, ma
 const html = [...host.childNodes].map((n) => renderToString(n)).join('');
 renderSync(patch.patch.PatchEditorView({ id: 'rig', title: 'Consumer rig' }), editorHost, { browserGlobals: globals });
 const editorHtml = [...editorHost.childNodes].map((n) => renderToString(n)).join('');
+// a recorder's view and its stores (plans/2026-12-09_17-05_recorders.md): the panel and its position knob on the
+// server, a take overdubbed in a PcmStore, a MIDI take through a MIDI file and back
+const recHost = globals.document.createElement('div');
+renderSync(ModuleView({ spec: sampleRecorder.spec, id: 'rec', kind: 'recorder', extras: sampleRecorder.Figures(), screens: false }), recHost, { browserGlobals: globals });
+const recHtml = [...recHost.childNodes].map((n) => renderToString(n)).join('');
+const pcm = new PcmStore(2, 48000);
+pcm.write(0, [Float32Array.of(0.25, 0.25)]);
+pcm.write(1, [Float32Array.of(0.5, 0.5)]);
+const midi = new MidiStore();
+midi.add(0, Uint8Array.of(0x90, 60, 100));
+midi.add(0.5, Uint8Array.of(0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7));
+midi.add(1, Uint8Array.of(0x80, 60, 0));
+const back = readSmf(writeSmf(midi.messages, 2));
 const store = patch.store.patchStore(createMemoryStorage());
 await store.save('Consumer rig', doc);
 const shown = formantFilter.spec.params.filter((p) => !HIDDEN[formantFilter.spec.name]?.includes(p.name)).map((p) => p.name);
@@ -39,7 +54,13 @@ console.log(JSON.stringify({
   inputPicker: /data-card-input/.test(html),
   // every module's and tool's view file loads from the installed package and names its module or tool
   views: Object.keys(VIEWS).length,
-  unnamed: (await Promise.all(Object.entries(VIEWS).map(async ([path, load]) => { const v = await load(); return v.processor || v.tool ? null : path; }))).filter(Boolean),
+  unnamed: (await Promise.all(Object.entries(VIEWS).map(async ([path, load]) => { const v = await load(); return v.processor || v.tool || v.recorder ? null : path; }))).filter(Boolean),
+  recorders: {
+    panel: /data-rec-record/.test(recHtml) && /data-rec-file/.test(recHtml) && /data-rec-chart="store"/.test(recHtml) && /data-param="position"/.test(recHtml) && !/class="dap-screen"/.test(recHtml),
+    // the second write adds from frame 1 and runs one frame past the end
+    overdub: [...pcm.read(0, 3)[0]].join() === '0.25,0.75,0.5' && pcm.length === 3,
+    midiFile: back.messages.map((m) => [...m.data].join(' ')).join('|') === '144 60 100|240 126 127 6 1 247|128 60 0' && back.duration === 2,
+  },
   patch: {
     modules: Object.keys(patch).length,
     // the editor's markup: the workflow canvas, Play, the palette and the patches panel

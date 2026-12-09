@@ -6,7 +6,7 @@
  * Why one view for cards and windows rather than a window copy of the card: the window is required to show the module
  * "1:1" as its card does; one component makes that hold by construction.
  * VERIFIED: the plan's migration check rendered every card's body equal to the old string builder's. */
-import type { ProcessorSpec } from '../spec.ts';
+import type { ControlSpec } from '../spec.ts';
 import { controls } from './controls.tsx';
 
 /** Markup the host already has as a string (the site's figures not yet moved to components), kept as it is.
@@ -75,7 +75,7 @@ export function RoutingRow({ id, power, match }: { id: string; power: boolean; m
 
 export interface ModuleViewProps {
   /** The module; none for a tool, whose controls come as `rack`. */
-  spec?: ProcessorSpec;
+  spec?: ControlSpec;
   /** The id prefix of the controls. */
   id: string;
   /** How the host plays it (site/catalog.ts's kinds). */
@@ -93,10 +93,12 @@ export interface ModuleViewProps {
   extrasLast?: boolean;
   /** A tool's controls, as markup. */
   rack?: string | JSX.Element | JSX.Element[];
+  /** The screens; a recorder draws its own charts. */
+  screens?: boolean;
 }
 
 /** The view's body: routing row, screens, figures, rack, events, and the result panel the host fills. */
-export function ModuleView({ spec, id, kind, power = false, match = false, pair = false, idle, extras, extrasLast = false, rack: toolRack }: ModuleViewProps) {
+export function ModuleView({ spec, id, kind, power = false, match = false, pair = false, idle, extras, extrasLast = false, rack: toolRack, screens = true }: ModuleViewProps) {
   const { rack, events } = spec ? controls({ spec, id, kind }) : { rack: [], events: [] };
   const figures = typeof extras === 'string' ? <Raw html={extras} /> : extras ?? null;
   const racked = spec ? (rack.length ? <div class="dap-rack">{rack}</div> : null)
@@ -105,7 +107,7 @@ export function ModuleView({ spec, id, kind, power = false, match = false, pair 
   return (
     <div class="card-content dap-card-body">
       <RoutingRow id={id} power={power} match={match} />
-      <Screens pair={pair} idle={idle} />
+      {screens ? <Screens pair={pair} idle={idle} /> : null}
       {extrasLast ? racked : figures}
       {extrasLast ? figures : racked}
       {events.length ? <div class="dap-events">{events}</div> : null}

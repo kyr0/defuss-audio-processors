@@ -4,14 +4,14 @@
  * switch for off|on, a number field for a typed value or a seed, and buttons for events, in the module's groups
  * (layouts.ts). The behaviour binds separately (bind.ts), so the same markup renders on the server and in the page.
  * VERIFIED: the plan's migration check rendered every card's controls equal to the old string builder's. */
-import type { ParamSpec, ProcessorSpec } from '../spec.ts';
+import type { ControlSpec, ParamSpec } from '../spec.ts';
 import { BEAT_LENGTHS, BEATS } from './beats.ts';
 import { EFFECT_EVENTS, EVENTS, HIDDEN, INTEGER, INTEGER_IN, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, WHEN } from './config.ts';
 import { Knob, label } from './knob.tsx';
 import { groups, shortName } from './layouts.ts';
 
 export interface ControlsProps {
-  spec: ProcessorSpec;
+  spec: ControlSpec;
   /** The id prefix of the controls: `${id}-${param}`. */
   id: string;
   /** How the host plays the module (site/catalog.ts's kinds): an effect shows only the events named for effects, a
@@ -22,11 +22,11 @@ export interface ControlsProps {
 /** Whether parameter `p` is an event of the module played as `kind` (buttons rather than a control): an effect's
  * parameters share names with the generators' events (stutter's gate is a length), so an effect gets only the events
  * named for effects, and a meter none. */
-const isEvent = (p: ParamSpec, kind: string) => !!EVENTS[p.name] && (kind !== 'effect' || EFFECT_EVENTS.has(p.name)) && kind !== 'meter';
+const isEvent = (p: ParamSpec, kind: string) => !!EVENTS[p.name] && (kind !== 'effect' || EFFECT_EVENTS.has(p.name)) && kind !== 'meter' && !kind.endsWith('recorder');
 
 /** The parameters the module's view turns with a knob, the ones a parameter cable can move (src/ui/patch): shown,
  * neither an event nor a choice, a typed value, a seed or a whole number. */
-export function knobParams(spec: ProcessorSpec, kind = 'effect'): ParamSpec[] {
+export function knobParams(spec: ControlSpec, kind = 'effect'): ParamSpec[] {
   return spec.params.filter((p) => !HIDDEN[spec.name]?.includes(p.name) && !isEvent(p, kind) && !p.values && !NUMBER_FIELDS[spec.name]?.includes(p.name)
     && p.name !== 'seed' && !INTEGER.has(p.name) && !INTEGER_IN[spec.name]?.includes(p.name) && p.max > p.min);
 }

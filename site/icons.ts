@@ -25,6 +25,8 @@ export const SECTION_ICONS: Record<string, string> = {
   producers: a('M6 28l14-14v14l14-14v14l14-14v14l10-10') + b('M6 50V38h12v12h12V38h12v12h12V38'),
   // three faders
   utilities: x('M16 8v48M32 8v48M48 8v48') + `<rect x="10" y="34" width="12" height="7" rx="2" class="dap-icon-a"/><rect x="26" y="16" width="12" height="7" rx="2" class="dap-icon-b"/><rect x="42" y="40" width="12" height="7" rx="2" class="dap-icon-a"/>`,
+  // a take's waveform behind the record button
+  recorders: a('M6 32h4M12 24v16M16 18v28M20 26v12M24 22v20M28 30v4') + `<circle cx="44" cy="32" r="12" class="dap-icon-b"/>` + dot(44, 32, 6),
   // a spectrum and its peak line
   analysis: a('M8 56V40M16 56V28M24 56V34M32 56V18M40 56V30M48 56V42M56 56V48') + b('M6 36l10-12 8 6 8-16 8 12 8 8 8 6'),
 };
@@ -103,6 +105,9 @@ export const MODULE_ICONS: Record<string, string> = {
   // a curve through points with the steps that play under it
   'producers/parameter_producer': x('M6 56h52') + dash('M6 46h12V30h14V14h12v16h14') + a('M6 46c10 0 14-32 26-32s14 32 26 32') + dot(32, 14),
   'producers/noise': a('M6 32l3-10 3 18 3-14 3 22 3-26 3 16 3-8 3 20 3-24 3 12 3-6 3 14 3-18 3 10 3-4 3 8'),
+  // recorders: what each one keeps, and the record dot
+  'recorders/sample_recorder': x('M6 32h52') + a('M8 32h2M12 22v20M16 14v36M20 24v16M24 18v28M28 28v8M32 26v12M36 30v4') + dot(50, 18, 6),
+  'recorders/midi_recorder': x('M6 20h40M6 32h40M6 44h40') + bar('M8 26h12M22 38h10M30 14h12M10 50h18') + dot(50, 18, 6),
   'producers/sample_source': a('M8 32h2M12 24v16M16 18v28M20 26v12M24 20v24M28 28v8M32 30v4') + b('M40 20l16 12-16 12z'),
   'producers/saw': x('M6 32h52') + a('M6 32l13-16v32l13-16 13-16v32l13-16'),
   'producers/sine': x('M6 32h52') + a('M6 32c8-30 18-30 26 0s18 30 26 0'),

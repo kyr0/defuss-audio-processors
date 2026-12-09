@@ -9,13 +9,15 @@ import {
   DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
   type SampleMessage, type SampleReply,
 } from './protocol.ts';
-import { CLOSED, RECORD } from './rings.ts';
+import { CLOSED, FIRST_FRAME, RECORD } from './rings.ts';
 
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {
   constructor(options?: unknown);
   readonly port: MessagePort;
 }
+/** The context frame of the quantum being processed (AudioWorkletGlobalScope). */
+declare const currentFrame: number;
 declare function registerProcessor(name: string, processor: new (options: { processorOptions: never }) => AudioWorkletProcessor): void;
 
 const f32 = (sab: SharedArrayBuffer) => new RingBuffer(sab, Float32Array);
@@ -164,6 +166,7 @@ class GraphInputProcessor extends AudioWorkletProcessor {
     }
     if (this.silence.length < n) this.silence = new Float32Array(n);
     this.rings.forEach((r, c) => r.push(channels[c] ?? this.silence, n));
+    if (this.status[FIRST_FRAME] === 0) this.status[FIRST_FRAME] = currentFrame + 1;
     this.status[0]! += n;
     return this.status[CLOSED] === 0;
   }

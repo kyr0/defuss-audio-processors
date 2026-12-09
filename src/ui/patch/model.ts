@@ -8,8 +8,9 @@
  * tail, the input restarts) for a change that touched one cable.
  * VERIFIED: tests/ui/patch-model.test.ts. */
 
-/** audio: stereo audio; param: a one-channel control signal. */
-export type PortType = 'audio' | 'param';
+/** audio: stereo audio; param: a one-channel control signal; midi: MIDI messages, raw bytes with their times
+ * (plans/2026-12-09_17-05_recorders.md). */
+export type PortType = 'audio' | 'param' | 'midi';
 
 export interface PatchPort {
   id: string;
@@ -70,15 +71,18 @@ export interface PatchModule {
   /** effect: audio in and out; keyed: and a key input; mix: the mixer's slots; modulator: a control signal out (an
    * LFO); follower: audio in, a control signal out (an envelope follower); meter: an analyzer that runs in the
    * AudioWorklet (its view maps its readings); analyzer: a tool that runs on the main thread (its view's live
-   * analysis). Both pass their input on unchanged. */
+   * analysis). Both pass their input on unchanged. recorder: audio in, a store, audio out (the sample recorder);
+   * midi-recorder: MIDI in, a store, MIDI out (the MIDI recorder). */
   kind: ModuleKind;
   /** The module's picture, as SVG markup. */
   icon: string;
 }
 
-export type ModuleKind = 'effect' | 'keyed' | 'mix' | 'modulator' | 'follower' | 'meter' | 'analyzer';
+export type ModuleKind = 'effect' | 'keyed' | 'mix' | 'modulator' | 'follower' | 'meter' | 'analyzer' | 'recorder' | 'midi-recorder';
 
 export const INPUT = 'patch/input', OUTPUT = 'patch/output';
+/** The MIDI input and output nodes: any number of each, deleted like modules (requested 2026-12-09). */
+export const MIDI_INPUT = 'patch/midi-input', MIDI_OUTPUT = 'patch/midi-output';
 /** The mixer's slots a patch shows as inputs (of its eight). */
 export const MIX_PORTS = 4;
 /** The port every module has for parameter cables, and the one a modulator sends on. */
@@ -101,11 +105,15 @@ export function modulePorts(kind: ModuleKind): PatchPort[] {
   // an analyzer measures what it hears and passes it on, like an analyzer insert: a cable moving its settings would
   // measure nothing useful (requested 2026-12-09)
   if (kind === 'meter' || kind === 'analyzer') return [port('in', 'in L+R', 'input'), out];
+  // a recorder plays its store out; its parameters (the playback position) take cables
+  if (kind === 'midi-recorder') return [port('in', 'MIDI in', 'input', 'midi'), params, port('out', 'MIDI out', 'output', 'midi')];
   return [port('in', 'in L+R', 'input'), params, out];
 }
 
 export const INPUT_PORTS = [port('out', 'out L+R', 'output')];
 export const OUTPUT_PORTS = [port('in', 'in L+R', 'input')];
+export const MIDI_INPUT_PORTS = [port('out', 'MIDI out', 'output', 'midi')];
+export const MIDI_OUTPUT_PORTS = [port('in', 'MIDI in', 'input', 'midi')];
 
 /** A card's height for its ports. */
 export const heightFor = (ports: readonly PatchPort[]) =>
@@ -130,6 +138,9 @@ const portOf = (doc: Pick<PatchDoc, 'nodes'>, end: PatchEdge['source']) => doc.n
 
 /** Whether `edge` carries a control signal (it leaves a parameter output). */
 export const isParamCable = (doc: Pick<PatchDoc, 'nodes'>, edge: PatchEdge): boolean => portOf(doc, edge.source)?.type === 'param';
+
+/** What `edge` carries: its source port's type (audio for a cable of a port the document lacks). */
+export const cableType = (doc: Pick<PatchDoc, 'nodes'>, edge: PatchEdge): PortType => portOf(doc, edge.source)?.type ?? 'audio';
 
 /** Null when the document is a patch: one input and one output node, cables from an output to an input of the same
  * type, and a parameter cable's amounts in -1 to 1. */
@@ -189,7 +200,7 @@ export function mixSlots(doc: Pick<PatchDoc, 'edges'>, mixer: string): Record<st
 export function chainDelay(doc: Pick<PatchDoc, 'nodes' | 'edges'>, delayOf: (id: string) => number | null): number | null {
   const input = doc.nodes.find((n) => n.type === INPUT)?.id, output = doc.nodes.find((n) => n.type === OUTPUT)?.id;
   if (!input || !output) return null;
-  const audio = doc.edges.filter((e) => !isParamCable(doc, e));
+  const audio = doc.edges.filter((e) => cableType(doc, e) === 'audio');
   const memo = new Map<string, number | null>();
   const from = (id: string, seen: Set<string>): number | null => {
     if (memo.has(id)) return memo.get(id)!;

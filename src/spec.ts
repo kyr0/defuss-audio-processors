@@ -14,6 +14,10 @@ export interface ParamSpec {
   readonly values?: readonly string[];
 }
 
+/** What a module's controls are made from: its name and parameters (a processor's spec, or the spec of a module that
+ * runs on the main thread, such as a recorder). */
+export type ControlSpec = Pick<ProcessorSpec, 'name' | 'params'> & Partial<Pick<ProcessorSpec, 'capacity'>>;
+
 /** Static description of a processor module. */
 export interface ProcessorSpec {
   readonly name: string;

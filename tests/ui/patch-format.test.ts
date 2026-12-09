@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { DSON } from 'defuss-dson';
 import { readPatch, writePatch } from '../../src/ui/patch/format.ts';
-import { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, paramCable, patchNode, type PatchDoc } from '../../src/ui/patch/model.ts';
+import { audioCable, INPUT, INPUT_PORTS, MIDI_INPUT, MIDI_INPUT_PORTS, MIDI_OUTPUT, MIDI_OUTPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, paramCable, patchNode, type PatchDoc } from '../../src/ui/patch/model.ts';
 
 const doc = (): PatchDoc => ({
   schemaVersion: 1, id: 'p', title: 'Patch', groups: [],
@@ -24,6 +24,15 @@ describe('patch file', () => {
     expect(back.doc).toEqual(doc());
   });
 
+  // a defect found in review (2026-12-09): the reader refused the midi port type, so a saved patch with MIDI nodes
+  // (the default rig among them) would not open again
+  test('a patch with MIDI nodes and a MIDI recorder makes the round trip', () => {
+    const d = doc();
+    d.nodes.push(patchNode('mi', MIDI_INPUT, 'MIDI input', 0, 300, MIDI_INPUT_PORTS, { source: 'none' }), patchNode('rec', 'recorders/midi_recorder', 'MIDI recorder', 200, 300, modulePorts('midi-recorder')), patchNode('mo', MIDI_OUTPUT, 'MIDI output', 400, 300, MIDI_OUTPUT_PORTS, { device: 'none' }));
+    d.edges.push(audioCable('m1', 'mi', 'rec'), audioCable('m2', 'rec', 'mo'));
+    expect(readPatch(writePatch('MIDI', d)).doc).toEqual(d);
+  });
+
   test('other text is refused with its reason', () => {
     expect(() => readPatch('{oops')).toThrow('not DSON');
     expect(() => readPatch(DSON.stringify({ format: 'other', version: 1 }))).toThrow('not a patch file');
@@ -38,7 +47,7 @@ describe('patch file', () => {
     noOutput.edges = noOutput.edges.filter((e) => e.target.node !== 'output');
     expect(() => readPatch(file(noOutput))).toThrow('exactly one output');
     const badPort = doc() as unknown as { nodes: { ports: { type: string }[] }[] };
-    badPort.nodes[1]!.ports[0]!.type = 'midi';
+    badPort.nodes[1]!.ports[0]!.type = 'video';
     expect(() => readPatch(file(badPort))).toThrow('node of the patch is malformed');
     const badCable = doc() as unknown as { edges: { data: unknown }[] };
     badCable.edges[2]!.data = { targets: [{ param: 'mix', amount: 'loud' }] };

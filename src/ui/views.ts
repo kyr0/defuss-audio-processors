@@ -4,6 +4,8 @@
  * Why loaders rather than one static map: a static map would import all 74 modules with the page.
  * VERIFIED: tests/ui/views.test.ts loads every entry and finds its module or tool; e2e/docs.ts renders each card. */
 import type { Processor } from '../processor.ts';
+import type { ControlSpec } from '../spec.ts';
+import type { Recorder } from './recorders/recorder.ts';
 import type { ViewContext } from './bind.ts';
 import type { SetParam } from './pads.tsx';
 import type { ToolHost, ToolRun } from './analysis/live.ts';
@@ -20,6 +22,10 @@ export interface ViewFile {
   reading?: (root: HTMLElement, values: readonly number[]) => void;
   /** A tool's streaming analysis of a live input, with its screen and result panel. */
   live?: (host: ToolHost) => Promise<ToolRun>;
+  /** A module that runs on the main thread (a recorder): its controls' spec. */
+  spec?: ControlSpec;
+  /** A recorder made on the view's markup. */
+  recorder?: (root: HTMLElement) => Recorder;
 }
 
 export const VIEWS: Readonly<Record<string, () => Promise<ViewFile>>> = {
@@ -74,6 +80,8 @@ export const VIEWS: Readonly<Record<string, () => Promise<ViewFile>>> = {
   'modulators/synth_lfo': () => import('./modulators/synth_lfo.tsx'),
   'modulators/trigger_random': () => import('./modulators/trigger_random.tsx'),
   'producers/arp': () => import('./producers/arp.tsx'),
+  'recorders/midi_recorder': () => import('./recorders/midi_recorder.tsx'),
+  'recorders/sample_recorder': () => import('./recorders/sample_recorder.tsx'),
   'producers/noise': () => import('./producers/noise.tsx'),
   'producers/parameter_producer': () => import('./producers/parameter_producer.tsx'),
   'producers/sample_source': () => import('./producers/sample_source.tsx'),

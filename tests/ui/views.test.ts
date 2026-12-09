@@ -31,11 +31,19 @@ describe('module views', () => {
   test('every package export has a view file that names its module or its tool', async () => {
     const pkg = JSON.parse(readFileSync(join(import.meta.dir, '../../package.json'), 'utf8')) as { exports: Record<string, unknown> };
     const paths = Object.keys(pkg.exports).filter((k) => k !== '.' && k !== './worklet' && !k.startsWith('./ui/')).map((k) => k.slice(2)).sort();
-    expect(Object.keys(VIEWS).sort()).toEqual(paths);
+    expect(Object.keys(VIEWS).filter((k) => !k.startsWith('recorders/')).sort()).toEqual(paths);
     for (const path of paths) {
       const file = await VIEWS[path]!(), module = (await import(`../../src/${path}.ts`)) as Record<string, unknown>;
       expect([file.processor, file.tool].filter(Boolean).every((x) => Object.values(module).includes(x))).toBe(true);
       expect(file.processor ?? file.tool).toBeDefined();
+    }
+  });
+
+  // requested 2026-12-09 (plans/2026-12-09_17-05_recorders.md): the recorders' views are modules of the main thread
+  test('each recorder view has its position parameter, its panel and the recorder made on it', async () => {
+    for (const path of ['recorders/sample_recorder', 'recorders/midi_recorder']) {
+      const file = await VIEWS[path]!(), markup = html(ModuleView({ spec: file.spec, id: 'r', kind: 'recorder', extras: file.Figures!({ id: 'r' }), screens: false }));
+      expect(`${path} ${file.spec?.params.map((p) => p.name).join()} ${typeof file.recorder} ${/data-rec-record/.test(markup)} ${/data-param="position"/.test(markup)} ${/class="dap-screen"/.test(markup)}`).toBe(`${path} position function true true false`);
     }
   });
 

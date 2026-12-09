@@ -3,7 +3,7 @@
  * AudioWorklet processors it started. VERIFIED: the package's processors (src/worklet.ts) return true from every
  * process() call, so a live node runs until its context closes; one shared context would keep every node a visitor
  * ever started. */
-import { graphInput, RingReader } from 'defuss-audio-processors';
+import { encodeWav as wavBytes, graphInput, RingReader } from 'defuss-audio-processors';
 
 export { RingReader };
 
@@ -39,19 +39,8 @@ export function decodeWav(bytes: Uint8Array): Recording {
   throw new Error('no data chunk');
 }
 
-/** Encodes channels as a 32-bit float WAV, for the download of a render. */
-export function encodeWav(sampleRate: number, channels: readonly Float32Array[]): Blob {
-  const frames = channels[0]?.length ?? 0, data = frames * channels.length * 4;
-  const out = new DataView(new ArrayBuffer(44 + data));
-  const put = (at: number, s: string) => [...s].forEach((ch, i) => out.setUint8(at + i, ch.charCodeAt(0)));
-  put(0, 'RIFF'); out.setUint32(4, 36 + data, true); put(8, 'WAVE');
-  put(12, 'fmt '); out.setUint32(16, 16, true); out.setUint16(20, 3, true); out.setUint16(22, channels.length, true);
-  out.setUint32(24, sampleRate, true); out.setUint32(28, sampleRate * channels.length * 4, true);
-  out.setUint16(32, channels.length * 4, true); out.setUint16(34, 32, true);
-  put(36, 'data'); out.setUint32(40, data, true);
-  for (let i = 0; i < frames; i++) channels.forEach((c, k) => out.setFloat32(44 + 4 * (i * channels.length + k), c[i]!, true));
-  return new Blob([out.buffer], { type: 'audio/wav' });
-}
+/** Encodes channels as a 32-bit float WAV, for the download of a render (the package's encoder, the recorders'). */
+export const encodeWav = (sampleRate: number, channels: readonly Float32Array[]): Blob => new Blob([wavBytes(sampleRate, channels) as BlobPart], { type: 'audio/wav' });
 
 const cache = new Map<RecordingName, Promise<Recording>>();
 /** One of the input recordings (RECORDINGS), fetched and decoded once. */

@@ -18,12 +18,20 @@ describe('docs catalog', () => {
     expect([...html.matchAll(/data-mode="(\d)"/g)].map((m) => m[1])).toEqual(['0', '1', '2', '3', '4', '5']);
   });
 
-  test('one card per package export, each with Live and Render', () => {
-    expect(cards.map((c) => `./${c.path}`).sort()).toEqual(exports.sort());
-    for (const card of cards) {
+  test('one card per package export, each with Live and Render; a card per recorder, with Live and the recorder', () => {
+    const modules = cards.filter((c) => c.group !== 'recorders');
+    expect(modules.map((c) => `./${c.path}`).sort()).toEqual(exports.sort());
+    for (const card of modules) {
       const html = renderCard(card);
       expect(html).toContain('data-action="live"');
       expect(html).toContain('data-action="offline"');
+    }
+    // requested 2026-12-09 (plans/2026-12-09_17-05_recorders.md D4)
+    const recorders = cards.filter((c) => c.group === 'recorders');
+    expect(recorders.map((c) => c.path)).toEqual(['recorders/midi_recorder', 'recorders/sample_recorder']);
+    for (const card of recorders) {
+      const html = renderCard(card);
+      expect(`${card.path} ${html.includes('data-action="live"')} ${html.includes('data-action="offline"')} ${html.includes('data-rec-record')} ${html.includes('data-param="position"')}`).toBe(`${card.path} true false true true`);
     }
   });
 

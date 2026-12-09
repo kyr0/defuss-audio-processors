@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { audioCable, chainDelay, diff, INPUT, INPUT_PORTS, isParamCable, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, paramCable, patchNode, validate, type PatchDoc } from '../../src/ui/patch/model.ts';
+import { audioCable, cableType, chainDelay, diff, INPUT, INPUT_PORTS, isParamCable, MIDI_INPUT, MIDI_INPUT_PORTS, MIDI_OUTPUT, MIDI_OUTPUT_PORTS, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, paramCable, patchNode, validate, type PatchDoc } from '../../src/ui/patch/model.ts';
 
 /** A rig like the site's: the input into two effects side by side, both into a mixer, the mixer into the output. */
 const defaultRig = (): PatchDoc => ({
@@ -115,5 +115,22 @@ describe('patch model', () => {
     rig.nodes.push(patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 250, modulePorts('modulator')));
     rig.edges.push(paramCable('p1', 'lfo', 'reverb', [{ param: 'wet', amount: 0.5 }]));
     expect(chainDelay(rig, (id) => ms[id] ?? null)).toBe(7);
+  });
+
+  // requested 2026-12-09 (plans/2026-12-09_17-05_recorders.md R5, R11): MIDI ports, any number of MIDI nodes, and
+  // recorders whose position takes parameter cables
+  test('MIDI: the recorders\' ports, MIDI cables checked by type, any number of MIDI nodes, the chain delay on audio only', () => {
+    expect(modulePorts('recorder').map((p) => `${p.id}:${p.type}:${p.direction}`)).toEqual(['in:audio:input', 'params:param:input', 'out:audio:output']);
+    expect(modulePorts('midi-recorder').map((p) => `${p.id}:${p.type}:${p.direction}`)).toEqual(['in:midi:input', 'params:param:input', 'out:midi:output']);
+    const rig = defaultRig(), ms: Record<string, number | null> = { reverb: 3, saturator: 5, mixer: 2, rec: 100 };
+    rig.nodes.push(patchNode('mi', MIDI_INPUT, 'MIDI input', 0, 300, MIDI_INPUT_PORTS), patchNode('mi2', MIDI_INPUT, 'MIDI input', 0, 400, MIDI_INPUT_PORTS),
+      patchNode('rec', 'recorders/midi_recorder', 'MIDI recorder', 230, 300, modulePorts('midi-recorder')), patchNode('mo', MIDI_OUTPUT, 'MIDI output', 460, 300, MIDI_OUTPUT_PORTS));
+    rig.edges.push(audioCable('m1', 'mi', 'rec'), audioCable('m2', 'rec', 'mo'), audioCable('m3', 'mi2', 'mo'));
+    expect(validate(rig)).toBeNull();
+    expect(cableType(rig, rig.edges.find((e) => e.id === 'm1')!)).toBe('midi');
+    expect(chainDelay(rig, (id) => ms[id] ?? null)).toBe(7);
+    const crossed = clone(rig);
+    crossed.edges.push(audioCable('x', 'mi', 'reverb'));
+    expect(validate(crossed)).toContain('joins a midi port to an input of type audio');
   });
 });

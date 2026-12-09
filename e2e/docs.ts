@@ -151,7 +151,7 @@ try {
     await page.click('.dap-section-card a.badge[href="#/producers/saw"]');
     const direct = await page.waitForSelector('#producers-saw[data-ready]', { timeout: 10_000 }).then(() => true, () => false);
     checks.push(expect('a section badge opens its module', direct, await page.evaluate(() => location.hash)));
-    checks.push(expect('the browser goes sections, a section, a module and back, one card at a time', sections === 6 && modules >= 6 && cardsShown === 1 && home, `sections ${sections}, producers ${modules}, cards shown ${cardsShown}, back home ${home}`));
+    checks.push(expect('the browser goes sections, a section, a module and back, one card at a time', sections === 7 && modules >= 6 && cardsShown === 1 && home, `sections ${sections}, producers ${modules}, cards shown ${cardsShown}, back home ${home}`));
   }
   // Leaving a card drops its pending start (review finding 2026-12-06: a start that finished after the visitor left
   // played for a card no longer shown). A microphone take is the start that stays pending longest, 5 s.
@@ -643,8 +643,10 @@ try {
     await page.selectOption('#effects-chorus [data-card-input]', 'keys');
     await exercise('effects/chorus', 'live');
     await page.selectOption('#effects-chorus [data-card-input]', 'voice');
-    // The old run stays the session until the new one starts, so wait for the new run's status line.
-    const restarted = await page.waitForFunction(() => document.querySelector('#effects-chorus [data-status]')?.textContent?.endsWith('input: voice'), null, { timeout: 15_000 }).then(() => true, () => false);
+    // The old run stays the session until the new one starts, so wait for the new run's status line; the card writes it
+    // just before the new session begins, so wait for that too.
+    const restarted = await page.waitForFunction(() => document.querySelector('#effects-chorus [data-status]')?.textContent?.endsWith('input: voice')
+      && (window as unknown as { __docs: { session: string | null } }).__docs.session === 'effects/chorus:live', null, { timeout: 15_000 }).then(() => true, () => false);
     const session = (await state()).session ?? '';
     const status = (await page.textContent('#effects-chorus [data-status]')) ?? '';
     checks.push(expect('a new input restarts a live run', restarted && session === 'effects/chorus:live', `${session} ${status}`));
@@ -659,6 +661,8 @@ try {
     const rig = () => page.evaluate(() => { const r = (window as unknown as { __rig: Rig }).__rig; return { doc: r.doc(), delays: r.delays() }; });
     const W = (code: string) => page.evaluate(code);
     const listen = async (ms: number) => { await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; }); await page.waitForTimeout(ms); return (await state()).peak; };
+    // Play through the DOM: the module windows the checks open may lie over the rig's bar, as a visitor's may
+    const play = () => page.$eval('[data-rig-play]', (b) => (b as HTMLElement).click());
     // the zoom buttons sit at the canvas's bottom right and zoom in and out (requested 2026-12-09)
     const zoom = () => page.evaluate(() => (window as unknown as { df$: { shadcn: { workflow: { camera(el: HTMLElement): { zoom: number } } } }; __rig: Rig }).df$.shadcn.workflow.camera((window as unknown as { __rig: Rig }).__rig.element).zoom);
     const z0 = await zoom();
@@ -693,7 +697,9 @@ try {
     const menuOpen = () => page.waitForSelector('#dap-rig-menu:popover-open', { timeout: 5_000 }).then(() => true, () => false);
     const menuItems = () => page.$$eval('#dap-rig-menu [data-patch-menu-items]:not([hidden]) .context-menu-item', (b) => b.map((x) => x.textContent?.trim()).join('|'));
     // the palette on the canvas adds where the menu opened
-    const flowBox = await box('#dap-rig-flow'), spot = { x: flowBox.left + flowBox.width * 0.5, y: flowBox.top + flowBox.height - 60 };
+    // an empty place of the default rig: below the saturator, between the MIDI output and the output (world 340, 380)
+    const cam = await page.evaluate(() => (window as unknown as { df$: { shadcn: { workflow: { camera(el: HTMLElement): { x: number; y: number; zoom: number } } } }; __rig: Rig }).df$.shadcn.workflow.camera((window as unknown as { __rig: Rig }).__rig.element));
+    const flowBox = await box('#dap-rig-flow'), spot = { x: flowBox.left + cam.x + 340 * cam.zoom, y: flowBox.top + cam.y + 380 * cam.zoom };
     await page.mouse.click(spot.x, spot.y, { button: 'right' });
     const paletteOpen = await menuOpen() && await page.isVisible('#dap-rig-menu .dap-patch-menu-add [data-workflow-type="effects/chorus"]');
     await page.click('#dap-rig-menu [data-workflow-type="effects/chorus"]');
@@ -750,6 +756,8 @@ try {
     const locked = start.doc.nodes.filter((n) => n.locked).length;
     const at = (d: Awaited<ReturnType<typeof rig>>, id: string) => { const n = d.doc.nodes.find((x) => x.id === id) as unknown as { x: number; y: number }; return `${n.x},${n.y}`; };
     // the output dragged by its title moves; Delete then leaves it, and so does the input deleted through the API
+    // the reloaded patch's cards mount a frame or two after the load
+    await page.waitForSelector('#dap-rig-flow [data-node-id="output"]', { timeout: 10_000 });
     const outCard = await page.evaluate(() => { const r = document.querySelector('#dap-rig-flow [data-node-id="output"]')!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 10 }; });
     await page.mouse.move(outCard.x, outCard.y);
     await page.mouse.down();
@@ -761,9 +769,11 @@ try {
     await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['input']); W.action(el, 'delete'); })()`);
     await page.waitForTimeout(200);
     const kept = await rig();
-    checks.push(expect('the rig: 5 nodes and 5 cables; the input and output move when dragged and stay on Delete and on a delete through the API', start.doc.nodes.length === 5 && start.doc.edges.length === 5 && locked === 0
-      && at(dragged, 'output') !== at(start, 'output') && /stay in the patch/.test(stays) && kept.doc.nodes.length === 5 && kept.doc.edges.length === 5,
-      JSON.stringify({ nodes: start.doc.nodes.length, edges: start.doc.edges.length, locked, from: at(start, 'output'), to: at(dragged, 'output'), stays, kept: [kept.doc.nodes.length, kept.doc.edges.length] })));
+    // the default rig also has a MIDI input and a MIDI output (requested 2026-12-09, plans/2026-12-09_17-05_recorders.md D4)
+    const midiNodes = start.doc.nodes.filter((n) => n.type === 'patch/midi-input' || n.type === 'patch/midi-output').length;
+    checks.push(expect('the rig: 7 nodes (a MIDI input and a MIDI output among them) and 5 cables; the input and output move when dragged and stay on Delete and on a delete through the API', start.doc.nodes.length === 7 && midiNodes === 2 && start.doc.edges.length === 5 && locked === 0
+      && at(dragged, 'output') !== at(start, 'output') && /stay in the patch/.test(stays) && kept.doc.nodes.length === 7 && kept.doc.edges.length === 5,
+      JSON.stringify({ nodes: start.doc.nodes.length, midiNodes, edges: start.doc.edges.length, locked, from: at(start, 'output'), to: at(dragged, 'output'), stays, kept: [kept.doc.nodes.length, kept.doc.edges.length] })));
     await page.selectOption('[data-rig-source]', 'rec:plucks');
     await page.waitForFunction(() => (window as unknown as { __rig: Rig }).__rig.doc().nodes.some((n) => (n as { data?: { source?: string } }).data?.source === 'rec:plucks'));
     await page.click('[data-rig-play]');
@@ -792,7 +802,8 @@ try {
     await page.locator('#dap-win-reverb [data-power]').setChecked(true, { force: true });
     checks.push(expect('the reverb off still plays its input through', off > 1e-3, JSON.stringify({ off })));
     await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; const id = W.addNode(el, 'effects/chorus', { x: 330, y: 380 }); W.connect(el, { node: 'input', port: 'out' }, { node: id, port: 'in' }); W.connect(el, { node: id, port: 'out' }, { node: 'mixer', port: 'in3' }); })()`);
-    const added = await page.waitForFunction(() => Object.keys((window as unknown as { __rig: Rig }).__rig.delays() ?? {}).length === 6, null, { timeout: 15_000 }).then(() => true, () => false);
+    // the default rig's seven nodes and the chorus
+    const added = await page.waitForFunction(() => Object.keys((window as unknown as { __rig: Rig }).__rig.delays() ?? {}).length === 8, null, { timeout: 15_000 }).then(() => true, () => false);
     const withChorus = await listen(1000);
     await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['saturator']); W.action(el, 'delete'); })()`);
     await page.waitForTimeout(500);
@@ -800,7 +811,7 @@ try {
     const withoutSaturator = await listen(1000);
     checks.push(expect('a module added and cabled while the rig plays joins it; a module deleted leaves it playing', added && withChorus > 1e-3 && !after.doc.nodes.some((n) => n.id === 'saturator') && !Object.keys(after.delays ?? {}).includes('saturator') && withoutSaturator > 1e-3,
       JSON.stringify({ added, withChorus, nodes: after.doc.nodes.map((n) => n.id), delays: Object.keys(after.delays ?? {}), withoutSaturator })));
-    await page.click('[data-rig-play]');
+    await play();
     const stopped = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).then(() => true, () => false);
     checks.push(expect('Stop ends the rig', stopped, String(stopped)));
     // A palette module's window shows its card's figures (P3): the equalizer's measured response and its band tabs, one
@@ -837,7 +848,7 @@ try {
       ] }, 'Modulated');
     })()`);
     await W('window.__loaded');
-    await page.click('[data-rig-play]');
+    await play();
     const modPlaying = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 20_000 }).then(() => true, () => false);
     await page.waitForTimeout(1500);
     const brightness = async () => {
@@ -876,7 +887,7 @@ try {
     checks.push(expect('an LFO cabled to a lowpass\'s cutoff opens it in its rhythm, its screen draws it moving and the cutoff knob shows its ring; its panel sets the amount to 0 and the lowpass stays closed; a cable to the reverb takes its wet', modPlaying && panel && target === 'cutoff' && label === 'cutoff +0%' && swept > 20 * still && swept > 0.05
       && look1.sum > 0 && look1.sum !== look2.sum && look1.rings === 'LFO 1' && reverbTarget === 'wet +50%',
       JSON.stringify({ modPlaying, panel, target, label, swept, still, look1, look2, reverbTarget })));
-    await page.click('[data-rig-play]');
+    await play();
     await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
     // Saved patches (requested 2026-12-09, R5): saved under a name in the browser's OPFS, opened again after an edit,
     // exported as a download, imported from that file, and deleted (a second press confirms).
@@ -929,7 +940,7 @@ try {
     })()`);
     await W('window.__loaded');
     const analyzers = await page.evaluate(() => (window as unknown as { __analyzers: string[] }).__analyzers);
-    await page.click('[data-rig-play]');
+    await play();
     const anPlaying = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 30_000 }).then(() => true, () => false);
     await W(`Promise.all(__rig.doc().nodes.filter((n) => n.type !== 'patch/input' && n.type !== 'patch/output').map((n) => __rig.details(n.id)))`);
     await page.waitForTimeout(6000);
@@ -952,7 +963,7 @@ try {
     await page.waitForTimeout(800);
     const restarted = (await read()).tempo;
     const options = await page.evaluate(async () => ((await (window as unknown as { __rig: { editor: { snapshot(): Promise<{ nodes: { id: string; data: { options?: Record<string, string> } }[] }> } } }).__rig.editor.snapshot()).nodes.find((n) => n.id === 'tempo_detect')?.data.options?.range));
-    await page.click('[data-rig-play]');
+    await play();
     await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
     checks.push(expect('the palette offers the eleven analyzers; in a playing patch each window reads its input (loudness, peak, correlation, the key, the tempo, the FFT, Basic Pitch, the chords\' progress, taps, notes, pitch), the loudness meter passes its input on, and a tool\'s option restarts it and is saved',
       analyzers.length === 11 && anPlaying && an.delays === 13 && passed > 1e-3 && an.momentary > -40 && /LUFS/.test(an.integrated) && an.peak > -40 && an.correlation !== '' && an.key !== '' && /BPM/.test(an.tempo)
@@ -965,15 +976,189 @@ try {
     await page.reload();
     await page.waitForFunction(() => crossOriginIsolated && (window as unknown as { __docs?: { ready: boolean } }).__docs?.ready, null, { timeout: 30_000 });
     const chosen = await page.$eval('[data-rig-source]', (e) => { const s = e as HTMLSelectElement; return `${s.value}|${s.selectedOptions[0]?.textContent}`; });
-    await page.click('[data-rig-play]');
+    await play();
     const onDevice = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 20_000 }).then(() => true, () => false);
     await page.waitForTimeout(800);
     const named = await page.$$eval('[data-rig-source] option', (os) => os.map((o) => o.textContent ?? ''));
     const stillKept = await page.$eval('[data-rig-source]', (e) => (e as HTMLSelectElement).value);
-    await page.click('[data-rig-play]');
+    await play();
     checks.push(expect('a remembered input stays chosen across a reload; Play falls back to the default device and lists the devices by name, the choice kept', chosen === 'device:gone|Last used input' && onDevice && named.some((n) => /Fake Audio Input/.test(n)) && stillKept === 'device:gone',
       JSON.stringify({ chosen, onDevice, named, stillKept })));
     log('rig', { sounding, delay, muted, off, swept, still });
+  }
+  // The recorders (requested 2026-12-09, plans/2026-12-09_17-05_recorders.md M3 to M5). In the rig, a sample recorder
+  // on the keys with an LFO on its position: it records, loops into the output (heard), zooms from 20 px a sample to
+  // the whole take, seeks on a click, loops a region dragged on its ruler, reverses, starts each positional pass where
+  // the LFO says, overdubs inside the loop (louder, as long), downloads its take as a WAV, loads one from Select file
+  // and from a drop, and clears. A MIDI recorder between a MIDI input on the demo phrase and a MIDI output records the
+  // phrase, plays it to the output, downloads a MIDI file holding every kind of message it got (notes, a controller,
+  // pitch bend, SysEx) and loads it back. Each recorder's card records and plays too.
+  if (!only || only.includes('recorders')) {
+    await stopAll();
+    await page.goto(`${origin}/#/`);
+    await page.waitForFunction(() => crossOriginIsolated && (window as unknown as { __docs?: { ready: boolean } }).__docs?.ready, null, { timeout: 30_000 });
+    const W = (code: string) => page.evaluate(code);
+    const listen = async (ms: number) => { await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; }); await page.waitForTimeout(ms); return (await state()).peak; };
+    const data = (sel: string): Promise<Record<string, string | undefined>> => page.evaluate((s) => ({ ...document.querySelector<HTMLElement>(s)!.dataset }), sel);
+    const offered = await page.$$eval('#dap-rig-palette [data-workflow-type]', (b) => b.map((x) => (x as HTMLElement).dataset.workflowType!).filter((t) => t.startsWith('recorders/') || t.startsWith('patch/midi')).sort());
+    await W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = { ...d.nodes.find((n) => n.type === 'patch/input'), data: { source: 'rec:keys' } }, output = d.nodes.find((n) => n.type === 'patch/output');
+      const rec = { ...W.node(el, 'recorders/sample_recorder', { x: 260, y: 60 }), id: 'rec' }, lfo = { ...W.node(el, 'modulators/synth_lfo', { x: 0, y: 260 }), id: 'lfo' };
+      const mi = { ...W.node(el, 'patch/midi-input', { x: 0, y: 420 }), id: 'mi', data: { source: 'demo:phrase' } }, mrec = { ...W.node(el, 'recorders/midi_recorder', { x: 260, y: 400 }), id: 'mrec' }, mo = { ...W.node(el, 'patch/midi-output', { x: 520, y: 420 }), id: 'mo' };
+      await __rig.editor.load({ schemaVersion: 1, id: 'recorders', title: 'Recorders', groups: [], nodes: [input, rec, lfo, mi, mrec, mo, output], edges: [
+        { id: 'a', source: { node: input.id, port: 'out' }, target: { node: 'rec', port: 'in' } }, { id: 'b', source: { node: 'rec', port: 'out' }, target: { node: output.id, port: 'in' } },
+        { id: 'p', source: { node: 'lfo', port: 'mod' }, target: { node: 'rec', port: 'params' }, type: 'param', data: { targets: [{ param: 'position', amount: 0.5 }] } },
+        { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'mrec', port: 'in' } }, { id: 'm2', source: { node: 'mrec', port: 'out' }, target: { node: 'mo', port: 'in' } }] }, 'Recorders');
+    })()`);
+    await page.click('[data-rig-play]');
+    const recPlaying = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 30_000 }).then(() => true, () => false);
+    await W(`__rig.details('rec')`);
+    const R = '#dap-win-rec .dap-recorder', M = '#dap-win-mrec .dap-recorder';
+    const click = (sel: string) => page.$eval(sel, (b) => (b as HTMLElement).click());
+    // a recorder attaches once its chain runs, a moment after the patch starts
+    await page.waitForSelector(`${R}[data-rec-attached="true"]`, { timeout: 15_000 });
+    const silentBefore = await listen(400);
+    await click(`${R} [data-rec-record]`);
+    await page.waitForTimeout(4300);
+    await click(`${R} [data-rec-record]`);
+    await page.waitForTimeout(150);
+    const taken = await data(R);
+    // zoom: 20 px a sample at the deepest, the whole take at the widest
+    for (let k = 0; k < 24; k++) await click(`${R} [data-rec-chart="store"] [data-rec-zoom="in"]`);
+    await page.waitForTimeout(150);
+    const deep = Number((await data(R)).recZoom);
+    for (let k = 0; k < 24; k++) await click(`${R} [data-rec-chart="store"] [data-rec-zoom="out"]`);
+    await page.waitForTimeout(150);
+    const wide = Number((await data(R)).recZoom), plotWidth = await page.$eval(`${R} [data-rec-chart="store"] canvas`, (c) => c.clientWidth);
+    // a click in the middle seeks there; a drag on the ruler over the middle half loops it
+    const canvas = await page.$eval(`${R} [data-rec-chart="store"] canvas`, (c) => { const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width }; });
+    await page.mouse.click(canvas.x + canvas.w / 2, canvas.y + 80);
+    await page.waitForTimeout(150);
+    const seek = Number((await data(R)).recPlayhead);
+    await page.mouse.move(canvas.x + canvas.w * 0.25, canvas.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + canvas.w * 0.75, canvas.y + 8, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    const region = (await data(R)).recRegion!.split('-').map(Number) as [number, number];
+    const heads = async (n: number) => { const out: number[] = []; for (let k = 0; k < n; k++) { await page.waitForTimeout(60); out.push(Number((await data(R)).recPlayhead)); } return out; };
+    await click(`${R} [data-rec-loop]`);
+    await click(`${R} [data-rec-play]`);
+    const heard = await listen(600);
+    const looped = await heads(45);
+    await click(`${R} [data-rec-play]`);
+    await click(`${R} [data-rec-reverse]`);
+    await click(`${R} [data-rec-play]`);
+    const reversed = await heads(10);
+    await click(`${R} [data-rec-play]`);
+    await click(`${R} [data-rec-reverse]`);
+    await click(`${R} [data-rec-positional]`);
+    await click(`${R} [data-rec-play]`);
+    const positional = await heads(90);
+    await click(`${R} [data-rec-play]`);
+    await click(`${R} [data-rec-positional]`);
+    const starts = (h: number[]) => h.filter((v, k) => k && v < h[k - 1]! - 0.05);
+    // the WAV before and after an overdub of two passes of the loop
+    const wav = async () => {
+      const [download] = await Promise.all([page.waitForEvent('download'), click(`${R} [data-rec-download]`)]);
+      await download.saveAs(wavPath);
+      const bytes = readFileSync(wavPath), view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let sum = 0;
+      for (let at = 44; at + 4 <= bytes.length; at += 4) sum += view.getFloat32(at, true) ** 2;
+      return { name: download.suggestedFilename(), bytes: bytes.length, rms: Math.sqrt(sum / ((bytes.length - 44) / 4)), format: view.getUint16(20, true) };
+    };
+    const wavPath = join(root, 'output/e2e-recorder.wav'), before = await wav();
+    await click(`${R} [data-rec-play]`);
+    await page.waitForTimeout(150);
+    await click(`${R} [data-rec-record]`);
+    const dubbing = (await data(R)).recState;
+    await page.waitForTimeout(2200);
+    await click(`${R} [data-rec-record]`);
+    await click(`${R} [data-rec-stop]`);
+    await page.waitForTimeout(150);
+    const after = await wav(), dubbedLength = Number((await data(R)).recLength);
+    // Select file loads the downloaded WAV; a drop loads a 1.5 s tone; Clear empties
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), click(`${R} [data-rec-file]`)]);
+    await chooser.setFiles(wavPath);
+    await page.waitForTimeout(600);
+    const selected = await data(R), selectedStatus = await page.textContent(`${R} [data-rec-status]`);
+    await page.evaluate(async (sel) => {
+      const { encodeWav } = await import('defuss-audio-processors' as string) as { encodeWav(rate: number, c: Float32Array[]): Uint8Array };
+      const tone = Float32Array.from({ length: 72000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 48000)), dt = new DataTransfer();
+      dt.items.add(new File([encodeWav(48000, [tone, tone]) as BlobPart], 'tone.wav', { type: 'audio/wav' }));
+      document.querySelector(`${sel} [data-rec-chart="input"]`)!.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }, R);
+    await page.waitForTimeout(600);
+    const dropped = Number((await data(R)).recLength);
+    await click(`${R} [data-rec-clear]`);
+    await page.waitForTimeout(150);
+    const cleared = { recLength: (await data(R)).recLength, clearHidden: await page.$eval(`${R} [data-rec-clear]`, (b) => (b as HTMLElement).hidden), select: await page.isVisible(`${R} [data-rec-file]`) };
+    const minPerPx = 1 / (48000 * 20), take = Number(taken.recLength);
+    checks.push(expect('the sample recorder in the rig: it records, loops into the output (heard), zooms from 20 px a sample to the whole take, seeks on a click, loops a region dragged on its ruler',
+      offered.join(',') === 'patch/midi-input,patch/midi-output,recorders/midi_recorder,recorders/sample_recorder' && recPlaying && silentBefore < 1e-3 && take > 3.8 && take < 4.8 && heard > 1e-3
+        && Math.abs(deep - minPerPx) < 1e-12 && Math.abs(wide - take / plotWidth) < 1e-6 && Math.abs(seek - take / 2) < 0.05 && Math.abs(region[0] - take / 4) < 0.1 && Math.abs(region[1] - (3 * take) / 4) < 0.1
+        && looped.every((h) => h >= region[0] - 0.01 && h <= region[1] + 0.01) && starts(looped).length >= 1,
+      JSON.stringify({ offered: offered.length, recPlaying, silentBefore, take, heard, deep, wide, plotWidth, seek, region, looped: starts(looped) })));
+    checks.push(expect('the sample recorder reverses, starts each positional pass where an LFO says, inside the region, and overdubs inside the loop: louder, as long; its WAV holds the take as 32-bit floats',
+      // backwards, wrapping from the region's start to its end
+      reversed.slice(1).every((h, k) => h <= reversed[k]! + 0.001 || (h > region[1] - 0.15 && reversed[k]! < region[0] + 0.15)) && reversed.slice(1).filter((h, k) => h < reversed[k]! - 0.01).length >= 5
+        && new Set(starts(positional).map((h) => h.toFixed(1))).size >= 2 && starts(positional).every((h) => h >= region[0] - 0.01 && h <= region[1])
+        && dubbing === 'recording' && after.rms > before.rms * 1.15 && Math.abs(dubbedLength - take) < 0.01 && before.name === 'sample-recorder.wav' && before.format === 3 && Math.abs(before.bytes - 44 - take * 48000 * 8) < 8 * 10,
+      JSON.stringify({ reversed, positionalStarts: starts(positional), dubbing, before, after: after.rms, dubbedLength })));
+    checks.push(expect('the sample recorder loads a WAV from Select file and from a drop, and Clear empties it',
+      (selectedStatus ?? '').startsWith('Loaded') && Math.abs(Number(selected.recLength) - take) < 0.01 && Math.abs(dropped - 1.5) < 0.001 && cleared.recLength === '0.0000' && cleared.clearHidden && cleared.select,
+      JSON.stringify({ selected: selected.recLength, selectedStatus, dropped, cleared })));
+    // the MIDI recorder: the phrase as recorded, played to the MIDI output, as a MIDI file and back
+    await W(`__rig.details('mrec')`);
+    await page.waitForSelector(`${M}[data-rec-attached="true"]`, { timeout: 15_000 });
+    await click(`${M} [data-rec-record]`);
+    await page.waitForTimeout(4300);
+    await click(`${M} [data-rec-record]`);
+    await page.waitForTimeout(150);
+    const mTake = Number((await data(M)).recLength), roll = await page.$eval(`${M} [data-rec-chart="store"] canvas`, (c) => { const g = (c as HTMLCanvasElement).getContext('2d')!, d = g.getImageData(0, 0, (c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i]! > 200 && d[i + 2]! > 120 && d[i + 1]! < 140) lit++; return lit; });
+    await click(`${M} [data-rec-loop]`);
+    await click(`${M} [data-rec-play]`);
+    await page.waitForTimeout(2500);
+    const sent = Number(await page.$eval('#dap-rig-flow [data-node-id="mo"] [data-midi-activity]', (o) => (o as HTMLElement).dataset.midiActivity));
+    await click(`${M} [data-rec-stop]`);
+    const [midiDownload] = await Promise.all([page.waitForEvent('download'), click(`${M} [data-rec-download]`)]);
+    const midiPath = join(root, 'output/e2e-recorder.mid');
+    await midiDownload.saveAs(midiPath);
+    const { readSmf } = await import('../src/recorders/smf.ts');
+    const smf = readSmf(new Uint8Array(readFileSync(midiPath))), statuses = [...new Set(smf.messages.map((m) => m.data[0]! & 0xf0))].sort();
+    await click(`${M} [data-rec-clear]`);
+    const [midiChooser] = await Promise.all([page.waitForEvent('filechooser'), click(`${M} [data-rec-file]`)]);
+    await midiChooser.setFiles(midiPath);
+    await page.waitForTimeout(500);
+    const reloaded = Number((await data(M)).recLength);
+    checks.push(expect('the MIDI recorder in the rig: it records the demo phrase into a piano roll, plays it to the MIDI output, downloads a MIDI file with every kind of message it got (notes, a controller, pitch bend, SysEx), and loads it back',
+      mTake > 3.8 && mTake < 4.8 && roll > 50 && sent > 4 && midiDownload.suggestedFilename() === 'midi-recorder.mid' && [0x80, 0x90, 0xb0, 0xe0, 0xf0].every((st) => statuses.includes(st)) && Math.abs(smf.duration - mTake) < 0.01 && Math.abs(reloaded - mTake) < 0.01,
+      JSON.stringify({ mTake, roll, sent, statuses, duration: smf.duration, reloaded })));
+    // the recorders' windows lie over the rig's bar
+    await click('[data-rig-play]');
+    // the cards
+    const card = async (path: string, seconds: number) => {
+      await page.evaluate((p) => { location.hash = `#/${p}`; }, path);
+      const id = `#${path.replace('/', '-')}`;
+      await page.waitForSelector(`${id}[data-ready]`, { timeout: 15_000 });
+      await click(`${id} [data-action="live"]`);
+      const live = await page.waitForFunction((p) => (window as unknown as { __docs: { session: string | null } }).__docs.session === `${p}:live`, path, { timeout: 15_000 }).then(() => true, () => false);
+      await click(`${id} [data-rec-record]`);
+      await page.waitForTimeout(seconds * 1000);
+      await click(`${id} [data-rec-record]`);
+      await click(`${id} [data-rec-loop]`);
+      await click(`${id} [data-rec-play]`);
+      await page.waitForTimeout(300);
+      const peak = await listen(1200), d = await data(`${id} .dap-recorder`);
+      const activity = await page.$eval(id, (c) => (c.querySelector('[data-midi-activity]') as HTMLElement | null)?.dataset.midiActivity ?? '');
+      await click(`${id} [data-action="live"]`);
+      return { live, length: Number(d.recLength), state: d.recState, peak, activity };
+    };
+    const sampleCard = await card('recorders/sample_recorder', 1.5), midiCard = await card('recorders/midi_recorder', 2.5);
+    checks.push(expect('the recorders\' cards record and loop: the sample recorder the keys (heard), the MIDI recorder the demo phrase (sent)',
+      sampleCard.live && sampleCard.length > 1.3 && sampleCard.state === 'playing' && sampleCard.peak > 1e-3 && midiCard.live && midiCard.length > 2.2 && Number(midiCard.activity) > 0,
+      JSON.stringify({ sampleCard, midiCard })));
   }
   // The search (requested 2026-12-07): ⌘K opens the palette, a query lists the module and Enter opens its card; typing in
   // the header's field opens the palette with the text. ?models=off keeps it lexical, so this run, like the rest, loads

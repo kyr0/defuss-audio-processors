@@ -52,9 +52,11 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
 log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
-if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 74 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 76 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+// the recorders' view and stores in the consumer
+if (!(ui.recorders.panel && ui.recorders.overdub && ui.recorders.midiFile)) throw new Error(`recorders: ${JSON.stringify(ui.recorders)}`);
 // the patch components (./ui/patch/*) import, render and save a patch in the consumer
-if (!(ui.patch.modules === 9 && ui.patch.editor && ui.patch.roundTrip && ui.patch.saved)) throw new Error(`patch components: ${JSON.stringify(ui.patch)}`);
+if (!(ui.patch.modules === 10 && ui.patch.editor && ui.patch.roundTrip && ui.patch.saved)) throw new Error(`patch components: ${JSON.stringify(ui.patch)}`);
 log('consumer views rendered', ui);
 
 const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wav': 'audio/wav' };

@@ -19,7 +19,7 @@ import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
   | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match' | 'value' | 'steps' | 'mix'
-  | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo';
+  | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo' | 'recorder' | 'midi-recorder';
 
 export interface Card {
   group: string;
@@ -33,6 +33,8 @@ export interface Card {
   processor?: Processor;
   /** The import line highlighted (site/highlight.ts); the plain line without it. */
   importHtml?: string;
+  /** Where the import line imports from, when it is not `path` (a recorder's view file). */
+  importPath?: string;
 }
 
 export const GROUPS = [
@@ -42,6 +44,7 @@ export const GROUPS = [
   { id: 'producers', title: 'Producers', blurb: 'Sources: noise, a sample player, and band-limited sine, saw, triangle and square oscillators.' },
   { id: 'utilities', title: 'Utilities', blurb: 'Meters, loudness matching, glide and voice logic, resampling.' },
   { id: 'analysis', title: 'Analysis', blurb: 'FFT, pitch, loudness, stereo correlation, taps, notes, chords, key and tempo, in Wasm.' },
+  { id: 'recorders', title: 'Recorders', blurb: 'A sample recorder and a MIDI recorder for looping: overdub, loop regions, reverse, a movable start, WAV and MIDI files in and out.' },
 ] as const;
 
 const TOOLS: Record<string, { kind: Kind; symbol: string }> = {
@@ -140,6 +143,7 @@ export async function catalog(root: string, load: (path: string) => Promise<Reco
     const kind = KINDS[spec.name] ?? (spec.inputs === 0 ? 'generator' : 'effect');
     cards.push({ group, name, path, symbol, kind, processor, description: describe(file, `export const ${symbol}`) }); // also `export const x: Processor =`
   }
+  for (const r of RECORDERS) cards.push({ group: 'recorders', name: r.path.split('/')[1]!, path: r.path, symbol: 'recorder', kind: r.kind, description: RECORDER_TEXT[r.path]!, importPath: `ui/${r.path}` });
   const highlight = await highlighter();
   for (const card of cards) card.importHtml = highlight(importLine(card));
   // the cards render their modules' views (src/ui/views.ts)
@@ -224,9 +228,12 @@ const MATCHED: readonly Kind[] = ['effect', 'keyed', 'split', 'modulator', 'foll
 const ICON = (name: string) => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 
 /** The line that imports a card's module. */
-const importLine = (card: Card) => `import { ${card.symbol} } from 'defuss-audio-processors/${card.path}';`;
+const importLine = (card: Card) => `import { ${card.symbol} } from 'defuss-audio-processors/${card.importPath ?? card.path}';`;
 /** A card's badge: its channels in and out, or "tool". */
-const channels = (card: Card) => { const spec = card.processor?.spec; return spec ? `${spec.inputs ?? 'n'} → ${spec.outputs ?? 'n'} channels` : 'tool'; };
+const channels = (card: Card) => {
+  const spec = card.processor?.spec;
+  return spec ? `${spec.inputs ?? 'n'} → ${spec.outputs ?? 'n'} channels` : card.kind === 'recorder' ? '2 → 2 channels' : card.kind === 'midi-recorder' ? 'MIDI → MIDI' : 'tool';
+};
 
 /** One card's HTML: the header with name, channels and the demo buttons at its top right, Render offline before Live
  * as in the browser's cards (requested 2026-12-06), then the screens, controls and footer. Card scripts find the
@@ -245,9 +252,25 @@ const RIG_MODULATORS = new Set(['modulators/synth_lfo', 'modulators/random_lfo',
  * on the main thread; the resampler is a tool too, but it makes audio, not a reading. */
 const RIG_ANALYZERS: Partial<Record<Kind, PatchModule['kind']>> = { meter: 'meter', fft: 'analyzer', tapping: 'analyzer', chords: 'analyzer', basic_pitch: 'analyzer', sung_notes: 'analyzer', key: 'analyzer', tempo: 'analyzer' };
 
+/** What the recorders' cards say they do. */
+const RECORDER_TEXT: Record<string, string> = {
+  'recorders/sample_recorder': 'Records its input into a stereo take kept in the page, and plays it on its output: overdub from the playhead, play once or loop, a loop region dragged on the timeline, reverse, a start position a cable can move, WAV files in and out.',
+  'recorders/midi_recorder': 'Records every MIDI message as it arrives (notes, controllers, pitch bend, SysEx) and plays them back unchanged on its MIDI output: overdub, loop, a loop region, reverse, a movable start, a piano roll, MIDI files in and out.',
+};
+
+/** The recorders (plans/2026-12-09_17-05_recorders.md): modules of the patch library that run on the main thread. */
+export const RECORDERS: readonly { path: string; label: string; kind: 'recorder' | 'midi-recorder' }[] = [
+  { path: 'recorders/sample_recorder', label: 'Sample recorder', kind: 'recorder' },
+  { path: 'recorders/midi_recorder', label: 'MIDI recorder', kind: 'midi-recorder' },
+];
+
 /** The modules the hero's rig offers (src/ui/patch/model.ts PatchModule): the audio effects and filters, the keyed
- * effects with their key input, the mixer, the free-running modulators and the analyzers. */
+ * effects with their key input, the mixer, the free-running modulators, the analyzers and the recorders. */
 export function rigModules(cards: readonly Card[]): PatchModule[] {
+  return [...rigCards(cards), ...RECORDERS.map((r) => ({ ...r, group: 'Recorders', icon: icon(MODULE_ICONS[r.path] ?? '', 'dap-rig-icon') }))];
+}
+
+function rigCards(cards: readonly Card[]): PatchModule[] {
   return cards.filter((c) => ((c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)) || RIG_MODULATORS.has(c.path) || RIG_ANALYZERS[c.kind]).map((c) => ({
     path: c.path,
     label: RIG_LABELS[c.path] ?? c.name.split('_').map((w, k) => (ACRONYMS.has(w) ? w.toUpperCase() : k ? w : w[0]!.toUpperCase() + w.slice(1))).join(' '),
@@ -257,7 +280,22 @@ export function rigModules(cards: readonly Card[]): PatchModule[] {
   }));
 }
 
+/** A recorder's card: its picture, name and Live demo button with the input (and for MIDI the output) to play it on,
+ * then the recorder's own view (src/ui/recorders) and its position knob; it has no offline render, it records. */
+function renderRecorderCard(card: Card): string {
+  const id = card.path.replace('/', '-'), file = viewFiles.get(card.path)!, midi = card.kind === 'midi-recorder';
+  const select = (key: string, label: string, options: [string, string][]) => `<div class="dap-field dap-card-input"><label class="label" for="${id}-${key}">${label}:</label><select class="select" data-size="sm" id="${id}-${key}" data-card-${key}>${options.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>`;
+  const pickers = midi ? select('midi-in', 'MIDI in', [['demo:phrase', 'Demo phrase']]) + select('midi-out', 'MIDI out', [['none', 'No MIDI output']])
+    : select('input', 'Input', [...RECORDING_TITLES, ['mic', 'Microphone']]);
+  return `<article class="card dap-card dap-recorder-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}">
+<div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title">${moduleIcon(card, 'dap-module-icon dap-card-icon')}<h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${channels(card)}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions">${pickers}<button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
+${html(ModuleView({ spec: file.spec, id, kind: card.kind, extras: file.Figures?.({ id }), screens: false }))}
+<div class="card-footer dap-card-foot">${midi ? '<output class="dap-rig-midi-activity" data-midi-activity="0">Nothing sent yet</output>' : ''}<output class="dap-status" data-status aria-live="polite"></output></div>
+</article>`;
+}
+
 export function renderCard(card: Card): string {
+  if (card.kind === 'recorder' || card.kind === 'midi-recorder') return renderRecorderCard(card);
   const id = card.path.replace('/', '-');
   const spec = card.processor?.spec, io = channels(card);
 

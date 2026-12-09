@@ -17,7 +17,10 @@ import { graphInput, graphOutput, type Bridge, type Live } from '../../live.ts';
 import type { Processor } from '../../processor.ts';
 import { series, spectrum } from '../draw.ts';
 import { paramRange } from '../knob.tsx';
-import { chainDelay, INPUT, isParamCable, MIX_PORTS, OUTPUT, type PatchDoc, type PatchEdge, type PatchNode, type PatchOp } from './model.ts';
+import { NO_MIDI, openMidiInput, openMidiOutput, type MidiListener } from './midi.ts';
+import type { MidiMedium } from '../recorders/midi.ts';
+import type { Recorder, RecorderIo } from '../recorders/recorder.ts';
+import { cableType, chainDelay, INPUT, isParamCable, MIDI_INPUT, MIDI_OUTPUT, MIX_PORTS, OUTPUT, type PatchDoc, type PatchEdge, type PatchNode, type PatchOp } from './model.ts';
 import { routeLive, type LiveRoute } from './route.ts';
 
 /** What the engine needs of a module node's view (windows.tsx): its root, where the on/off switch and the screens
@@ -30,6 +33,8 @@ export interface NodeView {
   reading?(values: readonly number[]): void;
   /** A tool's live analysis (its view file's `live`). */
   live?(host: ToolHost): Promise<ToolRun>;
+  /** A recorder's controller (its view file's `recorder`). */
+  recorder?: Recorder;
 }
 
 /** What the engine asks of the app that plays the patch. */
@@ -45,6 +50,8 @@ export interface PatchHost {
   source(value: string): Promise<{ node: AudioNode; stop(): void }>;
   /** Each module as it starts (the docs site meters its load). */
   started?(live: Live): void;
+  /** A MIDI input node's source by its value: the app's own (a demo), else a device (midi.ts) is opened. */
+  midiSource?(value: string, listener: MidiListener): Promise<{ stop(): void }> | null;
 }
 
 /** A ring around a knob: a cable's source and how far it moves the knob, as defuss-shadcn's knob draws it. */
@@ -78,6 +85,10 @@ interface Chain {
   /** Where parameter cables to `param` end, made on first use; `release` drops one use. */
   param?(name: string): Promise<AudioNode>;
   release?(name: string): void;
+  /** Where MIDI cables end: a message arriving at input `port`. */
+  receive?(port: string, data: Uint8Array, time: number): void;
+  /** Where MIDI cables start: the listeners of the node's MIDI output. */
+  send?: Set<MidiListener>;
   /** Seconds the node delays its input; 0 for the input and output nodes, null before the first reading. */
   delay(): number | null;
   tick(): void;
@@ -123,6 +134,70 @@ function outputChain(host: PatchHost, node: PatchNode): Chain {
     async data(n) { mute.gain.setTargetAtTime(n.data.muted ? 0 : 1, ctx.currentTime, FADE); },
     stop: () => mute.disconnect(),
   };
+}
+
+/** A MIDI input node: its source's messages (a device, or the app's own) go out on its cables as they arrive. */
+async function midiInputChain(host: PatchHost, node: PatchNode): Promise<Chain> {
+  const send = new Set<MidiListener>(), emit: MidiListener = (data, time) => { for (const l of send) l(data, time); };
+  const open = async (value: string) => (value === NO_MIDI ? { stop: () => undefined } : await (host.midiSource?.(value, emit) ?? openMidiInput(value, emit)));
+  let current = String(node.data.source ?? NO_MIDI), source = await open(current);
+  return {
+    inputs: {}, send, delay: () => 0, tick: () => undefined, set: () => undefined,
+    async data(n) {
+      const next = String(n.data.source ?? NO_MIDI);
+      if (next === current) return;
+      current = next;
+      source.stop();
+      source = await open(next);
+    },
+    stop: () => source.stop(),
+  };
+}
+
+/** A MIDI output node: what its cables bring goes to its device at each message's time; `sent` hears it too. */
+function midiOutputChain(node: PatchNode, sent: (data: Uint8Array, time: number) => void): Chain {
+  const open = (value: string) => (value === NO_MIDI ? Promise.resolve(null) : openMidiOutput(value));
+  let current = String(node.data.device ?? NO_MIDI), sink = open(current);
+  return {
+    inputs: {}, delay: () => 0, tick: () => undefined, set: () => undefined,
+    receive: (_port, data, time) => { void sink.then((s) => s?.send(data, time)); sent(data, time); },
+    async data(n) {
+      const next = String(n.data.device ?? NO_MIDI);
+      if (next === current) return;
+      current = next;
+      void sink.then((s) => s?.stop());
+      sink = open(next);
+    },
+    stop: () => void sink.then((s) => s?.stop()),
+  };
+}
+
+/** A recorder node (src/ui/recorders): its view's recorder attached to the patch's context. The sample recorder hears
+ * its audio input through a graph-input bridge and plays into its output; the MIDI recorder hears its MIDI input and
+ * sends on its MIDI output. Its one parameter, the playback position, is its knob plus the sum of its cables, read
+ * through an analyser when a pass starts. */
+async function recorderChain(host: PatchHost, view: NodeView): Promise<Chain> {
+  const ctx = host.context, rec = view.recorder!, medium = rec.medium;
+  let base = view.params().position ?? 0, uses = 0;
+  const sum = bus(ctx, 1), tap = new AnalyserNode(ctx, { fftSize: 32 }), last = new Float32Array(32);
+  sum.connect(tap);
+  const position = () => { if (!uses) return base; tap.getFloatTimeDomainData(last); return base + last[31]!; };
+  const common = {
+    delay: () => 0, tick: () => undefined, async data() { /* a recorder's settings live in its view */ },
+    set: (name: string, value: number) => { if (name === 'position') base = value; },
+    knob: (param: string) => knobOf(view, param),
+    param: async () => { uses++; return sum; },
+    release: () => { uses = Math.max(0, uses - 1); },
+  };
+  if (medium.kind === 'sample') {
+    const input = bus(ctx), output = bus(ctx), bridge = await graphInput(ctx, { channels: 2, frames: 131072 });
+    input.connect(bridge.node);
+    rec.attach({ context: ctx, position, input: bridge, output } as RecorderIo);
+    return { ...common, inputs: { in: input }, output, stop: () => { rec.attach(null); bridge.close(); input.disconnect(); output.disconnect(); sum.disconnect(); } };
+  }
+  const send = new Set<MidiListener>(), midi = medium as MidiMedium;
+  rec.attach({ context: ctx, position, send: (data: Uint8Array, time: number) => { for (const l of send) l(data, time); } } as RecorderIo);
+  return { ...common, inputs: {}, send, receive: (_port, data, time) => midi.receive(data, time), stop: () => { rec.attach(null); sum.disconnect(); } };
 }
 
 /** Parameter inputs of a running module: per parameter a sum of its cables, bridged into a ring the module reads. */
@@ -376,6 +451,10 @@ interface Cable {
 export class PatchEngine {
   private readonly chains = new Map<string, Chain>();
   private readonly cables = new Map<string, Cable>();
+  /** MIDI cables: each one's way to stop listening. */
+  private readonly midiCables = new Map<string, () => void>();
+  /** Hears every message a MIDI output node sends (its node shows them). */
+  onMidi?: (node: string, data: Uint8Array, time: number) => void;
   private queue: Promise<void> = Promise.resolve();
   private stopped = false;
   /** The knobs that show rings, by node and parameter. */
@@ -456,12 +535,16 @@ export class PatchEngine {
     // showRings deletes the entry it clears, which a Map's iteration allows
     for (const node of this.ringed.keys()) this.showRings(node, true);
     for (const c of this.chains.values()) { try { c.stop(); } catch { /* a node of a closed context */ } }
+    for (const off of this.midiCables.values()) off();
     this.chains.clear();
     this.cables.clear();
+    this.midiCables.clear();
   }
 
   private async add(node: PatchNode): Promise<void> {
-    const chain = node.type === INPUT ? await inputChain(this.host, node) : node.type === OUTPUT ? outputChain(this.host, node) : await this.module(node);
+    const chain = node.type === INPUT ? await inputChain(this.host, node) : node.type === OUTPUT ? outputChain(this.host, node)
+      : node.type === MIDI_INPUT ? await midiInputChain(this.host, node) : node.type === MIDI_OUTPUT ? midiOutputChain(node, (data, time) => this.onMidi?.(node.id, data, time))
+      : await this.module(node);
     if (this.stopped) return chain.stop();
     this.chains.set(node.id, chain);
   }
@@ -469,13 +552,21 @@ export class PatchEngine {
   /** A module node's chain: a tool's, a meter's, or a module's that plays (its view says which). */
   private async module(node: PatchNode): Promise<Chain> {
     const view = await this.host.view(node.id);
-    return view.live ? toolChain(this.host, view, view.live) : view.reading ? meterChain(this.host, node, view) : moduleChain(this.host, node, view);
+    return view.recorder ? recorderChain(this.host, view) : view.live ? toolChain(this.host, view, view.live) : view.reading ? meterChain(this.host, node, view) : moduleChain(this.host, node, view);
   }
 
   private async plug(edge: PatchEdge): Promise<void> {
-    if (this.cables.has(edge.id)) return;
+    if (this.cables.has(edge.id) || this.midiCables.has(edge.id)) return;
     const source = this.chains.get(edge.source.node), target = this.chains.get(edge.target.node);
     if (!source || !target) return;
+    if (cableType(this.doc, edge) === 'midi') {
+      // a MIDI cable passes each message on as it is, at its time
+      const port = edge.target.port, listen: MidiListener = (data, time) => target.receive?.(port, data, time);
+      if (!source.send || !target.receive) return;
+      source.send.add(listen);
+      this.midiCables.set(edge.id, () => source.send!.delete(listen));
+      return;
+    }
     if (isParamCable(this.doc, edge)) {
       if (!source.control || !target.param) return;
       const cable: Cable = { from: source.control, gains: new Map(), source: edge.source.node, to: edge.target.node };
@@ -535,6 +626,8 @@ export class PatchEngine {
   }
 
   private unplug(id: string): void {
+    const midi = this.midiCables.get(id);
+    if (midi) { midi(); this.midiCables.delete(id); return; }
     const cable = this.cables.get(id);
     if (!cable) return;
     this.cables.delete(id);

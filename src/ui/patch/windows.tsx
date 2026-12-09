@@ -48,12 +48,14 @@ export interface PatchWindowsOptions {
   initial?(id: string): Record<string, number>;
   /** Where the first window opens, below an app's header (default 24, 104); each next one a step down and right. */
   origin?: { x: number; y: number };
+  /** Fills in the `<i data-lucide>` icons of a new view (the app's lucide). */
+  icons?(): void;
 }
 
 /** The file a module's view comes from: its processor (or an analysis tool's live analysis) and its figures. */
 export async function viewFile(path: string): Promise<ViewFile> {
   const file = await VIEWS[path]?.();
-  if (!file?.processor && !file?.live) throw new Error(`${path}: no module view`);
+  if (!file?.processor && !file?.live && !file?.recorder) throw new Error(`${path}: no module view`);
   return file;
 }
 
@@ -123,7 +125,7 @@ export class PatchWindows {
   private async create(node: PatchNode): Promise<ModuleWindow> {
     const mod = this.o.modules.get(node.type);
     if (!mod) throw new Error(`${node.type}: not a module of this patch`);
-    const file = await viewFile(node.type), spec = file.processor?.spec, id = `patch-${node.id}`;
+    const file = await viewFile(node.type), spec = file.processor?.spec ?? file.spec, id = `patch-${node.id}`;
     const el = document.createElement('div');
     el.className = 'dap-rig-view';
     el.dataset.node = node.id;
@@ -134,7 +136,8 @@ export class PatchWindows {
     // An analyzer shows its figures (a tool also its options, its screen's analysis and its result panel) and a status
     // line for what it reports.
     const effect = mod.kind === 'effect' || mod.kind === 'keyed';
-    df$(el).morph(<ModuleView spec={spec} id={id} kind={mod.kind} power={effect} match={effect} pair={effect} extras={file.Figures?.({ id })} rack={spec ? undefined : file.Controls?.({ id }) ?? ''} />);
+    // A recorder draws its own charts in its figures.
+    df$(el).morph(<ModuleView spec={spec} id={id} kind={mod.kind} power={effect} match={effect} pair={effect} extras={file.Figures?.({ id })} rack={spec ? undefined : file.Controls?.({ id }) ?? ''} screens={!file.recorder} />);
     if (mod.kind === 'analyzer') {
       const status = document.createElement('output');
       status.className = 'dap-status';
@@ -164,11 +167,14 @@ export class PatchWindows {
       const box = el.querySelector<HTMLInputElement>(`[data-${key}]`);
       if (box && typeof saved[key] === 'boolean') box.checked = saved[key];
     }
+    const recorder = file.recorder?.(el);
+    if (recorder) this.o.icons?.();
     const capacity = () => { const input = el.querySelector<HTMLInputElement>('[data-capacity] input'); return input && Number(input.value) > 0 ? Number(input.value) : undefined; };
     return {
       el, binding, window, params: () => binding.params(), capacity,
       ...(file.reading ? { reading: (values: readonly number[]) => file.reading!(el, values) } : {}),
       ...(file.live ? { live: file.live } : {}),
+      ...(recorder ? { recorder } : {}),
     };
   }
 }

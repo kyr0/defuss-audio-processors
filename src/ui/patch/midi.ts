@@ -1,0 +1,77 @@
+/** A patch's MIDI devices (plans/2026-12-09_17-05_recorders.md R11): the choices of the MIDI input and output nodes,
+ * the device a choice opens, and the messages as the patch passes them: raw bytes with a time in milliseconds on
+ * `performance.now()`'s clock, Web MIDI's own, so a message goes from a device to a cable to another device unchanged.
+ * Access asks for SysEx too, because a recorder keeps every message it receives (D3); the browser asks the user once,
+ * when a MIDI node first lists or opens a device, never on page load.
+ * VERIFIED: e2e/docs.ts plays the app's demo source through a MIDI input node into a MIDI output node; a device
+ * itself is the machine's, and the probe in the plan listed this machine's through Playwright's Chromium. */
+
+/** A MIDI message for a listener: raw bytes and a time in ms (performance.now's clock; 0 means now). */
+export type MidiListener = (data: Uint8Array, time: number) => void;
+
+/** One entry of a MIDI node's select: its value ("none", "midi-in:<id>", "midi-out:<id>" or an app's own) and label. */
+export interface MidiChoice {
+  value: string;
+  label: string;
+}
+
+export const NO_MIDI = 'none';
+const IN = 'midi-in:', OUT = 'midi-out:';
+
+let access: Promise<MIDIAccess | null> | null = null;
+
+/** Web MIDI with SysEx, asked for once; null where the browser has no Web MIDI or the user refuses it. */
+export function midiAccess(): Promise<MIDIAccess | null> {
+  access ??= navigator.requestMIDIAccess ? navigator.requestMIDIAccess({ sysex: true }).catch(() => null) : Promise.resolve(null);
+  return access;
+}
+
+/** Whether a choice names a device rather than an app's own source or none. */
+export const isMidiDevice = (value: string): boolean => value.startsWith(IN) || value.startsWith(OUT);
+
+/** The MIDI input devices by name, after "No MIDI input". */
+export async function midiInputs(): Promise<MidiChoice[]> {
+  const a = await midiAccess();
+  return [{ value: NO_MIDI, label: 'No MIDI input' }, ...[...(a?.inputs.values() ?? [])].map((d) => ({ value: IN + d.id, label: d.name || d.id }))];
+}
+
+/** The MIDI output devices by name, after "No MIDI output". */
+export async function midiOutputs(): Promise<MidiChoice[]> {
+  const a = await midiAccess();
+  return [{ value: NO_MIDI, label: 'No MIDI output' }, ...[...(a?.outputs.values() ?? [])].map((d) => ({ value: OUT + d.id, label: d.name || d.id }))];
+}
+
+/** Opens MIDI input `value`: its messages go to `listener` until stop. None, or a device that is gone, sends none. */
+export async function openMidiInput(value: string, listener: MidiListener): Promise<{ stop(): void }> {
+  if (!value.startsWith(IN)) return { stop: () => undefined };
+  const device = (await midiAccess())?.inputs.get(value.slice(IN.length));
+  if (!device) return { stop: () => undefined };
+  const on = (e: Event) => { const m = e as MIDIMessageEvent; if (m.data) listener(m.data, m.timeStamp); };
+  device.addEventListener('midimessage', on);
+  return { stop: () => device.removeEventListener('midimessage', on) };
+}
+
+/** Opens MIDI output `value`: each message is sent at its time. None, or a device that is gone, drops them. */
+export async function openMidiOutput(value: string): Promise<{ send: MidiListener; stop(): void }> {
+  const device = value.startsWith(OUT) ? (await midiAccess())?.outputs.get(value.slice(OUT.length)) : undefined;
+  return {
+    send: (data, time) => { try { device?.send(data, time || undefined); } catch { /* a message the device refuses (SysEx without permission) */ } },
+    stop: () => undefined,
+  };
+}
+
+const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+/** A note's name with its octave: 60 is C4. */
+export const noteName = (n: number): string => `${NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
+
+/** One message in words, for a node that shows what passes: "C4 on", "CC 64 127", "pitch bend +1024", "SysEx (6 bytes)". */
+export function describeMidi(data: Uint8Array): string {
+  const status = data[0] ?? 0, type = status & 0xf0;
+  if (status === 0xf0) return `SysEx (${data.length} bytes)`;
+  if (type === 0x90 && (data[2] ?? 0) > 0) return `${noteName(data[1] ?? 0)} on`;
+  if (type === 0x80 || type === 0x90) return `${noteName(data[1] ?? 0)} off`;
+  if (type === 0xb0) return `CC ${data[1]} ${data[2]}`;
+  if (type === 0xe0) { const v = ((data[2] ?? 0) << 7 | (data[1] ?? 0)) - 8192; return `pitch bend ${v >= 0 ? '+' : ''}${v}`; }
+  if (type === 0xc0) return `program ${data[1]}`;
+  return [...data].map((b) => b.toString(16).padStart(2, '0')).join(' ');
+}

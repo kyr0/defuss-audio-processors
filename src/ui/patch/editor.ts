@@ -13,10 +13,11 @@
  * VERIFIED: e2e/docs.ts drives the hero's patch through every control here. */
 import { knobParams } from '../controls.tsx';
 import { DEFAULT_INPUT, inputDevices, isDevice, type InputChoice, type RememberedInput } from './devices.ts';
+import { describeMidi, isMidiDevice, midiInputs, midiOutputs, NO_MIDI, type MidiChoice } from './midi.ts';
 import type { NodeView, PatchEngine } from './engine.ts';
 import { PATCH_EXTENSION, readPatch, writePatch } from './format.ts';
 import {
-  cableLabel, diff, heightFor, INPUT, INPUT_PORTS, isParamCable, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, validate,
+  cableLabel, diff, heightFor, INPUT, INPUT_PORTS, isParamCable, MIDI_INPUT, MIDI_INPUT_PORTS, MIDI_OUTPUT, MIDI_OUTPUT_PORTS, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, validate,
   type ParamTarget, type PatchDoc, type PatchEdge, type PatchModule, type PatchNode, type PatchPort,
 } from './model.ts';
 import { opfsPatches, type PatchStore } from './store.ts';
@@ -79,6 +80,10 @@ export interface PatchEditorOptions {
   remembered?: RememberedInput;
   /** Where the first module window opens. */
   windowOrigin?: { x: number; y: number };
+  /** MIDI sources of the app's own, after "No MIDI input" (a demo), which PatchHost.midiSource opens. */
+  midiSources?: readonly MidiChoice[];
+  /** The MIDI input and output the user chose last, set on every choice. */
+  rememberedMidi?: { input?: RememberedInput; output?: RememberedInput };
 }
 
 export interface PatchEditor {
@@ -127,6 +132,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
     desktop: o.desktop, modules, origin: o.windowOrigin,
     host: (id) => (name, value) => engine?.set(id, name, value),
     initial: (id) => (kindOf(id) === 'mix' ? mixSlots(doc, id) : {}),
+    icons: () => icons(),
   });
   const details = async (id: string) => { const n = nodeOf(id); if (n && modules.has(n.type)) await windows.open(n).then(() => undefined, (e: Error) => say(`Could not open ${n.title}: ${e.message}`)); };
 
@@ -178,6 +184,60 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
       return {
         update: (n) => { const v = String(n.data.source ?? DEFAULT_INPUT); if (select.value !== v) void fill(v); },
         destroy: () => { inputs.delete(refresh); navigator.mediaDevices?.removeEventListener?.('devicechange', onDevices); },
+      };
+    },
+  });
+  // The MIDI input and output: a device select each (the devices are listed once the select is used, which asks for
+  // MIDI access), the app's own sources on the input, and on the output what it has sent.
+  const midiSelect = (host: HTMLElement, context: NodeContext, key: string, list: () => Promise<MidiChoice[]>, initial: MidiChoice[], remembered: RememberedInput | undefined, value: string, label: string) => {
+    const select = el('select', { className: 'select' }, { size: 'sm', [key === 'source' ? 'midiSource' : 'midiDevice']: '' });
+    select.setAttribute('aria-label', label);
+    const fill = (choices: MidiChoice[], v: string) => {
+      if (!choices.some((c) => c.value === v) && isMidiDevice(v)) choices = [...choices, { value: v, label: 'Last used device' }];
+      select.replaceChildren(...choices.map((c) => el('option', { value: c.value, textContent: c.label })));
+      select.value = choices.some((c) => c.value === v) ? v : NO_MIDI;
+    };
+    fill(initial, value);
+    let listed = false;
+    const listDevices = () => { if (listed) return; listed = true; void list().then((devices) => fill([...devices.slice(0, 1), ...initial.slice(1), ...devices.slice(1)], select.value)); };
+    select.addEventListener('pointerdown', listDevices);
+    select.addEventListener('focus', listDevices);
+    select.addEventListener('change', () => { remembered?.set(select.value); context.updateData({ [key]: select.value }); });
+    host.append(select);
+    return { update: (v: string) => { if (select.value !== v) fill([...select.options].map((o) => ({ value: o.value, label: o.textContent ?? '' })), v); } };
+  };
+  W.register(flow, {
+    type: MIDI_INPUT, label: 'MIDI input', category: 'MIDI', ports: MIDI_INPUT_PORTS, width: 210, height: heightFor(MIDI_INPUT_PORTS) + 10,
+    mount(host, node, context) {
+      host.classList.add('dap-rig-node', 'dap-rig-io');
+      const glyph = iconEl('keyboard-music');
+      glyph.className = 'dap-rig-glyph dap-rig-io-glyph';
+      host.append(glyph);
+      const s = midiSelect(host, context, 'source', midiInputs, [{ value: NO_MIDI, label: 'No MIDI input' }, ...(o.midiSources ?? [])], o.rememberedMidi?.input, String(node.data.source ?? NO_MIDI), 'MIDI input');
+      icons();
+      return { update: (n) => s.update(String(n.data.source ?? NO_MIDI)), destroy: () => undefined };
+    },
+  });
+  const activity = new Map<string, (data: Uint8Array) => void>();
+  W.register(flow, {
+    type: MIDI_OUTPUT, label: 'MIDI output', category: 'MIDI', ports: MIDI_OUTPUT_PORTS, width: 210, height: heightFor(MIDI_OUTPUT_PORTS) + 10,
+    mount(host, node, context) {
+      let id = node.id, count = 0;
+      host.classList.add('dap-rig-node', 'dap-rig-io', 'dap-rig-midi-out');
+      const glyph = iconEl('piano');
+      glyph.className = 'dap-rig-glyph dap-rig-io-glyph';
+      host.append(glyph);
+      const s = midiSelect(host, context, 'device', midiOutputs, [{ value: NO_MIDI, label: 'No MIDI output' }], o.rememberedMidi?.output, String(node.data.device ?? NO_MIDI), 'MIDI output');
+      // what it has sent: a count beside the select, the last message in its tooltip
+      const seen = el('output', { className: 'badge dap-rig-midi-activity', textContent: '0', title: 'Nothing sent yet' }, { midiActivity: '0', variant: 'outline' });
+      seen.setAttribute('aria-label', 'Messages sent');
+      host.append(seen);
+      const show = (data: Uint8Array) => { count++; seen.dataset.midiActivity = seen.textContent = String(count); seen.title = `${count} sent, last ${describeMidi(data)}`; };
+      activity.set(id, show);
+      icons();
+      return {
+        update: (n) => { activity.delete(id); id = n.id; activity.set(id, show); s.update(String(n.data.device ?? NO_MIDI)); },
+        destroy: () => activity.delete(id),
       };
     },
   });
@@ -233,7 +293,8 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
   const knobsOf = async (nodeId: string) => {
     const n = nodeOf(nodeId), m = n && modules.get(n.type);
     if (!m) return [];
-    return knobParams((await viewFile(n.type)).processor!.spec, m.kind);
+    const file = await viewFile(n.type), spec = file.processor?.spec ?? file.spec;
+    return spec ? knobParams(spec, m.kind) : [];
   };
   const edgeOf = (id: string) => doc.edges.find((e) => e.id === id);
   const commitTargets = (edge: PatchEdge, targets: ParamTarget[]) => W.setEdge(flow, edge.id, { type: 'param', data: { targets }, label: cableLabel(targets) });
@@ -361,7 +422,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
       const n = nodeOf(target.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId ?? '');
       if (n && !isIo(n)) {
         W.select(flow, [n.id]);
-        show([item('Details', 'sliders-horizontal', () => void details(n.id)), item(`Delete ${n.title}`, 'trash-2', () => { W.select(flow, [n.id]); W.action(flow, 'delete'); }, true)]);
+        show([...(modules.has(n.type) ? [item('Details', 'sliders-horizontal', () => void details(n.id))] : []), item(`Delete ${n.title}`, 'trash-2', () => { W.select(flow, [n.id]); W.action(flow, 'delete'); }, true)]);
         return;
       }
       // the palette, unless a cable is under the pointer (the answer comes before the button is let go)
@@ -455,6 +516,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
     say('Starting…');
     try {
       engine = await o.play(doc, async (id) => windows.view(nodeOf(id)!));
+      engine.onMidi = (id, data) => activity.get(id)?.(data);
       showPlaying(true);
       const source = String(doc.nodes.find((n) => n.type === INPUT)?.data.source ?? DEFAULT_INPUT);
       say(isDevice(source) ? 'Playing. Use headphones: a microphone into speakers feeds back.' : 'Playing.');
@@ -483,7 +545,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
   const load = async (given: PatchDoc, name = given.title) => {
     const next = movable(given);
     // refused before the current patch is touched: a patch of another editor may use modules this one does not offer
-    const problem = validate(next), missing = [...new Set(next.nodes.filter((n) => n.type !== INPUT && n.type !== OUTPUT && !modules.has(n.type)).map((n) => n.type))];
+    const problem = validate(next), missing = [...new Set(next.nodes.filter((n) => ![INPUT, OUTPUT, MIDI_INPUT, MIDI_OUTPUT].includes(n.type) && !modules.has(n.type)).map((n) => n.type))];
     if (problem) throw new Error(problem);
     if (missing.length) throw new Error(`this editor does not offer ${missing.join(', ')}`);
     const wasPlaying = !!engine;

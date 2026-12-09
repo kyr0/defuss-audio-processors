@@ -149,8 +149,9 @@ const { browser, index } = renderBrowser(cards);
 writeFileSync(join(out, 'search.json'), JSON.stringify(searchDocuments(cards, GROUPS, {
   module: (path) => icon(MODULE_ICONS[path] ?? '', 'dap-search-icon'), section: (id) => icon(SECTION_ICONS[id] ?? '', 'dap-search-icon'),
 })));
-const processors = cards.filter((c) => c.processor).length, tools = cards.length - processors;
-const facts = `<li><b>${processors}</b> audio processors</li><li><b>${tools}</b> analysis processors</li><li><b>${cards.length * 2}</b> live and offline demos</li><li><b>v${pkg.version}</b> GPL-3.0</li>`;
+// a recorder's card has a live demo and no offline one
+const processors = cards.filter((c) => c.processor).length, recorders = cards.filter((c) => c.group === 'recorders').length, tools = cards.length - processors - recorders;
+const facts = `<li><b>${processors}</b> audio processors</li><li><b>${tools}</b> analysis processors</li><li><b>${(cards.length - recorders) * 2 + recorders}</b> live and offline demos</li><li><b>v${pkg.version}</b> GPL-3.0</li>`;
 const css = SHADCN_CSS.map((n) => `<link rel="stylesheet" href="./vendor/shadcn/${file(n, 'css')}" />`).join('\n');
 const js = SHADCN_JS.map((n) => `<script type="module" src="./vendor/shadcn/${file(n, 'js')}"></script>`).join('\n');
 const html = readFileSync(join(root, 'site/index.html'), 'utf8')
