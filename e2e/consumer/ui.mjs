@@ -43,7 +43,7 @@ console.log(JSON.stringify({
   patch: {
     modules: Object.keys(patch).length,
     // the editor's markup: the workflow canvas, Play, the palette and the patches panel
-    editor: /class="workflow"/.test(editorHtml) && /data-rig-play/.test(editorHtml) && /data-workflow-outlet="palette"/.test(editorHtml) && /data-patch-save/.test(editorHtml),
+    editor: /class="workflow"/.test(editorHtml) && /data-rig-play/.test(editorHtml) && /data-workflow-outlet="palette"/.test(editorHtml) && /data-patch-save/.test(editorHtml) && /data-context-menu="rig-menu"/.test(editorHtml) && /data-patch-menu/.test(editorHtml) && /data-patch-fullscreen/.test(editorHtml),
     roundTrip: JSON.stringify(patch.format.readPatch(patch.format.writePatch('x', doc)).doc) === JSON.stringify(doc),
     saved: (await store.list()).map((p) => p.name).join() === 'Consumer rig' && (await store.open('Consumer rig')).doc.edges[2].data.targets[0].amount === 0.25,
   },

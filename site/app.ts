@@ -4,7 +4,7 @@
  * built then from its template, so the page holds one card's controls at a time. VERIFIED: e2e/docs.ts opens the page from a header-less static server, waits for
  * __docs.ready, and drives every card through these listeners. */
 import { createRouter } from 'defuss-dom-router';
-import { ArrowLeft, ArrowRight, Copy, Cpu, Download, FolderOpen, Mic, Moon, Play, Plus, Radio, Redo2, Save, Scan, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Upload, Volume2, VolumeX, X, Zap, createIcons } from 'lucide';
+import { ArrowLeft, ArrowRight, Copy, Cpu, Download, FolderOpen, Maximize, Mic, Minimize, Moon, Play, Plus, Radio, Redo2, Save, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Unplug, Upload, Volume2, VolumeX, X, Zap, createIcons } from 'lucide';
 import { graphInput } from 'defuss-audio-processors';
 import { active, end, liveReady, onSession, RATE, RingReader } from './audio.ts';
 import { setVolume, shadcn, supersede, type Card } from './card.ts';
@@ -19,7 +19,7 @@ import { BUFFERS, DEFAULT_BUFFER, formatShare, holdPeak, renderShare, trim, wind
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
-const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, FolderOpen, Mic, Moon, Play, Plus, Radio, Redo2, Save, Scan, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Upload, Volume2, VolumeX, X, Zap } });
+const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, FolderOpen, Maximize, Mic, Minimize, Moon, Play, Plus, Radio, Redo2, Save, Search, SlidersHorizontal, Square, Sun, Trash2, Undo2, Unplug, Upload, Volume2, VolumeX, X, Zap } });
 icons();
 
 // Knob readouts for MIDI-note parameters: the frequency, as the knob's unit says nothing about Hz.

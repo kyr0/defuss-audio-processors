@@ -382,11 +382,22 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-rig-tools { display: inline-flex; }
 .dap-rig[data-playing] [data-rig-play] { box-shadow: 0 0 0 2px var(--dap-magenta); }
 .dap-rig .workflow { --workflow-height: 26rem; border-radius: var(--radius-md, 0.5rem); }
-/* the workflow's own zoom controls (zoom out, 100%, zoom in), at the canvas's bottom right (requested 2026-12-09); the
-   bar has the fit button */
+/* the workflow's own zoom controls (zoom out, 100%, zoom in), at the canvas's bottom right (requested 2026-12-09); not
+   its fit button, whose corners read as full screen (the bar's button): a double click on the canvas or F fits */
 .dap-rig .workflow-controls { inset-inline-start: auto; inset-inline-end: 0.75rem; }
 .dap-rig .workflow-controls [data-workflow-control="fit"] { display: none; }
 .dap-patch-canvas { position: relative; }
+/* full screen (requested 2026-12-09): the page is the browser's full-screen element and the editor lies over it, under
+   the module windows (z-index 60); the hero isolates its stacking, so it rises with the editor above the header */
+.dap-hero:has(.dap-rig[data-fullscreen]) { z-index: 50; }
+.dap-rig[data-fullscreen] { position: fixed; inset: 0; z-index: 50; grid-template-rows: auto minmax(0, 1fr) auto; border: 0; border-radius: 0; background: var(--background); }
+.dap-rig[data-fullscreen] .workflow { --workflow-height: 100%; }
+html:has(.dap-rig[data-fullscreen]) { overflow: hidden; }
+/* the canvas's context menu: the palette on the canvas, actions on a module or a cable */
+.dap-patch-menu { width: min(22rem, calc(100vw - 1rem)); max-height: min(28rem, 70vh); overflow: auto; }
+.dap-patch-menu:has(> .dap-patch-menu-add[hidden]) { width: max-content; }
+.dap-patch-menu .context-menu-item svg { width: 1rem; height: 1rem; }
+.dap-patch-menu .context-menu-item[data-variant="destructive"] { color: var(--destructive); }
 /* a selected parameter cable's targets, over the canvas's bottom left (the zoom controls are at its right) */
 .dap-patch-cable { position: absolute; bottom: 0.5rem; left: 0.5rem; z-index: 5; display: grid; gap: 0.4rem; width: min(22rem, calc(100% - 1rem)); padding: 0.5rem 0.6rem; font-size: 0.8125rem; box-shadow: var(--shadow-lg, 0 10px 30px rgb(0 0 0 / 0.4)); }
 .dap-patch-cable[hidden] { display: none; }

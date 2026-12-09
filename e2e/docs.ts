@@ -668,6 +668,84 @@ try {
     const z2 = await zoom();
     const corner = await page.evaluate(() => { const c = document.querySelector('#dap-rig .workflow-controls')!.getBoundingClientRect(), f = document.querySelector('#dap-rig-flow')!.getBoundingClientRect(); return { right: Math.round(f.right - c.right), bottom: Math.round(f.bottom - c.bottom), left: Math.round(c.left - f.left) }; });
     checks.push(expect('the zoom buttons at the canvas\'s bottom right zoom in and out', Math.abs(z1 / z0 - 1.25) < 0.01 && Math.abs(z2 - z0) < 0.01 && corner.right < 24 && corner.bottom < 24 && corner.left > 200, JSON.stringify({ z0, z1, z2, corner })));
+    // The canvas's gestures (requested 2026-12-09): full screen lays the editor over the page and back; a right click
+    // opens defuss-shadcn's context menu: the palette on the canvas (adding where it opened), Details and Delete on a
+    // module, the palette on the locked input, Delete on a cable; a double click removes a cable and elsewhere fits; a
+    // cable pulled off its input into the void is removed. The default rig is loaded again afterwards.
+    const saved = await page.evaluate(() => (window as unknown as { __rig: Rig }).__rig.doc());
+    const box = (sel: string) => page.evaluate((s) => { const r = document.querySelector(s)!.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height, vw: document.documentElement.clientWidth, vh: innerHeight }; }, sel);
+    const small = await box('#dap-rig');
+    await page.click('[data-patch-fullscreen]');
+    await page.waitForTimeout(500);
+    const big = await box('#dap-rig'), bigFlow = await box('#dap-rig-flow');
+    await page.click('[data-patch-fullscreen]');
+    await page.waitForTimeout(500);
+    const back = await box('#dap-rig');
+    checks.push(expect('full screen lays the editor over the whole page and leaves it again', big.left === 0 && big.top === 0 && big.width === big.vw && big.height === big.vh && bigFlow.height > big.vh * 0.7 && Math.abs(back.width - small.width) < 2 && Math.abs(back.height - small.height) < 2,
+      JSON.stringify({ small, big, bigFlow: bigFlow.height, back })));
+    const ports = (from: string, to: string) => page.evaluate(([a, b]) => {
+      const c = (sel: string) => { const r = document.querySelector(`#dap-rig-flow ${sel}`)!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+      const p = c(a!), q = c(b!);
+      return { from: p, to: q, mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } };
+    }, [from, to]);
+    const port = (node: string, id: string) => `[data-node-id="${node}"] [data-port-id="${id}"]`;
+    const edgesNow = async () => (await rig()).doc.edges.map((e) => `${(e as { source: { node: string } }).source.node}>${(e as { target: { node: string; port: string } }).target.node}.${(e as { target: { port: string } }).target.port}`);
+    const menuOpen = () => page.waitForSelector('#dap-rig-menu:popover-open', { timeout: 5_000 }).then(() => true, () => false);
+    const menuItems = () => page.$$eval('#dap-rig-menu [data-patch-menu-items]:not([hidden]) .context-menu-item', (b) => b.map((x) => x.textContent?.trim()).join('|'));
+    // the palette on the canvas adds where the menu opened
+    const flowBox = await box('#dap-rig-flow'), spot = { x: flowBox.left + flowBox.width * 0.5, y: flowBox.top + flowBox.height - 60 };
+    await page.mouse.click(spot.x, spot.y, { button: 'right' });
+    const paletteOpen = await menuOpen() && await page.isVisible('#dap-rig-menu .dap-patch-menu-add [data-workflow-type="effects/chorus"]');
+    await page.click('#dap-rig-menu [data-workflow-type="effects/chorus"]');
+    await page.waitForTimeout(300);
+    const placed = await page.evaluate(() => { const n = (window as unknown as { __rig: Rig }).__rig.doc().nodes.find((x) => x.type === 'effects/chorus'); const r = n && document.querySelector(`#dap-rig-flow [data-node-id="${n.id}"]`)!.getBoundingClientRect(); return n ? { id: n.id, cx: r!.left + r!.width / 2 } : null; });
+    // a module's menu: Details and Delete
+    const chorusBox = await box(`#dap-rig-flow [data-node-id="${placed?.id}"]`);
+    await page.mouse.click(chorusBox.left + chorusBox.width / 2, chorusBox.top + 12, { button: 'right' });
+    await menuOpen();
+    const moduleItems = await menuItems();
+    await page.click('#dap-rig-menu .context-menu-item:has-text("Delete")');
+    await page.waitForTimeout(300);
+    const chorusGone = !(await rig()).doc.nodes.some((n) => n.id === placed?.id);
+    // the locked input: no Delete, the palette
+    const inputBox = await box('#dap-rig-flow [data-node-id="input"]');
+    await page.mouse.click(inputBox.left + inputBox.width / 2, inputBox.top + 10, { button: 'right' });
+    await menuOpen();
+    const inputItems = await menuItems(), inputPalette = await page.isVisible('#dap-rig-menu .dap-patch-menu-add');
+    await page.keyboard.press('Escape');
+    // a cable's menu: Delete cable
+    const toReverb = await ports(port('input', 'out'), port('reverb', 'in'));
+    await page.mouse.click(toReverb.mid.x, toReverb.mid.y, { button: 'right' });
+    await menuOpen();
+    const cableMenu = await page.waitForSelector('#dap-rig-menu .context-menu-item:has-text("Delete cable")', { timeout: 5_000 }).then(() => true, () => false);
+    await page.click('#dap-rig-menu .context-menu-item:has-text("Delete cable")');
+    await page.waitForTimeout(300);
+    const afterMenu = await edgesNow();
+    // a double click on a cable removes it
+    const toSaturator = await ports(port('input', 'out'), port('saturator', 'in'));
+    await page.mouse.dblclick(toSaturator.mid.x, toSaturator.mid.y);
+    await page.waitForTimeout(300);
+    const afterDouble = await edgesNow();
+    // a cable pulled off its input into the void
+    const intoMixer = await ports(port('reverb', 'out'), port('mixer', 'in1'));
+    await page.mouse.move(intoMixer.to.x, intoMixer.to.y);
+    await page.mouse.down();
+    await page.mouse.move(intoMixer.to.x + 40, intoMixer.to.y + 60, { steps: 5 });
+    await page.mouse.move(spot.x, spot.y, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const afterPull = await edgesNow();
+    // elsewhere a double click fits the view
+    await page.click('#dap-rig .workflow-controls [data-workflow-control="zoom-in"]');
+    const zoomed = await zoom();
+    await page.mouse.dblclick(spot.x, spot.y);
+    await page.waitForTimeout(300);
+    const fitted = await zoom();
+    checks.push(expect('a right click opens the palette on the canvas (adding there), Details and Delete on a module, the palette on the input, Delete on a cable; a double click removes a cable and elsewhere fits; a cable pulled off its input into the void is removed',
+      paletteOpen && !!placed && Math.abs(placed.cx - spot.x) < 4 && moduleItems === 'Details|Delete Chorus' && chorusGone && inputItems === '' && inputPalette && cableMenu
+        && !afterMenu.includes('input>reverb.in') && afterMenu.length === 4 && !afterDouble.includes('input>saturator.in') && afterDouble.length === 3 && !afterPull.includes('reverb>mixer.in1') && afterPull.length === 2 && Math.abs(fitted - zoomed) > 0.01,
+      JSON.stringify({ paletteOpen, placed, spot: spot.x, moduleItems, chorusGone, inputItems, inputPalette, cableMenu, afterMenu, afterDouble, afterPull, zoomed, fitted })));
+    await page.evaluate((d) => (window as unknown as { __rig: { editor: { load(doc: unknown, title: string): Promise<void> } } }).__rig.editor.load(d, 'Guitar rig'), saved);
     const start = await rig();
     const locked = start.doc.nodes.filter((n) => n.locked).map((n) => n.type).join(',');
     await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['output']); W.action(el, 'delete'); W.select(el, ['input']); W.action(el, 'delete'); })()`);

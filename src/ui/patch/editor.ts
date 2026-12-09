@@ -4,7 +4,9 @@
  * their targets and amounts, the input select with the remembered device (devices.ts), and the patches panel: save
  * under a name (store.ts), open, delete, export a file and import one (format.ts). Every committed edit is checked
  * (model.validate) and turned into operations (model.diff), which the windows and, while the patch plays, the engine
- * apply.
+ * apply. The canvas's gestures (requested 2026-12-09): a right click opens defuss-shadcn's context menu (the palette,
+ * which adds where it was opened; Details and Delete on a module; Delete on a cable), a double click on a cable or a
+ * cable pulled off its input into the void removes it, and full screen lays the editor over the page.
  * Why the workflow's own palette, history and connection checks rather than an editor of our own: the component
  * already refuses cycles and mismatched port types, undoes, zooms, and adds from a searchable palette; the patch only
  * adds audio.
@@ -34,7 +36,20 @@ interface Workflow {
   export(target: HTMLElement): PatchDoc;
   undo(target: HTMLElement): void;
   fit(target: HTMLElement): void;
+  addNode(target: HTMLElement, type: string, at?: Point): string | undefined;
+  commit(target: HTMLElement, label: string, patches: { kind: 'edges'; id: string }[]): void;
+  camera(target: HTMLElement): Point & { zoom: number };
+  action(target: HTMLElement, name: string): void;
 }
+interface Point { x: number; y: number }
+/** What the workflow's canvas knows and defuss-shadcn 0.10.2 does not publish: its cable hit test (the one its clicks
+ * select a cable with) and the cable a drag pulls off an input (`connection.replaceId`). Without them a right click
+ * finds no cable, a double click fits the view and a pulled cable stays. */
+interface Canvas {
+  renderer?: { hit?(world: Point, tolerance: number): Promise<string | null | undefined> };
+  connection?: { replaceId?: string };
+}
+const canvasOf = (flow: HTMLElement) => (flow as HTMLElement & { _workflow?: { canvas?: Canvas } })._workflow?.canvas;
 const workflow = () => (globalThis as unknown as { df$: { shadcn: { workflow: Workflow } } }).df$.shadcn.workflow;
 /** The knobs a new parameter cable takes first, in this order. */
 const AUDIBLE = ['cutoff', 'drive', 'wet', 'mix'];
@@ -270,6 +285,128 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
     commitTargets(edge, [{ param: first.name, amount: 0.5 }]);
     W.select(flow, [], edge.id);
   };
+
+  // --- the canvas's gestures (requested 2026-12-09)
+  const canvas = flow.parentElement!, page = root.ownerDocument;
+  const world = (x: number, y: number): Point => {
+    const r = flow.getBoundingClientRect(), cam = W.camera(flow);
+    return { x: (x - r.left - cam.x) / cam.zoom, y: (y - r.top - cam.y) / cam.zoom };
+  };
+  /** The cable under a point of the page (a param cable's label counts), or undefined. */
+  const cableAt = async (x: number, y: number, target: Element): Promise<string | undefined> => {
+    const label = target.closest<HTMLElement>('.workflow-edge-label')?.dataset.edgeId;
+    if (label) return label;
+    const c = canvasOf(flow), hit = c?.renderer?.hit;
+    if (!hit) return undefined;
+    const cam = W.camera(flow);
+    return (await hit.call(c.renderer, world(x, y), 8 / cam.zoom)) ?? undefined;
+  };
+  const disconnect = (id: string) => {
+    const edge = edgeOf(id);
+    if (!edge) return;
+    W.commit(flow, 'Disconnect', [{ kind: 'edges', id }]);
+    say(`Removed the cable from ${nodeOf(edge.source.node)?.title} to ${nodeOf(edge.target.node)?.title}.`);
+  };
+  // where the last press began, for the double click and the pulled cable (a captured pointer's events target the editor)
+  let press: { x: number; y: number; target: Element } | null = null;
+  canvas.addEventListener('pointerdown', (e) => { press = { x: e.clientX, y: e.clientY, target: e.target as Element }; }, true);
+  // A double click on a cable removes it; elsewhere on the canvas it fits the view, as the workflow's own does.
+  canvas.addEventListener('dblclick', (e) => {
+    const from = press?.target ?? (e.target as Element);
+    if (from.closest('[data-node-id], .workflow-controls, .workflow-minimap, .workflow-group, [data-patch-cable]')) return;
+    e.stopPropagation();
+    void cableAt(e.clientX, e.clientY, from).then((id) => (id && edgeOf(id) ? disconnect(id) : W.fit(flow)));
+  }, true);
+  // A cable pulled off its input and let go over no module is removed (over a module, the workflow cables it there).
+  canvas.addEventListener('pointerup', (e) => {
+    // a drag that began on the input: a pan while a clicked input waits for its other end leaves the cable alone
+    const pulled = canvasOf(flow)?.connection?.replaceId, from = press;
+    if (!pulled || !from?.target.closest('[data-port-id][data-direction="input"]') || Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) return;
+    if (page.elementFromPoint(e.clientX, e.clientY)?.closest('[data-node-id]')) return;
+    // after the workflow has ended its drag
+    setTimeout(() => disconnect(pulled), 0);
+  }, true);
+
+  // The context menu (defuss-shadcn's, opened on the release of a right click): its items for what is under the pointer.
+  const menu = root.querySelector<HTMLElement>('[data-patch-menu]');
+  if (menu) {
+    const items = menu.querySelector<HTMLElement>('[data-patch-menu-items]')!, adds = menu.querySelector<HTMLElement>('[data-workflow-outlet="palette"]')!;
+    let at: Point = { x: 0, y: 0 }, asked = 0;
+    const item = (text: string, icon: string, run: () => void, destructive = false) => {
+      const b = el('button', { type: 'button', className: 'context-menu-item' }, destructive ? { variant: 'destructive' } : {});
+      b.setAttribute('role', 'menuitem');
+      b.append(iconEl(icon), text);
+      b.addEventListener('click', run);
+      return b;
+    };
+    const show = (list: HTMLElement[]) => { items.replaceChildren(...list); items.hidden = !list.length; adds.hidden = list.length > 0; icons(); };
+    canvas.addEventListener('contextmenu', (e) => {
+      const target = e.target as Element, ask = ++asked;
+      // the browser's own menu on fields and panels
+      if (target.closest('input, select, textarea, [data-patch-cable], .workflow-controls')) { e.stopPropagation(); return; }
+      at = world(e.clientX, e.clientY);
+      const n = nodeOf(target.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId ?? '');
+      if (n && !n.locked) {
+        W.select(flow, [n.id]);
+        show([item('Details', 'sliders-horizontal', () => void details(n.id)), item(`Delete ${n.title}`, 'trash-2', () => { W.select(flow, [n.id]); W.action(flow, 'delete'); }, true)]);
+        return;
+      }
+      // the palette, unless a cable is under the pointer (the answer comes before the button is let go)
+      show([]);
+      if (n) return;
+      void cableAt(e.clientX, e.clientY, target).then((id) => {
+        if (ask !== asked || !id || !edgeOf(id)) return;
+        W.select(flow, [], id);
+        show([item('Delete cable', 'unplug', () => disconnect(id), true)]);
+      });
+    }, true);
+    // the palette here adds where the menu was opened, not in the middle of the view
+    menu.addEventListener('click', (e) => {
+      const type = (e.target as Element).closest<HTMLElement>('[data-workflow-action="add"]')?.dataset.workflowType;
+      if (!type) return;
+      e.preventDefault();
+      e.stopPropagation();
+      menu.hidePopover();
+      W.addNode(flow, type, at);
+    }, true);
+    menu.addEventListener('toggle', (e) => {
+      if ((e as ToggleEvent).newState !== 'open' || adds.hidden) return;
+      const search = adds.querySelector<HTMLInputElement>('[data-workflow-search]');
+      if (search?.value) { search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true })); }
+      search?.focus({ preventScroll: true });
+    });
+  }
+
+  // Full screen: the page goes full screen with the editor laid over it (data-fullscreen, the app's CSS), not the editor
+  // alone: the module windows live on the app's desktop outside the editor, and only the full-screen element's subtree
+  // shows. A page that may not go full screen (an iframe without the permission) still gets the editor over it.
+  const full = root.querySelector<HTMLButtonElement>('[data-patch-fullscreen]');
+  if (full) {
+    const fit = () => requestAnimationFrame(() => W.fit(flow));
+    const shown = (on: boolean) => {
+      root.toggleAttribute('data-fullscreen', on);
+      full.setAttribute('aria-pressed', String(on));
+      full.title = on ? 'Leave full screen' : 'Full screen';
+      full.setAttribute('aria-label', full.title);
+      full.replaceChildren(iconEl(on ? 'minimize' : 'maximize'));
+      icons();
+      fit();
+    };
+    full.addEventListener('click', () => {
+      if (!root.hasAttribute('data-fullscreen')) {
+        shown(true);
+        void page.documentElement.requestFullscreen?.().catch(() => undefined);
+      } else {
+        shown(false);
+        if (page.fullscreenElement) void page.exitFullscreen().catch(() => undefined);
+      }
+    });
+    // Escape leaves the browser's full screen: the editor follows
+    page.addEventListener('fullscreenchange', () => { if (!page.fullscreenElement && root.hasAttribute('data-fullscreen')) shown(false); else fit(); });
+    root.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && root.hasAttribute('data-fullscreen') && !page.fullscreenElement && !(e.target as Element).closest('[popover]')) shown(false);
+    });
+  }
 
   // Each committed edit: refused if it breaks the patch, else applied.
   flow.addEventListener('workflow-change', () => {

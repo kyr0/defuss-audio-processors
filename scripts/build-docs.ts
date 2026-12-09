@@ -23,8 +23,8 @@ const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.log(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
 /** The defuss-shadcn parts the page uses: core, then components (CSS) and their scripts, in load order. */
-const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders', 'search-box', 'kbd', 'command', 'progress', 'workflow', 'window'];
-const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders', 'command', 'workflow', 'window'];
+const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders', 'search-box', 'kbd', 'command', 'progress', 'workflow', 'window', 'context-menu'];
+const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders', 'command', 'workflow', 'window', 'context-menu'];
 const FONTS = ['bricolage-grotesque', 'instrument-sans', 'jetbrains-mono'];
 /** The search worker's packages (site/search-worker.ts), whose licenses ship with the page. */
 const SEARCH_PACKAGES = ['defuss-search', 'defuss-lexicalsearch', 'defuss-vectorsearch', 'defuss-brotli', 'onnxruntime-web', '@huggingface/tokenizers'];
@@ -163,7 +163,7 @@ const html = readFileSync(join(root, 'site/index.html'), 'utf8')
   .replace('<!--SECTIONS-->', browser)
   // the hero rig (site/rig): the library's patch editor, and its palette as JSON in a script element, with < escaped so
   // no text in it can close the element
-  .replace('<!--RIG-->', ssr(PatchEditorView({ id: 'dap-rig', title: 'Guitar rig', hint: 'Play runs the rig on your default input; pick a recording at the input to play without one. Double-click a module, or press Details, for its controls; drag from a port to cable, from an LFO\'s mod out to a module\'s params to modulate it.' })))
+  .replace('<!--RIG-->', ssr(PatchEditorView({ id: 'dap-rig', title: 'Guitar rig', hint: 'Play runs the rig on your default input; pick a recording at the input to play without one. Double-click a module, or press Details, for its controls; drag from a port to cable, from an LFO\'s mod out to a module\'s params to modulate it; double-click a cable, or drag it off its input, to remove it; right-click for more.' })))
   .replace('<!--RIG_MODULES-->', JSON.stringify(rigModules(cards)).replaceAll('<', '\\u003c'));
 writeFileSync(join(out, 'index.html'), html);
 cpSync(join(root, 'site/site.css'), join(out, 'site.css'));
