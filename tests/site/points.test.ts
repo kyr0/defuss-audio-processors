@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { envelopePoints, parameterProducer } from '../../src/producers/parameter_producer.ts';
-import { envelopeAt, mapped, placed, rangeValues, type Point } from '../../site/points.ts';
+import { envelopeAt, mapped, placed, rangeValues, type Point } from '../../src/ui/points.ts';
 
 const SR = 48000, BPM = 120, BEAT = (SR * 60) / BPM;
 

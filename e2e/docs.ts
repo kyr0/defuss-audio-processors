@@ -704,6 +704,19 @@ try {
     await page.click('[data-rig-play]');
     const stopped = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).then(() => true, () => false);
     checks.push(expect('Stop ends the rig', stopped, String(stopped)));
+    // A palette module's window shows its card's figures (P3): the equalizer's measured response and its band tabs, one
+    // band's controls at a time; a tab shows its band.
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; window.__eq = W.addNode(el, 'effects/equalizer', { x: 330, y: 380 }); })()`);
+    await page.waitForTimeout(300);
+    await W(`__rig.details(window.__eq)`);
+    const eqOpen = await page.waitForSelector('.dap-rig-window[open] [data-path="effects/equalizer"]', { timeout: 10_000 }).then(() => true, () => false);
+    const eq = '.dap-rig-window[open]:has([data-path="effects/equalizer"])';
+    const drawn = await page.waitForFunction((sel) => (document.querySelector(`${sel} [data-measured-response]`)?.innerHTML.length ?? 0) > 5000, eq, { timeout: 10_000 }).then(() => true, () => false);
+    const shown = () => page.$$eval(`${eq} fieldset[data-group]`, (fs) => fs.filter((f) => (f as HTMLElement).offsetParent !== null).map((f) => (f as HTMLElement).dataset.group).join(','));
+    const before = await shown();
+    await page.click(`${eq} [data-band-select] .toggle[value="High"]`);
+    const afterTab = await shown();
+    checks.push(expect('a palette module\'s window has its card\'s figures: the equalizer\'s measured response and its band tabs', eqOpen && drawn && before === 'Low' && afterTab === 'High', JSON.stringify({ eqOpen, drawn, before, afterTab })));
     log('rig', { sounding, delay, muted, off });
   }
   // The search (requested 2026-12-07): ⌘K opens the palette, a query lists the module and Enter opens its card; typing in

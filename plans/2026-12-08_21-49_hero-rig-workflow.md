@@ -207,7 +207,7 @@ One owner per concern. Every other module asks the owner through its API.
     - Reverb off still sounds, and its out tap matches its in tap within the crossfade.
     - A palette module added and cabled keeps the rig sounding; deleting a module keeps it playing.
   - Proof, latency: the rig's measured delay is reported in the footer, and the bound decided in P0 holds.
-- [ ] P3 The remaining 63 module cards and 8 tools as TSX views, in batches by group.
+- [x] P3 The remaining 63 module cards and 8 tools as TSX views, in batches by group (2026-12-09, sequentially rather than the parallel units below: every unit touched the same two files; 74 of 74 cards equal, `tests/ui/views.test.ts`, the consumer loads all 74 views, the rig's equalizer window check in `e2e/docs.ts`).
   - Each batch keeps its e2e card checks green and deletes its `case`s from catalog.ts and processor-card.ts.
   - The batches can run in parallel (see below).
 

@@ -4,7 +4,7 @@
  * its handles as the editor; `data-measured` hides its own curves and this path takes their place.
  * VERIFIED: tests/site/response.test.ts measures trapezoidal_svf's bell, whose design is the cookbook's, within
  * 0.01 dB of the cookbook formula. */
-import type { Processor } from 'defuss-audio-processors';
+import type { Processor } from '../processor.ts';
 
 /** The view's frequencies: the envelope component's 256 log-spaced points from 20 Hz to 20 kHz. */
 export const FREQUENCIES = Float64Array.from({ length: 256 }, (_, i) => 20 * 1000 ** (i / 255));

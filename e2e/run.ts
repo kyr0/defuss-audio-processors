@@ -37,7 +37,8 @@ cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
 for (const file of ['tap-example.wav', 'tap-example-profile.json', 'c-major.wav']) cpSync(join(root, 'input', file), join(consumer, file));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
 const pkg = JSON.parse(readFileSync(join(consumer, 'node_modules/defuss-audio-processors/package.json'), 'utf8'));
-const imports = Object.fromEntries(Object.entries(pkg.exports as Record<string, { import: string }>).map(([key, e]) => [
+// (the views, ./ui/*, are a pattern export that Node resolves; the page imports none of them)
+const imports = Object.fromEntries(Object.entries(pkg.exports as Record<string, { import: string }>).filter(([key]) => !key.includes('*')).map(([key, e]) => [
   `defuss-audio-processors${key.slice(1)}`, `./node_modules/defuss-audio-processors/${e.import.slice(2)}`]));
 const page = join(consumer, 'page.html');
 writeFileSync(page, readFileSync(page, 'utf8').replace('IMPORT_MAP', JSON.stringify({ imports }, null, 2)));
@@ -49,7 +50,7 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
 log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
-if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker)) throw new Error(`views: ${JSON.stringify(ui)}`);
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 74 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
 log('consumer views rendered', ui);
 
 const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wav': 'audio/wav' };

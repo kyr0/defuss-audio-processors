@@ -10,20 +10,11 @@
 import { df$ } from 'defuss-query';
 import { ModuleView } from 'defuss-audio-processors/ui/module-view';
 import { bindModuleView, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
-import type { SetParam } from 'defuss-audio-processors/ui/pads';
-import * as adaaSaturate from 'defuss-audio-processors/ui/effects/adaa_saturate';
-import * as reverb from 'defuss-audio-processors/ui/effects/reverb';
-import * as formantFilter from 'defuss-audio-processors/ui/filters/formant_filter';
+import { VIEWS, type ViewFile } from 'defuss-audio-processors/ui/views';
 import { processorAt } from '../demos.ts';
 import type { NodeView } from './engine.ts';
 import type { RigModule, RigNode } from './model.ts';
 
-/** A module's own view file (src/ui/<group>/<module>.tsx): its figures and their binder. */
-interface ViewFile {
-  Figures?: (props: { id: string }) => JSX.Element;
-  bind?: (root: HTMLElement, set: SetParam) => (params: Record<string, number>) => void;
-}
-const FILES: Record<string, ViewFile> = { 'effects/reverb': reverb, 'effects/adaa_saturate': adaaSaturate, 'filters/formant_filter': formantFilter };
 
 interface Win {
   open(target: HTMLElement): void;
@@ -91,10 +82,12 @@ export class RigViews {
   private async create(node: RigNode): Promise<RigView> {
     const mod = this.modules.get(node.type);
     if (!mod) throw new Error(`${node.type}: not a rig module`);
-    const { spec } = await processorAt(node.type), file = FILES[node.type] ?? {}, id = `rig-${node.id}`;
+    const [{ spec }, file] = await Promise.all([processorAt(node.type), VIEWS[node.type]?.() ?? Promise.resolve({} as ViewFile)]), id = `rig-${node.id}`;
     const el = document.createElement('div');
     el.className = 'dap-rig-view';
     el.dataset.node = node.id;
+    // the module's path, which the page's styles for its view key on as they key on its card's id
+    el.dataset.path = node.type;
     // the card's view, less its input picker: a rig node hears its cables
     const effect = mod.kind !== 'mix';
     df$(el).morph(<ModuleView spec={spec} id={id} kind={mod.kind} power={effect} match={effect} pair={effect} extras={file.Figures?.({ id })} />);
@@ -102,7 +95,7 @@ export class RigViews {
     const binding = bindModuleView(el, { set: send, send }, { pad: file.bind });
     // below the page's header, each new window a step down and right of the one before
     const step = 28 * (this.views.size - 1);
-    const window = win().create({ title: node.title, content: el, parent: this.desktop, x: 24 + step, y: 104 + step, width: 'min(46rem, calc(100vw - 2rem))', height: 'min(40rem, calc(100vh - 8rem))', focus: false, flush: true, id: `dap-win-${node.id}` });
+    const window = win().create({ title: node.title, content: el, parent: this.desktop, x: 24 + step, y: 104 + step, width: 'min(46rem, calc(100vw - 2rem))', focus: false, flush: true, id: `dap-win-${node.id}` });
     window.classList.add('dap-rig-window');
     // the module's own picture in the title bar, as its card has it
     window.querySelector('.window-title')?.before(Object.assign(document.createElement('span'), { className: 'window-icon dap-rig-window-icon', innerHTML: mod.icon }));

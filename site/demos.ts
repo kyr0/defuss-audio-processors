@@ -4,7 +4,7 @@
  * - legato_filter: a small synth plays a melody of held notes whose envelope restarts on each note-on the filter lets
  *   through; legato off restarts it on every note, legato on only on each phrase's first.
  * - distortion: Vital's distortion section, with the module in the middle: an optional filter before or after it, a DC
- *   filter, the dry/wet mix and an output level; each type has its own knob (site/distortion-modes.ts). Live, the dry
+ *   filter, the dry/wet mix and an output level; each type has its own knob (src/ui/distortion-modes.ts). Live, the dry
  *   path is delayed by the frames the ring chain holds, read from the bridges' counters, so dry and wet line up; a fixed
  *   delay would guess the chain's latency. VERIFIED: a probe in Chromium (2026-12-05) read a steady 384-frame difference
  *   between a ring chain's input and output counters, with no frame lost.
@@ -17,7 +17,7 @@
  * renders the plain and oversampled distortion. */
 import { audioRings, graphInput, graphOutput, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { encodeWav, meter, playing, RATE, RingReader, source, type Graph, type Input, type Session } from './audio.ts';
-import { amountOf, describeMode, driveFor } from './distortion-modes.ts';
+import { describeMode, filterParams, moduleParams } from 'defuss-audio-processors/ui/distortion-modes';
 import { spectrum, waveform } from 'defuss-audio-processors/ui/draw';
 import { integrated, routeLive, routeOffline } from './routing.ts';
 
@@ -268,18 +268,6 @@ export async function liveLegato(host: DemoHost, g: Graph): Promise<Parts> {
 type Live = Awaited<ReturnType<Processor['live']>>;
 const gainOf = (db: number) => 10 ** (db / 20);
 const FILTER = ['cutoff', 'resonance', 'blend'] as const;
-/** The filter's svf_filter parameters from the distortion card's knobs; its card's response view measures them too. */
-export const filterParams = (p: Record<string, number>) => ({ cutoff: p.cutoff!, resonance: p.resonance!, blend: p.blend! });
-/** The distortion module's own parameters from its card's knobs (one amount knob per type). */
-export const moduleParams = (p: Record<string, number>) => ({ type: p.type!, drive: driveFor(p.type!, amountOf(p.type!, p)), oversampling: p.oversampling ?? 1 });
-
-/** Shows the panel of the selected type; the card calls it once, the type select keeps it in step. */
-export function bindModes(el: HTMLElement): void {
-  const select = el.querySelector<HTMLSelectElement>('[data-param="type"]');
-  const show = () => { for (const panel of el.querySelectorAll<HTMLElement>('[data-mode]')) panel.hidden = panel.dataset.mode !== select?.value; };
-  select?.addEventListener('change', show);
-  show();
-}
 
 export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
   const ctx = g.context, p = host.params(), order = p.filterOrder ?? 0;

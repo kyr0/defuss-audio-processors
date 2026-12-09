@@ -9,6 +9,9 @@ import * as reverbView from '../../src/ui/effects/reverb.tsx';
 import * as formantView from '../../src/ui/filters/formant_filter.tsx';
 import * as mixerView from '../../src/ui/utilities/mixer.tsx';
 import { ModuleView } from '../../src/ui/module-view.tsx';
+import { VIEWS } from '../../src/ui/views.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { hzNote } from '../../src/ui/units.ts';
 import { html } from '../../site/ssr.ts';
 
@@ -23,6 +26,17 @@ function mount(markup: string) {
 describe('module views', () => {
   test('each view names the processor it belongs to', () => {
     expect([reverbView.processor, saturatorView.processor, mixerView.processor, formantView.processor]).toEqual([reverb, adaaSaturate, mixer, formantFilter]);
+  });
+
+  test('every package export has a view file that names its module or its tool', async () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, '../../package.json'), 'utf8')) as { exports: Record<string, unknown> };
+    const paths = Object.keys(pkg.exports).filter((k) => k !== '.' && k !== './worklet' && !k.startsWith('./ui/')).map((k) => k.slice(2)).sort();
+    expect(Object.keys(VIEWS).sort()).toEqual(paths);
+    for (const path of paths) {
+      const file = await VIEWS[path]!(), module = (await import(`../../src/${path}.ts`)) as Record<string, unknown>;
+      expect([file.processor, file.tool].filter(Boolean).every((x) => Object.values(module).includes(x))).toBe(true);
+      expect(file.processor ?? file.tool).toBeDefined();
+    }
   });
 
   test('a view renders the module\'s routing row, two screens and one control per shown parameter, and no input picker', () => {
@@ -48,7 +62,7 @@ describe('module views', () => {
 
   test('the saturator measures its transfer curve through the module and draws it, the last request only', async () => {
     const { root } = mount(html(saturatorView.Figures()));
-    const update = saturatorView.bind(root, () => undefined);
+    const update = saturatorView.bind(root);
     update({ ...Object.fromEntries(adaaSaturate.spec.params.map((p) => [p.name, p.default])), drive: 0 });
     update({ ...Object.fromEntries(adaaSaturate.spec.params.map((p) => [p.name, p.default])), drive: 24 });
     const curve = root.querySelector('.dap-transfer-curve')!;

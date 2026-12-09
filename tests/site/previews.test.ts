@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { tapeStop } from '../../src/effects/tape_stop.ts';
 import { transientShaper } from '../../src/effects/transient_shaper.ts';
-import { tapeSpeed, transientHit } from '../../site/previews.ts';
+import { tapeSpeed, transientHit } from '../../src/ui/previews.ts';
 import { SR } from '../dsp.ts';
 
 describe('shape views', () => {

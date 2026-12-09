@@ -9,7 +9,7 @@ import { clickScore, jumpScores } from '../click.ts';
 import { impulse, noise, response, same, sine, SR } from '../dsp.ts';
 import { expectFixture, fixture } from '../vital.ts';
 
-import { compressorCurve as staticCurve, type BandCurve as Curve } from '../../site/curves.ts';
+import { compressorCurve as staticCurve, type BandCurve as Curve } from '../../src/ui/curves.ts';
 
 const db = (x: number) => 20 * Math.log10(x);
 

@@ -64,6 +64,8 @@ async function show(key: string, focus: boolean): Promise<void> {
   if (ticket !== shown) return;
   current = el.dataset.inputs !== undefined ? new ProcessorCard(el) : new ToolCard(el);
   current.sessionChanged(active());
+  await current.ready;
+  if (ticket !== shown) return;
   el.setAttribute('data-ready', '');
 }
 

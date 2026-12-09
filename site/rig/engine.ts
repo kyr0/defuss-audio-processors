@@ -8,7 +8,8 @@
  * output to any input and sum there, and three graph hops measured 10.7 ms in Chromium (P0), under the 30 ms bound.
  * VERIFIED: e2e/docs.ts plays the default rig on a recording, mutes it, switches the reverb off, and adds and deletes
  * a module while it plays. */
-import { audioRings, graphInput, type Bridge } from 'defuss-audio-processors';
+import { audioRings, graphInput, graphOutput, type Bridge } from 'defuss-audio-processors';
+import { rmsDb } from '../card.ts';
 import { spectrum } from 'defuss-audio-processors/ui/draw';
 import { begin, end, graph, meter, playing, recording, RATE, type Graph, type RecordingName, type Session } from '../audio.ts';
 import { processorAt } from '../demos.ts';
@@ -22,6 +23,9 @@ export interface NodeView {
   params(): Record<string, number>;
   capacity(): number | undefined;
 }
+
+/** defuss-shadcn's tacho runtime. */
+const tacho = () => (globalThis as { df$?: { shadcn?: { tacho?: { value(el: Element, v: number): void } } } }).df$?.shadcn?.tacho;
 
 /** Time constant of a cable's fade in seconds (99% after 69 ms), the card's on/off fade. */
 const FADE = 0.015;
@@ -113,10 +117,30 @@ async function moduleChain(g: Graph, node: RigNode, view: NodeView): Promise<Cha
   meter(g, live);
   const output = stereoBus(ctx);
   let bridge: Bridge | null = null;
+  const from = { get frames() { return bridge?.frames ?? 0; } };
+  // A level-change tacho (gate, limiter, multiband compressor) reads the module's own output before the switches, as
+  // its card's does: with the match on, what is heard has the input's loudness by design.
+  const change = view.el.querySelector('[data-tacho="change"]');
+  let wet: SharedArrayBuffer[] | AudioNode = live.output, held: (() => number) | undefined, level: (() => void) | null = null;
+  if (change && !mix) {
+    const out = await graphOutput(ctx, { rings: live.output }), moduleTap = new AnalyserNode(ctx, { fftSize: 2048 }), inTap = new AnalyserNode(ctx, { fftSize: 2048 });
+    const a = new Float32Array(2048), b = new Float32Array(2048);
+    out.node.connect(moduleTap);
+    dry.connect(inTap);
+    wet = out.node;
+    held = () => from.frames - out.frames;
+    level = () => {
+      if (!change.isConnected) return;
+      moduleTap.getFloatTimeDomainData(a);
+      inTap.getFloatTimeDomainData(b);
+      const inDb = rmsDb(b, b.length, b.length);
+      if (inDb > -70) tacho()?.value(change, Math.max(-24, Math.min(12, rmsDb(a, a.length, a.length) - inDb)));
+    };
+  }
   // the dry path is the input the module hears; the mixer has none to switch to (and no on/off)
   let route: LiveRoute;
   try {
-    route = await routeLive(g, view.el, { dry: mix ? null : dry, wet: live.output, from: { get frames() { return bridge?.frames ?? 0; } } }, output);
+    route = await routeLive(g, view.el, held ? { dry, wet, held } : { dry: mix ? null : dry, wet, from }, output);
     bridge = await graphInput(ctx, { rings });
   } catch (e) { live.close(); throw e; }
   into.connect(bridge.node);
@@ -125,7 +149,7 @@ async function moduleChain(g: Graph, node: RigNode, view: NodeView): Promise<Cha
   output.connect(tap);
   g.views.push(() => { if (canvas?.isConnected) spectrum(canvas, tap); });
   return {
-    inputs, output, delay: () => route.delay(), tick: () => route.tick(),
+    inputs, output, delay: () => route.delay(), tick: () => { route.tick(); level?.(); },
     set: (name, value) => void live.control.set(name, value),
     async data() { /* a module's settings live in its view */ },
     stop: () => {

@@ -10,15 +10,8 @@ import type { ParamSpec, Processor } from '../src/index.ts';
 import { controls as moduleControls } from 'defuss-audio-processors/ui/controls';
 import { Knob } from 'defuss-audio-processors/ui/knob';
 import { ModuleView } from 'defuss-audio-processors/ui/module-view';
+import { VIEWS, type ViewFile } from 'defuss-audio-processors/ui/views';
 import { html } from './ssr.ts';
-import { AROUND, FILTER_ORDERS, MODES } from './distortion-modes.ts';
-import { transferMarkup } from 'defuss-audio-processors/ui/transfer';
-import { Steps } from 'defuss-audio-processors/ui/pads';
-import { Figures as FormantFigures } from 'defuss-audio-processors/ui/filters/formant_filter';
-import { Figures as ReverbFigures } from 'defuss-audio-processors/ui/effects/reverb';
-import { Figures as SaturatorFigures } from 'defuss-audio-processors/ui/effects/adaa_saturate';
-import { pointsMarkup } from './points.ts';
-import { resonanceDb } from 'defuss-audio-processors/ui/units';
 import { highlighter } from './highlight.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
 
@@ -148,6 +141,8 @@ export async function catalog(root: string, load: (path: string) => Promise<Reco
   }
   const highlight = await highlighter();
   for (const card of cards) card.importHtml = highlight(importLine(card));
+  // the cards render their modules' views (src/ui/views.ts)
+  await loadViews();
   const order = GROUPS.map((g) => g.id as string);
   return cards.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.name.localeCompare(b.name));
 }
@@ -162,98 +157,31 @@ export function controls(card: Card): { rack: string; events: string } {
 const knob = (id: string, param: ParamSpec, size: string, extra = '', value = param.default, integer?: boolean, text?: string) =>
   html(Knob({ id, param, size, attrs: extra ? { [extra]: true } : {}, value, integer, text }));
 
-/** An envelope's parameters as its markup holds them. */
-const source = (params: object) => `<script type="application/json" class="envelope-source">${JSON.stringify(params)}</script>`;
-/** Tabs over a card's groups (src/ui/layouts.ts titles): one group shows at a time, the first at start; the card's other
- * groups stay (site/processor-card.ts, selectGroup). */
-const tabs = (label: string, titles: readonly string[]) =>
-  `<div class="toggle-group dap-band-select" role="group" aria-label="${label}" data-type="single" data-variant="outline" data-size="sm" data-band-select>${titles.map((t, k) => `<button class="toggle" type="button" aria-pressed="${k === 0}" value="${t}">${t}</button>`).join('')}</div>`;
 
-/** The visual parts of a card beyond its knobs: an envelope, tachos, the band picker, a reference picker. */
-function extras(card: Card): string {
+/** Every view file (src/ui/views.ts), loaded once for the build's server rendering. */
+const viewFiles = new Map<string, ViewFile>();
+export async function loadViews(): Promise<void> {
+  await Promise.all(Object.entries(VIEWS).map(async ([path, load]) => { viewFiles.set(path, await load()); }));
+}
+
+/** A card's figures: its module's view figures, else the card's own demo controls (cardExtras). */
+function figures(card: Card): JSX.Element | JSX.Element[] | string | null {
+  const Figures = viewFiles.get(card.path)?.Figures;
+  return Figures ? Figures({ id: card.path.replace('/', '-') }) : cardExtras(card);
+}
+
+/** What a card plays around its module, the card's and not the module's (its host's own controls, data-site and the
+ * demo pickers): the mixer's slots' recordings, the crossover's band picker and levels, and the A/B of the
+ * oversampling and loudness match demos (site/demos.ts). */
+function cardExtras(card: Card): string {
   const id = card.path.replace('/', '-');
-  const tacho = (key: string, title: string, attrs: string, meter: string, caption = '') =>
-    `<div class="tacho" data-size="sm" data-tacho="${key}" ${attrs}><span class="tacho-label">${title}</span><meter class="tacho-meter" ${meter} aria-label="${title}"></meter><output class="tacho-value"></output>${caption ? `<span class="tacho-caption">${caption}</span>` : ''}</div>`;
-  const vu = (key: string, title: string) => tacho(key, title, 'data-format="number" data-unit="dB" data-decimals="1" data-ticks="10" data-minor="1" data-rest="-60" data-sweep="90"', 'min="-60" max="3" low="-12" high="-1" optimum="-30" value="-60"', '&nbsp;');
   switch (card.path) {
-    case 'modulators/interpolator':
-      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="adsr" data-size="sm" data-length="1" aria-label="Glide curve"><script type="application/json" class="envelope-source">{"attack":0.5,"decay":0,"sustain":1,"release":0,"attackCurve":0}</script></div><figcaption>One glide from a value to the next: drag the handle left and right for the time, the curve handle up and down for its shape</figcaption></figure>`;
-    case 'modulators/envelope':
-      return `<div class="envelope" id="env-${id}" data-kind="adsr" data-size="sm" data-length="2" aria-label="Envelope curve"><script type="application/json" class="envelope-source">{"delay":0,"attack":0.0005,"hold":0,"decay":1,"sustain":1,"release":0.09,"attackCurve":0,"decayCurve":0.2,"releaseCurve":0.2}</script></div>`;
-    case 'filters/trapezoidal_svf':
-      return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Filter response"><script type="application/json" class="envelope-source">{"bands":[{"id":"f","type":"lowpass","frequency":1000,"Q":0}]}</script></div>`;
-    case 'effects/equalizer':
-      return `<div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Equalizer response"><script type="application/json" class="envelope-source">{"bands":[{"id":"low","label":"Low","type":"lowshelf","frequency":82,"Q":0.5},{"id":"band","label":"Band","type":"peaking","frequency":831,"gain":0,"Q":0.6},{"id":"high","label":"High","type":"highshelf","frequency":2637,"Q":0.5}]}</script></div>${tabs('Band to edit', ['Low', 'Mid', 'High'])}`;
-    case 'effects/multiband_compressor':
-      return `<div class="dap-dynamics">${COMPRESSOR_BANDS.map(([b, title, range]) => `<figure class="dap-curve"><div class="envelope" id="env-${id}-${b}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="${title} band, upper threshold and ratio"><script type="application/json" class="envelope-source">{"threshold":-28,"ratio":10,"knee":0,"makeup":0,"attack":0.01,"release":0.1}</script></div><figcaption><b>${title} band</b> · <span data-range-text>${range}</span>: output level against input level, the lower threshold and ratio included; drag the upper threshold and ratio, the gain lifts the curve</figcaption></figure>`).join('')}${levelChange(card)}</div>`;
-    case 'effects/limiter':
-      return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="48" aria-label="Limiter curve"><script type="application/json" class="envelope-source">{"threshold":-1,"ratio":100,"knee":0,"makeup":0,"attack":0.005,"release":0.1}</script></div><figcaption>Output level against input level: unchanged below the ceiling, held at it above; drag the ceiling</figcaption></figure>${levelChange(card)}</div>`;
-    case 'filters/svf_filter': case 'filters/ladder_filter': case 'filters/diode_filter': case 'filters/dirty_filter':
-    case 'filters/sallen_key_filter': case 'filters/phaser_filter': case 'filters/comb_filter':
-      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Filter response">${source({ bands: [{ id: 'f', label: 'Cutoff', type: 'lowpass', frequency: 261.6, Q: 10.5, slope: 12 }] })}</div><figcaption>The filter's own response, measured from a quiet impulse, so drive shows only as its tone; drag the handle: left and right for the cutoff, up and down for the resonance</figcaption></figure>`;
-    case 'modulators/step_gate':
-      return html(Steps({ count: 16 }));
     case 'utilities/mixer':
       return `<p class="dap-mode-hint">in1 plays the song, in2 the groove, in3 the voice (its left channel as a mono slot) and in4 a phase trap: the groove with its right channel inverted, whose bass a plain (L + R) / 2 cancels. Switch in4 to stereo and the mode to mono: Render compares the low end below 200 Hz with a plain (L + R) / 2 of the same slots.</p>`;
-    case 'producers/arp':
-      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the values at the current settings, rendered through the module: one value of the range per step</figcaption></figure>`;
-    case 'producers/parameter_producer':
-      return `<figure class="dap-curve" data-when="modulationType=0"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the values at the current settings, rendered through the module: one value of the range per step</figcaption></figure>${pointsMarkup(Object.fromEntries(card.processor!.spec.params.map((q) => [q.name, q.default])))}`;
-    case 'filters/formant_filter':
-      return html(FormantFigures());
-    case 'effects/stereo_imager':
-      return `<figure class="dap-curve"><canvas class="dap-shape dap-field-view" data-stereo-field aria-hidden="true"></canvas><figcaption>The stereo field while it plays, the input above the output: where the energy sits, each sample at its direction on a polar vectorscope. Mono is a line at C, a hard-panned sound sits at L or R, and beyond them the sound is out of phase; widening spreads it out</figcaption></figure>`;
-    case 'effects/volume_shaper':
-      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>Two cycles of the gain at the current settings, rendered through the module from a constant input: the level falls to 1 - depth where the curve is low, and edge softens every step</figcaption></figure>`;
-    case 'effects/tape_stop':
-      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The tape speed through a stop and a start at the current settings, rendered from a constant input, whose level follows the speed: stop time and curve shape the fall, start time the rise</figcaption></figure>`;
-    case 'effects/transient_shaper':
-      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>A drum hit's level before (input) and after (output) the shaper at the current settings, peaks per 5 ms from -48 dB: attack lifts or cuts the start, sustain the tail</figcaption></figure>`;
-    case 'modulators/synth_lfo': case 'modulators/random_lfo':
-      return `<figure class="dap-curve"><canvas class="dap-shape" data-shape aria-hidden="true"></canvas><figcaption>The first two seconds of the output after a note starts, both channels, rendered at the current settings</figcaption></figure>`;
-    case 'effects/adaa_saturate':
-      return html(SaturatorFigures());
-    case 'effects/clipper':
-      return `<figure class="dap-curve dap-transfer-figure">${transferMarkup('Transfer curve')}<figcaption>Output against input from -1.5 to 1.5, full scale marked, the straight line dashed: the module's curve at its settings, measured from held levels</figcaption></figure>`;
-    case 'effects/sidechain_compressor':
-      return `<div class="dap-dynamics"><figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="dynamics" data-size="sm" data-range="60" aria-label="Compressor curve">${source({ threshold: -24, ratio: 4, knee: 6, makeup: 0, attack: 0.002, release: 0.15 })}</div><figcaption>Output level against the detector's level: drag the threshold (up and down sets the knee) and the ratio; makeup lifts the curve</figcaption></figure></div>`;
-    case 'effects/dynamic_eq': case 'effects/sidechain_eq':
-      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" aria-label="Dynamic EQ band">${source({ bands: [{ id: 'eq', label: 'Static', type: 'peaking', frequency: 1000, gain: 0, Q: 1 }, { id: 'dyn', label: 'Dynamic', type: 'peaking', frequency: 1000, gain: -12, Q: 1 }] })}</div><figcaption>The band at its static gain (solid) and with its whole range applied (dashed), the most the dynamics move it. Drag the static handle for frequency and gain, the dynamic one up or down for the range; the wheel over either sets Q</figcaption></figure>${tabs('Controls to edit', ['Band', 'Dynamics', 'Detector'])}`;
-    case 'effects/parametric_eq':
-      return `<figure class="dap-curve"><div class="envelope" id="env-${id}" data-kind="filter" data-measured-response aria-label="Equalizer response">${source({ bands: Array.from({ length: 8 }, (_, k) => ({ id: `b${k + 1}`, label: `Band ${k + 1}`, type: 'peaking', frequency: 100 * 2 ** k, gain: 0, Q: 0.7071, on: false })) })}</div><figcaption>The equalizer's own response, measured from an impulse; a handle per band: drag for frequency and gain, the wheel sets Q</figcaption></figure>${tabs('Band to edit', Array.from({ length: 8 }, (_, k) => `Band ${k + 1}`))}`;
-    case 'effects/reverb':
-      return html(ReverbFigures({ id }));
-    case 'effects/gate':
-      return levelChange(card);
-    case 'utilities/peak_meter':
-      return `<div class="dap-tachos">${vu('peakL', 'Peak L')}${vu('peakR', 'Peak R')}</div>`;
-    case 'analysis/loudness_meter':
-      return `<div class="dap-tachos">${tacho('momentary', 'Momentary', 'data-format="number" data-unit="LUFS" data-decimals="1" data-ticks="10" data-rest="-60" data-sweep="90"', 'min="-60" max="0" low="-23" high="-9" optimum="-16" value="-60"')}${tacho('shortTerm', 'Short-term', 'data-format="number" data-unit="LUFS" data-decimals="1" data-ticks="10" data-rest="-60" data-sweep="90"', 'min="-60" max="0" low="-23" high="-9" optimum="-16" value="-60"')}</div><dl class="dap-stats" data-stats><div><dt>Integrated</dt><dd data-stat="integrated">-</dd></div><div><dt>Range</dt><dd data-stat="range">-</dd></div><div><dt>True peak</dt><dd data-stat="truePeak">-</dd></div><div><dt>Max momentary</dt><dd data-stat="maxMomentary">-</dd></div></dl>`;
-    case 'analysis/yin':
-      return `<div class="dap-tachos">${tacho('tuner', '-', 'data-format="signed" data-ticks="25" data-minor="4" data-sweep="120"', 'min="-50" max="50" low="-5" high="5" optimum="0" value="0"', 'confidence')}</div>`;
-    case 'analysis/sung_notes':
-      return `<div class="dap-tachos">${tacho('tuner', '-', 'data-format="signed" data-ticks="25" data-minor="4" data-sweep="120"', 'min="-50" max="50" low="-5" high="5" optimum="0" value="0"', 'last note')}</div>`;
-    case 'analysis/tapping':
-      return `<div class="dap-tachos">${tacho('bpm', 'Tempo', 'data-format="number" data-unit="BPM" data-ticks="40" data-minor="3" data-sweep="240" data-rest="40"', 'min="40" max="240" value="40"', 'from the taps')}</div>`;
-    case 'analysis/tempo_detect':
-      return `<div class="dap-tachos">${tacho('bpm', 'Tempo', 'data-format="number" data-unit="BPM" data-decimals="1" data-ticks="40" data-minor="3" data-sweep="240" data-rest="40"', 'min="40" max="240" value="40"', 'of the whole recording')}</div>`;
-    case 'analysis/correlation_meter':
-      return `<div class="dap-tachos">${tacho('correlation', 'Correlation', 'data-format="signed" data-decimals="2" data-ticks="0.5" data-minor="4" data-sweep="120" data-rest="0"', 'min="-1" max="1" low="0" high="0.5" optimum="1" value="0"', 'left against right')}</div><dl class="dap-stats" data-stats><div><dt>Correlation</dt><dd data-stat="correlation">-</dd></div><div><dt>Balance</dt><dd data-stat="balance">-</dd></div><div><dt>Side over mid</dt><dd data-stat="sideMid">-</dd></div></dl>`;
     case 'filters/linkwitz_riley_filter': {
       // The bands' levels belong to the card, not the module (data-site): with them, Both is a two-band EQ.
       const level = (name: string, text: string) => knob(id, { name, default: 0, min: -24, max: 12, unit: 'dB' }, 'sm', 'data-site', 0, false, text);
       return `<div class="dap-rack"><div class="toggle-group" role="group" aria-label="Band to hear" data-type="single" data-variant="outline" data-size="sm" data-band-picker><button class="toggle" type="button" aria-pressed="false" value="low">Low band</button><button class="toggle" type="button" aria-pressed="true" value="both">Both</button><button class="toggle" type="button" aria-pressed="false" value="high">High band</button></div>${level('lowLevel', 'low band level')}${level('highLevel', 'high band level')}</div><p class="dap-mode-hint">Both sums the bands back: an allpass that sounds like the input, the crossover's point. Pick one band to hear the split at the cutoff, or set the bands' levels to hear it as a two-band EQ.</p>`;
-    }
-    case 'effects/distortion': {
-      // One panel per type (shown while that type is selected), then Vital's filter and mix around the module.
-      const curve = `<figure class="dap-curve dap-transfer-figure">${transferMarkup('Distortion transfer curve')}<figcaption>Output against input from -1.5 to 1.5, full scale marked: the type's curve at its drive, measured from held levels (before the filter and the mix)</figcaption></figure>`;
-      const panels = MODES.map((m) => `<div class="dap-mode" data-mode="${m.type}"${m.type === 0 ? '' : ' hidden'}><p class="dap-mode-hint"><b>${m.name}</b> · ${esc(m.hint)}</p>${knob(id, m.amount, '', '', m.amount.default)}</div>`).join('');
-      const order = `<div class="dap-field"><label class="label" for="${id}-filterOrder">position</label><select class="select" data-size="sm" id="${id}-filterOrder" data-param="filterOrder">${FILTER_ORDERS.map((o, i) => `<option value="${i}">${o}</option>`).join('')}</select></div>`;
-      const knobs = (names: readonly string[]) => AROUND.filter((p) => names.includes(p.name)).map((p) => knob(id, p, 'sm', '', p.default)).join('');
-      // The filter (svf_filter around the module, site/demos.ts) draws its own measured response under one handle.
-      const [cutoff, resonance] = AROUND.map((p) => p.default);
-      const view = `<figure class="dap-curve" data-filter-view><div class="envelope" id="env-${id}" data-kind="filter" data-size="sm" data-measured-response aria-label="Filter response">${source({ bands: [{ id: 'f', label: 'Cutoff', type: 'lowpass', frequency: cutoff, Q: resonanceDb(resonance!), slope: 12 }] })}</div><figcaption>The filter's response (svf_filter), measured from a quiet impulse; drag the handle: left and right for the cutoff, up and down for the resonance; blend goes from low pass through band pass to high pass</figcaption></figure>`;
-      return `${curve}<div class="dap-modes">${panels}</div><div class="dap-rack dap-around"><fieldset class="dap-group" data-group="Filter"><legend>Filter</legend>${view}${order}${knobs(['cutoff', 'resonance', 'blend'])}</fieldset><fieldset class="dap-group" data-group="Output"><legend>Output</legend>${knobs(['mix', 'output'])}</fieldset></div>`;
     }
     case 'filters/upsampler':
       return `<div class="dap-rack"><div class="dap-field"><label class="label" for="${id}-shaper">distortion to oversample</label><select class="select" data-size="sm" id="${id}-shaper" data-shaper><option value="hard" selected>hard clip, +18 dB</option><option value="sine">sine fold, +18 dB</option></select></div><div class="toggle-group" role="group" aria-label="What to hear" data-type="single" data-variant="outline" data-size="sm" data-ab><button class="toggle" type="button" aria-pressed="false" value="plain">At 48 kHz</button><button class="toggle" type="button" aria-pressed="true" value="oversampled">Oversampled</button></div></div>`;
@@ -263,14 +191,6 @@ function extras(card: Card): string {
   return '';
 }
 
-/** The compressor's bands with the frequencies its crossovers give them (src/effects/multiband_compressor.ts). */
-const COMPRESSOR_BANDS = [['low', 'Low', 'below 120 Hz'], ['band', 'Mid', '120 Hz to 2.5 kHz'], ['high', 'High', 'above 2.5 kHz']] as const;
-
-/** A level-change tacho for the dynamics processors: output level minus input level. */
-function levelChange(card: Card): string {
-  if (!/^effects\/(gate|multiband_compressor|limiter)$/.test(card.path)) return '';
-  return `<div class="tacho" data-size="sm" data-tacho="change" data-format="signed" data-unit="dB" data-decimals="1" data-ticks="6" data-minor="1" data-sweep="120" data-rest="0"><span class="tacho-label">Level change</span><meter class="tacho-meter" min="-24" max="12" low="-12" high="3" optimum="0" value="0" aria-label="Level change"></meter><output class="tacho-value"></output><span class="tacho-caption">output minus input</span></div>`;
-}
 
 /** Cards that analyse what they hear also take the microphone, live and as a recorded take. */
 const ANALYZERS = (card: Card) => card.group === 'analysis' || card.path === 'utilities/peak_meter';
@@ -299,29 +219,6 @@ function inputPicker(card: Card): string[] {
 const SWITCHED: readonly Kind[] = ['effect', 'keyed', 'generator', 'split', 'modulator', 'follower', 'pitch'];
 const MATCHED: readonly Kind[] = ['effect', 'keyed', 'split', 'modulator', 'follower'];
 
-/** Controls of the analysis tools, which have no spec. */
-function toolControls(card: Card): string {
-  const id = card.path.replace('/', '-');
-  const select = (name: string, title: string, options: [string, string][], selected: string) =>
-    `<div class="dap-field"><label class="label" for="${id}-${name}">${title}</label><select class="select" data-size="sm" id="${id}-${name}" data-option="${name}">${options.map(([v, t]) => `<option value="${v}"${v === selected ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`;
-  switch (card.kind) {
-    case 'fft': return select('size', 'size', ['512', '1024', '2048', '4096', '8192'].map((v) => [v, v]), '2048');
-    // fusion and simple chords by default (requested 2026-12-07): base forms, D:7 and D:7add9 read as D:maj.
-    // VERIFIED: e2e/docs.ts reads both defaults and the chords of keys.wav with them
-    case 'chords': return select('engine', 'engine', [['basic-pitch', 'Basic Pitch'], ['fusion', 'fusion'], ['nnls', 'NNLS'], ['chroma', 'chroma']], 'fusion') +
-      `<div class="dap-switch" title="Rank base forms only: a seventh or a ninth chord reads as its triad"><input class="switch" type="checkbox" role="switch" id="${id}-simple" data-option="simple" checked /><label for="${id}-simple">simple chords</label></div>` +
-      // below this level a gesture is silence, not a chord (reported 2026-12-07: a microphone's noise was ranked)
-      select('level', 'min level', ['-60', '-50', '-40', '-30'].map((v) => [v, `${v} dBFS`]), '-50') +
-      `<div class="knob" data-size="sm" data-scale="linear" data-format="time" data-default="2.4"><input class="knob-input" type="range" id="${id}-window" data-option="window" min="0.6" max="4.8" step="0.2" value="2.4" /><label class="knob-label" for="${id}-window">window</label><output class="knob-value" for="${id}-window">2.4 s</output></div>`;
-    case 'resampler': return select('rate', 'target rate', ['8000', '11025', '16000', '22050', '32000', '44100', '96000'].map((v) => [v, `${Number(v) / 1000} kHz`]), '11025') +
-      select('quality', 'quality', [['high', 'high'], ['fast', 'fast']], 'high');
-    case 'key': return select('profile', 'profile', [['edma', 'EDMA (EDM)'], ['bgate', 'BGATE'], ['krumhansl', 'Krumhansl-Kessler'], ['temperley', 'Temperley']], 'edma') +
-      select('chroma', 'chroma', [['fusion', 'fusion'], ['nnls', 'NNLS'], ['peak', 'peak']], 'fusion');
-    case 'tempo': return select('range', 'range', [['60-200', '60 to 200 BPM'], ['70-140', '70 to 140 BPM'], ['85-175', '85 to 175 BPM']], '60-200') +
-      `<div class="knob" data-size="sm" data-scale="linear" data-format="number" data-unit="BPM" data-default="128"><input class="knob-input" type="range" id="${id}-prior" data-option="prior" min="60" max="200" step="1" value="128" /><label class="knob-label" for="${id}-prior">prior</label><output class="knob-value" for="${id}-prior">128 BPM</output></div>`;
-    default: return '';
-  }
-}
 
 const ICON = (name: string) => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 
@@ -362,7 +259,7 @@ ${html(ModuleView({
   spec, id, kind: card.kind, power: SWITCHED.includes(card.kind), match: MATCHED.includes(card.kind),
   // a card without an input (a generator, a tool) has one screen; the interpolator's in screen shows the value fed in
   pair: !!spec && (MATCHED.includes(card.kind) || card.kind === 'value'), idle: { pickers: inputPicker(card) },
-  extras: extras(card), extrasLast: card.path === 'effects/distortion', rack: spec ? undefined : toolControls(card),
+  extras: figures(card), extrasLast: card.path === 'effects/distortion', rack: spec ? undefined : viewFiles.get(card.path)?.Controls?.({ id }) ?? '',
 }))}
 <div class="card-footer dap-card-foot"><a class="btn" data-variant="ghost" data-size="sm" data-action="download" hidden download="${card.name}.wav">${ICON('download')} WAV</a><output class="dap-status" data-status aria-live="polite"></output></div>
 </article>`;

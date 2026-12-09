@@ -14,7 +14,7 @@ export const HIDDEN: Record<string, readonly string[]> = {
   volume_shaper: ['customPoints', 'customIndex', 'customX', 'customY', 'customPower', 'customSmooth'],
   // its card plays a melody that sends the triggers (site/demos.ts)
   legato_filter: ['trigger'],
-  // its card shows one knob per type instead, each in that type's unit (site/distortion-modes.ts)
+  // its card shows one knob per type instead, each in that type's unit (src/ui/distortion-modes.ts)
   distortion: ['drive'],
   // the default pattern has 16 steps; 16 more knobs would crowd the card, and stepPattern() sets them in code
   step_gate: Array.from({ length: 16 }, (_, k) => `step${k + 17}`),
@@ -22,7 +22,7 @@ export const HIDDEN: Record<string, readonly string[]> = {
   interpolator: ['source'],
   // the card fills four slots
   mixer: ['in5', 'in6', 'in7', 'in8'],
-  // the envelope editor sets the points (site/points.ts)
+  // the envelope editor sets the points (src/ui/points.ts)
   parameter_producer: ['points', ...Array.from({ length: 16 }, (_, k) => [`point${k + 1}Time`, `point${k + 1}Value`, `point${k + 1}Curve`]).flat()],
 };
 

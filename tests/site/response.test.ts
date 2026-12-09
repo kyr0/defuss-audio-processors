@@ -6,7 +6,7 @@ import { dynamicEq } from '../../src/effects/dynamic_eq.ts';
 import { equalizer } from '../../src/effects/equalizer.ts';
 import { combFilter } from '../../src/filters/comb_filter.ts';
 import { trapezoidalSvf } from '../../src/filters/trapezoidal_svf.ts';
-import { FREQUENCIES, measure } from '../../site/response.ts';
+import { FREQUENCIES, measure } from '../../src/ui/response.ts';
 import { biquadResponse, cookbook, SR } from '../dsp.ts';
 
 /** The largest difference in dB between a measured response and a cookbook biquad's over FREQUENCIES. */

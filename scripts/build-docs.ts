@@ -111,14 +111,20 @@ const uiSource: import('bun').BunPlugin = {
 };
 /** The package's module folders; src/ui is not one of them. */
 const GROUP_DIRS = ['effects', 'filters', 'modulators', 'producers', 'utilities', 'analysis'];
+// Split: each module's view (src/ui/views.ts loads them on demand) and the module it imports come in a chunk of their
+// own when a card or a rig node needs them; unsplit, the bundle would import all 74 modules with the page.
 const bundle = await Bun.build({
-  entrypoints: [join(root, 'site/app.ts')], target: 'browser', format: 'esm', minify: true, sourcemap: 'none',
+  entrypoints: [join(root, 'site/app.ts')], target: 'browser', format: 'esm', minify: true, sourcemap: 'none', splitting: true,
+  naming: { entry: '[name].[ext]', chunk: 'chunks/[name]-[hash].[ext]' },
   // the page loads the package's modules as published (docs/lib, the import map); its views (src/ui) are bundled
   external: ['defuss-audio-processors', 'defuss-audio-processors/worklet', ...GROUP_DIRS.map((g) => `defuss-audio-processors/${g}/*`)],
   plugins: [uiSource],
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, 'site bundle failed');
-writeFileSync(join(out, 'app.js'), await bundle.outputs[0]!.text());
+for (const o of bundle.outputs) {
+  mkdirSync(dirname(join(out, o.path)), { recursive: true });
+  writeFileSync(join(out, o.path), await o.text());
+}
 
 // The search worker (site/search-worker.ts): ONNX Runtime Web without its WASM inside (the export condition), which
 // the worker loads from jsDelivr at the installed version; the Brotli decoder's WASM beside the page.

@@ -88,18 +88,20 @@ export interface ModuleViewProps {
   /** A card's idle screens; a window has none. */
   idle?: Idle;
   /** The module's own figures: a component, or markup the host still builds as a string. */
-  extras?: JSX.Element | string | null;
+  extras?: JSX.Element | JSX.Element[] | string | null;
   /** The figures after the controls instead of before them (the distortion card). */
   extrasLast?: boolean;
   /** A tool's controls, as markup. */
-  rack?: string;
+  rack?: string | JSX.Element | JSX.Element[];
 }
 
 /** The view's body: routing row, screens, figures, rack, events, and the result panel the host fills. */
 export function ModuleView({ spec, id, kind, power = false, match = false, pair = false, idle, extras, extrasLast = false, rack: toolRack }: ModuleViewProps) {
   const { rack, events } = spec ? controls({ spec, id, kind }) : { rack: [], events: [] };
   const figures = typeof extras === 'string' ? <Raw html={extras} /> : extras ?? null;
-  const racked = spec ? (rack.length ? <div class="dap-rack">{rack}</div> : null) : toolRack ? <div class="dap-rack" dangerouslySetInnerHTML={{ __html: toolRack }} /> : null;
+  const racked = spec ? (rack.length ? <div class="dap-rack">{rack}</div> : null)
+    : typeof toolRack === 'string' ? (toolRack ? <div class="dap-rack" dangerouslySetInnerHTML={{ __html: toolRack }} /> : null)
+    : toolRack ? <div class="dap-rack">{toolRack}</div> : null;
   return (
     <div class="card-content dap-card-body">
       <RoutingRow id={id} power={power} match={match} />

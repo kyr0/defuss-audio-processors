@@ -9,7 +9,7 @@
  * decimator band-limits the crusher's and the down sampler's steps): bit crush at b bits leaves
  * 2^b + 1 levels on a full-scale ramp (2, 4, 8 bits), the down sampler at f Hz refreshes its hold f times per second
  * within 2% (500, 2000, 8000 Hz), and fold gain g is the module's gain within 0.5% (1 to 30). */
-import type { ParamSpec } from 'defuss-audio-processors';
+import type { ParamSpec } from '../spec.ts';
 
 export interface Mode { type: number; name: string; amount: ParamSpec; hint: string }
 
@@ -62,3 +62,8 @@ export function describeMode(type: number, params: Record<string, number>): stri
   const setting = type === 4 ? `${Math.round(v)} bits` : type === 5 ? `${(v / 1000).toFixed(2)} kHz` : type >= 2 ? `gain ×${v.toFixed(1)}` : `drive ${v.toFixed(1)} dB`;
   return `${mode.name}, ${setting} (module drive ${drive.toFixed(1)} dB): ${mode.hint}`;
 }
+
+/** The filter's svf_filter parameters from the distortion view's knobs; its response view measures them too. */
+export const filterParams = (p: Record<string, number>) => ({ cutoff: p.cutoff!, resonance: p.resonance!, blend: p.blend! });
+/** The distortion module's own parameters from its view's knobs (one amount knob per type). */
+export const moduleParams = (p: Record<string, number>) => ({ type: p.type!, drive: driveFor(p.type!, amountOf(p.type!, p)), oversampling: p.oversampling ?? 1 });

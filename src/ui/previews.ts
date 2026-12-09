@@ -3,7 +3,7 @@
  * VERIFIED: tests/site/previews.test.ts checks the tape speed against the rate model of c/effects/tape_stop.h and that
  * the transient shaper's view changes the hit's start with attack and its tail with sustain, and the volume shaper's
  * view is its duck at the default settings. */
-import type { Processor } from 'defuss-audio-processors';
+import type { Processor } from '../processor.ts';
 
 /** Every n-th value, so a view gets about `points` of them. */
 const thin = (x: Float32Array, points: number) => {

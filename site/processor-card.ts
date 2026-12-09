@@ -10,37 +10,17 @@ import { bindCardTempo } from './tempo.ts';
 import { audioRings, graphInput, graphOutput, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
 import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
-import { bindModes, filterParams, moduleParams, processorAt, liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
+import { liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
 import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
 import { series, spectrum } from 'defuss-audio-processors/ui/draw';
 import { affectedBands, crossoverBands } from './bands.ts';
-import { draw as drawResponse, drawLevels, measure } from './response.ts';
-import { compressorCurve } from './curves.ts';
-import { drawTransfer, measureTransfer } from 'defuss-audio-processors/ui/transfer';
 import { bindModuleView, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
-import { bind as bindFormant } from 'defuss-audio-processors/ui/filters/formant_filter';
-import { bind as bindReverb } from 'defuss-audio-processors/ui/effects/reverb';
-import { bind as bindSaturator } from 'defuss-audio-processors/ui/effects/adaa_saturate';
-
-/** The modules whose view binds figures of its own (src/ui/<path>.tsx `bind`): a pad, a chart, a measured curve. */
-const PADS: Record<string, typeof bindFormant> = { 'filters/formant_filter': bindFormant, 'effects/reverb': bindReverb, 'effects/adaa_saturate': bindSaturator };
-import { bindPoints } from './points.ts';
-import { tapeSpeed, transientHit, shaperCurve } from './previews.ts';
+import { VIEWS, type ViewFile } from 'defuss-audio-processors/ui/views';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
-import { db, dbResonance, eqQ, eqResonance, hzNote, noteHz, resonanceDb, undb } from 'defuss-audio-processors/ui/units';
+import { db, hzNote, noteHz } from 'defuss-audio-processors/ui/units';
 
 type Parts = Omit<Session, 'card' | 'mode' | 'graph'>;
-const SVF_TYPES = ['lowpass', 'highpass', 'bandpass', 'notch', 'allpass', 'peaking', 'lowshelf', 'highshelf'];
-/** Vital's filters with a response view; the phaser filter's cutoff is a MIDI note, the others' in Hz. The distortion
- * card's filter (svf_filter around the module) has the same view. */
-const VITAL_FILTERS = new Set(['svf_filter', 'ladder_filter', 'diode_filter', 'dirty_filter', 'sallen_key_filter', 'phaser_filter', 'comb_filter'].map((m) => `filters/${m}`));
-const FILTER_VIEWS = new Set([...VITAL_FILTERS, 'effects/distortion']);
-/** parametric_eq's band types (src/effects/parametric_eq.ts) as the envelope view's; off draws as an unused bell. */
-const PEQ_TYPES = ['peaking', 'peaking', 'lowshelf', 'highshelf', 'highpass', 'lowpass', 'notch', 'bandpass'];
-const DEQ_TYPES = ['peaking', 'lowshelf', 'highshelf'];
-const cut = (type: string) => type === 'lowpass' || type === 'highpass';
-const shelf = (type: string) => type === 'lowshelf' || type === 'highshelf';
 
 /** Stereo pairs side by side in one node, the first node on channels 0 and 1, the next on 2 and 3: the input and the
  * key of a keyed card, for one ring bridge, so the two stay aligned to the frame. A mono node (the microphone) fills
@@ -122,19 +102,9 @@ export class ProcessorCard extends Card {
     super(el);
     this.kind = el.dataset.kind!;
     // the module's view (src/ui/bind.ts): its controls report here, and this card plays them in its own session
-    this.view = bindModuleView(el, { set: (name, v) => this.changed(name, v), send: (name, v) => this.send(name, v), site: () => this.bands?.() },
-      { pad: PADS[this.path] });
-    for (const env of el.querySelectorAll<HTMLElement>('.envelope:not([data-readonly])'))
-      env.addEventListener('envelope-change', (e) => { const d = (e as CustomEvent).detail; if (d.handle !== null) this.fromEnvelope(d.params, env, String(d.handle)); });
-    // The EQs edit one group at a time: the tabs (or a band's handle) show that group's controls.
-    const tabs = [...el.querySelectorAll<HTMLButtonElement>('[data-band-select] .toggle')];
-    // The card owns its single-choice groups' state: defuss-shadcn's toggle-group, whose click handler runs after the
-    // button's on the group, unpresses a button that is already pressed, so after the card pressed it none was
-    // (found 2026-12-07: a picked crossover band played Both). The click stops at the button. VERIFIED: e2e/docs.ts
-    // clicks the crossover's, the equalizer's and loudness_match's groups and requires the clicked button pressed.
-    for (const t of tabs) t.addEventListener('click', (e) => { e.stopPropagation(); this.selectGroup(t.value); });
-    if (tabs[0]) this.selectGroup(tabs[0].value);
-    if (el.querySelector('[data-points]')) this.pads = bindPoints(el);
+    this.view = bindModuleView(el, { set: (name, v) => this.changed(name, v), send: (name, v) => this.send(name, v), site: () => this.bands?.() });
+    // the module's own figures (its view file, src/ui/<path>.tsx): charts, measured curves, pads
+    this.ready = (VIEWS[this.path]?.() ?? Promise.resolve({} as ViewFile)).then((file) => { if (file.bind) this.view.attach(file.bind); });
     // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
     bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
     for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
@@ -143,16 +113,12 @@ export class ProcessorCard extends Card {
         for (const o of el.querySelectorAll('[data-band-picker] .toggle')) { o.setAttribute('aria-pressed', String(o === t)); o.setAttribute('tabindex', o === t ? '0' : '-1'); }
         this.bands?.();
       });
-    this.syncEnvelope();
-    if (this.path === 'effects/distortion') bindModes(el);
     // The chain pickers of the demos and the key picker restart a running session with the new choice.
     for (const select of el.querySelectorAll<HTMLSelectElement>('[data-chain], [data-shaper], [data-card-key]'))
       select.addEventListener('change', () => { if (this.session) void this.toggle(this.session.mode as 'live' | 'offline', true); });
   }
 
   private bands: (() => void) | null = null;
-  private measuring = 0;
-  private pads: ((params: Record<string, number>) => void) | null = null;
   private readonly view: ModuleViewBinding;
 
   /** Moves a knob to `v`; the knob's change event updates the processor and the views. */
@@ -160,60 +126,6 @@ export class ProcessorCard extends Card {
     this.view.setKnob(name, v);
   }
 
-  /** Shows the group titled `title` of a card with tabs and hides the other tabs' groups; groups without a tab stay. */
-  private selectGroup(title: string): void {
-    const tabs = [...this.el.querySelectorAll('[data-band-select] .toggle')], titles = new Set(tabs.map((t) => t.getAttribute('value')));
-    for (const t of tabs) { const on = t.getAttribute('value') === title; t.setAttribute('aria-pressed', String(on)); t.setAttribute('tabindex', on ? '0' : '-1'); }
-    for (const f of this.el.querySelectorAll<HTMLElement>('fieldset[data-group]')) if (titles.has(f.dataset.group!)) f.hidden = f.dataset.group !== title;
-  }
-
-  /** Draws the card's measured views once the parameters rest for 60 ms, and only the latest request: the module's own
-   * response under a view whose curve, the browser's biquads, differs from it (site/response.ts), and a waveshaper's
-   * transfer curve (site/transfer.ts). */
-  private measureResponse(tries = 20): void {
-    const view = this.el.querySelector<HTMLElement>('[data-measured-response]'), transfer = PADS[this.path] ? null : this.el.querySelector<SVGSVGElement>('svg.dap-transfer'); // a view that binds its curve measures it
-    const shape = this.el.querySelector<HTMLCanvasElement>('canvas[data-shape]');
-    if (!view && !transfer && !shape) return;
-    clearTimeout(this.measuring);
-    this.measuring = setTimeout(async () => {
-      if (view && !view.querySelector('.envelope-svg')) { if (tries > 0) this.measureResponse(tries - 1); return; }
-      const ticket = this.measuring, module = await this.module(), p = this.params();
-      if (view) {
-        // the distortion card's view is its filter's, svf_filter at the filter knobs
-        const response = this.path === 'effects/distortion' ? await measure(await processorAt('filters/svf_filter'), filterParams(p), RATE) : await measure(module, p, RATE);
-        if (ticket === this.measuring) drawResponse(view, response);
-      }
-      if (transfer) {
-        const curve = await measureTransfer(module, this.path === 'effects/distortion' ? moduleParams(p) : p, RATE);
-        if (ticket === this.measuring) drawTransfer(transfer, curve);
-      }
-      if (shape) {
-        if (this.path === 'effects/tape_stop') {
-          const speed = await tapeSpeed(module, p, RATE);
-          if (ticket === this.measuring) series(shape, [speed], 0, 1, null, ['tape speed']);
-        } else if (this.path === 'effects/volume_shaper') {
-          const gain = await shaperCurve(module, p, RATE);
-          if (ticket === this.measuring) series(shape, [gain], 0, 1, null, ['gain']);
-        } else if (this.kind === 'steps') {
-          // the values of the first two seconds, between the range's ends
-          const [values] = await module.render({ sampleRate: RATE, frames: 2 * RATE, params: p });
-          const lo = Math.min(p.from!, p.to!), hi = Math.max(p.from!, p.to!), pad = Math.max(0.5, (hi - lo) * 0.08);
-          if (ticket === this.measuring) series(shape, [values!.filter((_, i) => i % 24 === 0)], lo - pad, hi + pad, null, ['value']);
-        } else if (this.path === 'effects/transient_shaper') {
-          const [x, y] = await transientHit(module, p, RATE);
-          if (ticket === this.measuring) series(shape, [x, y], -48, Math.max(0, ...y), null, ['input', 'output']);
-        } else {
-          // an LFO's first two seconds after its note starts, every 24th sample drawn
-          const start = this.path === 'modulators/synth_lfo' ? 'gate' : 'noteOn';
-          const out = await module.render({ sampleRate: RATE, frames: 2 * RATE, params: p, events: [{ frame: 0, param: start, value: 1 }] });
-          const lines = out.map((c) => c.filter((_, i) => i % 24 === 0));
-          if (ticket === this.measuring) series(shape, lines, Math.min(0, ...lines.map((l) => Math.min(...l))), Math.max(1, ...lines.map((l) => Math.max(...l))), null, ['left', 'right']);
-        }
-      }
-    }, 60) as unknown as number;
-  }
-
-  /** The key of a keyed or follower card: the recording its key picker names. */
   private key(): RecordingName {
     return (this.el.querySelector<HTMLSelectElement>('[data-card-key]')?.value ?? 'groove') as RecordingName;
   }
@@ -239,7 +151,6 @@ export class ProcessorCard extends Card {
   }
 
   private changed(name: string, value: number): void {
-    this.syncEnvelope();
     if (this.session?.mode === 'live') this.control?.(name, value);
     if (this.session?.mode === 'offline') {
       // Render again once the knob rests, and only while this card's render still plays: a timer that fired after
@@ -259,159 +170,6 @@ export class ProcessorCard extends Card {
     else if (value) this.say('Start Live to send events; Render plays a pattern of them.');
   }
 
-  /** Draws the parameters into the card's envelope views, when it has some. */
-  private syncEnvelope(): void {
-    const p = this.params(), env = shadcn()?.envelope;
-    this.pads?.(p);
-    if (!env) return;
-    const el = (suffix = '') => this.el.querySelector<HTMLElement>(`#env-${this.path.replace('/', '-')}${suffix}`);
-    if (FILTER_VIEWS.has(this.path)) {
-      const hz = this.path === 'filters/phaser_filter' ? noteHz(p.cutoff!) : p.cutoff;
-      env.params(el()!, { bands: [{ id: 'f', label: 'Cutoff', type: 'lowpass', frequency: hz, Q: resonanceDb(p.resonance!), slope: 12 }] });
-      // the distortion's filter, while its position is off, still takes its settings but sits dimmed
-      this.el.querySelector('[data-filter-view]')?.toggleAttribute('data-off', p.filterOrder === 0);
-    }
-    switch (this.path) {
-      case 'modulators/interpolator':
-        // one glide: attack is the time, its bend the curve; the rest of the ADSR stays flat at the target
-        env.params(el()!, { attack: Math.max(1e-4, p.time!), decay: 0, sustain: 1, release: 0, attackCurve: p.curve });
-        break;
-      case 'modulators/envelope': {
-        const c = (x: number) => Math.max(-1, Math.min(1, x / 10));
-        env.params(el()!, { delay: p.delay, attack: p.attack, hold: p.hold, decay: p.decay, sustain: p.sustain, release: p.release, attackCurve: c(p.attackPower!), decayCurve: c(-p.decayPower!), releaseCurve: c(-p.releasePower!) });
-        break;
-      }
-      case 'filters/trapezoidal_svf': {
-        const type = SVF_TYPES[p.mode!]!;
-        env.params(el()!, { bands: [{ id: 'f', type, frequency: p.cutoff, Q: cut(type) ? db(p.q!) : p.q, gain: p.gain }] });
-        break;
-      }
-      case 'effects/equalizer':
-        env.params(el()!, { bands: [
-          { id: 'low', label: 'Low', type: p.lowMode ? 'highpass' : 'lowshelf', frequency: noteHz(p.lowCutoff!), gain: p.lowGain, Q: p.lowMode ? db(eqQ(p.lowResonance!)) : eqQ(p.lowResonance!) },
-          { id: 'band', label: 'Band', type: p.bandMode ? 'notch' : 'peaking', frequency: noteHz(p.bandCutoff!), gain: p.bandGain, Q: eqQ(p.bandResonance!) },
-          { id: 'high', label: 'High', type: p.highMode ? 'lowpass' : 'highshelf', frequency: noteHz(p.highCutoff!), gain: p.highGain, Q: p.highMode ? db(eqQ(p.highResonance!)) : eqQ(p.highResonance!) },
-        ] });
-        break;
-      case 'effects/parametric_eq':
-        env.params(el()!, { bands: Array.from({ length: 8 }, (_, k) => {
-          const b = `b${k + 1}`, type = PEQ_TYPES[p[`${b}Type`]!]!, q = p[`${b}Q`]!;
-          return { id: b, label: `Band ${k + 1}`, type, frequency: p[`${b}Frequency`], gain: p[`${b}Gain`], Q: cut(type) ? db(q) : q, slope: 12 * (p[`${b}Slope`]! + 1), on: p[`${b}Type`]! > 0 };
-        }) });
-        break;
-      case 'effects/dynamic_eq': case 'effects/sidechain_eq': {
-        const type = DEQ_TYPES[p.type!]!;
-        // solid: the band at its static gain; dashed: with its whole range applied, the most the dynamics move it
-        env.params(el()!, { bands: [{ id: 'eq', label: 'Static', type, frequency: p.frequency, gain: p.gain, Q: p.q },
-          { id: 'dyn', label: 'Dynamic', type, frequency: p.frequency, gain: p.gain! + p.range!, Q: p.q }] });
-        break;
-      }
-      case 'effects/multiband_compressor': {
-        for (const b of ['low', 'band', 'high']) {
-          const r = p[`${b}UpperRatio`]!;
-          env.params(el(`-${b}`)!, { threshold: p[`${b}UpperThreshold`], ratio: r >= 0.99 ? 100 : 1 / (1 - r), makeup: p[`${b}Gain`], knee: 0 });
-          // the band's whole curve, the lower threshold and ratio included, under the upper handles
-          const s = { up: p[`${b}UpperThreshold`]!, rUp: r, low: p[`${b}LowerThreshold`]!, rLow: p[`${b}LowerRatio`]!, gain: p[`${b}Gain`]! };
-          drawLevels(el(`-${b}`)!, (L) => compressorCurve(L, s));
-        }
-        // the captions name the bands' ranges; the high crossover applied is at least an octave above the low one
-        const low = p.lowCrossover ?? 120, high = Math.max(p.highCrossover ?? 2500, 2 * low);
-        const hz = (f: number) => (f >= 1000 ? `${+(f / 1000).toFixed(2)} kHz` : `${Math.round(f)} Hz`);
-        const ranges: Record<string, string> = { low: `below ${hz(low)}`, band: `${hz(low)} to ${hz(high)}`, high: `above ${hz(high)}` };
-        for (const [b, text] of Object.entries(ranges)) {
-          const range = this.el.querySelector(`#env-${this.path.replace('/', '-')}-${b}`)?.closest('figure')?.querySelector('[data-range-text]');
-          if (range) range.textContent = text;
-        }
-        break;
-      }
-      case 'effects/sidechain_compressor':
-        env.params(el()!, { threshold: p.threshold, ratio: p.ratio, knee: p.knee, makeup: p.makeup, attack: p.attack, release: p.release });
-        break;
-      case 'effects/limiter': {
-        // the input gain moves the curve: out = min(in + gain, ceiling), a threshold of ceiling - gain plus a makeup of gain
-        const gain = p.gain ?? 0;
-        env.params(el()!, { threshold: p.ceiling! - gain, ratio: 100, knee: 0, makeup: gain, release: Math.min(1, p.release!) });
-        break;
-      }
-    }
-    this.measureResponse();
-  }
-
-  /** A handle of one of the card's envelope views moved: the knobs follow, and through them the processor. */
-  private fromEnvelope(params: Record<string, unknown>, view: HTMLElement, handle: string): void {
-    const set = (name: string, v: unknown) => this.setKnob(name, v);
-    const bands = (params.bands ?? []) as { id: string; frequency: number; gain?: number; Q?: number; type: string }[];
-    if (FILTER_VIEWS.has(this.path) && bands[0]) {
-      set('cutoff', this.path === 'filters/phaser_filter' ? hzNote(bands[0].frequency) : bands[0].frequency);
-      if (bands[0].Q !== undefined) set('resonance', dbResonance(bands[0].Q));
-    }
-    switch (this.path) {
-      case 'modulators/interpolator':
-        set('time', params.attack);
-        if (typeof params.attackCurve === 'number') set('curve', params.attackCurve);
-        break;
-      case 'modulators/envelope':
-        for (const k of ['delay', 'attack', 'hold', 'decay', 'sustain', 'release']) set(k, params[k]);
-        if (typeof params.attackCurve === 'number') set('attackPower', 10 * params.attackCurve);
-        if (typeof params.decayCurve === 'number') set('decayPower', -10 * params.decayCurve);
-        if (typeof params.releaseCurve === 'number') set('releasePower', -10 * params.releaseCurve);
-        break;
-      case 'filters/trapezoidal_svf': {
-        const b = bands[0];
-        if (!b) break;
-        set('cutoff', b.frequency);
-        set('gain', b.gain);
-        if (b.Q !== undefined) set('q', cut(b.type) ? undb(b.Q) : b.Q);
-        break;
-      }
-      case 'effects/equalizer': {
-        for (const b of bands) {
-          set(`${b.id}Cutoff`, hzNote(b.frequency));
-          if (b.type !== 'highpass' && b.type !== 'lowpass' && b.type !== 'notch') set(`${b.id}Gain`, b.gain);
-          if (b.Q !== undefined && !shelf(b.type)) set(`${b.id}Resonance`, eqResonance(cut(b.type) ? undb(b.Q) : b.Q));
-        }
-        // the handle names its band and what moved ("high.gain")
-        const tab = ({ low: 'Low', band: 'Mid', high: 'High' } as Record<string, string>)[handle.split('.')[0]!];
-        if (tab) this.selectGroup(tab);
-        break;
-      }
-      case 'effects/parametric_eq': {
-        for (const b of bands) {
-          set(`${b.id}Frequency`, b.frequency);
-          if (b.type === 'peaking' || shelf(b.type)) set(`${b.id}Gain`, b.gain);
-          if (b.Q !== undefined && !shelf(b.type)) set(`${b.id}Q`, cut(b.type) ? undb(b.Q) : b.Q);
-        }
-        const k = /^b([1-8])/.exec(handle)?.[1];
-        if (k) this.selectGroup(`Band ${k}`);
-        break;
-      }
-      case 'effects/dynamic_eq': case 'effects/sidechain_eq': {
-        // the static handle moves frequency, gain and Q; the dynamic one the range (its gain less the static gain),
-        // and frequency and Q, which both curves share
-        const id = handle.split('.')[0], b = bands.find((x) => x.id === id);
-        if (!b) break;
-        set('frequency', b.frequency);
-        if (id === 'dyn') set('range', b.gain! - this.params().gain!);
-        else set('gain', b.gain);
-        if (b.type === 'peaking') set('q', b.Q);
-        this.selectGroup(id === 'dyn' ? 'Dynamics' : 'Band');
-        break;
-      }
-      case 'effects/multiband_compressor': {
-        const b = /-(low|band|high)$/.exec(view.id)?.[1];
-        if (!b) break;
-        set(`${b}UpperThreshold`, params.threshold);
-        if (typeof params.ratio === 'number') set(`${b}UpperRatio`, params.ratio >= 100 ? 1 : 1 - 1 / params.ratio);
-        break;
-      }
-      case 'effects/sidechain_compressor':
-        for (const k of ['threshold', 'ratio', 'knee', 'makeup', 'attack', 'release']) set(k, params[k]);
-        break;
-      case 'effects/limiter':
-        if (typeof params.threshold === 'number') set('ceiling', params.threshold + (this.params().gain ?? 0));
-        break;
-    }
-  }
 
   protected override generates(): boolean {
     return this.kind === 'generator' || this.kind === 'pitch' || this.kind === 'events' || this.kind === 'value' || this.kind === 'steps' || this.kind === 'mix';

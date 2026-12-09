@@ -27,11 +27,23 @@ export interface ModuleViewBinding {
   setValue(name: string, value: number): void;
   /** Redraws what depends on the parameters: the pads and the controls shown for one value of another. */
   refresh(): void;
+  /** Shows the controls group titled `title` of a view with tabs (data-band-select) and hides the other tabs' groups. */
+  select(title: string): void;
+  /** Binds a module's own figures loaded after the view (its view file's `bind`) and draws them at the parameters. */
+  attach(pad: NonNullable<BindOptions['pad']>): void;
+}
+
+/** What a module's own binder gets besides the root and the setter. */
+export interface ViewContext {
+  /** Shows a tabbed group of controls (an EQ's band whose handle moved). */
+  select(title: string): void;
+  /** The parameter values the controls show now. */
+  params(): Record<string, number>;
 }
 
 export interface BindOptions {
-  /** A module's own pad (its view file's `bind`, such as the formant filter's vowel pad). */
-  pad?: (root: HTMLElement, set: SetParam) => (params: Record<string, number>) => void;
+  /** A module's own figures (its view file's `bind`: the formant filter's vowel pad, an EQ's chart). */
+  pad?: (root: HTMLElement, set: SetParam, view: ViewContext) => (params: Record<string, number>) => void;
 }
 
 /** defuss-shadcn's runtime, which draws the knobs (a peer of the views). */
@@ -63,6 +75,15 @@ export function bindModuleView(root: HTMLElement, host: ModuleHost, options: Bin
       if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = v !== 0;
       else input.value = String(v);
       input.dispatchEvent(new Event(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input'));
+    },
+    select(title) {
+      const tabs = [...root.querySelectorAll('[data-band-select] .toggle')], titles = new Set(tabs.map((t) => t.getAttribute('value')));
+      for (const t of tabs) { const on = t.getAttribute('value') === title; t.setAttribute('aria-pressed', String(on)); t.setAttribute('tabindex', on ? '0' : '-1'); }
+      for (const f of root.querySelectorAll<HTMLElement>('fieldset[data-group]')) if (titles.has(f.dataset.group!)) f.hidden = f.dataset.group !== title;
+    },
+    attach(pad) {
+      pads.push(pad(root, set, { select: (title) => binding.select(title), params: () => binding.params() }));
+      binding.refresh();
     },
     refresh() {
       const p = binding.params();
@@ -98,7 +119,13 @@ export function bindModuleView(root: HTMLElement, host: ModuleHost, options: Bin
     pads.push(bindSteps(root, set));
     for (const f of root.querySelectorAll<HTMLElement>('fieldset[data-group="Steps"]')) f.hidden = true;
   }
-  if (options.pad) pads.push(options.pad(root, set));
+  // The tabbed views edit one group at a time. The view owns its single-choice groups' state: defuss-shadcn's
+  // toggle-group, whose click handler runs after the button's, unpresses a button already pressed, so the click stops
+  // at the button (found 2026-12-07; e2e/docs.ts clicks the equalizer's tabs and requires the clicked one pressed).
+  const tabs = [...root.querySelectorAll<HTMLButtonElement>('[data-band-select] .toggle')];
+  for (const t of tabs) t.addEventListener('click', (e) => { e.stopPropagation(); binding.select(t.value); });
+  if (tabs[0]) binding.select(tabs[0].value);
+  if (options.pad) pads.push(options.pad(root, set, { select: (title) => binding.select(title), params: () => binding.params() }));
   binding.refresh();
   return binding;
 }

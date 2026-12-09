@@ -1,0 +1,5 @@
+/** The sample_source view: its controls only, from its spec (controls.tsx); the module has no figure of its own.
+ * VERIFIED: e2e/docs.ts runs its card. */
+import { sampleSource } from '../../producers/sample_source.ts';
+
+export const processor = sampleSource;

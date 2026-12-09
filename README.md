@@ -432,11 +432,12 @@ The channels are copied on the main thread and their buffers transferred, so the
 `defuss-audio-processors/ui/*` exports the controls the docs site shows for each module, as [defuss](https://www.npmjs.com/package/defuss) TSX components, so an app can show a module the way its card does. They need the optional peer dependencies `defuss` (3.4.9) and `defuss-query` (0.2.0) to render, and the styles and scripts of `defuss-shadcn` (0.10.2) to look and behave like the site. The processors themselves need none of them.
 
 - `ui/module-view`: `ModuleView({ spec, id, power, match, pair, extras })`, the routing row (on and Gain compensation), the screens and the controls of a module.
-- `ui/bind`: `bindModuleView(root, host)` wires the rendered view to a host with `set(name, value)` and `send(name, value)`, which plays the module where the app runs it.
+- `ui/bind`: `bindModuleView(root, host)` wires the rendered view to a host with `set(name, value)` and `send(name, value)`, which plays the module where the app runs it; `attach(bind)` adds a module's own figures, and tabbed views show one group of controls at a time.
 - `ui/pads`: the XY pad (`XYPad`, `bindXYPad`: any two parameters over their ranges, corner labels that can follow other parameters) and the step grid (`Steps`, `bindSteps`).
 - `ui/draw`: the screens' spectrum, waveform, series and heat map drawing.
-- `ui/<group>/<module>`: a module's own view, tied to its processor (`processor`), with its figures (`Figures`) and their binder (`bind`): `ui/filters/formant_filter` (the vowel on the XY pad), `ui/effects/reverb` (its input filter and damping shelves on a filter chart that sets the knobs), `ui/effects/adaa_saturate` (its transfer curve, measured through the module) and `ui/utilities/mixer` (its controls only).
-- `ui/transfer` and `ui/units`: the transfer-curve measurement and drawing, and the unit conversions (MIDI notes and Hz, dB) the views use.
+- `ui/<group>/<module>`: every module's and tool's view, one file each, tied to its processor (`processor`) or its tool's entry (`tool`), with its figures (`Figures`) and their binder (`bind`) where it has some, and a tool's own controls (`Controls`). The EQs and dynamics draw their charts and set the knobs from their handles, the Vital filters and EQs measure their own response, the waveshapers their transfer curve, and the shaped effects, LFOs and producers render their curves through the module; a module without a figure exports only its processor.
+- `ui/views`: `VIEWS`, every view file by its export path, each a loader, so an app imports only the views (and with them the modules) it shows.
+- `ui/charts`: the shared figure binders (`onDrag`, `chart`, `measured`, `transferCurve`, `shape`); `ui/transfer`, `ui/response`, `ui/previews`, `ui/curves` and `ui/points`: the measurements and drawings they use; `ui/units`: the unit conversions (MIDI notes and Hz, dB).
 
 ```ts
 import { renderSync, renderToString } from 'defuss/server';
@@ -448,7 +449,7 @@ const el = renderSync(ModuleView({ spec: formantFilter.spec, id: 'formant', powe
 const html = renderToString(el); // static markup; in the page, bindModuleView(root, host) gives it behaviour
 ```
 
-Components return markup only, and the binders add the behaviour, because the docs site renders the views at build time and morphs them into the page, and a morph does not run defuss's mount hooks. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer and renders the formant filter's view there with one control per shown parameter and no input picker; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges.
+Components return markup only, and the binders add the behaviour, because the docs site renders the views at build time and morphs them into the page, and a morph does not run defuss's mount hooks. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer, renders the formant filter's view there with one control per shown parameter and no input picker, and loads all 74 view files, each naming its module or tool; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges; the docs site renders every card from these views, equal to its markup before them.
 
 ## C cores for glue code
 

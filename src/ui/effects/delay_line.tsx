@@ -1,0 +1,5 @@
+/** The delay_line view: its controls only, from its spec (controls.tsx); the module has no figure of its own.
+ * VERIFIED: e2e/docs.ts runs its card. */
+import { delayLine } from '../../effects/delay_line.ts';
+
+export const processor = delayLine;

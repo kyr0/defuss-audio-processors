@@ -41,6 +41,8 @@ export abstract class Card {
   readonly liveButton: HTMLButtonElement;
   readonly offlineButton: HTMLButtonElement;
   session: Session | null = null;
+  /** Resolves once the card's figures are bound (a module's view file loads on demand, src/ui/views.ts). */
+  ready: Promise<void> = Promise.resolve();
   /** The header's place for the Live and Render buttons while the card plays, and the in screen's while it does not. */
   private readonly actions: HTMLElement;
   private readonly idleSlot: HTMLElement | null;

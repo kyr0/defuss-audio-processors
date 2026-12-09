@@ -1,0 +1,5 @@
+/** The iir_halfband_decimator view: its controls only, from its spec (controls.tsx); the module has no figure of its own.
+ * VERIFIED: e2e/docs.ts runs its card. */
+import { iirHalfbandDecimator } from '../../filters/iir_halfband_decimator.ts';
+
+export const processor = iirHalfbandDecimator;

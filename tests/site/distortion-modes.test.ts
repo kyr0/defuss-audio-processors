@@ -2,7 +2,7 @@
 // drive through driveFor; these renders check that each knob means what its unit says.
 import { describe, expect, test } from 'bun:test';
 import { distortion } from '../../src/effects/distortion.ts';
-import { driveFor, MODES } from '../../site/distortion-modes.ts';
+import { driveFor, MODES } from '../../src/ui/distortion-modes.ts';
 
 const SR = 48000;
 const ramp = (n: number, from = -1, to = 1) => Float32Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1));
