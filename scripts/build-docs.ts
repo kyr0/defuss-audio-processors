@@ -154,6 +154,8 @@ const html = readFileSync(join(root, 'site/index.html'), 'utf8')
 writeFileSync(join(out, 'index.html'), html);
 cpSync(join(root, 'site/site.css'), join(out, 'site.css'));
 cpSync(join(root, 'site/coi.js'), join(out, 'coi.js'));
+// GitHub Pages' custom domain (audio-processors.defuss.org): the build empties docs/, so the domain file comes from site/
+cpSync(join(root, 'site/CNAME'), join(out, 'CNAME'));
 // GitHub Pages runs Jekyll unless told not to; the site needs none of it.
 writeFileSync(join(out, '.nojekyll'), '');
 
