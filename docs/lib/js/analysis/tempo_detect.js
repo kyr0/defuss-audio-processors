@@ -1,4 +1,4 @@
-import { l as load$1 } from '../offline-CaLPeepB.js';
+import { l as load$1 } from '../offline-Crq_LDG7.js';
 import '../spec-Bbv9TSF_.js';
 
 const wasm = new URL("../../wasm/analysis/tempo_detect.wasm", import.meta.url);

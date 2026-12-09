@@ -358,10 +358,13 @@
     "@types/bun": "1.4.5",
     "defuss": "3.4.9",
     "defuss-dom-router": "0.1.1",
+    "defuss-dson": "1.5.1",
     "defuss-lexicalsearch": "0.4.0",
     "defuss-query": "0.2.0",
     "defuss-search": "0.5.0",
     "defuss-shadcn": "0.10.2",
+    "defuss-storage": "0.4.1",
+    "defuss-store": "0.1.0",
     "defuss-vectorsearch": "0.4.0",
     "happy-dom": "20.14.6",
     "lucide": "1.88.0",
@@ -375,7 +378,10 @@
   "peerDependencies": {
     "defuss": "3.4.9",
     "defuss-query": "0.2.0",
-    "defuss-shadcn": "0.10.2"
+    "defuss-shadcn": "0.10.2",
+    "defuss-dson": "1.5.1",
+    "defuss-storage": "0.4.1",
+    "defuss-store": "0.1.0"
   },
   "peerDependenciesMeta": {
     "defuss": {
@@ -385,6 +391,15 @@
       "optional": true
     },
     "defuss-shadcn": {
+      "optional": true
+    },
+    "defuss-dson": {
+      "optional": true
+    },
+    "defuss-storage": {
+      "optional": true
+    },
+    "defuss-store": {
       "optional": true
     }
   }

@@ -1,7 +1,7 @@
-import { defineProcessor } from '../index.js';
+import { d as defineProcessor } from '../processor-Bsh1TmjY.js';
+import '../offline-Crq_LDG7.js';
 import '../spec-Bbv9TSF_.js';
-import '../offline-CaLPeepB.js';
-import '../rings-e2b4-8gI.js';
+import '../rings-Bq_Xbm7o.js';
 
 const slot = (k) => ({ name: `in${k}`, default: k === 1 ? 2 : 0, min: 0, max: 2, values: ["off", "mono", "stereo"] });
 const mixer = defineProcessor({

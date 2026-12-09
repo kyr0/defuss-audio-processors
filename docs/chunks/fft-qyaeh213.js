@@ -1,1 +1,0 @@
-import{t}from"./app-zptfrnpf.js";import{p}from"./app-ktj4yeh2.js";import{create as i}from"defuss-audio-processors/analysis/fft";var s=i,c=({id:e})=>t(p,{id:e,name:"size",title:"size",options:["512","1024","2048","4096","8192"].map((o)=>[o,o]),selected:"2048"},void 0,!1,void 0,this);export{c as Controls,s as tool};

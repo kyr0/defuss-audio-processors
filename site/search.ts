@@ -15,7 +15,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** One result row: the picture, the name, the section and the start of the sentence. */
 export function itemMarkup(d: SearchDoc): string {
   const sentence = d.text.length > 110 ? `${d.text.slice(0, 107).replace(/\s+\S*$/, '')}…` : d.text;
-  return `<button class="command-item dap-search-item" type="button" data-href="#/${esc(d.id)}">${d.icon}<span class="dap-search-text"><b>${esc(d.title)}</b><small>${esc(d.section || 'Section')} · ${esc(sentence)}</small></span></button>`;
+  return `<button class="command-item dap-search-item" type="button" data-href="#/${esc(d.id)}">${d.icon}<span class="dap-search-text"><b>${esc(d.title)}</b><small>${esc(d.section || 'Section')}: ${esc(sentence)}</small></span></button>`;
 }
 
 /** The list for the ids in order: the sections first while nothing is typed. */

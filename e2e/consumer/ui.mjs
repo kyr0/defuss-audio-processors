@@ -9,10 +9,25 @@ import { ModuleView } from 'defuss-audio-processors/ui/module-view';
 import { Figures, processor } from 'defuss-audio-processors/ui/filters/formant_filter';
 import { HIDDEN } from 'defuss-audio-processors/ui/config';
 import { VIEWS } from 'defuss-audio-processors/ui/views';
+import { createMemoryStorage } from 'defuss-storage';
 
-const globals = getBrowserGlobals(), host = globals.document.createElement('div');
+// every patch component, as an app such as a DAW imports it (plans/2026-12-09_02-10_patch-components-param-cables.md R4)
+const patch = Object.fromEntries(await Promise.all(['model', 'route', 'engine', 'windows', 'editor', 'format', 'store', 'devices', 'patch']
+  .map(async (n) => [n, await import(`defuss-audio-processors/ui/patch/${n}`)])));
+const { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, paramCable, patchNode } = patch.model;
+const doc = {
+  schemaVersion: 1, id: 'p', title: 'Consumer', groups: [],
+  nodes: [patchNode('input', INPUT, 'Input', 0, 0, INPUT_PORTS, {}, true), patchNode('fx', 'effects/chorus', 'Chorus', 200, 0, modulePorts('effect')), patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 200, modulePorts('modulator')), patchNode('output', OUTPUT, 'Output', 400, 0, OUTPUT_PORTS, {}, true)],
+  edges: [audioCable('a', 'input', 'fx'), audioCable('b', 'fx', 'output'), paramCable('c', 'lfo', 'fx', [{ param: 'mix', amount: 0.25 }])],
+};
+
+const globals = getBrowserGlobals(), host = globals.document.createElement('div'), editorHost = globals.document.createElement('div');
 renderSync(ModuleView({ spec: formantFilter.spec, id: 'formant', power: true, match: true, pair: true, extras: Figures() }), host, { browserGlobals: globals });
 const html = [...host.childNodes].map((n) => renderToString(n)).join('');
+renderSync(patch.patch.PatchEditorView({ id: 'rig', title: 'Consumer rig' }), editorHost, { browserGlobals: globals });
+const editorHtml = [...editorHost.childNodes].map((n) => renderToString(n)).join('');
+const store = patch.store.patchStore(createMemoryStorage());
+await store.save('Consumer rig', doc);
 const shown = formantFilter.spec.params.filter((p) => !HIDDEN[formantFilter.spec.name]?.includes(p.name)).map((p) => p.name);
 const params = [...html.matchAll(/data-param="([^"]+)"/g)].map((m) => m[1]);
 console.log(JSON.stringify({
@@ -25,4 +40,11 @@ console.log(JSON.stringify({
   // every module's and tool's view file loads from the installed package and names its module or tool
   views: Object.keys(VIEWS).length,
   unnamed: (await Promise.all(Object.entries(VIEWS).map(async ([path, load]) => { const v = await load(); return v.processor || v.tool ? null : path; }))).filter(Boolean),
+  patch: {
+    modules: Object.keys(patch).length,
+    // the editor's markup: the workflow canvas, Play, the palette and the patches panel
+    editor: /class="workflow"/.test(editorHtml) && /data-rig-play/.test(editorHtml) && /data-workflow-outlet="palette"/.test(editorHtml) && /data-patch-save/.test(editorHtml),
+    roundTrip: JSON.stringify(patch.format.readPatch(patch.format.writePatch('x', doc)).doc) === JSON.stringify(doc),
+    saved: (await store.list()).map((p) => p.name).join() === 'Consumer rig' && (await store.open('Consumer rig')).doc.edges[2].data.targets[0].amount === 0.25,
+  },
 }));

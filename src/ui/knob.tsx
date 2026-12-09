@@ -3,6 +3,7 @@
  * its scale and readout chosen from the parameter's unit and range (moved from site/catalog.ts on 2026-12-08,
  * plans/2026-12-08_21-49_hero-rig-workflow.md P1).
  * VERIFIED: the migration check of that plan rendered every card's knobs equal to the old string builder's. */
+import type { ParamRange } from '../modulation.ts';
 import type { ParamSpec } from '../spec.ts';
 import { INTEGER } from './config.ts';
 
@@ -26,6 +27,13 @@ export function knobStyle(p: ParamSpec, integer = INTEGER.has(p.name)): { scale:
   }
   if (p.min === 0 && p.max === 1) return { scale: 'linear', format: 'percent', unit: '', step };
   return { scale: span ? 'exponential' : 'linear', format: 'number', unit: '', step, origin };
+}
+
+/** A parameter's range in its knob's scale, for Live.modulate: a cable then moves the knob, not the raw value. */
+export function paramRange(p: ParamSpec): ParamRange {
+  const s = knobStyle(p);
+  const scale = s.scale === 'exponential' ? { kind: 'exponential' as const } : s.scale === 'power' ? { kind: 'power' as const, exponent: s.exponent! } : { kind: 'linear' as const };
+  return { min: p.min, max: p.max, scale };
 }
 
 /** A parameter's name as a label: "lowGain" reads "low gain". */

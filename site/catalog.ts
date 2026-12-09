@@ -11,6 +11,7 @@ import { controls as moduleControls } from 'defuss-audio-processors/ui/controls'
 import { Knob } from 'defuss-audio-processors/ui/knob';
 import { ModuleView } from 'defuss-audio-processors/ui/module-view';
 import { VIEWS, type ViewFile } from 'defuss-audio-processors/ui/views';
+import type { PatchModule } from 'defuss-audio-processors/ui/patch/model';
 import { html } from './ssr.ts';
 import { highlighter } from './highlight.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
@@ -233,18 +234,21 @@ const channels = (card: Card) => { const spec = card.processor?.spec; return spe
 /** Words a module's name spells in capitals. */
 const ACRONYMS = new Set(['svf', 'dc', 'eq', 'fir', 'iir', 'lfo', 'adaa']);
 /** Names the rig shows instead of the module's (the request's words). */
-const RIG_LABELS: Record<string, string> = { 'effects/adaa_saturate': 'Saturator' };
+const RIG_LABELS: Record<string, string> = { 'effects/adaa_saturate': 'Saturator', 'modulators/synth_lfo': 'LFO', 'modulators/random_lfo': 'Random LFO' };
 /** Modules whose card plays glue around them (site/demos.ts), so the module alone is not what its card shows. */
 const RIG_SKIP = new Set(['effects/distortion', 'filters/upsampler']);
+/** The modulators that run on their own (no notes or triggers needed): the LFOs, the step gate and the envelope
+ * follower, the sources of the rig's parameter cables (requested 2026-12-09). */
+const RIG_MODULATORS = new Set(['modulators/synth_lfo', 'modulators/random_lfo', 'modulators/step_gate', 'modulators/envelope_follower']);
 
-/** The modules the hero's rig offers (site/rig/model.ts RigModule): the audio effects and filters, the keyed effects
- * with their key input, and the mixer. */
-export function rigModules(cards: readonly Card[]): { path: string; label: string; group: string; kind: 'effect' | 'keyed' | 'mix'; icon: string }[] {
-  return cards.filter((c) => (c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)).map((c) => ({
+/** The modules the hero's rig offers (src/ui/patch/model.ts PatchModule): the audio effects and filters, the keyed
+ * effects with their key input, the mixer, and the free-running modulators. */
+export function rigModules(cards: readonly Card[]): PatchModule[] {
+  return cards.filter((c) => ((c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)) || RIG_MODULATORS.has(c.path)).map((c) => ({
     path: c.path,
     label: RIG_LABELS[c.path] ?? c.name.split('_').map((w, k) => (ACRONYMS.has(w) ? w.toUpperCase() : k ? w : w[0]!.toUpperCase() + w.slice(1))).join(' '),
     group: GROUPS.find((g) => g.id === c.group)!.title,
-    kind: c.kind as 'effect' | 'keyed' | 'mix',
+    kind: c.kind as PatchModule['kind'],
     icon: icon(MODULE_ICONS[c.path] ?? '', 'dap-rig-icon'),
   }));
 }
@@ -283,7 +287,7 @@ export function renderBrowser(cards: Card[]): { browser: string; index: string }
   const groups = GROUPS.map((g) => ({ ...g, list: cards.filter((c) => c.group === g.id) })).filter((g) => g.list.length);
   // A section card is one link through its See all button, which covers the card; its badges, links themselves, lie
   // above that cover and open their module (requested 2026-12-06). A link inside a link is not valid HTML.
-  const home = `<div class="dap-sections">${groups.map((g) => `<div class="card dap-section-card">${sectionIcon(g.id)}<div class="dap-section-text"><div class="dap-section-top"><span class="dap-eyebrow">// ${g.id} · ${g.list.length}</span><a class="btn dap-see-all" data-size="sm" href="#/${g.id}" data-router-link aria-label="See all ${g.title}">See all ${ICON('arrow-right')}</a></div><span class="dap-section-title">${g.title}</span><span class="dap-section-blurb">${esc(g.blurb)}</span><nav class="dap-chips" aria-label="${g.title}">${g.list.map((c) => `<a class="badge" data-variant="secondary" href="#/${c.path}" data-router-link>${c.name}</a>`).join('')}</nav></div></div>`).join('')}</div>`;
+  const home = `<div class="dap-sections">${groups.map((g) => `<div class="card dap-section-card">${sectionIcon(g.id)}<div class="dap-section-text"><div class="dap-section-top"><span class="dap-eyebrow">// ${g.id}, ${g.list.length}</span><a class="btn dap-see-all" data-size="sm" href="#/${g.id}" data-router-link aria-label="See all ${g.title}">See all ${ICON('arrow-right')}</a></div><span class="dap-section-title">${g.title}</span><span class="dap-section-blurb">${esc(g.blurb)}</span><nav class="dap-chips" aria-label="${g.title}">${g.list.map((c) => `<a class="badge" data-variant="secondary" href="#/${c.path}" data-router-link>${c.name}</a>`).join('')}</nav></div></div>`).join('')}</div>`;
   const view = (key: string, title: string, back: string, html: string) => `<template data-view="${key}" data-title="${esc(title)}" data-back="${back}">${html}</template>`;
   const templates = [
     view('', 'Modules', '', home),

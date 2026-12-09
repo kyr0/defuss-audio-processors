@@ -8,7 +8,9 @@
 // VERIFIED: two builds on one machine write identical bytes; make e2e rebuilds into tmp/ and fails when docs/ differs.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { PatchEditorView } from '../src/ui/patch/patch.tsx';
 import { catalog, GROUPS, renderBrowser, rigModules } from '../site/catalog.ts';
+import { html as ssr } from '../site/ssr.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from '../site/icons.ts';
 import { searchDocuments } from '../site/search-docs.ts';
 import { highlighter } from '../site/highlight.ts';
@@ -97,11 +99,13 @@ writeFileSync(join(out, 'vendor/fonts.css'), fontsCss);
 const uiSource: import('bun').BunPlugin = {
   name: 'ui-source',
   setup(build) {
-    // a view's import of its module (../../filters/formant_filter.ts) is the published module, not a second copy
+    // a view's import of its module (../../filters/formant_filter.ts) is the published module, not a second copy; an
+    // import of the core (../../live.ts, the patch engine's) is the package's root, which exports it
     build.onResolve({ filter: /^\.\.?\// }, ({ path, importer }) => {
       const ui = join(root, 'src/ui'), target = join(importer, '..', path);
       if (!importer.startsWith(ui) || target.startsWith(ui) || !target.startsWith(join(root, 'src'))) return undefined;
-      return { path: `defuss-audio-processors/${target.slice(join(root, 'src').length + 1).replace(/\.ts$/, '')}`, external: true };
+      const sub = target.slice(join(root, 'src').length + 1).replace(/\.ts$/, '');
+      return { path: GROUP_DIRS.includes(sub.split('/')[0]!) ? `defuss-audio-processors/${sub}` : 'defuss-audio-processors', external: true };
     });
     build.onResolve({ filter: /^defuss-audio-processors\/ui\// }, ({ path }) => {
       const base = join(root, 'src', path.slice('defuss-audio-processors/'.length));
@@ -157,7 +161,9 @@ const html = readFileSync(join(root, 'site/index.html'), 'utf8')
   .replace('<!--FACTS-->', facts)
   .replace('<!--INSTALL-->', (await highlighter())('bun add defuss-audio-processors', 'shellscript'))
   .replace('<!--SECTIONS-->', browser)
-  // the hero rig's palette (site/rig): JSON in a script element, with < escaped so no text in it can close the element
+  // the hero rig (site/rig): the library's patch editor, and its palette as JSON in a script element, with < escaped so
+  // no text in it can close the element
+  .replace('<!--RIG-->', ssr(PatchEditorView({ id: 'dap-rig', title: 'Guitar rig', hint: 'Play runs the rig on your default input; pick a recording at the input to play without one. Double-click a module, or press Details, for its controls; drag from a port to cable, from an LFO\'s mod out to a module\'s params to modulate it.' })))
   .replace('<!--RIG_MODULES-->', JSON.stringify(rigModules(cards)).replaceAll('<', '\\u003c'));
 writeFileSync(join(out, 'index.html'), html);
 cpSync(join(root, 'site/site.css'), join(out, 'site.css'));

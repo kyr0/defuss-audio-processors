@@ -29,33 +29,19 @@
   <section class="dap-hero" aria-labelledby="dap-title">
     <div class="shader" data-variant="background" data-effect="warp" data-colors="var(--background) var(--primary) var(--dap-magenta) var(--background)" data-speed="0.25" data-fps="30" aria-hidden="true"></div>
     <div class="dap-hero-copy">
-      <span class="dap-tag"><i data-lucide="zap" aria-hidden="true"></i> C programs · WebAssembly ported · multicore</span>
+      <span class="dap-tag"><i data-lucide="zap" aria-hidden="true"></i> C programs, WebAssembly ported, multicore</span>
       <h1 id="dap-title">Run every
         <span class="text-rotate"><span><span>effect</span><span>filter</span><span>modulator</span><span>producer</span><span>utility</span><span>analyzer</span></span></span><br /><em>live</em> in your browser.</h1>
       <svg class="dap-wave" viewBox="0 0 540 28" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 14 C 47 -4, 92 32, 137 14 S 227 -4, 272 14 S 362 32, 407 14 S 497 -4, 538 14" /><path pathLength="1" d="M2 14 C 47 32, 92 -4, 137 14 S 227 32, 272 14 S 362 -4, 407 14 S 497 32, 538 14" /></svg>
-      <p class="dap-lede">Single-purpose audio processors — originally written in C — ported to WebAssembly and optimized for multicore top-speed. Each demo below runs one module two ways: <b>live</b>, in an AudioWorklet using lock-free audio ring buffers, and <b>offline</b>, rendering the whole recording to WAV — faster than realtime.</p>
+      <p class="dap-lede">Single-purpose audio processors, originally written in C and ported to WebAssembly and optimized for multicore top-speed. Each demo below runs one module two ways: <b>live</b>, in an AudioWorklet using lock-free audio ring buffers, and <b>offline</b>, rendering the whole recording to WAV, faster than realtime.</p>
       <div class="dap-cta">
         <span class="dap-install"><code><!--INSTALL--></code><button class="btn" data-variant="ghost" data-size="sm" type="button" data-copy="bun add defuss-audio-processors" aria-label="Copy the install command"><i data-lucide="copy" aria-hidden="true"></i> <span data-copy-label aria-live="polite">Copy</span></button></span>
         <a class="btn" data-size="lg" href="#modules" data-scroll-modules>Try a module <i data-lucide="arrow-right" aria-hidden="true"></i></a>
       </div>
       <ul class="dap-facts"><!--FACTS--></ul>
     </div>
-    <div class="dap-rig" id="dap-rig" role="region" aria-labelledby="dap-rig-title">
-      <div class="dap-rig-bar">
-        <h2 class="dap-rig-title" id="dap-rig-title">Guitar rig</h2>
-        <button class="btn" data-size="sm" type="button" data-rig-play aria-pressed="false"><i data-lucide="play" aria-hidden="true"></i> <span>Play</span></button>
-        <button class="btn" data-variant="outline" data-size="sm" type="button" popovertarget="dap-rig-palette" data-rig-add><i data-lucide="plus" aria-hidden="true"></i> Add module</button>
-        <span class="dap-rig-tools">
-          <button class="btn" data-variant="ghost" data-size="icon" type="button" data-workflow-for="dap-rig-flow" data-workflow-action="undo" aria-label="Undo" title="Undo"><i data-lucide="undo-2" aria-hidden="true"></i></button>
-          <button class="btn" data-variant="ghost" data-size="icon" type="button" data-workflow-for="dap-rig-flow" data-workflow-action="redo" aria-label="Redo" title="Redo"><i data-lucide="redo-2" aria-hidden="true"></i></button>
-          <button class="btn" data-variant="ghost" data-size="icon" type="button" data-workflow-for="dap-rig-flow" data-workflow-action="fit" aria-label="Fit the rig into view" title="Fit the rig into view"><i data-lucide="scan" aria-hidden="true"></i></button>
-        </span>
-      </div>
-      <div class="workflow" id="dap-rig-flow" aria-label="Guitar rig: the input, the modules and the output" data-minimap="none" data-controls="none"></div>
-      <p class="dap-rig-status" data-rig-status aria-live="polite">Play runs the rig on your default input; pick a recording at the input to play without one. Double-click a module, or press Details, for its controls; drag from a port to cable.</p>
-      <aside class="dap-rig-palette" id="dap-rig-palette" popover data-workflow-for="dap-rig-flow" data-workflow-outlet="palette" data-workflow-types="effects/* filters/* utilities/*" aria-label="Add a module"></aside>
-      <script type="application/json" id="dap-rig-modules"><!--RIG_MODULES--></script>
-    </div>
+    <!--RIG-->
+    <script type="application/json" id="dap-rig-modules"><!--RIG_MODULES--></script>
   </section>
   <section class="dap-transport" aria-label="Input and output">
     <div class="dap-transport-inner">

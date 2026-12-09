@@ -142,6 +142,39 @@ async function graphChain(context, saturate, svf) {
   return { ...counts, dropped: source.lost, underrunFrames: lostAfterStart, rms, closed };
 }
 
+// Live.modulate: a constant control signal of 1, bridged from the graph into a ring, opens a 200 Hz lowpass on noise
+// by its knob's whole turn (to 20 kHz), so more of the noise passes; ending the modulation closes it again.
+async function modulation(context, svf) {
+  const buffer = new AudioBuffer({ length: 48000, numberOfChannels: 2, sampleRate: context.sampleRate });
+  for (const c of [0, 1]) buffer.getChannelData(c).set(noise(48000, 3 + c));
+  const src = new AudioBufferSourceNode(context, { buffer, loop: true });
+  const input = await graphInput(context, { channels: 2 });
+  const filter = await svf.live(context, { input: input.rings, params: { mode: 0, cutoff: 200, q: 0.7 } });
+  const sink = await graphOutput(context, { rings: filter.output });
+  const analyser = new AnalyserNode(context, { fftSize: 4096 });
+  src.connect(input.node);
+  sink.node.connect(analyser);
+  src.start();
+  const level = async () => {
+    await sleep(500);
+    const b = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(b);
+    return Math.sqrt(b.reduce((e, v) => e + v * v, 0) / b.length);
+  };
+  const closed = await level();
+  const control = new ConstantSourceNode(context, { offset: 1 }), mod = await graphInput(context, { channels: 1 });
+  control.connect(mod.node);
+  control.start();
+  filter.modulate('cutoff', mod.rings[0], { min: 20, max: 20000, scale: { kind: 'exponential' } });
+  const open = await level();
+  filter.modulate('cutoff', null);
+  const after = await level();
+  for (const n of [input, filter, sink, mod]) n.close();
+  src.stop();
+  control.stop();
+  return { closed, open, after };
+}
+
 try {
   if (!crossOriginIsolated) throw new Error('page is not cross-origin isolated');
   const context = new AudioContext({ sampleRate: SR });
@@ -182,6 +215,7 @@ try {
   fft.forward();
   const roundTrip = Math.max(...fft.inverse().map((v, i) => Math.abs(v / 512 - original[i])));
   const chain = await graphChain(context, byName.adaa_saturate, byName.trapezoidal_svf);
+  const modulated = await modulation(context, byName.trapezoidal_svf);
   await context.close();
   // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
   const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
@@ -215,7 +249,7 @@ try {
   for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
   const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
   const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

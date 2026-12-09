@@ -1,0 +1,115 @@
+import { l as load, a as capacitySeconds, r as render } from './offline-Crq_LDG7.js';
+import { b as audioRings, c as controlRing, s as statusBuffer, D as DSP, C as Control, d as CLOSED, G as GRAPH_INPUT, e as GRAPH_OUTPUT } from './rings-Bq_Xbm7o.js';
+import { p as paramId } from './spec-Bbv9TSF_.js';
+
+const installed = /* @__PURE__ */ new WeakMap();
+function install(context) {
+  let done = installed.get(context);
+  if (!done) {
+    if (typeof SharedArrayBuffer === "undefined" || globalThis.crossOriginIsolated === false)
+      return Promise.reject(new Error("live processing needs a cross-origin-isolated page (COOP + COEP headers)"));
+    done = context.audioWorklet.addModule(new URL("./worklet.js", import.meta.url));
+    installed.set(context, done);
+    done.catch(() => installed.delete(context));
+  }
+  return done;
+}
+async function live(spec, context, options = {}) {
+  const channels = options.channels ?? 2;
+  const inputs = spec.inputs ?? channels;
+  const outputs = spec.outputs ?? channels;
+  const input = options.input ?? (inputs ? audioRings(inputs, options.frames) : []);
+  const output = options.output ?? audioRings(outputs, options.frames);
+  if (input.length !== inputs || output.length !== outputs)
+    throw new RangeError(`${spec.name}: needs ${inputs} input and ${outputs} output ring(s)`);
+  const params = Object.entries(options.params ?? {}).map(([n, v]) => [paramId(spec, n, v), v]);
+  const [module] = await Promise.all([load(spec), install(context)]);
+  const control = controlRing();
+  const status = statusBuffer();
+  const processorOptions = {
+    module,
+    channels,
+    capacity: capacitySeconds(spec, options.capacity),
+    params,
+    input,
+    output,
+    control,
+    status,
+    sample: options.sample
+  };
+  const node = new AudioWorkletNode(context, DSP, { numberOfInputs: 1, numberOfOutputs: 0, processorOptions });
+  const waiting = [];
+  node.port.onmessage = ({ data }) => {
+    const call = waiting.shift();
+    if (data.error === void 0) call?.resolve(data.frame);
+    else call?.reject(new RangeError(`${spec.name}: ${data.error}`));
+  };
+  const loadSample = (sample) => new Promise((resolve, reject) => {
+    const channels2 = sample.channels.map((c) => c.slice());
+    const message = { sample: { sampleRate: sample.sampleRate, channels: channels2 } };
+    node.port.postMessage(message, channels2.map((c) => c.buffer));
+    waiting.push({ resolve, reject });
+  });
+  const controls = new Control(spec, control, status, options.params);
+  const modulate = (name, ring, range) => {
+    const id = paramId(spec, name, 0), p = spec.params.find((q) => q.name === name);
+    const message = { modulate: { id, ring, base: controls.value(name), range: range ?? { min: p.min, max: p.max, scale: { kind: "linear" } } } };
+    node.port.postMessage(message);
+  };
+  return { node, input, output, control: controls, loadSample, modulate, close: closer(node, status) };
+}
+const closer = (node, status) => () => {
+  new Float64Array(status)[CLOSED] = 1;
+  node.disconnect();
+};
+function bridge(node, rings, status) {
+  const counters = new Float64Array(status);
+  return {
+    node,
+    rings,
+    close: closer(node, status),
+    get frames() {
+      return counters[0];
+    },
+    get lost() {
+      return counters[1];
+    }
+  };
+}
+async function graphInput(context, options = {}) {
+  await install(context);
+  const rings = options.rings ?? audioRings(options.channels ?? 2, options.frames);
+  const status = statusBuffer();
+  const processorOptions = { rings, status };
+  const node = new AudioWorkletNode(context, GRAPH_INPUT, {
+    numberOfInputs: 1,
+    numberOfOutputs: 0,
+    channelCount: rings.length,
+    channelCountMode: "explicit",
+    processorOptions
+  });
+  return bridge(node, rings, status);
+}
+async function graphOutput(context, options) {
+  await install(context);
+  const status = statusBuffer();
+  const processorOptions = { rings: options.rings, prefill: options.prefill ?? 256, status };
+  const node = new AudioWorkletNode(context, GRAPH_OUTPUT, {
+    numberOfInputs: 0,
+    numberOfOutputs: 1,
+    outputChannelCount: [options.rings.length],
+    processorOptions
+  });
+  return bridge(node, options.rings, status);
+}
+
+function defineProcessor(spec) {
+  return {
+    spec,
+    load: () => load(spec),
+    render: (options) => render(spec, options),
+    live: (context, options) => live(spec, context, options)
+  };
+}
+
+export { graphOutput as a, defineProcessor as d, graphInput as g, install as i };

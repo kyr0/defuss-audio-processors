@@ -32,7 +32,9 @@ log('packed', { tarball });
 writeFileSync(join(consumer, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }));
 run(['bun', 'add', join(work, tarball)], consumer);
 // the views' optional peer, as an app that uses them installs it (the version the package names)
-run(['bun', 'add', '--exact', `defuss@${JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).peerDependencies.defuss}`], consumer);
+// the views' optional peers: defuss for the components, defuss-dson, defuss-storage and defuss-store for patches
+const peers = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).peerDependencies as Record<string, string>;
+run(['bun', 'add', '--exact', ...['defuss', 'defuss-dson', 'defuss-storage', 'defuss-store'].map((n) => `${n}@${peers[n]}`)], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
 for (const file of ['tap-example.wav', 'tap-example-profile.json', 'c-major.wav']) cpSync(join(root, 'input', file), join(consumer, file));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
@@ -51,6 +53,8 @@ log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
 if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 74 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+// the patch components (./ui/patch/*) import, render and save a patch in the consumer
+if (!(ui.patch.modules === 9 && ui.patch.editor && ui.patch.roundTrip && ui.patch.saved)) throw new Error(`patch components: ${JSON.stringify(ui.patch)}`);
 log('consumer views rendered', ui);
 
 const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wav': 'audio/wav' };
@@ -85,6 +89,7 @@ try {
   log('browser run', { report: 'output/e2e-browser.json' });
   const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number; generator: boolean }[];
   const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number; closed: boolean } | undefined;
+  const modulated = result.modulated as { closed: number; open: number; after: number } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
   // The page's taps, whole and streamed, must be the Node consumer's, frame for frame.
   const tapping = result.tapping as { frames: number[]; streamed: number[] } | undefined;
@@ -113,13 +118,15 @@ try {
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
     // Live.close() and Bridge.close() stop their nodes (process() returns false): the counters stand still after
     ...(chain?.closed ? [] : [`closed chain still running: ${JSON.stringify(chain)}`]),
+    // a modulation of 1 opens the lowpass to the top of its turn; ending it closes the filter again
+    ...(modulated && modulated.closed > 0.005 && modulated.open > 2 * modulated.closed && modulated.after < 1.5 * modulated.closed ? [] : [`modulation did not move the cutoff: ${JSON.stringify(modulated)}`]),
     ...(key && JSON.stringify(key.best) === JSON.stringify(offline.key.best) && key.streamed === offline.key.streamed ? [] : [`key in Chromium ${JSON.stringify(key)}, in Node ${JSON.stringify(offline.key.best)}`]),
     ...(tempo && tempo.bpm === offline.tempo.bpm && tempo.beatOffset === offline.tempo.beatOffset && tempo.streamed === offline.tempo.streamed ? [] : [`tempo in Chromium ${JSON.stringify(tempo)}, in Node ${JSON.stringify(offline.tempo)}`]),
   ];
   if (failures.length) {
     console.error(failures.join('\n'));
     process.exitCode = 1;
-  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3), taps: tapping!.frames.length, sungNotes: sung!.notes.join(' '), chords: chords!.whole.join(' '), key: key!.best.key, bpm: tempo!.bpm.toFixed(3) });
+  } else log('e2e passed', { live: runs.map((r) => r.name).join(','), chainRms: chain!.rms.toFixed(3), modulated: `${modulated!.closed.toFixed(3)}>${modulated!.open.toFixed(3)}>${modulated!.after.toFixed(3)}`, taps: tapping!.frames.length, sungNotes: sung!.notes.join(' '), chords: chords!.whole.join(' '), key: key!.best.key, bpm: tempo!.bpm.toFixed(3) });
 } finally {
   await browser.close();
   server.stop(true);

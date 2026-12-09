@@ -23,7 +23,7 @@ export const Figures = ({ id }: { id: string }) => (
         <div class="envelope" id={`env-${id}-${b}`} data-kind="dynamics" data-size="sm" data-range="60" aria-label={`${title} band, upper threshold and ratio`}>
           <script type="application/json" class="envelope-source">{JSON.stringify(START)}</script>
         </div>
-        <figcaption><b>{title} band</b> · <span data-range-text>{range}</span>: output level against input level, the lower threshold and ratio included; drag the upper threshold and ratio, the gain lifts the curve</figcaption>
+        <figcaption><b>{title} band</b> (<span data-range-text>{range}</span>): output level against input level, the lower threshold and ratio included; drag the upper threshold and ratio, the gain lifts the curve</figcaption>
       </figure>
     ))}
     <LevelChange />

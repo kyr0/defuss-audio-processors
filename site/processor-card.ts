@@ -439,7 +439,7 @@ export class ProcessorCard extends Card {
         inner?.();
       };
     }
-    this.say(`Live at ${ctx.sampleRate / 1000} kHz in an AudioWorklet · ${this.input()}`);
+    this.say(`Live at ${ctx.sampleRate / 1000} kHz in an AudioWorklet, input: ${this.input()}`);
     if (route) {
       const r = route, inner = tick;
       stops.push(() => r.stop());
@@ -459,7 +459,7 @@ export class ProcessorCard extends Card {
         shadcn().tacho.value(t('peakR')!, Math.max(-60, db(v[1]!)));
         for (const [key, rms, held] of [['peakL', v[2]!, v[4]!], ['peakR', v[3]!, v[5]!]] as const) {
           const caption = t(key)?.querySelector('.tacho-caption');
-          if (caption) caption.textContent = `RMS ${db(rms).toFixed(1)} · held ${db(held).toFixed(1)} dB`;
+          if (caption) caption.textContent = `RMS ${db(rms).toFixed(1)}, held ${db(held).toFixed(1)} dB`;
         }
         break;
       case 'analysis/loudness_meter':
@@ -480,7 +480,7 @@ export class ProcessorCard extends Card {
         const tuner = t('tuner')!;
         shadcn().tacho.tune(tuner, v[1]! >= 0.5 && v[0]! > 0 ? v[0]! : null);
         const caption = tuner.querySelector('.tacho-caption');
-        if (caption && v[1]! >= 0.5 && v[0]! > 0) caption.textContent = `${v[0]!.toFixed(1)} Hz · confidence ${v[1]!.toFixed(2)}`;
+        if (caption && v[1]! >= 0.5 && v[0]! > 0) caption.textContent = `${v[0]!.toFixed(1)} Hz, confidence ${v[1]!.toFixed(2)}`;
         break;
       }
     }
@@ -611,7 +611,7 @@ export class ProcessorCard extends Card {
               if (m === 1) for (let i = 0; i < plain.length; i++) plain[i]! += l[i] ?? 0;
               else if (m === 2) for (let i = 0; i < plain.length; i++) plain[i]! += 0.5 * ((l[i] ?? 0) + (r[i] ?? 0));
             });
-            note = ` · mono below 200 Hz: ${lowDb(out[0]!).toFixed(1)} dB, a plain (L + R) / 2 ${lowDb(plain).toFixed(1)} dB`;
+            note = `; mono below 200 Hz: ${lowDb(out[0]!).toFixed(1)} dB, a plain (L + R) / 2 ${lowDb(plain).toFixed(1)} dB`;
           }
         }
         draw = () => this.drawPlayback(heard(), started, duration);
@@ -626,7 +626,7 @@ export class ProcessorCard extends Card {
     else if (route.loudness) { this.result.hidden = false; this.result.textContent = loudnessLine(route.loudness); }
     const heard = () => route?.heard() ?? play;
     this.screenLabel.textContent = label;
-    this.say(`Rendered ${rendered.toFixed(1)} s in ${ms.toFixed(1)} ms · ${(rendered / (ms / 1000)).toFixed(0)}× real time${note}`);
+    this.say(`Rendered ${rendered.toFixed(1)} s in ${ms.toFixed(1)} ms, ${(rendered / (ms / 1000)).toFixed(0)}× real time${note}`);
     return {
       stop: () => player.stop(),
       tick: () => {

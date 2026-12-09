@@ -4,9 +4,10 @@
  * VERIFIED: make e2e finds live output equal to offline output in Chromium 151, including under a 2,501-record ramp. */
 import { RingBuffer } from 'ringbuf.js';
 import { Engine } from './engine.ts';
+import { modulated, type ParamRange } from './modulation.ts';
 import {
-  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type SampleMessage,
-  type SampleReply,
+  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
+  type SampleMessage, type SampleReply,
 } from './protocol.ts';
 import { CLOSED, RECORD } from './rings.ts';
 
@@ -22,6 +23,19 @@ const MAX_FRAMES = 8192;
 /** Frames a generator (a module without input rings) makes per callback: one render quantum, so it follows the audio
  * clock instead of filling its output rings ahead of the graph. */
 const QUANTUM = 128;
+/** Most frames processed between two readings of a modulation ring: 64 frames, 1.3 ms at 48 kHz. */
+const MOD_CHUNK = 64;
+/** A modulation ring holding more than this behind the audio drops the excess: modulation follows the newest value. */
+const MOD_BACKLOG = 256;
+
+/** A modulated parameter: the set value (control records move it) and the ring that moves the heard one. */
+interface Mod {
+  ring: RingBuffer;
+  base: number;
+  range: ParamRange;
+  /** The latest modulation value read. */
+  value: number;
+}
 
 class DspProcessor extends AudioWorkletProcessor {
   private readonly engine: Engine;
@@ -30,6 +44,8 @@ class DspProcessor extends AudioWorkletProcessor {
   private readonly control: RingBuffer;
   private readonly status: Float64Array;
   private readonly records = new Float64Array(64 * RECORD);
+  private readonly mods = new Map<number, Mod>();
+  private readonly scratch = new Float32Array(1024);
 
   constructor({ processorOptions: o }: { processorOptions: DspOptions }) {
     super();
@@ -40,8 +56,41 @@ class DspProcessor extends AudioWorkletProcessor {
     this.output = o.output.map(f32);
     this.control = new RingBuffer(o.control, Float64Array);
     this.status = new Float64Array(o.status);
-    // Port messages run on the audio thread between two process() calls, so a new recording lands between quanta.
-    this.port.onmessage = ({ data }: MessageEvent<SampleMessage>) => this.port.postMessage(this.load(data.sample));
+    // Port messages run on the audio thread between two process() calls, so a new recording or modulation lands
+    // between quanta.
+    this.port.onmessage = ({ data }: MessageEvent<SampleMessage | ModulateMessage>) => {
+      if ('modulate' in data) this.modulate(data.modulate);
+      else this.port.postMessage(this.load(data.sample));
+    };
+  }
+
+  /** Starts, changes or ends the modulation of a parameter (Live.modulate). */
+  private modulate({ id, ring, base, range }: ModulateMessage['modulate']): void {
+    const mod = this.mods.get(id);
+    if (!ring) {
+      this.mods.delete(id);
+      this.engine.set(id, mod?.base ?? base);
+      return;
+    }
+    this.mods.set(id, { ring: f32(ring), base: mod?.base ?? base, range, value: 0 });
+  }
+
+  /** Reads each modulation ring for the next `n` frames and sets its parameter: the newest value it holds, keeping
+   * pace with the audio, or the last one while it is empty (a cable plugged late or a source that stalled). */
+  private applyMods(n: number): void {
+    for (const [id, mod] of this.mods) {
+      const held = mod.ring.available_read();
+      if (held > 0) {
+        let take = held > n + MOD_BACKLOG ? held : Math.min(held, n);
+        while (take > 0) {
+          const got = mod.ring.pop(this.scratch, Math.min(take, this.scratch.length));
+          if (got === 0) break;
+          mod.value = this.scratch[got - 1]!;
+          take -= got;
+        }
+      }
+      this.engine.set(id, modulated(mod.range, mod.base, Number.isFinite(mod.value) ? mod.value : 0));
+    }
   }
 
   /** Engine.loadSample with its outcome as the reply Live.loadSample waits for. */
@@ -58,7 +107,7 @@ class DspProcessor extends AudioWorkletProcessor {
     const { engine } = this, started = Date.now();
     // At most MAX_FRAMES per quantum, so a burst in the input rings cannot stall the audio thread.
     for (let budget = this.input.length ? MAX_FRAMES : QUANTUM; budget > 0; ) {
-      let n = Math.min(engine.block, budget);
+      let n = Math.min(engine.block, budget, this.mods.size ? MOD_CHUNK : Infinity);
       for (const r of this.input) n = Math.min(n, r.available_read());
       for (const r of this.output) n = Math.min(n, r.available_write());
       if (n === 0) break;
@@ -66,6 +115,7 @@ class DspProcessor extends AudioWorkletProcessor {
       // waiting record written in frame order still lands on its sample.
       if (this.drain()) n = Math.max(1, Math.min(n, engine.lastFrame - engine.position + 1));
       for (let c = 0; c < this.input.length; c++) this.input[c]!.pop(engine.inputs[c]!, n);
+      if (this.mods.size) this.applyMods(n);
       engine.process(n);
       for (let c = 0; c < this.output.length; c++) this.output[c]!.push(engine.outputs[c]!, n);
       budget -= n;
@@ -81,7 +131,12 @@ class DspProcessor extends AudioWorkletProcessor {
     const { engine, records } = this;
     for (let n; (n = Math.min(this.control.available_read(), engine.free * RECORD)) >= RECORD; ) {
       const got = this.control.pop(records, Math.min(n - (n % RECORD), records.length));
-      for (let i = 0; i < got; i += RECORD) engine.schedule(records[i]!, records[i + 1]!, records[i + 2]!);
+      for (let i = 0; i < got; i += RECORD) {
+        // a record for a modulated parameter moves its base: the modulation keeps moving the value heard
+        const mod = this.mods.get(records[i + 1]!);
+        if (mod) mod.base = records[i + 2]!;
+        else engine.schedule(records[i]!, records[i + 1]!, records[i + 2]!);
+      }
     }
     return this.control.available_read() >= RECORD;
   }

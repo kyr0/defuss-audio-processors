@@ -110,7 +110,7 @@ export async function liveMatch(host: DemoHost, g: Graph): Promise<Parts> {
   for (const b of await Promise.all([toMatched!, toHeard!, reference!].map((rings) => graphInput(ctx, { rings })))) dry.node.connect(b.node);
   host.control = (name, value) => void match.control.set(name, value);
   const unwire = abButtons(host, pick);
-  host.screenLabel.textContent = `live · input → ${CHAIN[path]!.name} → loudness_match (reference: the dry input)`;
+  host.screenLabel.textContent = `live: input → ${CHAIN[path]!.name} → loudness_match (reference: the dry input)`;
   host.say(`Live: switch Dry, Processed and Processed, matched; the match settles within its ${host.params().window} s window`);
   return { tick: () => spectrum(host.canvas, g.analyser), stop: () => { unwire(); host.control = null; dry.stop(); } };
 }
@@ -133,7 +133,7 @@ export async function offlineMatch(host: DemoHost, g: Graph): Promise<Parts> {
   const unwire = abButtons(host, pick);
   const view = { dry, processed, matched };
   host.offer(matched, RATE, encodeWav);
-  host.screenLabel.textContent = `offline · input → ${name} → loudness_match; the waveform of what you hear`;
+  host.screenLabel.textContent = `offline: input → ${name} → loudness_match; the waveform of what you hear`;
   const lufs = (x: number) => `${x.toFixed(1)} LUFS`;
   host.result.hidden = false;
   host.result.textContent = `Integrated loudness: dry ${lufs(l0!)}, ${name} ${lufs(l1!)}, matched ${lufs(l2!)}. Matched is the ${name} at the dry input's loudness, so the A/B compares sound, not level.`;
@@ -214,7 +214,7 @@ export async function offlineLegato(host: DemoHost, g: Graph): Promise<Parts> {
   host.offer([tone, tone], RATE, encodeWav);
   host.result.hidden = false;
   host.result.textContent = `${notes.length} note-ons in, ${through} out (legato ${host.params().legato ? 'on' : 'off'}). Each note-on that comes out restarts the synth's envelope; toggle legato to hear the overlapping notes tie.`;
-  host.screenLabel.textContent = 'offline · the synth the filter drives; marks are the note-ons it lets through';
+  host.screenLabel.textContent = 'offline: the synth the filter drives; marks are the note-ons it lets through';
   host.say(`Rendered ${seconds} s in ${ms.toFixed(1)} ms`);
   const marks: number[] = [];
   for (let i = 0; i < codes!.length; i++) if (codes![i] === 2) marks.push(i / codes!.length);
@@ -306,7 +306,7 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
   };
   host.result.hidden = false;
   host.result.textContent = describeMode(p.type!, p);
-  host.screenLabel.textContent = `live · ${order ? `svf_filter ${order === 1 ? 'before' : 'after'} ` : ''}distortion, dc_filter, dry/wet mix`;
+  host.screenLabel.textContent = `live: ${order ? `svf_filter ${order === 1 ? 'before' : 'after'} ` : ''}distortion, dc_filter, dry/wet mix`;
   host.say('Live: turn the type\'s knob; the filter and the mix around the module make up the distortion section');
   return {
     delay: () => route.delay(),
@@ -339,7 +339,7 @@ export async function offlineDistortion(host: DemoHost, g: Graph): Promise<Parts
   const route = await routeOffline(g, host.el, { dry: x, variants: [out], changed: (h) => host.offer(h, RATE, encodeWav) });
   host.result.hidden = false;
   host.result.textContent = describeMode(p.type!, p);
-  host.screenLabel.textContent = `offline · ${order ? `svf_filter ${order === 1 ? 'before' : 'after'} ` : ''}distortion, dc_filter, dry/wet mix`;
+  host.screenLabel.textContent = `offline: ${order ? `svf_filter ${order === 1 ? 'before' : 'after'} ` : ''}distortion, dc_filter, dry/wet mix`;
   host.say(`Rendered ${(x[0]!.length / RATE).toFixed(1)} s through ${order ? 3 : 2} modules in ${ms.toFixed(1)} ms`);
   return { tick: () => waveform(host.canvas, route.heard(), ((g.context.currentTime - route.started) / route.duration) % 1), stop: () => route.stop() };
 }
@@ -377,7 +377,7 @@ export async function offlineOversampling(host: DemoHost, g: Graph): Promise<Par
   host.result.textContent = F === 1
     ? 'Oversampling 0 passes the input through: both sides are the plain distortion.'
     : `${shaper.name}: at 48 kHz its harmonics above 24 kHz fold back as aliasing; oversampled ×${F} (upsampler, distortion at ${high / 1000} kHz, decimator) they are filtered before the rate comes down. Switch to hear the difference.`;
-  host.screenLabel.textContent = `offline · distortion at 48 kHz against upsampler → distortion → decimator at ×${F}`;
+  host.screenLabel.textContent = `offline: distortion at 48 kHz against upsampler → distortion → decimator at ×${F}`;
   host.say(`Rendered both in ${ms.toFixed(0)} ms`);
   return {
     tick: () => waveform(host.canvas, route.heard(), ((g.context.currentTime - route.started) / route.duration) % 1),
@@ -400,7 +400,7 @@ export async function liveOversampling(host: DemoHost, g: Graph): Promise<Parts>
   into = await graphInput(ctx, { rings: intoRings });
   src.node.connect(into.node);
   host.control = (name) => { if (name === 'oversampling') host.restart(); };
-  host.screenLabel.textContent = `live · decimator → upsampler at ×${2 ** o}: in band-limited, then interpolated`;
+  host.screenLabel.textContent = `live: decimator → upsampler at ×${2 ** o}: in band-limited, then interpolated`;
   host.say('Live runs at one rate: Render compares the distortion with and without oversampling');
   return { delay: () => route.delay(), tick: () => { route.tick(); spectrum(host.canvas, g.analyser); }, stop: () => { route.stop(); host.control = null; src.stop(); } };
 }

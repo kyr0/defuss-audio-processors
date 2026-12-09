@@ -29,7 +29,7 @@ export function Figures({ id }: { id: string }) {
     <div class="dap-modes">
       {MODES.map((m) => (
         <div class="dap-mode" data-mode={String(m.type)} hidden={m.type === 0 ? undefined : true}>
-          <p class="dap-mode-hint"><b>{m.name}</b> · {m.hint}</p>
+          <p class="dap-mode-hint"><b>{m.name}</b>: {m.hint}</p>
           <Knob id={id} param={m.amount} value={m.amount.default} />
         </div>
       ))}

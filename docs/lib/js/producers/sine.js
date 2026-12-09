@@ -1,8 +1,8 @@
-import { defineProcessor } from '../index.js';
+import { d as defineProcessor } from '../processor-Bsh1TmjY.js';
 import { O as OSCILLATOR_PARAMS } from '../oscillator-nBJH93TR.js';
+import '../offline-Crq_LDG7.js';
 import '../spec-Bbv9TSF_.js';
-import '../offline-CaLPeepB.js';
-import '../rings-e2b4-8gI.js';
+import '../rings-Bq_Xbm7o.js';
 
 const sine = defineProcessor({
   name: "sine",

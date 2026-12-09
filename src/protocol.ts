@@ -2,6 +2,7 @@
  * worklet.ts reads them. VERIFIED: `make lint` typechecks both sides against these types. */
 
 import type { Recording } from './engine.ts';
+import type { ParamRange } from './modulation.ts';
 
 export const DSP = 'dap-processor';
 export const GRAPH_INPUT = 'dap-graph-input';
@@ -25,6 +26,12 @@ export interface DspOptions {
  * transferred, so the audio thread receives them without copying. */
 export interface SampleMessage {
   sample: Recording;
+}
+
+/** Live.modulate → DSP processor port: from the next quantum, parameter `id` follows `base` moved by the latest value of
+ * `ring` (one Float32 channel) in the parameter's scale; a null ring ends that and sets the base. No reply. */
+export interface ModulateMessage {
+  modulate: { id: number; ring: SharedArrayBuffer | null; base: number; range: ParamRange };
 }
 
 /** DSP processor port → Live.loadSample, one per SampleMessage and in their order: the frame (engine position) from

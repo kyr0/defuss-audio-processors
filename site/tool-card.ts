@@ -75,14 +75,14 @@ function keyView(r: KeyResult, segments: string): string {
   const top = Math.max(...r.keys.slice(0, 5).map((k) => Math.abs(k.score)), 1e-9);
   const row = (k: KeyChoice, i: number) => `<tr><td>${i + 1}</td><td><b>${esc(k.key)}</b></td><td>${k.camelot}</td><td>${k.score.toFixed(3)}</td><td><span class="dap-bar" style="width:${Math.max(4, (Math.abs(k.score) / top) * 100).toFixed(0)}px"></span></td></tr>`;
   const chroma = r.chroma.map((v, i) => `<span class="badge" data-variant="outline" title="${v.toFixed(2)}">${NAMES[i]} <span class="dap-bar" style="width:${Math.max(2, v * 40).toFixed(0)}px"></span></span>`).join('');
-  return `<p data-key="${esc(best.key)}" data-camelot="${best.camelot}"><b>${esc(best.key)} · ${best.camelot}</b> (${segments})</p><div class="dap-pills">${chroma}</div><table><thead><tr><th>#</th><th>key</th><th>Camelot</th><th>score</th><th></th></tr></thead><tbody>${r.keys.slice(0, 5).map(row).join('')}</tbody></table>`;
+  return `<p data-key="${esc(best.key)}" data-camelot="${best.camelot}"><b>${esc(best.key)} (${best.camelot})</b> (${segments})</p><div class="dap-pills">${chroma}</div><table><thead><tr><th>#</th><th>key</th><th>Camelot</th><th>score</th><th></th></tr></thead><tbody>${r.keys.slice(0, 5).map(row).join('')}</tbody></table>`;
 }
 
 /** A tempo estimate: BPM, confidence, first beat and the tempi compared. */
 function tempoView(t: Tempo): string {
   if (!t.bpm) return '<p>No tempo: silence, a constant or less than two beats.</p>';
   const rows = t.candidates.slice(0, 5).map((c, i) => `<tr><td>${i + 1}</td><td>${c.bpm.toFixed(2)}</td><td>${c.score.toFixed(2)}</td><td><span class="dap-bar" style="width:${Math.max(4, c.score * 100).toFixed(0)}px"></span></td></tr>`).join('');
-  return `<p data-bpm="${t.bpm.toFixed(3)}"><b>${t.bpm.toFixed(2)} BPM</b> · confidence ${t.confidence.toFixed(2)} · first beat at ${(t.beatOffset * 1000).toFixed(1)} ms</p><table><thead><tr><th>#</th><th>BPM</th><th>score</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<p data-bpm="${t.bpm.toFixed(3)}"><b>${t.bpm.toFixed(2)} BPM</b>, confidence ${t.confidence.toFixed(2)}, first beat at ${(t.beatOffset * 1000).toFixed(1)} ms</p><table><thead><tr><th>#</th><th>BPM</th><th>score</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 const hann = (n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n));
@@ -152,8 +152,8 @@ export class ToolCard extends Card {
         const ms = performance.now() - start;
         g.rendered = { ms, frames: x.length };
         draw = () => heatmap(this.canvas, cols, 160, t());
-        this.screenLabel.textContent = `offline · spectrogram, ${size}-point FFT, 30 Hz to 24 kHz (log)`;
-        this.say(`${cols.length} transforms of ${size} points in ${ms.toFixed(1)} ms · ${((ms * 1000) / cols.length).toFixed(1)} µs each with windowing`);
+        this.screenLabel.textContent = `offline: spectrogram, ${size}-point FFT, 30 Hz to 24 kHz (log)`;
+        this.say(`${cols.length} transforms of ${size} points in ${ms.toFixed(1)} ms, ${((ms * 1000) / cols.length).toFixed(1)} µs each with windowing`);
         break;
       }
       case 'tapping': {
@@ -163,9 +163,9 @@ export class ToolCard extends Card {
         if (bpm) shadcn().tacho.value(this.el.querySelector('[data-tacho="bpm"]')!, bpm);
         const marks = taps.map((k) => k.time / duration);
         draw = () => waveform(this.canvas, channels, t(), marks);
-        this.screenLabel.textContent = 'offline · detected taps (marks)';
+        this.screenLabel.textContent = 'offline: detected taps (marks)';
         const tempi = pulse.candidates.slice(0, 3).map((c) => `${c.bpm.toFixed(1)}`).join(' or ');
-        this.show(`<p>${taps.length} taps; pulse ${pulse.state}${tempi ? `: ${tempi} BPM` : ''}. The detector is tuned for finger taps on a table; on drums it hears kicks, snares and hats. Its room profile here is 1.2 s of synthesized room tone.</p><div class="dap-pills">${taps.slice(0, 24).map((k) => `<span class="badge" data-variant="outline">${k.time.toFixed(2)} s · v${k.velocity}</span>`).join('')}</div>`);
+        this.show(`<p>${taps.length} taps; pulse ${pulse.state}${tempi ? `: ${tempi} BPM` : ''}. The detector is tuned for finger taps on a table; on drums it hears kicks, snares and hats. Its room profile here is 1.2 s of synthesized room tone.</p><div class="dap-pills">${taps.slice(0, 24).map((k) => `<span class="badge" data-variant="outline">${k.time.toFixed(2)} s, v${k.velocity}</span>`).join('')}</div>`);
         this.say(`${duration.toFixed(1)} s analysed in ${ms.toFixed(1)} ms`);
         break;
       }
@@ -190,7 +190,7 @@ export class ToolCard extends Card {
           shown = k;
           this.show(`<div class="dap-pills">${list.map((l, i) => `<span class="badge" data-variant="outline"${i === k ? ' data-current' : ''}>${esc(l.ranking.choices[0]?.chord ?? '-')}</span>`).join('')}</div>${rankingTable(list[k]?.ranking.choices ?? [], list[k] && 'status' in list[k]!.ranking ? list[k]!.ranking.status : undefined, minLevel)}`);
         };
-        this.screenLabel.textContent = `offline · one ranking per ${win} s window`;
+        this.screenLabel.textContent = `offline: one ranking per ${win} s window`;
         this.say(`${list.length} windows ranked in ${ms.toFixed(0)} ms (${engine})`);
         break;
       }
@@ -213,9 +213,9 @@ export class ToolCard extends Card {
           const p = t();
           heatmap(this.canvas, cols, NOTES, p, 15, 72);
           const col = cols[Math.min(cols.length - 1, Math.floor(p * cols.length))];
-          if (col) this.screenLabel.textContent = `offline · note activations, C2 to A6 · now: ${[...col].map((v, i) => [v, i] as const).filter(([v]) => v > 0.4).map(([, i]) => noteName(LOWEST_MIDI + i)).join(' ') || '-'}`;
+          if (col) this.screenLabel.textContent = `offline: note activations, C2 to A6; now: ${[...col].map((v, i) => [v, i] as const).filter(([v]) => v > 0.4).map(([, i]) => noteName(LOWEST_MIDI + i)).join(' ') || '-'}`;
         };
-        this.say(`${batches} batches of 2 s in ${ms.toFixed(0)} ms · ${(ms / Math.max(1, batches)).toFixed(1)} ms per batch`);
+        this.say(`${batches} batches of 2 s in ${ms.toFixed(0)} ms, ${(ms / Math.max(1, batches)).toFixed(1)} ms per batch`);
         break;
       }
       case 'sung_notes': {
@@ -228,7 +228,7 @@ export class ToolCard extends Card {
           const now = result.notes.find((n) => n.start <= p * duration && p * duration <= n.end + 0.05);
           if (now) shadcn().tacho.tune(this.el.querySelector('[data-tacho="tuner"]')!, 440 * 2 ** ((now.midi + now.cents / 100 - 69) / 12));
         };
-        this.screenLabel.textContent = 'offline · the stable notes found';
+        this.screenLabel.textContent = 'offline: the stable notes found';
         this.show(`<p>${result.notes.length} notes: ${result.notes.map((n) => noteName(n.midi)).join(' ')}. As one chord's notes, rankNotes reads:</p>${rankingTable(chord)}`);
         this.say(`${duration.toFixed(1)} s analysed in ${ms.toFixed(1)} ms`);
         break;
@@ -237,7 +237,7 @@ export class ToolCard extends Card {
         const result = await detectKey({ sampleRate: RATE, channels }, this.keyOptions()), ms = performance.now() - t0;
         g.rendered = { ms, frames: x.length };
         this.show(keyView(result, `${duration.toFixed(1)} s`));
-        this.screenLabel.textContent = 'offline · the recording; the key of the whole of it below';
+        this.screenLabel.textContent = 'offline: the recording; the key of the whole of it below';
         this.say(`${duration.toFixed(1)} s ranked in ${ms.toFixed(1)} ms`);
         break;
       }
@@ -249,7 +249,7 @@ export class ToolCard extends Card {
         if (tempo.bpm) for (let b = tempo.beatOffset; b < duration; b += 60 / tempo.bpm) if (b >= 0) marks.push(b / duration);
         draw = () => waveform(this.canvas, channels, t(), marks);
         this.show(tempoView(tempo));
-        this.screenLabel.textContent = 'offline · the beats found (marks)';
+        this.screenLabel.textContent = 'offline: the beats found (marks)';
         this.say(`${duration.toFixed(1)} s analysed in ${ms.toFixed(1)} ms`);
         break;
       }
@@ -262,7 +262,7 @@ export class ToolCard extends Card {
         const back = await resample({ sampleRate: rate, channels: out.channels }, RATE, { quality: 'high' });
         const p2 = playing(g, back.channels, true);
         draw = () => spectrum(this.canvas, g.analyser);
-        this.screenLabel.textContent = `offline · spectrum of the recording at ${rate / 1000} kHz`;
+        this.screenLabel.textContent = `offline: spectrum of the recording at ${rate / 1000} kHz`;
         this.say(`${channels[0]!.length} → ${out.channels[0]!.length} frames per channel in ${ms.toFixed(1)} ms (${quality})`);
         return { stop: () => p2.stop(), tick: draw };
       }
@@ -294,7 +294,7 @@ export class ToolCard extends Card {
           heatmap(this.canvas, cols, 160, null);
           if (count) this.say(`Live: ${count} transforms of ${size} points, ${((spent * 1000) / count).toFixed(1)} µs each with windowing`);
         };
-        this.screenLabel.textContent = `live · spectrogram, ${size}-point FFT on the main thread`;
+        this.screenLabel.textContent = `live: spectrogram, ${size}-point FFT on the main thread`;
         break;
       }
       case 'tapping': {
@@ -312,10 +312,10 @@ export class ToolCard extends Card {
           series(this.canvas, [], 0, 1, null);
           const { width: w, height: h } = this.canvas, c = this.canvas.getContext('2d')!;
           for (const m of marks) { c.fillStyle = 'oklch(0.72 0.24 340)'; c.fillRect(m * w - 2, 0, 4, h); }
-          this.say(`Live: ${flashes.length} taps${pulse.candidates[0] ? ` · ${pulse.candidates[0].bpm.toFixed(1)} BPM (${pulse.state})` : ''}`);
+          this.say(`Live: ${flashes.length} taps${pulse.candidates[0] ? `, ${pulse.candidates[0].bpm.toFixed(1)} BPM (${pulse.state})` : ''}`);
         };
         stops.push(() => void detector.finish());
-        this.screenLabel.textContent = 'live · taps of the last 3 s (newest at the right)';
+        this.screenLabel.textContent = 'live: taps of the last 3 s (newest at the right)';
         break;
       }
       case 'chords': {
@@ -345,7 +345,7 @@ export class ToolCard extends Card {
           }
         };
         stops.push(() => { stopped = true; if (gesture) gesture.finish(); else void opening?.then((g2) => g2.finish()); });
-        this.screenLabel.textContent = `live · a ranking every ${win} s`;
+        this.screenLabel.textContent = `live: a ranking every ${win} s`;
         break;
       }
       case 'basic_pitch': {
@@ -366,7 +366,7 @@ export class ToolCard extends Card {
           const last = cols.at(-1);
           if (last) this.say(`Live: ${[...last].map((v, i) => [v, i] as const).filter(([v]) => v > 0.25).map(([, i]) => noteName(LOWEST_MIDI + i)).join(' ') || '-'}`);
         };
-        this.screenLabel.textContent = 'live · slice activations of the last 0.5 s, C2 to A6, 8 per second';
+        this.screenLabel.textContent = 'live: slice activations of the last 0.5 s, C2 to A6, 8 per second';
         break;
       }
       case 'sung_notes': {
@@ -388,7 +388,7 @@ export class ToolCard extends Card {
           }
         };
         stops.push(() => void acc.finish());
-        this.screenLabel.textContent = 'live · stable notes of the last 8 s';
+        this.screenLabel.textContent = 'live: stable notes of the last 8 s';
         break;
       }
       case 'key': {
@@ -407,7 +407,7 @@ export class ToolCard extends Card {
           }
         };
         stops.push(() => { open = false; detector.finish(); });
-        this.screenLabel.textContent = 'live · the key of everything heard so far';
+        this.screenLabel.textContent = 'live: the key of everything heard so far';
         break;
       }
       case 'tempo': {
@@ -432,11 +432,11 @@ export class ToolCard extends Card {
             const tempo = detector.result();
             if (tempo.bpm) shadcn().tacho.value(tacho, tempo.bpm);
             this.show(tempoView(tempo));
-            this.say(`Live: ${(pushed / RATE).toFixed(1)} s heard${tempo.bpm ? ` · ${tempo.bpm.toFixed(1)} BPM` : ''}`);
+            this.say(`Live: ${(pushed / RATE).toFixed(1)} s heard${tempo.bpm ? `, ${tempo.bpm.toFixed(1)} BPM` : ''}`);
           }
         };
         stops.push(() => { open = false; detector.finish(); });
-        this.screenLabel.textContent = 'live · the onset envelope of the last 6 s';
+        this.screenLabel.textContent = 'live: the onset envelope of the last 6 s';
         break;
       }
       case 'resampler': {
@@ -472,7 +472,7 @@ export class ToolCard extends Card {
           }
           spectrum(this.canvas, g.analyser);
         };
-        this.screenLabel.textContent = `live · in at ${rate / 1000} kHz (0.6 s behind)`;
+        this.screenLabel.textContent = `live: in at ${rate / 1000} kHz (0.6 s behind)`;
         break;
       }
       default:

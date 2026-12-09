@@ -48,6 +48,12 @@ export class Control {
     for (const p of spec.params) this.last.set(p.name, initial[p.name] ?? p.default);
   }
 
+  /** The value last set for `name` (its initial value before any set). */
+  value(name: string): number {
+    paramId(this.spec, name, 0);
+    return this.last.get(name)!;
+  }
+
   /** Frames the processor has consumed so far: the clock that `frame` arguments refer to. */
   get position(): number {
     return this.status[0]!;

@@ -1,4 +1,4 @@
-import { l as load } from '../offline-CaLPeepB.js';
+import { l as load } from '../offline-Crq_LDG7.js';
 import '../spec-Bbv9TSF_.js';
 
 const wasm = new URL("../../wasm/analysis/fft.wasm", import.meta.url);

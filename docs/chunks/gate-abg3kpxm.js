@@ -1,0 +1,1 @@
+import{t}from"./app-zptfrnpf.js";import{v}from"./app-mk9h4939.js";import{gate as o}from"defuss-audio-processors/effects/gate";var p=o,c=()=>t(v,{},void 0,!1,void 0,this);export{c as Figures,p as processor};

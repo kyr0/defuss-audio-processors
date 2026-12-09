@@ -644,7 +644,7 @@ try {
     await exercise('effects/chorus', 'live');
     await page.selectOption('#effects-chorus [data-card-input]', 'voice');
     // The old run stays the session until the new one starts, so wait for the new run's status line.
-    const restarted = await page.waitForFunction(() => document.querySelector('#effects-chorus [data-status]')?.textContent?.endsWith('· voice'), null, { timeout: 15_000 }).then(() => true, () => false);
+    const restarted = await page.waitForFunction(() => document.querySelector('#effects-chorus [data-status]')?.textContent?.endsWith('input: voice'), null, { timeout: 15_000 }).then(() => true, () => false);
     const session = (await state()).session ?? '';
     const status = (await page.textContent('#effects-chorus [data-status]')) ?? '';
     checks.push(expect('a new input restarts a live run', restarted && session === 'effects/chorus:live', `${session} ${status}`));
@@ -659,11 +659,20 @@ try {
     const rig = () => page.evaluate(() => { const r = (window as unknown as { __rig: Rig }).__rig; return { doc: r.doc(), delays: r.delays() }; });
     const W = (code: string) => page.evaluate(code);
     const listen = async (ms: number) => { await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; }); await page.waitForTimeout(ms); return (await state()).peak; };
+    // the zoom buttons sit at the canvas's bottom right and zoom in and out (requested 2026-12-09)
+    const zoom = () => page.evaluate(() => (window as unknown as { df$: { shadcn: { workflow: { camera(el: HTMLElement): { zoom: number } } } }; __rig: Rig }).df$.shadcn.workflow.camera((window as unknown as { __rig: Rig }).__rig.element).zoom);
+    const z0 = await zoom();
+    await page.click('#dap-rig .workflow-controls [data-workflow-control="zoom-in"]');
+    const z1 = await zoom();
+    await page.click('#dap-rig .workflow-controls [data-workflow-control="zoom-out"]');
+    const z2 = await zoom();
+    const corner = await page.evaluate(() => { const c = document.querySelector('#dap-rig .workflow-controls')!.getBoundingClientRect(), f = document.querySelector('#dap-rig-flow')!.getBoundingClientRect(); return { right: Math.round(f.right - c.right), bottom: Math.round(f.bottom - c.bottom), left: Math.round(c.left - f.left) }; });
+    checks.push(expect('the zoom buttons at the canvas\'s bottom right zoom in and out', Math.abs(z1 / z0 - 1.25) < 0.01 && Math.abs(z2 - z0) < 0.01 && corner.right < 24 && corner.bottom < 24 && corner.left > 200, JSON.stringify({ z0, z1, z2, corner })));
     const start = await rig();
     const locked = start.doc.nodes.filter((n) => n.locked).map((n) => n.type).join(',');
     await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['output']); W.action(el, 'delete'); W.select(el, ['input']); W.action(el, 'delete'); })()`);
     const kept = (await rig()).doc.nodes.length;
-    checks.push(expect('the rig: 5 nodes and 5 cables, the input and output locked and kept on delete', start.doc.nodes.length === 5 && start.doc.edges.length === 5 && locked === 'rig/input,rig/output' && kept === 5,
+    checks.push(expect('the rig: 5 nodes and 5 cables, the input and output locked and kept on delete', start.doc.nodes.length === 5 && start.doc.edges.length === 5 && locked === 'patch/input,patch/output' && kept === 5,
       JSON.stringify({ nodes: start.doc.nodes.length, edges: start.doc.edges.length, locked, kept })));
     await page.selectOption('[data-rig-source]', 'rec:plucks');
     await page.waitForFunction(() => (window as unknown as { __rig: Rig }).__rig.doc().nodes.some((n) => (n as { data?: { source?: string } }).data?.source === 'rec:plucks'));
@@ -717,7 +726,98 @@ try {
     await page.click(`${eq} [data-band-select] .toggle[value="High"]`);
     const afterTab = await shown();
     checks.push(expect('a palette module\'s window has its card\'s figures: the equalizer\'s measured response and its band tabs', eqOpen && drawn && before === 'Low' && afterTab === 'High', JSON.stringify({ eqOpen, drawn, before, afterTab })));
-    log('rig', { sounding, delay, muted, off });
+    // Parameter cables (requested 2026-12-09, plans/2026-12-09_02-10_patch-components-param-cables.md R2): a patch of the
+    // groove (its hi-hats are bright; the keys have too little above 1 kHz to tell) through a lowpass (svf_filter at
+    // 262 Hz) with an LFO cabled to its cutoff by a whole turn, loaded into the editor. The LFO opens the filter in its rhythm, so the output's brightness (the energy of its first difference
+    // over its energy, a 2048-sample window at a time) peaks high; the cable's panel sets the amount to 0 and the filter
+    // stays closed.
+    await W(`(() => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = { ...d.nodes.find((n) => n.id === 'input'), data: { source: 'rec:groove' } }, output = d.nodes.find((n) => n.id === 'output');
+      const svf = { ...W.node(el, 'filters/svf_filter', { x: 230, y: 0 }), id: 'svf', title: 'Lowpass' }, lfo = { ...W.node(el, 'modulators/synth_lfo', { x: 0, y: 220 }), id: 'lfo', title: 'LFO' };
+      window.__loaded = __rig.editor.load({ schemaVersion: 1, id: 'mod', title: 'Modulated', groups: [], nodes: [input, svf, lfo, output], edges: [
+        { id: 'a', source: { node: 'input', port: 'out' }, target: { node: 'svf', port: 'in' } },
+        { id: 'b', source: { node: 'svf', port: 'out' }, target: { node: 'output', port: 'in' } },
+        { id: 'c', source: { node: 'lfo', port: 'mod' }, target: { node: 'svf', port: 'params' }, type: 'param', label: 'cutoff +100%', data: { targets: [{ param: 'cutoff', amount: 1 }] } },
+      ] }, 'Modulated');
+    })()`);
+    await W('window.__loaded');
+    await page.click('[data-rig-play]');
+    const modPlaying = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 20_000 }).then(() => true, () => false);
+    await page.waitForTimeout(1500);
+    const brightness = async () => {
+      const { samples } = await page.evaluate(() => (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(2.5));
+      let best = 0;
+      for (let at = 1; at + 2048 <= samples.length; at += 1024) {
+        let e = 0, d = 0;
+        for (let i = at; i < at + 2048; i++) { e += samples[i]! ** 2; d += (samples[i]! - samples[i - 1]!) ** 2; }
+        if (e > 1e-6) best = Math.max(best, d / e);
+      }
+      return best;
+    };
+    const swept = await brightness();
+    await W(`df$.shadcn.workflow.select(__rig.element, [], 'c')`);
+    const panel = await page.waitForSelector('[data-patch-cable]:not([hidden]) [data-cable-param]', { timeout: 5_000 }).then(() => true, () => false);
+    const target = await page.$eval('[data-cable-param]', (e) => (e as HTMLSelectElement).value).catch(() => '');
+    await page.$eval('[data-cable-amount]', (e) => { const r = e as HTMLInputElement; r.value = '0'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForTimeout(800);
+    const label = await page.evaluate(() => ((window as unknown as { __rig: { doc(): { edges: { id: string; label?: string }[] } } }).__rig.doc().edges.find((e) => e.id === 'c')?.label));
+    const still = await brightness();
+    checks.push(expect('an LFO cabled to a lowpass\'s cutoff opens it in its rhythm; its panel sets the amount to 0 and the lowpass stays closed', modPlaying && panel && target === 'cutoff' && label === 'cutoff +0%' && swept > 20 * still && swept > 0.05,
+      JSON.stringify({ modPlaying, panel, target, label, swept, still })));
+    await page.click('[data-rig-play]');
+    await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
+    // Saved patches (requested 2026-12-09, R5): saved under a name in the browser's OPFS, opened again after an edit,
+    // exported as a download, imported from that file, and deleted (a second press confirms).
+    const title = () => page.textContent('#dap-rig [data-patch-title]');
+    await page.click('[data-patch-files-open]');
+    await page.fill('[data-patch-name]', 'E2E patch');
+    await page.click('[data-patch-save] button[type="submit"]');
+    const listed = await page.waitForSelector('[data-patch-item="E2E patch"]', { timeout: 10_000 }).then(() => true, () => false);
+    await page.keyboard.press('Escape');
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['lfo']); W.action(el, 'delete'); })()`);
+    const edited = (await rig()).doc.nodes.length;
+    await page.click('[data-patch-files-open]');
+    await page.click('[data-patch-item="E2E patch"] [data-patch-open]');
+    await page.waitForTimeout(500);
+    const reopened = await rig();
+    const download = page.waitForEvent('download', { timeout: 10_000 });
+    await page.click('[data-patch-files-open]');
+    await page.click('[data-patch-export]');
+    const file = await (await download).path();
+    const text = (await Bun.file(file).text());
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['svf']); W.action(el, 'delete'); })()`);
+    await page.setInputFiles('[data-patch-import]', file);
+    await page.waitForTimeout(500);
+    const imported = await rig();
+    // a patch that uses a module this editor does not offer is refused, and the patch in the editor stays
+    const statusBefore = (await rig()).doc.nodes.length;
+    await page.setInputFiles('[data-patch-import]', { name: 'other.dpatch', mimeType: 'application/json', buffer: Buffer.from(text.replaceAll('filters/svf_filter', 'effects/distortion')) });
+    const refused = await page.waitForFunction(() => /does not offer effects\/distortion/.test(document.querySelector('#dap-rig [data-rig-status]')?.textContent ?? ''), null, { timeout: 5_000 }).then(() => true, () => false);
+    const unchanged = (await rig()).doc.nodes.length === statusBefore;
+    await page.click('[data-patch-files-open]');
+    await page.click('[data-patch-item="E2E patch"] [data-patch-delete]');
+    await page.click('[data-patch-item="E2E patch"] [data-patch-delete]');
+    const deleted = await page.waitForSelector('[data-patch-item="E2E patch"]', { state: 'detached', timeout: 5_000 }).then(() => true, () => false);
+    await page.keyboard.press('Escape');
+    checks.push(expect('a patch saved under a name opens again after an edit, exports as a DSON file, imports from it, and is deleted; one with a module the editor does not offer is refused', listed && edited === 3 && reopened.doc.nodes.length === 4 && text.includes('defuss-patch') && text.includes('cutoff') && imported.doc.nodes.some((n) => n.id === 'svf') && (await title()) === 'E2E patch' && deleted && refused && unchanged,
+      JSON.stringify({ listed, edited, reopened: reopened.doc.nodes.length, exported: text.length, imported: imported.doc.nodes.map((n) => n.id), deleted, refused, unchanged })));
+    // The input choice persists (requested 2026-12-09, R3): a device the browser does not list (a remembered one before
+    // the microphone is allowed) stays chosen after a reload, Play falls back to the default device for it, and the
+    // devices are listed again by name with the choice kept.
+    await page.evaluate(() => localStorage.setItem('defuss-audio-processors:input', JSON.stringify({ format: 'defuss-store', formatVersion: 1, version: 1, value: { value: 'device:gone' } })));
+    await page.reload();
+    await page.waitForFunction(() => crossOriginIsolated && (window as unknown as { __docs?: { ready: boolean } }).__docs?.ready, null, { timeout: 30_000 });
+    const chosen = await page.$eval('[data-rig-source]', (e) => { const s = e as HTMLSelectElement; return `${s.value}|${s.selectedOptions[0]?.textContent}`; });
+    await page.click('[data-rig-play]');
+    const onDevice = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 20_000 }).then(() => true, () => false);
+    await page.waitForTimeout(800);
+    const named = await page.$$eval('[data-rig-source] option', (os) => os.map((o) => o.textContent ?? ''));
+    const stillKept = await page.$eval('[data-rig-source]', (e) => (e as HTMLSelectElement).value);
+    await page.click('[data-rig-play]');
+    checks.push(expect('a remembered input stays chosen across a reload; Play falls back to the default device and lists the devices by name, the choice kept', chosen === 'device:gone|Last used input' && onDevice && named.some((n) => /Fake Audio Input/.test(n)) && stillKept === 'device:gone',
+      JSON.stringify({ chosen, onDevice, named, stillKept })));
+    log('rig', { sounding, delay, muted, off, swept, still });
   }
   // The search (requested 2026-12-07): ⌘K opens the palette, a query lists the module and Enter opens its card; typing in
   // the header's field opens the palette with the text. ?models=off keeps it lexical, so this run, like the rest, loads

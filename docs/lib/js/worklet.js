@@ -1,9 +1,12 @@
-import { R as RECORD, a as RingBuffer, C as CLOSED, D as DSP, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-e2b4-8gI.js';
+import { R as RECORD, a as RingBuffer, d as CLOSED, D as DSP, G as GRAPH_INPUT, e as GRAPH_OUTPUT } from './rings-Bq_Xbm7o.js';
 import { E as Engine } from './spec-Bbv9TSF_.js';
+import { m as modulated } from './modulation-Ekg8DyOe.js';
 
 const f32 = (sab) => new RingBuffer(sab, Float32Array);
 const MAX_FRAMES = 8192;
 const QUANTUM = 128;
+const MOD_CHUNK = 64;
+const MOD_BACKLOG = 256;
 class DspProcessor extends AudioWorkletProcessor {
   engine;
   input;
@@ -11,6 +14,8 @@ class DspProcessor extends AudioWorkletProcessor {
   control;
   status;
   records = new Float64Array(64 * RECORD);
+  mods = /* @__PURE__ */ new Map();
+  scratch = new Float32Array(1024);
   constructor({ processorOptions: o }) {
     super();
     this.engine = new Engine(o.module, sampleRate, o.channels, o.capacity);
@@ -20,7 +25,37 @@ class DspProcessor extends AudioWorkletProcessor {
     this.output = o.output.map(f32);
     this.control = new RingBuffer(o.control, Float64Array);
     this.status = new Float64Array(o.status);
-    this.port.onmessage = ({ data }) => this.port.postMessage(this.load(data.sample));
+    this.port.onmessage = ({ data }) => {
+      if ("modulate" in data) this.modulate(data.modulate);
+      else this.port.postMessage(this.load(data.sample));
+    };
+  }
+  /** Starts, changes or ends the modulation of a parameter (Live.modulate). */
+  modulate({ id, ring, base, range }) {
+    const mod = this.mods.get(id);
+    if (!ring) {
+      this.mods.delete(id);
+      this.engine.set(id, mod?.base ?? base);
+      return;
+    }
+    this.mods.set(id, { ring: f32(ring), base: mod?.base ?? base, range, value: 0 });
+  }
+  /** Reads each modulation ring for the next `n` frames and sets its parameter: the newest value it holds, keeping
+   * pace with the audio, or the last one while it is empty (a cable plugged late or a source that stalled). */
+  applyMods(n) {
+    for (const [id, mod] of this.mods) {
+      const held = mod.ring.available_read();
+      if (held > 0) {
+        let take = held > n + MOD_BACKLOG ? held : Math.min(held, n);
+        while (take > 0) {
+          const got = mod.ring.pop(this.scratch, Math.min(take, this.scratch.length));
+          if (got === 0) break;
+          mod.value = this.scratch[got - 1];
+          take -= got;
+        }
+      }
+      this.engine.set(id, modulated(mod.range, mod.base, Number.isFinite(mod.value) ? mod.value : 0));
+    }
   }
   /** Engine.loadSample with its outcome as the reply Live.loadSample waits for. */
   load(sample) {
@@ -34,12 +69,13 @@ class DspProcessor extends AudioWorkletProcessor {
   process() {
     const { engine } = this, started = Date.now();
     for (let budget = this.input.length ? MAX_FRAMES : QUANTUM; budget > 0; ) {
-      let n = Math.min(engine.block, budget);
+      let n = Math.min(engine.block, budget, this.mods.size ? MOD_CHUNK : Infinity);
       for (const r of this.input) n = Math.min(n, r.available_read());
       for (const r of this.output) n = Math.min(n, r.available_write());
       if (n === 0) break;
       if (this.drain()) n = Math.max(1, Math.min(n, engine.lastFrame - engine.position + 1));
       for (let c = 0; c < this.input.length; c++) this.input[c].pop(engine.inputs[c], n);
+      if (this.mods.size) this.applyMods(n);
       engine.process(n);
       for (let c = 0; c < this.output.length; c++) this.output[c].push(engine.outputs[c], n);
       budget -= n;
@@ -54,7 +90,11 @@ class DspProcessor extends AudioWorkletProcessor {
     const { engine, records } = this;
     for (let n; (n = Math.min(this.control.available_read(), engine.free * RECORD)) >= RECORD; ) {
       const got = this.control.pop(records, Math.min(n - n % RECORD, records.length));
-      for (let i = 0; i < got; i += RECORD) engine.schedule(records[i], records[i + 1], records[i + 2]);
+      for (let i = 0; i < got; i += RECORD) {
+        const mod = this.mods.get(records[i + 1]);
+        if (mod) mod.base = records[i + 2];
+        else engine.schedule(records[i], records[i + 1], records[i + 2]);
+      }
     }
     return this.control.available_read() >= RECORD;
   }

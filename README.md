@@ -427,6 +427,21 @@ player.control.set('noteOn', 1);             // then restart it from its beginni
 
 The channels are copied on the main thread and their buffers transferred, so the audio thread receives them without a copy. It still copies them into the module and builds the band-limited copies there, which is the same work as loading `sample` at creation.
 
+`modulate(name, ring, range)` lets a control signal move a parameter: from the next render quantum the parameter is its set value moved by the ring's newest value, as a part of its knob's turn (`range`: `min`, `max` and the knob's scale, linear, exponential or a power; `paramRange(param)` in `ui/knob` gives the docs site's). A modulation of 0.5 moves a cutoff halfway up an exponential knob, so an amount means the same on every parameter. The ring has one channel (`audioRings(1, frames)`), filled by a `graphInput` bridge or by another processor. The processor reads it at most 64 frames apart and never waits for it: while it is empty the last value holds, and a backlog beyond 256 frames is dropped. `control.set` keeps moving the set value under the modulation, and `modulate(name, null)` ends it.
+
+```ts
+import { graphInput } from 'defuss-audio-processors';
+
+const lfo = new OscillatorNode(context, { frequency: 0.5 });
+const depth = new GainNode(context, { gain: 0.3 });                     // the amount: 30% of the knob's turn
+const mod = await graphInput(context, { channels: 1 });
+lfo.connect(depth).connect(mod.node);
+lfo.start();
+tone.modulate('cutoff', mod.rings[0]!, { min: 20, max: 20000, scale: { kind: 'exponential' } });
+```
+
+VERIFIED: `make e2e` modulates a 200 Hz lowpass on noise in Chromium by a whole turn and back; its output's RMS went from 0.017 to 0.183 and back to 0.017 (2026-12-09). 36 module headers smooth their parameters with `c/lib/smooth.h`, which turns such steps into short ramps; no test listens for clicks under modulation.
+
 ## Module views
 
 `defuss-audio-processors/ui/*` exports the controls the docs site shows for each module, as [defuss](https://www.npmjs.com/package/defuss) TSX components, so an app can show a module the way its card does. They need the optional peer dependencies `defuss` (3.4.9) and `defuss-query` (0.2.0) to render, and the styles and scripts of `defuss-shadcn` (0.10.2) to look and behave like the site. The processors themselves need none of them.
@@ -437,6 +452,7 @@ The channels are copied on the main thread and their buffers transferred, so the
 - `ui/draw`: the screens' spectrum, waveform, series and heat map drawing.
 - `ui/<group>/<module>`: every module's and tool's view, one file each, tied to its processor (`processor`) or its tool's entry (`tool`), with its figures (`Figures`) and their binder (`bind`) where it has some, and a tool's own controls (`Controls`). The EQs and dynamics draw their charts and set the knobs from their handles, the Vital filters and EQs measure their own response, the waveshapers their transfer curve, and the shaped effects, LFOs and producers render their curves through the module; a module without a figure exports only its processor.
 - `ui/views`: `VIEWS`, every view file by its export path, each a loader, so an app imports only the views (and with them the modules) it shows.
+- `ui/patch/*`: a patch editor, the docs site's hero rig, for an app such as a DAW (below).
 - `ui/charts`: the shared figure binders (`onDrag`, `chart`, `measured`, `transferCurve`, `shape`); `ui/transfer`, `ui/response`, `ui/previews`, `ui/curves` and `ui/points`: the measurements and drawings they use; `ui/units`: the unit conversions (MIDI notes and Hz, dB).
 
 ```ts
@@ -449,7 +465,45 @@ const el = renderSync(ModuleView({ spec: formantFilter.spec, id: 'formant', powe
 const html = renderToString(el); // static markup; in the page, bindModuleView(root, host) gives it behaviour
 ```
 
-Components return markup only, and the binders add the behaviour, because the docs site renders the views at build time and morphs them into the page, and a morph does not run defuss's mount hooks. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer, renders the formant filter's view there with one control per shown parameter and no input picker, and loads all 74 view files, each naming its module or tool; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges; the docs site renders every card from these views, equal to its markup before them.
+Components return markup only, and the binders add the behaviour, because the docs site renders the views at build time and morphs them into the page, and a morph does not run defuss's mount hooks.
+
+### Patches
+
+`defuss-audio-processors/ui/patch/*` edits and plays patches: modules between a locked input and output, joined by audio cables (stereo, summed at an input) and parameter cables (a modulator's control signal to a module's parameters, each with its amount), in defuss-shadcn's workflow editor. They need the optional peers `defuss-dson` (1.5.1), `defuss-storage` (0.4.1) and `defuss-store` (0.1.0) besides the views' own.
+
+- `model`: the patch document, its nodes, ports and cables (`patchNode`, `audioCable`, `paramCable`), `validate`, and `diff`, the operations that turn one document into another.
+- `engine`: `PatchEngine.start(host, doc)` plays a document in the host's context and `apply(doc, ops)` applies each edit while it plays; a cable fades in and out, so an edit does not click. The host gives the context, the destination, the module views and the input's source.
+- `route`: the on/off crossfade and the loudness match around a module, as the docs cards play it.
+- `windows`: each module's view in a defuss-shadcn window, without an input picker.
+- `patch`: `PatchEditorView`, the editor's markup: Play, Add module, Patches, undo, redo, fit, the canvas with its zoom controls, the parameter cable panel and the patches panel.
+- `editor`: `mountPatch(options)` gives the markup its behaviour: the node types, the palette, double click for a module's window, the cable panel, the input select, and saving, opening, exporting and importing patches.
+- `format`: the patch file, `{ format: 'defuss-patch', version: 1, name, saved, doc }` as DSON text; `readPatch` refuses other formats, newer versions and malformed documents with the reason.
+- `store`: saved patches by name in the browser's origin private file system (`opfsPatches()`), or in any defuss-storage adapter (`patchStore(adapter)`).
+- `devices`: the input devices, a device opened without voice processing, and the input the user chose last, kept in `localStorage` by defuss-store.
+
+```ts
+import { mountPatch } from 'defuss-audio-processors/ui/patch/editor';
+import { PatchEngine } from 'defuss-audio-processors/ui/patch/engine';
+import { openInput, rememberInput } from 'defuss-audio-processors/ui/patch/devices';
+import { viewFile } from 'defuss-audio-processors/ui/patch/windows';
+
+const context = new AudioContext();
+let engine: PatchEngine | null = null;
+// the engine reads the chain's delay and draws the windows' screens on every animation frame
+const frame = () => { engine?.tick(); requestAnimationFrame(frame); };
+requestAnimationFrame(frame);
+mountPatch({
+  root, desktop, modules, doc, remembered: rememberInput(),   // root: PatchEditorView's markup in the page
+  play: async (doc, view) => (engine = await PatchEngine.start({
+    context, destination: context.destination, view,
+    processor: async (path) => (await viewFile(path)).processor!,
+    source: (value) => openInput(context, value),
+  }, doc)),
+  stop: (e) => { e.stop(); engine = null; },
+});
+```
+
+VERIFIED: `make e2e` imports every patch module in a clean consumer, renders the editor's markup, round-trips a patch file and saves one on defuss-storage's memory adapter; the docs site's e2e plays its hero patch, cables an LFO to a lowpass's cutoff and hears it open (the output's brightness 0.73 against 0.0008 at amount 0, 2026-12-09), saves a patch in the browser's OPFS, opens it after an edit, exports and imports it, zooms, and keeps a remembered input across a reload; `tests/ui/patch-*.test.ts` check the model, the format, the store and the remembered input. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer, renders the formant filter's view there with one control per shown parameter and no input picker, and loads all 74 view files, each naming its module or tool; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges; the docs site renders every card from these views, equal to its markup before them.
 
 ## C cores for glue code
 

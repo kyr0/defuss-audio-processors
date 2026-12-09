@@ -1,0 +1,389 @@
+/** A patch's audio (plans/2026-12-09_02-10_patch-components-param-cables.md, moved from site/rig on 2026-12-09 so an
+ * app such as a DAW can play patches): the engine builds a patch document (model.ts) in an AudioContext and applies
+ * the operations model.diff computes from each edit, one batch after another. Each module node is a chain like a
+ * docs card's: a summing input, a graphInput bridge, the module live in the AudioWorklet, and the on/off crossfade with
+ * the loudness match (route.ts), played into the node's own output. Audio cables are gains that fade in and out, so a
+ * cable plugged or pulled while the patch plays does not click. A parameter cable is a gain per target, set to the
+ * target's amount, from the modulator's control output into the target's parameter input: a sum per parameter, bridged
+ * into a ring that the module reads as the parameter's modulation (Live.modulate).
+ * Why every node through the audio graph rather than chaining the modules' rings directly: a cable can then join any
+ * output to any input and sum there, and three graph hops measured 10.7 ms in Chromium (P0 of
+ * plans/2026-12-08_21-49_hero-rig-workflow.md), under its 30 ms bound.
+ * VERIFIED: e2e/docs.ts plays the hero's patch on a recording, mutes it, switches a module off, adds and deletes a
+ * module while it plays, and cables an LFO to a parameter. */
+import { audioRings } from '../../rings.ts';
+import { graphInput, graphOutput, type Bridge, type Live } from '../../live.ts';
+import type { Processor } from '../../processor.ts';
+import { spectrum } from '../draw.ts';
+import { paramRange } from '../knob.tsx';
+import { chainDelay, INPUT, isParamCable, MIX_PORTS, OUTPUT, type PatchDoc, type PatchEdge, type PatchNode, type PatchOp } from './model.ts';
+import { routeLive, type LiveRoute } from './route.ts';
+
+/** What the engine needs of a module node's view (windows.tsx): its root, where the on/off switch and the screens
+ * are, and the values its controls show. */
+export interface NodeView {
+  el: HTMLElement;
+  params(): Record<string, number>;
+  capacity(): number | undefined;
+}
+
+/** What the engine asks of the app that plays the patch. */
+export interface PatchHost {
+  context: BaseAudioContext;
+  /** Where the output node plays. */
+  destination: AudioNode;
+  /** The module at an export path ("effects/reverb"). */
+  processor(path: string): Promise<Processor>;
+  /** Node `id`'s view: its controls, switches and screens. */
+  view(id: string): Promise<NodeView>;
+  /** The input node's source by its value: a device (devices.ts openInput) or one of the app's own (a recording). */
+  source(value: string): Promise<{ node: AudioNode; stop(): void }>;
+  /** Each module as it starts (the docs site meters its load). */
+  started?(live: Live): void;
+}
+
+/** defuss-shadcn's tacho runtime. */
+const tacho = () => (globalThis as { df$?: { shadcn?: { tacho?: { value(el: Element, v: number): void } } } }).df$?.shadcn?.tacho;
+
+/** Time constant of a cable's fade in seconds (99% after 69 ms), the on/off switch's fade. */
+const FADE = 0.015;
+/** Frames of a parameter's modulation ring. */
+const MOD_FRAMES = 4096;
+
+interface Chain {
+  /** Where audio cables end, by port id. */
+  inputs: Record<string, AudioNode>;
+  /** Where audio cables start. */
+  output?: AudioNode;
+  /** Where parameter cables start: a modulator's control signal, one channel. */
+  control?: AudioNode;
+  /** Where parameter cables to `param` end, made on first use; `release` drops one use. */
+  param?(name: string): Promise<AudioNode>;
+  release?(name: string): void;
+  /** Seconds the node delays its input; 0 for the input and output nodes, null before the first reading. */
+  delay(): number | null;
+  tick(): void;
+  set(name: string, value: number): void;
+  data(node: PatchNode): Promise<void>;
+  stop(): void;
+}
+
+const bus = (ctx: BaseAudioContext, channels = 2) => new GainNode(ctx, { channelCount: channels, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+const rmsDb = (x: Float32Array) => { let s = 0; for (const v of x) s += v * v; return 10 * Math.log10(s / x.length + 1e-30); };
+
+async function inputChain(host: PatchHost, node: PatchNode): Promise<Chain> {
+  const ctx = host.context;
+  // A mono microphone plays on both channels: the speakers interpretation copies a mono input to left and right.
+  const output = bus(ctx);
+  let current = String(node.data.source ?? 'default');
+  let source = await host.source(current);
+  source.node.connect(output);
+  return {
+    inputs: {}, output, delay: () => 0, tick: () => undefined, set: () => undefined,
+    async data(n) {
+      const next = String(n.data.source ?? 'default');
+      if (next === current) return;
+      current = next;
+      // fade out, swap, fade in: the swap is no step in the signal
+      output.gain.setTargetAtTime(0, ctx.currentTime, FADE);
+      const opened = await host.source(next);
+      source.node.disconnect();
+      source.stop();
+      source = opened;
+      source.node.connect(output);
+      output.gain.setTargetAtTime(1, ctx.currentTime + 6 * FADE, FADE);
+    },
+    stop: () => { source.stop(); source.node.disconnect(); },
+  };
+}
+
+function outputChain(host: PatchHost, node: PatchNode): Chain {
+  const ctx = host.context, input = bus(ctx), mute = new GainNode(ctx, { gain: node.data.muted ? 0 : 1 });
+  input.connect(mute).connect(host.destination);
+  return {
+    inputs: { in: input }, delay: () => 0, tick: () => undefined, set: () => undefined,
+    async data(n) { mute.gain.setTargetAtTime(n.data.muted ? 0 : 1, ctx.currentTime, FADE); },
+    stop: () => mute.disconnect(),
+  };
+}
+
+/** Parameter inputs of a running module: per parameter a sum of its cables, bridged into a ring the module reads. */
+function paramInputs(ctx: BaseAudioContext, processor: Processor, live: Live) {
+  const used = new Map<string, Promise<{ sum: GainNode; bridge: Bridge; uses: number }>>();
+  return {
+    async param(name: string): Promise<AudioNode> {
+      let p = used.get(name);
+      if (!p) {
+        const spec = processor.spec.params.find((q) => q.name === name);
+        if (!spec) throw new Error(`${processor.spec.name} has no parameter ${name}`);
+        p = graphInput(ctx, { channels: 1, frames: MOD_FRAMES }).then((bridge) => {
+          const sum = bus(ctx, 1);
+          sum.connect(bridge.node);
+          live.modulate(name, bridge.rings[0]!, paramRange(spec));
+          return { sum, bridge, uses: 0 };
+        });
+        used.set(name, p);
+      }
+      const input = await p;
+      input.uses++;
+      return input.sum;
+    },
+    release(name: string): void {
+      void used.get(name)?.then((input) => {
+        if (--input.uses > 0 || used.get(name) === undefined) return;
+        used.delete(name);
+        live.modulate(name, null);
+        input.bridge.close();
+        input.sum.disconnect();
+      });
+    },
+  };
+}
+
+/** A module node: its inputs summed into the module's rings, its output through the live route into the node's output;
+ * a modulator's and a follower's output is a control signal instead. */
+async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView): Promise<Chain> {
+  const ctx = host.context, processor = await host.processor(node.type), { spec } = processor;
+  const has = (id: string) => node.ports.some((p) => p.id === id);
+  const keyed = has('key'), mix = has('in1'), control = has('mod'), generator = !has('in') && !mix;
+  const channels = spec.inputs ?? 2;
+  const inputs: Record<string, AudioNode> = {};
+  let dry: AudioNode | null = null, into: AudioNode | null = null;
+  if (keyed || mix) {
+    // the main input and the key, or the mixer's slots, each a stereo pair of the module's input channels
+    const pairs = keyed ? ['in', 'key'] : Array.from({ length: MIX_PORTS }, (_, k) => `in${k + 1}`);
+    const merge = new ChannelMergerNode(ctx, { numberOfInputs: channels });
+    pairs.forEach((id, k) => {
+      const b = inputs[id] = bus(ctx), split = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+      b.connect(split);
+      split.connect(merge, 0, 2 * k);
+      split.connect(merge, 1, 2 * k + 1);
+    });
+    into = merge;
+    dry = inputs[keyed ? 'in' : 'in1']!;
+  } else if (!generator) {
+    // a mono module (plate) hears the downmix
+    into = dry = inputs.in = bus(ctx, Math.min(2, channels));
+  }
+  // The rings first, the bridge into them last, once the module and its route run (see route.ts: a bridge started
+  // before them would queue frames for good).
+  const rings = generator ? [] : audioRings(channels, 16384);
+  const live = await processor.live(ctx, { channels: 2, params: view.params(), capacity: view.capacity(), input: rings, frames: 16384 });
+  host.started?.(live);
+  const params = paramInputs(ctx, processor, live);
+  let bridge: Bridge | null = null;
+  const closeAll: (() => void)[] = [() => live.close(), () => bridge?.close()];
+  try {
+    if (control) {
+      // a control signal: the module's first output channel
+      const out = await graphOutput(ctx, { rings: live.output });
+      closeAll.push(() => out.close());
+      const split = new ChannelSplitterNode(ctx, { numberOfOutputs: live.output.length }), signal = bus(ctx, 1);
+      out.node.connect(split);
+      split.connect(signal, 0);
+      if (into) {
+        bridge = await graphInput(ctx, { rings });
+        into.connect(bridge.node);
+      }
+      return {
+        inputs, control: signal, ...params, delay: () => null, tick: () => undefined,
+        set: (name, value) => void live.control.set(name, value),
+        async data() { /* a module's settings live in its view */ },
+        stop: () => { for (const c of closeAll) c(); signal.disconnect(); for (const n of Object.values(inputs)) n.disconnect(); },
+      };
+    }
+    const output = bus(ctx);
+    const from = { get frames() { return bridge?.frames ?? 0; } };
+    // A level-change tacho (gate, limiter, multiband compressor) reads the module's own output before the switches, as
+    // its card's does: with the match on, what is heard has the input's loudness by design.
+    const change = view.el.querySelector('[data-tacho="change"]');
+    let wet: SharedArrayBuffer[] | AudioNode = live.output, held: (() => number) | undefined, level: (() => void) | null = null;
+    if (change && dry && !mix) {
+      const out = await graphOutput(ctx, { rings: live.output }), moduleTap = new AnalyserNode(ctx, { fftSize: 2048 }), inTap = new AnalyserNode(ctx, { fftSize: 2048 });
+      closeAll.push(() => out.close());
+      const a = new Float32Array(2048), b = new Float32Array(2048);
+      out.node.connect(moduleTap);
+      dry.connect(inTap);
+      wet = out.node;
+      held = () => from.frames - out.frames;
+      level = () => {
+        if (!change.isConnected) return;
+        moduleTap.getFloatTimeDomainData(a);
+        inTap.getFloatTimeDomainData(b);
+        const inDb = rmsDb(b);
+        if (inDb > -70) tacho()?.value(change, Math.max(-24, Math.min(12, rmsDb(a) - inDb)));
+      };
+    }
+    // the dry path is the input the module hears; the mixer and a generator have none to switch to
+    const route: LiveRoute = await routeLive(ctx, view.el, held ? { dry, wet, held } : { dry: mix ? null : dry, wet, from }, output);
+    closeAll.push(() => route.stop());
+    if (into) {
+      bridge = await graphInput(ctx, { rings });
+      into.connect(bridge.node);
+    }
+    // the window's out screen: what the node plays
+    const tap = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.6 }), canvas = view.el.querySelector<HTMLCanvasElement>('.dap-screen:not([data-before]) canvas');
+    output.connect(tap);
+    return {
+      inputs, output, ...params, delay: () => route.delay(),
+      tick: () => { route.tick(); level?.(); if (canvas?.isConnected) spectrum(canvas, tap); },
+      set: (name, value) => void live.control.set(name, value),
+      async data() { /* a module's settings live in its view */ },
+      stop: () => {
+        for (const c of closeAll) c();
+        output.disconnect();
+        for (const n of Object.values(inputs)) n.disconnect();
+      },
+    };
+  } catch (e) {
+    for (const c of closeAll) c();
+    throw e;
+  }
+}
+
+/** A cable as it plays: audio, one gain; parameters, one gain per target parameter. */
+interface Cable {
+  from: AudioNode;
+  gains: Map<string, GainNode>;
+  /** The node the parameter gains end at, to release its parameters. */
+  to?: string;
+}
+
+export class PatchEngine {
+  private readonly chains = new Map<string, Chain>();
+  private readonly cables = new Map<string, Cable>();
+  private queue: Promise<void> = Promise.resolve();
+  private stopped = false;
+  private doc: PatchDoc;
+
+  private constructor(private readonly host: PatchHost, doc: PatchDoc) {
+    this.doc = doc;
+  }
+
+  /** Builds `doc` in the host's context and plays it; a failure stops what was built and rejects. */
+  static async start(host: PatchHost, doc: PatchDoc): Promise<PatchEngine> {
+    const engine = new PatchEngine(host, doc);
+    try {
+      await engine.apply(doc, [...doc.nodes.map((node): PatchOp => ({ op: 'add', node })), ...doc.edges.map((edge): PatchOp => ({ op: 'connect', edge }))]);
+    } catch (e) {
+      engine.stop();
+      throw e;
+    }
+    return engine;
+  }
+
+  /** Applies `ops` (from model.diff) after the batches before them; `doc` is the document they lead to. */
+  apply(doc: PatchDoc, ops: readonly PatchOp[]): Promise<void> {
+    this.doc = doc;
+    const run = this.queue.then(async () => {
+      for (const o of ops) {
+        if (this.stopped) return;
+        if (o.op === 'disconnect') this.unplug(o.edge.id);
+        else if (o.op === 'remove') { this.chains.get(o.node.id)?.stop(); this.chains.delete(o.node.id); }
+        else if (o.op === 'add') await this.add(o.node);
+        else if (o.op === 'connect') await this.plug(o.edge);
+        else if (o.op === 'retarget') await this.retarget(o.edge);
+        else await this.chains.get(o.node.id)?.data(o.node);
+      }
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Called on every animation frame: the routes' delay readings, the level readouts and the out screens. */
+  tick(): void {
+    for (const c of this.chains.values()) c.tick();
+  }
+
+  /** Seconds from the input to the output along the slowest audio path; null before it is known. */
+  delay(): number | null {
+    return chainDelay(this.doc, (id) => this.chains.get(id)?.delay() ?? null);
+  }
+
+  /** Each node's delay in seconds (null before its first reading). */
+  delays(): Record<string, number | null> {
+    return Object.fromEntries([...this.chains].map(([id, c]) => [id, c.delay()]));
+  }
+
+  /** A parameter of a module node changed in its view. */
+  set(id: string, name: string, value: number): void {
+    this.chains.get(id)?.set(name, value);
+  }
+
+  get playing(): boolean {
+    return !this.stopped;
+  }
+
+  /** Stops every node; the host closes its context or keeps it. */
+  stop(): void {
+    this.stopped = true;
+    for (const c of this.chains.values()) { try { c.stop(); } catch { /* a node of a closed context */ } }
+    this.chains.clear();
+    this.cables.clear();
+  }
+
+  private async add(node: PatchNode): Promise<void> {
+    const chain = node.type === INPUT ? await inputChain(this.host, node) : node.type === OUTPUT ? outputChain(this.host, node) : await moduleChain(this.host, node, await this.host.view(node.id));
+    if (this.stopped) return chain.stop();
+    this.chains.set(node.id, chain);
+  }
+
+  private async plug(edge: PatchEdge): Promise<void> {
+    if (this.cables.has(edge.id)) return;
+    const source = this.chains.get(edge.source.node), target = this.chains.get(edge.target.node);
+    if (!source || !target) return;
+    if (isParamCable(this.doc, edge)) {
+      if (!source.control || !target.param) return;
+      const cable: Cable = { from: source.control, gains: new Map(), to: edge.target.node };
+      this.cables.set(edge.id, cable);
+      await this.retarget(edge);
+      return;
+    }
+    const from = source.output, to = target.inputs[edge.target.port];
+    if (!from || !to) return;
+    const gain = new GainNode(this.host.context, { gain: 0 });
+    from.connect(gain).connect(to);
+    gain.gain.setTargetAtTime(1, this.host.context.currentTime, FADE);
+    this.cables.set(edge.id, { from, gains: new Map([['', gain]]) });
+  }
+
+  /** A parameter cable's targets: new ones fade in, gone ones fade out, kept ones glide to their new amount. */
+  private async retarget(edge: PatchEdge): Promise<void> {
+    const cable = this.cables.get(edge.id), target = this.chains.get(edge.target.node);
+    if (!cable || !target?.param) return;
+    const now = this.host.context.currentTime, want = new Map((edge.data?.targets ?? []).map((t) => [t.param, t.amount]));
+    for (const [param, gain] of cable.gains) if (!want.has(param)) {
+      cable.gains.delete(param);
+      this.fadeOut(cable.from, gain, () => target.release?.(param));
+    }
+    for (const [param, amount] of want) {
+      const gain = cable.gains.get(param);
+      if (gain) { gain.gain.setTargetAtTime(amount, now, FADE); continue; }
+      const into = await target.param(param).catch(() => null);
+      if (!into || this.stopped || this.cables.get(edge.id) !== cable) { if (into) target.release?.(param); continue; }
+      const g = new GainNode(this.host.context, { gain: 0, channelCount: 1, channelCountMode: 'explicit' });
+      cable.from.connect(g).connect(into);
+      g.gain.setTargetAtTime(amount, this.host.context.currentTime, FADE);
+      cable.gains.set(param, g);
+    }
+  }
+
+  private unplug(id: string): void {
+    const cable = this.cables.get(id);
+    if (!cable) return;
+    this.cables.delete(id);
+    const target = cable.to ? this.chains.get(cable.to) : undefined;
+    for (const [param, gain] of cable.gains) this.fadeOut(cable.from, gain, () => { if (param) target?.release?.(param); });
+  }
+
+  /** Fades `gain` out and takes it out of the graph after the fade (8 time constants: below -69 dB). */
+  private fadeOut(from: AudioNode, gain: GainNode, then: () => void): void {
+    gain.gain.setTargetAtTime(0, this.host.context.currentTime, FADE);
+    setTimeout(() => {
+      // a node removed meanwhile has already cut its output loose
+      try { from.disconnect(gain); } catch { /* not connected any more */ }
+      gain.disconnect();
+      then();
+    }, 8 * FADE * 1000);
+  }
+}

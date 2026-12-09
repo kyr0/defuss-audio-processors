@@ -382,6 +382,29 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-rig-tools { display: inline-flex; }
 .dap-rig[data-playing] [data-rig-play] { box-shadow: 0 0 0 2px var(--dap-magenta); }
 .dap-rig .workflow { --workflow-height: 26rem; border-radius: var(--radius-md, 0.5rem); }
+/* the workflow's own zoom controls (zoom out, 100%, zoom in), at the canvas's bottom right (requested 2026-12-09); the
+   bar has the fit button */
+.dap-rig .workflow-controls { inset-inline-start: auto; inset-inline-end: 0.75rem; }
+.dap-rig .workflow-controls [data-workflow-control="fit"] { display: none; }
+.dap-patch-canvas { position: relative; }
+/* a selected parameter cable's targets, over the canvas's bottom left (the zoom controls are at its right) */
+.dap-patch-cable { position: absolute; bottom: 0.5rem; left: 0.5rem; z-index: 5; display: grid; gap: 0.4rem; width: min(22rem, calc(100% - 1rem)); padding: 0.5rem 0.6rem; font-size: 0.8125rem; box-shadow: var(--shadow-lg, 0 10px 30px rgb(0 0 0 / 0.4)); }
+.dap-patch-cable[hidden] { display: none; }
+.dap-patch-cable-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0; }
+.dap-patch-cable-rows { display: grid; gap: 0.35rem; }
+.dap-patch-cable-row { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(5rem, 1.2fr) 3rem auto; align-items: center; gap: 0.4rem; }
+.dap-patch-cable-amount { font-variant-numeric: tabular-nums; text-align: end; }
+.dap-patch-cable [data-patch-cable-add] { justify-self: start; }
+/* the patches panel: save under a name, the saved ones, export and import */
+.dap-patch-files:popover-open { display: grid; }
+.dap-patch-files { position: fixed; inset: auto; margin: 0; width: min(22rem, calc(100vw - 1rem)); overflow: auto; gap: 0.5rem; padding: 0.75rem; color: var(--foreground); box-shadow: var(--shadow-lg, 0 10px 30px rgb(0 0 0 / 0.4)); }
+.dap-patch-save { display: grid; gap: 0.35rem; }
+.dap-patch-row { display: flex; align-items: center; gap: 0.4rem; }
+.dap-patch-row .input { flex: 1; min-width: 0; }
+.dap-patch-list { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; max-height: 14rem; overflow: auto; }
+.dap-patch-item { display: flex; align-items: center; gap: 0.4rem; }
+.dap-patch-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dap-patch-empty { color: var(--muted-foreground); font-size: 0.8125rem; }
 .dap-rig-status { margin: 0 0.25rem; min-height: 1.3em; color: var(--muted-foreground); font-size: 0.8125rem; line-height: 1.35; }
 .dap-rig-palette { position: fixed; inset: auto; margin: 0; width: min(22rem, calc(100vw - 1rem)); max-height: min(28rem, 70vh); overflow: auto; padding: 0.5rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--popover, var(--card)); color: var(--foreground); box-shadow: var(--shadow-lg, 0 10px 30px rgb(0 0 0 / 0.4)); }
 .dap-rig-node { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem 0.5rem; }

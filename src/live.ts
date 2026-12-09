@@ -3,10 +3,11 @@
  * microseconds per quantum. */
 
 import type { Recording } from './engine.ts';
+import type { ParamRange } from './modulation.ts';
 import { capacitySeconds, load } from './offline.ts';
 import {
-  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type SampleMessage,
-  type SampleReply,
+  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
+  type SampleMessage, type SampleReply,
 } from './protocol.ts';
 import { audioRings, CLOSED, Control, controlRing, statusBuffer } from './rings.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
@@ -61,6 +62,14 @@ export interface Live {
    * so the audio thread copies them only into the module, where it builds the band-limited copies (the same work and
    * time as `sample` at creation). Calls are answered in order. */
   loadSample(sample: Recording): Promise<number>;
+  /** Lets a control signal move parameter `name`: from the next quantum the parameter follows its set value (`control.set`
+   * moves it) plus the newest value of `ring`, a one-channel ring (`audioRings(1)`, filled by `graphInput` or another
+   * processor), as a part of its knob's turn in `range` (default: linear over the parameter's range). The ring is read
+   * at most 64 frames apart and never waited for: while it is empty the last value holds, a backlog beyond 256 frames
+   * is dropped. A null ring ends the modulation and leaves the parameter at its set value.
+   * HYPOTHESIS: 64-frame steps (1.3 ms at 48 kHz) do not click, since the modules smooth their parameters
+   * (c/lib/smooth.h); e2e checks a filter's output against modulation, not its clicks. */
+  modulate(name: string, ring: SharedArrayBuffer | null, range?: ParamRange): void;
   /** Stops the processor for good: its node leaves the graph and the audio thread stops running it from the next
    * quantum (its process() returns false). A processor otherwise runs until its context closes. Idempotent. */
   close(): void;
@@ -99,7 +108,13 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
     node.port.postMessage(message, channels.map((c) => c.buffer)); // a throw here rejects before anything waits
     waiting.push({ resolve, reject });
   });
-  return { node, input, output, control: new Control(spec, control, status, options.params), loadSample, close: closer(node, status) };
+  const controls = new Control(spec, control, status, options.params);
+  const modulate = (name: string, ring: SharedArrayBuffer | null, range?: ParamRange) => {
+    const id = paramId(spec, name, 0), p = spec.params.find((q) => q.name === name)!;
+    const message: ModulateMessage = { modulate: { id, ring, base: controls.value(name), range: range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } } } };
+    node.port.postMessage(message);
+  };
+  return { node, input, output, control: controls, loadSample, modulate, close: closer(node, status) };
 }
 
 export interface Bridge {

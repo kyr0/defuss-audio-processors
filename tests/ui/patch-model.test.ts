@@ -1,0 +1,112 @@
+import { describe, expect, test } from 'bun:test';
+import { audioCable, chainDelay, diff, INPUT, INPUT_PORTS, isParamCable, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, paramCable, patchNode, validate, type PatchDoc } from '../../src/ui/patch/model.ts';
+
+/** A rig like the site's: the input into two effects side by side, both into a mixer, the mixer into the output. */
+const defaultRig = (): PatchDoc => ({
+  schemaVersion: 1, id: 'rig', title: 'Rig', groups: [],
+  nodes: [
+    patchNode('input', INPUT, 'Input', 0, 70, INPUT_PORTS, { source: 'default' }, true),
+    patchNode('reverb', 'effects/reverb', 'Reverb', 230, 0, modulePorts('effect')),
+    patchNode('saturator', 'effects/adaa_saturate', 'Saturator', 230, 160, modulePorts('effect')),
+    patchNode('mixer', 'utilities/mixer', 'Mixer', 460, 40, modulePorts('mix')),
+    patchNode('output', OUTPUT, 'Output', 500, 262, OUTPUT_PORTS, { muted: false }, true),
+  ],
+  edges: [audioCable('e1', 'input', 'reverb'), audioCable('e2', 'input', 'saturator'), audioCable('e3', 'reverb', 'mixer', 'in1'), audioCable('e4', 'saturator', 'mixer', 'in2'), audioCable('e5', 'mixer', 'output')],
+});
+
+const clone = (d: PatchDoc): PatchDoc => structuredClone(d);
+
+// requested 2026-12-08 (plans/2026-12-08_21-49_hero-rig-workflow.md R1 to R4)
+describe('patch model', () => {
+  test('the input and the output are locked, one of each', () => {
+    const rig = defaultRig();
+    expect(rig.nodes.filter((n) => n.locked).map((n) => n.type)).toEqual([INPUT, OUTPUT]);
+    const unlocked = clone(rig);
+    delete unlocked.nodes[0]!.locked;
+    expect(validate(unlocked)).toContain('must be locked');
+    const without = clone(rig);
+    without.nodes = without.nodes.filter((n) => n.type !== OUTPUT);
+    expect(validate(without)).toContain('exactly one output');
+  });
+
+  test('ports: audio in and out, a key for keyed modules, the mixer\'s slots, parameters on every module, a modulator\'s control out; inputs sum any number of cables', () => {
+    expect(modulePorts('effect').map((p) => p.id)).toEqual(['in', 'params', 'out']);
+    expect(modulePorts('keyed').map((p) => p.id)).toEqual(['in', 'key', 'params', 'out']);
+    expect(modulePorts('mix').map((p) => p.id)).toEqual(['in1', 'in2', 'in3', 'in4', 'params', 'out']);
+    expect(modulePorts('modulator').map((p) => `${p.id}:${p.type}`)).toEqual(['params:param', 'mod:param']);
+    expect(modulePorts('follower').map((p) => `${p.id}:${p.type}`)).toEqual(['in:audio', 'params:param', 'mod:param']);
+    expect(modulePorts('effect').filter((p) => p.direction === 'input').every((p) => p.maxConnections === 0)).toBe(true);
+  });
+
+  test('diff: a module added and cabled in, then removed with its cables', () => {
+    const a = defaultRig(), b = clone(a);
+    b.nodes.push({ ...b.nodes[1]!, id: 'chorus', type: 'effects/chorus', title: 'Chorus' });
+    b.edges.push({ id: 'e6', source: { node: 'input', port: 'out' }, target: { node: 'chorus', port: 'in' } });
+    expect(diff(a, b).map((o) => `${o.op}:${'node' in o ? o.node.id : o.edge.id}`)).toEqual(['add:chorus', 'connect:e6']);
+    expect(diff(b, a).map((o) => `${o.op}:${'node' in o ? o.node.id : o.edge.id}`)).toEqual(['disconnect:e6', 'remove:chorus']);
+  });
+
+  test('diff: a moved node changes nothing; a cable moved to another port reconnects; settings are data', () => {
+    const a = defaultRig(), moved = clone(a);
+    moved.nodes[1]!.x += 100;
+    expect(diff(a, moved)).toEqual([]);
+    const rewired = clone(a);
+    rewired.edges[2]!.target.port = 'in3';
+    expect(diff(a, rewired).map((o) => o.op)).toEqual(['disconnect', 'connect']);
+    const muted = clone(a);
+    muted.nodes[4]!.data = { muted: true };
+    expect(diff(a, muted)).toEqual([{ op: 'data', node: muted.nodes[4]! }]);
+  });
+
+  test('the mixer\'s slots follow its cables', () => {
+    const rig = defaultRig();
+    expect(mixSlots(rig, 'mixer')).toEqual({ in1: 2, in2: 2, in3: 0, in4: 0, in5: 0, in6: 0, in7: 0, in8: 0 });
+    rig.edges = rig.edges.filter((e) => e.target.port !== 'in1');
+    expect(mixSlots(rig, 'mixer').in1).toBe(0);
+  });
+
+  test('the chain delay is the slowest path from input to output', () => {
+    const rig = defaultRig(), ms: Record<string, number | null> = { reverb: 3, saturator: 5, mixer: 2 };
+    expect(chainDelay(rig, (id) => ms[id] ?? null)).toBe(7);
+    ms.saturator = null;
+    expect(chainDelay(rig, (id) => ms[id] ?? null)).toBe(5);
+    rig.edges = rig.edges.filter((e) => e.target.node !== 'output');
+    expect(chainDelay(rig, (id) => ms[id] ?? null)).toBeNull();
+  });
+
+  // requested 2026-12-09 (plans/2026-12-09_02-10_patch-components-param-cables.md R2)
+  test('parameter cables: a modulator to a module\'s parameters, checked by type and amount', () => {
+    const rig = defaultRig();
+    rig.nodes.push(patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 250, modulePorts('modulator')));
+    rig.edges.push(paramCable('p1', 'lfo', 'saturator', [{ param: 'drive', amount: 0.5 }]));
+    expect(validate(rig)).toBeNull();
+    expect(rig.edges.at(-1)!.label).toBe('drive +50%');
+    expect(isParamCable(rig, rig.edges.at(-1)!)).toBe(true);
+    expect(isParamCable(rig, rig.edges[0]!)).toBe(false);
+    const wrong = clone(rig);
+    wrong.edges.push({ id: 'x', source: { node: 'lfo', port: 'mod' }, target: { node: 'reverb', port: 'in' } });
+    expect(validate(wrong)).toContain('joins a param port to an input of type audio');
+    const loud = clone(rig);
+    loud.edges.at(-1)!.data!.targets![0]!.amount = 2;
+    expect(validate(loud)).toContain('out of range');
+  });
+
+  test('diff: a parameter cable\'s new targets retarget it; new ends reconnect it', () => {
+    const a = defaultRig();
+    a.nodes.push(patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 250, modulePorts('modulator')));
+    a.edges.push(paramCable('p1', 'lfo', 'saturator', [{ param: 'drive', amount: 0.5 }]));
+    const b = clone(a);
+    b.edges[5] = paramCable('p1', 'lfo', 'saturator', [{ param: 'drive', amount: -0.25 }, { param: 'mix', amount: 0.1 }]);
+    expect(diff(a, b)).toEqual([{ op: 'retarget', edge: b.edges[5]! }]);
+    const c = clone(a);
+    c.edges[5]!.target.node = 'reverb';
+    expect(diff(a, c).map((o) => o.op)).toEqual(['disconnect', 'connect']);
+  });
+
+  test('the chain delay follows audio cables only', () => {
+    const rig = defaultRig(), ms: Record<string, number | null> = { reverb: 3, saturator: 5, mixer: 2, lfo: 100 };
+    rig.nodes.push(patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 250, modulePorts('modulator')));
+    rig.edges.push(paramCable('p1', 'lfo', 'mixer', [{ param: 'gain1', amount: 0.5 }]));
+    expect(chainDelay(rig, (id) => ms[id] ?? null)).toBe(7);
+  });
+});

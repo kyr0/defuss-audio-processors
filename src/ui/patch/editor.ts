@@ -1,0 +1,418 @@
+/** A patch editor's behaviour (plans/2026-12-09_02-10_patch-components-param-cables.md, requested 2026-12-08 and
+ * 2026-12-09; moved from site/rig so an app such as a DAW can use it): defuss-shadcn's workflow editor with the
+ * patch's node types, its audio (an engine the app starts), the module windows (windows.tsx), parameter cables with
+ * their targets and amounts, the input select with the remembered device (devices.ts), and the patches panel: save
+ * under a name (store.ts), open, delete, export a file and import one (format.ts). Every committed edit is checked
+ * (model.validate) and turned into operations (model.diff), which the windows and, while the patch plays, the engine
+ * apply.
+ * Why the workflow's own palette, history and connection checks rather than an editor of our own: the component
+ * already refuses cycles and mismatched port types, undoes, zooms, and adds from a searchable palette; the patch only
+ * adds audio.
+ * VERIFIED: e2e/docs.ts drives the hero's patch through every control here. */
+import { knobParams } from '../controls.tsx';
+import { DEFAULT_INPUT, inputDevices, isDevice, type InputChoice, type RememberedInput } from './devices.ts';
+import type { NodeView, PatchEngine } from './engine.ts';
+import { PATCH_EXTENSION, readPatch, writePatch } from './format.ts';
+import {
+  cableLabel, diff, heightFor, INPUT, INPUT_PORTS, isParamCable, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, validate,
+  type ParamTarget, type PatchDoc, type PatchEdge, type PatchModule, type PatchNode, type PatchPort,
+} from './model.ts';
+import { opfsPatches, type PatchStore } from './store.ts';
+import { PatchWindows, viewFile } from './windows.tsx';
+
+interface NodeContext { updateData(data: Record<string, unknown>): void }
+interface NodeType {
+  type: string; label: string; category?: string; color?: string; ports: PatchPort[]; width?: number; height?: number;
+  mount(host: HTMLElement, node: PatchNode, context: NodeContext): { update(node: PatchNode): void; destroy(): void };
+}
+interface Workflow {
+  register(target: HTMLElement, type: NodeType): void;
+  registerEdge(target: HTMLElement, type: { type: string; color?: string; dash?: 'solid' | 'dashed' | 'dotted' }): void;
+  setEdge(target: HTMLElement, id: string, patch: Partial<PatchEdge>): boolean;
+  select(target: HTMLElement, nodes: string[], edge?: string): void;
+  load(target: HTMLElement, doc: PatchDoc): void;
+  export(target: HTMLElement): PatchDoc;
+  undo(target: HTMLElement): void;
+  fit(target: HTMLElement): void;
+}
+const workflow = () => (globalThis as unknown as { df$: { shadcn: { workflow: Workflow } } }).df$.shadcn.workflow;
+
+export interface PatchEditorOptions {
+  /** The editor's markup (PatchEditorView). */
+  root: HTMLElement;
+  /** Where the module windows go: a defuss-shadcn window desktop. */
+  desktop: HTMLElement;
+  modules: readonly PatchModule[];
+  doc: PatchDoc;
+  /** Input choices of the app's own, after the devices (its recordings). */
+  sources?: readonly InputChoice[];
+  /** Starts the patch's audio in the app (PatchEngine.start with the app's context and sources). */
+  play(doc: PatchDoc, view: (id: string) => Promise<NodeView>): Promise<PatchEngine>;
+  /** Stops it; the app may close its context. */
+  stop(engine: PatchEngine): void;
+  /** Fills in the `<i data-lucide>` icons the editor adds (the app's lucide). */
+  icons?(): void;
+  /** Where patches are saved (default: the browser's origin private file system). */
+  store?(): Promise<PatchStore>;
+  /** The input the user chose last, set on every choice. */
+  remembered?: RememberedInput;
+  /** Where the first module window opens. */
+  windowOrigin?: { x: number; y: number };
+}
+
+export interface PatchEditor {
+  readonly element: HTMLElement;
+  /** The patch as it is now, each module's view settings included (what Save and Export write). */
+  snapshot(): Promise<PatchDoc>;
+  /** Replaces the patch (Open and Import); a playing patch restarts on it. */
+  load(doc: PatchDoc, title?: string): Promise<void>;
+  /** Opens node `id`'s window. */
+  details(id: string): Promise<void>;
+  /** Lists the input devices again, keeping each input node's choice (names appear once the microphone is allowed). */
+  refreshInputs(): Promise<void>;
+  /** The app ended the audio (another session took over). */
+  ended(): void;
+  readonly engine: PatchEngine | null;
+  say(text: string): void;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, data: Record<string, string> = {}): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  const d: DOMStringMap = e.dataset;
+  for (const [k, v] of Object.entries(data)) d[k] = v;
+  return e;
+}
+const iconEl = (name: string) => { const i = document.createElement('i'); i.dataset.lucide = name; i.setAttribute('aria-hidden', 'true'); return i; };
+const button = (text: string, icon: string | null, data: Record<string, string>, variant = 'outline', title = '') => {
+  const b = el('button', { type: 'button', className: 'btn', title }, { variant, size: 'sm', ...data });
+  if (icon) b.append(iconEl(icon), ` ${text}`);
+  else b.textContent = text;
+  return b;
+};
+
+export function mountPatch(o: PatchEditorOptions): PatchEditor {
+  const { root } = o, flow = root.querySelector<HTMLElement>('.workflow')!, W = workflow();
+  const play = root.querySelector<HTMLButtonElement>('[data-rig-play]')!, status = root.querySelector<HTMLElement>('[data-rig-status]')!;
+  const titleEl = root.querySelector<HTMLElement>('[data-patch-title]');
+  const modules = new Map(o.modules.map((m) => [m.path, m]));
+  const icons = () => queueMicrotask(() => o.icons?.());
+  let doc: PatchDoc = o.doc, engine: PatchEngine | null = null, loading = false, title = o.doc.title;
+  const say = (text: string) => { status.textContent = text; };
+  const nodeOf = (id: string) => doc.nodes.find((n) => n.id === id);
+  const kindOf = (id: string) => modules.get(nodeOf(id)?.type ?? '')?.kind;
+
+  const windows = new PatchWindows({
+    desktop: o.desktop, modules, origin: o.windowOrigin,
+    host: (id) => (name, value) => engine?.set(id, name, value),
+    initial: (id) => (kindOf(id) === 'mix' ? mixSlots(doc, id) : {}),
+  });
+  const details = async (id: string) => { const n = nodeOf(id); if (n && modules.has(n.type)) await windows.open(n).then(() => undefined, (e: Error) => say(`Could not open ${n.title}: ${e.message}`)); };
+
+  // A module's card: its picture and Details; a double click on the card opens its window too.
+  for (const m of modules.values()) {
+    const ports = modulePorts(m.kind);
+    W.register(flow, {
+      type: m.path, label: m.label, category: m.group, color: m.kind === 'mix' ? 'chart-3' : m.kind === 'modulator' || m.kind === 'follower' ? 'chart-4' : m.group === 'Filters' ? 'chart-2' : 'chart-1',
+      ports, width: 190, height: heightFor(ports),
+      mount(host, node) {
+        let id = node.id;
+        host.classList.add('dap-rig-node');
+        host.innerHTML = m.icon;
+        const b = button('Details', 'sliders-horizontal', { rigDetails: '' }, 'outline', 'Open the module\'s controls (or double-click the card)');
+        b.addEventListener('click', () => void details(id));
+        host.append(b);
+        icons();
+        return { update: (n) => { id = n.id; }, destroy: () => undefined };
+      },
+    });
+  }
+  // Parameter cables draw dashed in the modulators' color.
+  W.registerEdge(flow, { type: 'param', color: 'chart-4', dash: 'dashed' });
+
+  // The input: a microphone with the input select. Its source is node data, so a change is an edit like any other.
+  const inputs = new Set<() => Promise<void>>();
+  W.register(flow, {
+    type: INPUT, label: 'Input', ports: INPUT_PORTS, width: 190, height: heightFor(INPUT_PORTS) + 10,
+    mount(host, node, context) {
+      host.classList.add('dap-rig-node', 'dap-rig-io');
+      const select = el('select', { className: 'select' }, { size: 'sm', rigSource: '' });
+      select.setAttribute('aria-label', 'Patch input');
+      const fill = async (value: string) => {
+        const choices = [...await inputDevices(), ...(o.sources ?? [])];
+        // a remembered device the browser does not list yet (before the microphone is allowed) stays chosen
+        if (!choices.some((c) => c.value === value) && isDevice(value)) choices.splice(1, 0, { value, label: 'Last used input' });
+        select.replaceChildren(...choices.map((c) => el('option', { value: c.value, textContent: c.label })));
+        select.value = choices.some((c) => c.value === value) ? value : DEFAULT_INPUT;
+      };
+      const refresh = () => fill(select.value || String(node.data.source ?? DEFAULT_INPUT));
+      void fill(String(node.data.source ?? DEFAULT_INPUT));
+      select.addEventListener('change', () => { o.remembered?.set(select.value); context.updateData({ source: select.value }); });
+      inputs.add(refresh);
+      const onDevices = () => void refresh();
+      navigator.mediaDevices?.addEventListener?.('devicechange', onDevices);
+      host.append(iconEl('mic'), select);
+      host.querySelector('i')!.className = 'dap-rig-glyph dap-rig-io-glyph';
+      icons();
+      return {
+        update: (n) => { const v = String(n.data.source ?? DEFAULT_INPUT); if (select.value !== v) void fill(v); },
+        destroy: () => { inputs.delete(refresh); navigator.mediaDevices?.removeEventListener?.('devicechange', onDevices); },
+      };
+    },
+  });
+  // The output: the speakers; a click mutes and unmutes.
+  W.register(flow, {
+    type: OUTPUT, label: 'Output', ports: OUTPUT_PORTS, width: 190, height: heightFor(OUTPUT_PORTS) + 10,
+    mount(host, node, context) {
+      host.classList.add('dap-rig-node', 'dap-rig-io');
+      const b = el('button', { type: 'button', className: 'btn dap-rig-mute' }, { variant: 'outline', size: 'sm', rigMute: '' });
+      let muted = !!node.data.muted;
+      const draw = () => {
+        const i = iconEl(muted ? 'volume-x' : 'volume-2');
+        i.className = 'dap-rig-glyph dap-rig-io-glyph';
+        b.replaceChildren(i, muted ? ' Muted' : ' Speakers');
+        b.setAttribute('aria-pressed', String(muted));
+        b.title = muted ? 'Unmute the patch' : 'Mute the patch';
+        icons();
+      };
+      draw();
+      b.addEventListener('click', () => { muted = !muted; draw(); context.updateData({ muted }); });
+      host.append(b);
+      return { update: (n) => { muted = !!n.data.muted; draw(); }, destroy: () => undefined };
+    },
+  });
+
+  W.load(flow, doc);
+  // The palette (the workflow's outlet, a popover) opens under Add module and closes once it added one.
+  const palette = root.querySelector<HTMLElement>('[data-workflow-outlet="palette"]')!, add = root.querySelector<HTMLElement>('[data-rig-add]')!;
+  const below = (panel: HTMLElement, anchor: HTMLElement) => {
+    const r = anchor.getBoundingClientRect(), top = Math.max(8, Math.min(r.bottom + 6, innerHeight - 220));
+    panel.style.top = `${top}px`;
+    panel.style.left = `${Math.max(8, Math.min(r.left, innerWidth - panel.getBoundingClientRect().width - 8))}px`;
+    panel.style.maxHeight = `${Math.max(200, innerHeight - top - 12)}px`;
+  };
+  // placed before it opens, and again once open, when its width is known and it can be kept inside the window
+  const place = (panel: HTMLElement, anchor: () => HTMLElement) => {
+    panel.addEventListener('beforetoggle', (e) => { if ((e as ToggleEvent).newState === 'open') below(panel, anchor()); });
+    panel.addEventListener('toggle', (e) => { if ((e as ToggleEvent).newState === 'open') below(panel, anchor()); });
+  };
+  place(palette, () => add);
+  // A double click on a module's card opens its window. The editor's own handler only enters subworkflows (a patch has
+  // none); a dblclick of a captured pointer targets the editor itself, and then the press has selected the node.
+  flow.addEventListener('dblclick', (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, select, button, textarea')) return;
+    const id = target.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId ?? (target === flow ? flow.dataset.selected?.split(' ')[0] : undefined);
+    if (id) void details(id);
+  });
+
+  // --- parameter cables: a new one targets the module's first free knob; a selected one shows its targets
+  const cablePanel = root.querySelector<HTMLElement>('[data-patch-cable]')!, rows = cablePanel.querySelector<HTMLElement>('[data-patch-cable-rows]')!;
+  let shownCable: string | null = null;
+  const knobsOf = async (nodeId: string) => {
+    const n = nodeOf(nodeId), m = n && modules.get(n.type);
+    if (!m) return [];
+    return knobParams((await viewFile(n.type)).processor!.spec, m.kind);
+  };
+  const edgeOf = (id: string) => doc.edges.find((e) => e.id === id);
+  const commitTargets = (edge: PatchEdge, targets: ParamTarget[]) => W.setEdge(flow, edge.id, { type: 'param', data: { targets }, label: cableLabel(targets) });
+  const preview = (edge: PatchEdge, targets: ParamTarget[]) => {
+    if (!engine?.playing) return;
+    const moved = { ...edge, data: { targets } };
+    void engine.apply({ ...doc, edges: doc.edges.map((e) => (e.id === edge.id ? moved : e)) }, [{ op: 'retarget', edge: moved }]);
+  };
+  const showCable = async (id: string | null) => {
+    const edge = id ? edgeOf(id) : undefined;
+    if (!edge || !isParamCable(doc, edge)) { shownCable = null; cablePanel.hidden = true; return; }
+    shownCable = id;
+    const knobs = await knobsOf(edge.target.node), targets = [...(edge.data?.targets ?? [])];
+    if (shownCable !== id) return;
+    cablePanel.querySelector('[data-patch-cable-title]')!.textContent = `${nodeOf(edge.source.node)?.title} to ${nodeOf(edge.target.node)?.title}`;
+    rows.replaceChildren(...targets.map((t, k) => {
+      const row = el('div', { className: 'dap-patch-cable-row' });
+      const param = el('select', { className: 'select' }, { size: 'sm', cableParam: '' });
+      param.setAttribute('aria-label', 'Parameter');
+      param.append(...knobs.map((p) => el('option', { value: p.name, textContent: p.name, selected: p.name === t.param })));
+      const amount = el('input', { className: 'slider', type: 'range', min: '-100', max: '100', step: '1', value: String(Math.round(t.amount * 100)) }, { cableAmount: '' });
+      amount.setAttribute('aria-label', `Amount of ${t.param}`);
+      const readout = el('output', { className: 'dap-patch-cable-amount', textContent: `${Math.round(t.amount * 100)}%` });
+      const remove = button('', 'x', { cableRemove: '' }, 'ghost', 'Remove this parameter');
+      remove.dataset.size = 'icon-sm';
+      remove.setAttribute('aria-label', 'Remove this parameter');
+      const next = (change: Partial<ParamTarget>) => targets.map((x, j) => (j === k ? { ...x, ...change } : x));
+      param.addEventListener('change', () => commitTargets(edge, next({ param: param.value })));
+      amount.addEventListener('input', () => { readout.textContent = `${amount.value}%`; preview(edge, next({ amount: Number(amount.value) / 100 })); });
+      amount.addEventListener('change', () => commitTargets(edge, next({ amount: Number(amount.value) / 100 })));
+      remove.addEventListener('click', () => commitTargets(edge, targets.filter((_, j) => j !== k)));
+      row.append(param, amount, readout, remove);
+      return row;
+    }));
+    const free = knobs.find((p) => !targets.some((t) => t.param === p.name));
+    cablePanel.querySelector<HTMLButtonElement>('[data-patch-cable-add]')!.disabled = !free;
+    cablePanel.hidden = false;
+    icons();
+  };
+  cablePanel.querySelector('[data-patch-cable-add]')!.addEventListener('click', async () => {
+    const edge = shownCable ? edgeOf(shownCable) : undefined;
+    if (!edge) return;
+    const targets = edge.data?.targets ?? [], free = (await knobsOf(edge.target.node)).find((p) => !targets.some((t) => t.param === p.name));
+    if (free) commitTargets(edge, [...targets, { param: free.name, amount: 0.5 }]);
+  });
+  cablePanel.querySelector('[data-patch-cable-close]')!.addEventListener('click', () => { shownCable = null; cablePanel.hidden = true; });
+  flow.addEventListener('workflow-select', (e) => void showCable((e as CustomEvent<{ edge: string | null }>).detail.edge));
+  /** A new parameter cable moves the target's first knob by half its turn, and shows its panel. */
+  const target = async (edge: PatchEdge) => {
+    const first = (await knobsOf(edge.target.node))[0];
+    if (!first || !edgeOf(edge.id) || edgeOf(edge.id)!.data?.targets) return;
+    commitTargets(edge, [{ param: first.name, amount: 0.5 }]);
+    W.select(flow, [], edge.id);
+  };
+
+  // Each committed edit: refused if it breaks the patch, else applied.
+  flow.addEventListener('workflow-change', () => {
+    if (loading) return;
+    const next = W.export(flow), problem = validate(next);
+    if (problem) {
+      say(`Not in this patch: ${problem}.`);
+      queueMicrotask(() => W.undo(flow));
+      return;
+    }
+    const ops = diff(doc, next), prev = doc;
+    doc = next;
+    if (ops.some((x) => x.op === 'add') && palette.matches(':popover-open')) palette.hidePopover();
+    for (const x of ops) if (x.op === 'remove') void windows.closed(x.node.id);
+    for (const n of next.nodes) if (prev.nodes.find((p) => p.id === n.id)?.title !== n.title) void windows.retitle(n);
+    // the mixer's slots follow its cables
+    for (const n of next.nodes) if (modules.get(n.type)?.kind === 'mix') void windows.set(n.id, mixSlots(next, n.id));
+    for (const x of ops) if (x.op === 'connect' && isParamCable(next, x.edge) && !x.edge.data?.targets) void target(x.edge);
+    if (shownCable) void showCable(shownCable);
+    if (engine?.playing && ops.length) engine.apply(next, ops).catch((e: Error) => say(`The patch could not apply that: ${e.message}`));
+  });
+
+  // --- play and stop
+  const label = play.querySelector('span')!;
+  const showPlaying = (on: boolean) => {
+    play.setAttribute('aria-pressed', String(on));
+    label.textContent = on ? 'Stop' : 'Play';
+    root.toggleAttribute('data-playing', on);
+  };
+  const refreshInputs = async () => { await Promise.all([...inputs].map((f) => f())); };
+  const start = async () => {
+    play.disabled = true;
+    say('Starting…');
+    try {
+      engine = await o.play(doc, async (id) => windows.view(nodeOf(id)!));
+      showPlaying(true);
+      const source = String(doc.nodes.find((n) => n.type === INPUT)?.data.source ?? DEFAULT_INPUT);
+      say(isDevice(source) ? 'Playing. Use headphones: a microphone into speakers feeds back.' : 'Playing.');
+      // the browser names its devices once the page may use the microphone (R3)
+      void refreshInputs();
+    } catch (e) {
+      engine = null;
+      showPlaying(false);
+      say(`The patch could not start: ${(e as Error).message}`);
+    } finally {
+      play.disabled = false;
+    }
+  };
+  const stop = () => { const e = engine; engine = null; showPlaying(false); if (e) o.stop(e); };
+  play.addEventListener('click', () => void (engine ? stop() : start()));
+
+  // --- saved patches
+  const snapshot = async (): Promise<PatchDoc> => {
+    const now = W.export(flow);
+    const nodes = await Promise.all(now.nodes.map(async (n) => {
+      const s = modules.has(n.type) ? await windows.settings(n.id) : null;
+      return s ? { ...n, data: { ...n.data, ...s } } : n;
+    }));
+    return { ...now, title, nodes };
+  };
+  const load = async (next: PatchDoc, name = next.title) => {
+    // refused before the current patch is touched: a patch of another editor may use modules this one does not offer
+    const problem = validate(next), missing = [...new Set(next.nodes.filter((n) => n.type !== INPUT && n.type !== OUTPUT && !modules.has(n.type)).map((n) => n.type))];
+    if (problem) throw new Error(problem);
+    if (missing.length) throw new Error(`this editor does not offer ${missing.join(', ')}`);
+    const wasPlaying = !!engine;
+    if (engine) stop();
+    shownCable = null;
+    cablePanel.hidden = true;
+    await windows.clear();
+    loading = true;
+    try { W.load(flow, next); } finally { loading = false; }
+    doc = W.export(flow);
+    title = name;
+    if (titleEl) titleEl.textContent = name;
+    W.fit(flow);
+    if (wasPlaying) await start();
+  };
+  const files = root.querySelector<HTMLElement>('[data-patch-files]');
+  if (files) {
+    let store: Promise<PatchStore> | null = null;
+    const patches = () => (store ??= (o.store ?? opfsPatches)()).catch((e: Error) => { store = null; throw e; });
+    const list = files.querySelector<HTMLElement>('[data-patch-list]')!, nameInput = files.querySelector<HTMLInputElement>('[data-patch-name]')!;
+    const fail = (what: string) => (e: unknown) => say(`${what}: ${(e as Error).message}`);
+    const refresh = async () => {
+      const saved = await (await patches()).list();
+      list.replaceChildren(...(saved.length ? saved.map((p) => {
+        const li = el('li', { className: 'dap-patch-item' }, { patchItem: p.name });
+        const name = el('span', { className: 'dap-patch-item-name', textContent: p.name, title: `Saved ${p.saved.toLocaleString()}` });
+        const open = button('Open', null, { patchOpen: '' });
+        open.addEventListener('click', () => void patches().then((s) => s.open(p.name)).then(async (f) => { await load(f.doc, f.name); files.hidePopover(); say(`Opened “${f.name}”.`); }).catch(fail('Could not open it')));
+        // deleting asks once more on the same button: a saved patch cannot be brought back
+        const del = button('', 'trash-2', { patchDelete: '' }, 'ghost', `Delete “${p.name}”`);
+        del.dataset.size = 'icon-sm';
+        del.setAttribute('aria-label', `Delete “${p.name}”`);
+        del.addEventListener('click', () => {
+          if (del.dataset.confirm === undefined) {
+            del.dataset.confirm = '';
+            del.replaceChildren('Delete?');
+            del.dataset.size = 'sm';
+            setTimeout(() => { if (del.isConnected) void refresh(); }, 4000);
+            return;
+          }
+          void patches().then((s) => s.remove(p.name)).then(() => { say(`Deleted “${p.name}”.`); return refresh(); }).catch(fail('Could not delete it'));
+        });
+        li.append(name, open, del);
+        return li;
+      }) : [el('li', { className: 'dap-patch-empty', textContent: 'None yet.' })]));
+      icons();
+    };
+    place(files, () => root.querySelector<HTMLElement>('[data-patch-files-open]') ?? play);
+    files.addEventListener('beforetoggle', (e) => {
+      if ((e as ToggleEvent).newState !== 'open') return;
+      if (!nameInput.value) nameInput.value = title;
+      void refresh().catch(fail('Saved patches are not available'));
+    });
+    files.querySelector<HTMLFormElement>('[data-patch-save]')!.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = nameInput.value;
+      void (async () => {
+        const saved = await (await patches()).save(name, await snapshot());
+        title = saved.name;
+        if (titleEl) titleEl.textContent = saved.name;
+        say(`Saved “${saved.name}” in this browser.`);
+        await refresh();
+      })().catch(fail('Could not save it'));
+    });
+    files.querySelector('[data-patch-export]')!.addEventListener('click', () => void snapshot().then((d) => {
+      const url = URL.createObjectURL(new Blob([writePatch(title, d)], { type: 'application/json' }));
+      const a = el('a', { href: url, download: `${title.trim().replace(/[^\p{L}\p{N}._-]+/gu, '-') || 'patch'}${PATCH_EXTENSION}` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      say(`Exported “${title}”.`);
+    }).catch(fail('Could not export it')));
+    const importer = files.querySelector<HTMLInputElement>('[data-patch-import]')!;
+    importer.addEventListener('change', () => {
+      const file = importer.files?.[0];
+      importer.value = '';
+      if (!file) return;
+      void file.text().then((text) => readPatch(text)).then(async (f) => { await load(f.doc, f.name); files.hidePopover(); say(`Imported “${f.name}”.`); }).catch(fail(`Could not import ${file.name}`));
+    });
+  }
+
+  return {
+    element: flow, snapshot, load, details, refreshInputs, say,
+    ended: () => { engine = null; showPlaying(false); },
+    get engine() { return engine; },
+  };
+}
