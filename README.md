@@ -455,6 +455,7 @@ VERIFIED: `make e2e` modulates a 200 Hz lowpass on noise in Chromium by a whole 
 - `ui/views`: `VIEWS`, every view file by its export path, each a loader, so an app imports only the views (and with them the modules) it shows.
 - `ui/patch/*`: a patch editor, the docs site's hero rig, for an app such as a DAW (below).
 - `ui/recorders/*`: the sample recorder and the MIDI recorder (below).
+- `ui/modulators/midi_transformer` and `ui/midi-monitor`: the MIDI transformer's view and the monitor that draws what passes through it (below).
 - `ui/charts`: the shared figure binders (`onDrag`, `chart`, `measured`, `transferCurve`, `shape`); `ui/transfer`, `ui/response`, `ui/previews`, `ui/curves` and `ui/points`: the measurements and drawings they use; `ui/units`: the unit conversions (MIDI notes and Hz, dB).
 
 ```ts
@@ -483,7 +484,7 @@ Components return markup only, and the binders add the behaviour, because the do
 - `format`: the patch file, `{ format: 'defuss-patch', version: 1, name, saved, doc }` as DSON text; `readPatch` refuses other formats, newer versions and malformed documents with the reason.
 - `store`: saved patches by name in the browser's origin private file system (`opfsPatches()`), or in any defuss-storage adapter (`patchStore(adapter)`).
 - `devices`: the input devices, a device opened without voice processing, and the input the user chose last, kept in `localStorage` by defuss-store.
-- `midi`: Web MIDI with SysEx, asked for when a MIDI node first lists or opens a device; the device lists (`midiInputs`, `midiOutputs`), a device opened for its messages or to send them at their times, and `describeMidi` for a node that shows what passes. A MIDI cable passes each message on unchanged with its time (milliseconds on `performance.now()`'s clock, Web MIDI's). A host offers sources of its own through `PatchHost.midiSource`, as the docs site's demo phrase.
+- `midi`: Web MIDI with SysEx, asked for when a MIDI node first lists or opens a device; the device lists (`midiInputs`, `midiOutputs`), a device opened for its messages or to send them at their times, and `describeMidi` for a node that shows what passes. A MIDI cable passes each message on unchanged with its time (milliseconds on `performance.now()`'s clock, Web MIDI's; `midiClock(context)` maps it to the context's). A host offers sources of its own through `PatchHost.midiSource`, as the docs site's demo phrase. `liveVoice(context, live, voice, silent)` plays a running module from MIDI (below).
 
 ```ts
 import { mountPatch } from 'defuss-audio-processors/ui/patch/editor';
@@ -507,7 +508,7 @@ mountPatch({
 });
 ```
 
-VERIFIED: `make e2e` imports every patch module in a clean consumer, renders the editor's markup, round-trips a patch file and saves one on defuss-storage's memory adapter; the docs site's e2e plays its hero patch, cables an LFO to a lowpass's cutoff and hears it open (the output's brightness 0.73 against 0.0008 at amount 0, 2026-12-09), saves a patch in the browser's OPFS, opens it after an edit, exports and imports it, runs all eleven analyzers in a playing patch and reads their windows, zooms, goes full screen, uses each context menu, removes cables with a double click and by pulling one off its input, and keeps a remembered input across a reload; `tests/ui/patch-*.test.ts` check the model, the format, the store and the remembered input. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer, renders the formant filter's view there with one control per shown parameter and no input picker, and loads all 76 view files, each naming its module, its tool or its recorder; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges; the docs site renders every card from these views, equal to its markup before them.
+VERIFIED: `make e2e` imports every patch module in a clean consumer, renders the editor's markup, round-trips a patch file and saves one on defuss-storage's memory adapter; the docs site's e2e plays its hero patch, cables an LFO to a lowpass's cutoff and hears it open (the output's brightness 0.73 against 0.0008 at amount 0, 2026-12-09), saves a patch in the browser's OPFS, opens it after an edit, exports and imports it, runs all eleven analyzers in a playing patch and reads their windows, zooms, goes full screen, uses each context menu, removes cables with a double click and by pulling one off its input, and keeps a remembered input across a reload; `tests/ui/patch-*.test.ts` check the model, the format, the store and the remembered input. VERIFIED: `make e2e` installs the packed package and `defuss` in a clean consumer, renders the formant filter's view there with one control per shown parameter and no input picker, and loads all 77 view files, each naming its module, its tool, its recorder or its monitor; `tests/ui/pads.test.ts` drives the XY pad on custom parameters and ranges; the docs site renders every card from these views, equal to its markup before them.
 
 ### Recorders
 
@@ -522,6 +523,46 @@ VERIFIED: `make e2e` imports every patch module in a clean consumer, renders the
 The stores, codecs and transport are pure and come from the package root, for an app that keeps takes without these views: `PcmStore` (chunks written additively, with a peak pyramid that draws any zoom from a few values a column), `MidiStore`, `readSmf` and `writeSmf`, `encodeWav`, and `Transport` with `passFrom`, `nextPass` and `startAt` (the passes cut into pieces of at most a second, each started on its frame, and the playhead at any context time).
 
 VERIFIED: `make test` covers the stores, the codecs, the passes, the transport and the time axis (`tests/recorders/*`, `tests/ui/recorder-timeline.test.ts`); the docs site's e2e records the keys in a patch, loops them into the output, zooms to 20 px a sample and out to the whole take, seeks, loops a dragged region, reverses, moves each positional pass with an LFO, overdubs (the RMS rose from 0.118 to 0.155 with the length kept, 2026-12-09), downloads and loads a WAV, loads a dropped one and clears; it records the demo phrase in a MIDI recorder, plays it to a MIDI output, downloads a MIDI file holding notes, a controller, pitch bend and SysEx, and loads it back; and both cards record and play. A recorder does not compensate a microphone's own input and output latency, so an overdub played along to the take through speakers lands that much late; input that comes through the patch (a recording, a module) lands on its frame.
+
+### MIDI into producers, and the MIDI transformer
+
+Every producer takes MIDI, as a patch module (kind `producer`: MIDI in, audio out) and on its docs card (a MIDI in select with the demo phrase): sine, saw, triangle, square, noise and the sample source. So do the modulators a note starts (kind `triggered`: MIDI in, a control signal out): the arp and the parameter producer restart on each note-on, the trigger random draws a new value, and the envelope opens with each note and closes when the last one ends. A producer with MIDI plugged in is silent between notes; unplugged, its knobs play again.
+
+- A producer plays one note at a time, the newest held, and returns to a note still held when the newest ends. A chord sounds as its last note.
+- The pitch is the note (the sample source transposes from C4), plus the channel's pitch bend at ±2 semitones, the General MIDI default range. The knob's level is the level at velocity 127; lower velocities scale the amplitude by (velocity / 127)².
+- `MidiVoice` (package root) turns messages into a module's parameter changes, from the `VOICES` table of the modules it drives. `liveVoice` (`ui/patch/midi`) sets them on the running module at the frame due at each message's time (`Live.first`: the context frame of the module's frame 0).
+- What a module computes is heard after its output ring and its route; the output bridge alone starts once 256 frames wait (`graphOutput`'s prefill). That lag is not subtracted, so a producer sounds a few milliseconds after a MIDI output node sends the same note.
+
+The MIDI transformer (`modulators/midi_transformer` in a patch, kind `midi-transformer`: MIDI in, parameters, MIDI out) changes MIDI as it passes, with one of four algorithms:
+
+- Can't Go Wrong moves each note to the nearest note of a key and one of 20 scales (the seven modes, harmonic and melodic minor, Phrygian and Lydian dominant, altered, Hungarian minor, double harmonic major, both pentatonics, blues, whole tone and both diminished scales). A note halfway between two of them goes down.
+- Note Repeater plays each note 1 to 16 more times, `delay` ms apart, each copy as long as the note.
+- Microtuner detunes each pitch class by its own knob, C to B, -100 to 100 cents.
+- Humanizer delays each note, offsets its velocity and detunes it. In random mode, each is drawn per note within its knob's range: the delay from 0 to `timing` ms, the others within ± their knob. In params mode, the knobs' values apply as they stand, so the cables on them set them.
+- Parameter cables move its knobs, from an LFO, a random LFO, the step gate, the envelope follower or the trigger random.
+- Detune leaves as a pitch bend on the note's channel, sent just before its note-on, because MIDI 1.0 has no per-note pitch. Notes held together on one channel share the bend.
+- A note-off follows the plan its note-on got, so a setting changed while a note is held never leaves a note hanging. Everything else (controllers, programs, SysEx) passes unchanged.
+- Each output leaves at once, stamped with its time, so delays need no timer.
+- `MidiTransformer`, `quantize` and `SCALES` come from the package root. The view's roll draws the last 4 s: the notes heard in grey under the notes sent.
+
+```ts
+import { MidiTransformer } from 'defuss-audio-processors';
+
+const t = new MidiTransformer();
+t.process(Uint8Array.of(0x90, 60, 100), performance.now(), { algorithm: 0, key: 2, scale: 0 }); // C4 into D major: B3
+t.process(Uint8Array.of(0x90, 64, 100), performance.now(), { algorithm: 1, repeats: 2, delay: 125 }); // E4 now, +125 ms, +250 ms
+```
+
+VERIFIED: `make test` checks the voice and every algorithm (`tests/midi/*`): the scales against the modes their names say, every note of every key and scale against a brute-force nearest search, the repeater's copies and lengths, the bends' values and clamps, the humanizer's ranges and its seed. The docs site's e2e plays a patch of a MIDI input, a transformer, a sine and a MIDI output, with an LFO cabled to the transformer's delay (2026-12-09):
+
+- the sine is silent (peak 3.8e-7) while its MIDI input sends nothing;
+- it plays the demo phrase moved into D major (B3, E4, G4, B4 heard) and is silent between the phrases;
+- the repeater sends 15 note-ons for 5, with the LFO moving the first copy's delay (467, 171 and 275 ms);
+- the microtuner bends E 50 cents down (a bend of 6144);
+- the humanizer in params mode sends each note 40 ms late at velocity 76 for 96 with the velocity knob at -20;
+- a sample source plays the keys on the phrase's notes.
+
+On the cards, the sine plays C4, E4, G4 and C5, the envelope opens and closes with the phrase, and the transformer card repeats each note three times and plays them.
 
 ## C cores for glue code
 

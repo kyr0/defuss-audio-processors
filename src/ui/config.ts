@@ -1,6 +1,7 @@
 /** How a module's controls look and behave on a card and in a window: the module tables the views read (moved from
  * site/catalog.ts on 2026-12-08, plans/2026-12-08_21-49_hero-rig-workflow.md P1). Pure data, no DOM.
  * VERIFIED: tests/site/catalog.test.ts checks the hidden parameters and the layouts against the specs. */
+import { KEYS, TUNING } from '../midi/transform.ts';
 
 /** The oscillators, which play a pulsed note pattern on their card by default (site/pulse.ts). */
 export const OSCILLATORS: ReadonlySet<string> = new Set(['sine', 'saw', 'triangle', 'square']);
@@ -79,11 +80,21 @@ export const PRESETS: Record<string, Record<string, number>> = {
 };
 
 /** Parameters a module reads for one value of another only: the card shows their control while that value is set. */
-export const WHEN: Record<string, Record<string, [string, number]>> = { noise: { density: ['color', 5] } };
+export const WHEN: Record<string, Record<string, [string, number]>> = {
+  noise: { density: ['color', 5] },
+  // the MIDI transformer shows the controls of the algorithm chosen (src/midi/transform.ts ALGORITHMS)
+  midi_transformer: Object.fromEntries([
+    ...['key', 'scale'].map((n) => [n, ['algorithm', 0]]), ...['repeats', 'delay'].map((n) => [n, ['algorithm', 1]]),
+    ...TUNING.map((n) => [n, ['algorithm', 2]]), ...['mode', 'timing', 'velocity', 'detune'].map((n) => [n, ['algorithm', 3]]),
+  ]),
+};
+
+/** Labels that are not the parameter's name in words: the MIDI transformer's tuning knobs read C to B. */
+export const LABELS: Record<string, Record<string, string>> = { midi_transformer: Object.fromEntries(TUNING.map((n, k) => [n, KEYS[k]!])) };
 
 /** Whole-number parameters (voice counts, MIDI notes, seeds), by name in every module and by module where the name
  * also stands for a fraction elsewhere (synth_lfo's stereo is a phase offset, step_gate's a step count). */
-export const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits']);
+export const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits', 'repeats']);
 
 export const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'] };
 

@@ -70,6 +70,10 @@ export interface Live {
    * HYPOTHESIS: 64-frame steps (1.3 ms at 48 kHz) do not click, since the modules smooth their parameters
    * (c/lib/smooth.h); e2e checks a filter's output against modulation, not its clicks. */
   modulate(name: string, ring: SharedArrayBuffer | null, range?: ParamRange): void;
+  /** The context frame of the render quantum in which the processor computed its frame 0; null before. A processor
+   * without inputs computes one quantum per callback, so its frame k is computed at context frame first + k while its
+   * output rings have room: the frame a change due at a context time lands on (midi/voice.ts voiceFrame). */
+  readonly first: number | null;
   /** Stops the processor for good: its node leaves the graph and the audio thread stops running it from the next
    * quantum (its process() returns false). A processor otherwise runs until its context closes. Idempotent. */
   close(): void;
@@ -114,7 +118,11 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
     const message: ModulateMessage = { modulate: { id, ring, base: controls.value(name), range: range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } } } };
     node.port.postMessage(message);
   };
-  return { node, input, output, control: controls, loadSample, modulate, close: closer(node, status) };
+  const counters = new Float64Array(status);
+  return {
+    node, input, output, control: controls, loadSample, modulate, close: closer(node, status),
+    get first() { return counters[FIRST_FRAME]! > 0 ? counters[FIRST_FRAME]! - 1 : null; },
+  };
 }
 
 export interface Bridge {

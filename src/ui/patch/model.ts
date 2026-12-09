@@ -72,21 +72,25 @@ export interface PatchModule {
    * LFO); follower: audio in, a control signal out (an envelope follower); meter: an analyzer that runs in the
    * AudioWorklet (its view maps its readings); analyzer: a tool that runs on the main thread (its view's live
    * analysis). Both pass their input on unchanged. recorder: audio in, a store, audio out (the sample recorder);
-   * midi-recorder: MIDI in, a store, MIDI out (the MIDI recorder). */
+   * midi-recorder: MIDI in, a store, MIDI out (the MIDI recorder). producer: MIDI in, audio out (an oscillator, noise,
+   * the sample source); triggered: MIDI in, a control signal out (the arp, the parameter producer, the trigger random,
+   * the envelope); midi-transformer: MIDI in, MIDI out (plans/2026-12-09_22-58_midi-producers-transformer.md). */
   kind: ModuleKind;
   /** The module's picture, as SVG markup. */
   icon: string;
 }
 
-export type ModuleKind = 'effect' | 'keyed' | 'mix' | 'modulator' | 'follower' | 'meter' | 'analyzer' | 'recorder' | 'midi-recorder';
+export type ModuleKind =
+  | 'effect' | 'keyed' | 'mix' | 'modulator' | 'follower' | 'meter' | 'analyzer' | 'recorder' | 'midi-recorder' | 'producer' | 'triggered'
+  | 'midi-transformer';
 
 export const INPUT = 'patch/input', OUTPUT = 'patch/output';
 /** The MIDI input and output nodes: any number of each, deleted like modules (requested 2026-12-09). */
 export const MIDI_INPUT = 'patch/midi-input', MIDI_OUTPUT = 'patch/midi-output';
 /** The mixer's slots a patch shows as inputs (of its eight). */
 export const MIX_PORTS = 4;
-/** The port every module has for parameter cables, and the one a modulator sends on. */
-export const PARAMS = 'params', MOD = 'mod';
+/** The port every module has for parameter cables, the one a modulator sends on, and a producer's MIDI input. */
+export const PARAMS = 'params', MOD = 'mod', MIDI = 'midi';
 /** A card's width and the room of its header, a port row and its body (world units). */
 const WIDTH = 190, HEAD = 44, ROW = 26, BODY = 58;
 
@@ -106,7 +110,10 @@ export function modulePorts(kind: ModuleKind): PatchPort[] {
   // measure nothing useful (requested 2026-12-09)
   if (kind === 'meter' || kind === 'analyzer') return [port('in', 'in L+R', 'input'), out];
   // a recorder plays its store out; its parameters (the playback position) take cables
-  if (kind === 'midi-recorder') return [port('in', 'MIDI in', 'input', 'midi'), params, port('out', 'MIDI out', 'output', 'midi')];
+  if (kind === 'midi-recorder' || kind === 'midi-transformer') return [port('in', 'MIDI in', 'input', 'midi'), params, port('out', 'MIDI out', 'output', 'midi')];
+  // MIDI plays the producers' notes and starts the triggered modulators (D1, D4)
+  if (kind === 'producer') return [port(MIDI, 'MIDI in', 'input', 'midi'), params, out];
+  if (kind === 'triggered') return [port(MIDI, 'MIDI in', 'input', 'midi'), params, mod];
   return [port('in', 'in L+R', 'input'), params, out];
 }
 

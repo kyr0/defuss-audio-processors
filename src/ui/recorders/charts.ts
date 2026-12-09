@@ -110,7 +110,7 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
 
 /** Notes as a piano roll over the view: a row per note from `rows.top` down, named in the gutter (every row once they
  * are 9 px high, else the Cs); a ruler and marks when given. */
-export function rollChart(canvas: HTMLCanvasElement, notes: readonly MidiNote[], v: TimeView, rows: Rows, o: { ruler?: boolean; marks?: Marks; end?: number } = {}): void {
+export function rollChart(canvas: HTMLCanvasElement, notes: readonly MidiNote[], v: TimeView, rows: Rows, o: { ruler?: boolean; marks?: Marks; end?: number; ghost?: readonly MidiNote[] } = {}): void {
   const { g, w, h } = surface(canvas), c = colors(), dpr = ratio(canvas), width = w / dpr - GUTTER, top = o.ruler ? RULER * dpr : 0;
   const rowH = rows.height * dpr, yOf = (n: number) => top + (rows.top - n) * rowH, x = (t: number) => (GUTTER + xOf(v, t)) * dpr;
   g.save();
@@ -129,6 +129,12 @@ export function rollChart(canvas: HTMLCanvasElement, notes: readonly MidiNote[],
   g.beginPath();
   g.rect(GUTTER * dpr, top, w, h - top);
   g.clip();
+  // notes drawn under the others in grey (the MIDI transformer's input under its output)
+  g.fillStyle = 'oklch(0.8 0.02 250 / 0.38)';
+  for (const note of o.ghost ?? []) {
+    const a = x(note.start), b = Math.max(a + 2 * dpr, x(note.end)), y = yOf(note.note);
+    if (b >= GUTTER * dpr && a <= w && y + rowH >= top && y <= h) g.fillRect(a, y + 1, b - a, Math.max(2, rowH - 2));
+  }
   for (const note of notes) {
     const a = x(note.start), b = Math.max(a + 2 * dpr, x(note.end)), y = yOf(note.note);
     if (b < GUTTER * dpr || a > w || y + rowH < top || y > h) continue;

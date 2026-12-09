@@ -107,6 +107,8 @@ export const MODULE_ICONS: Record<string, string> = {
   'producers/noise': a('M6 32l3-10 3 18 3-14 3 22 3-26 3 16 3-8 3 20 3-24 3 12 3-6 3 14 3-18 3 10 3-4 3 8'),
   // recorders: what each one keeps, and the record dot
   'recorders/sample_recorder': x('M6 32h52') + a('M8 32h2M12 22v20M16 14v36M20 24v16M24 18v28M28 28v8M32 26v12M36 30v4') + dot(50, 18, 6),
+  // notes in, an arrow, the notes moved and repeated
+  'modulators/midi_transformer': bar('M6 22h12M6 40h12') + a('M24 31h14M33 25l6 6-6 6') + bar('M44 18h14M44 28h14M44 46h14'),
   'recorders/midi_recorder': x('M6 20h40M6 32h40M6 44h40') + bar('M8 26h12M22 38h10M30 14h12M10 50h18') + dot(50, 18, 6),
   'producers/sample_source': a('M8 32h2M12 24v16M16 18v28M20 26v12M24 20v24M28 28v8M32 30v4') + b('M40 20l16 12-16 12z'),
   'producers/saw': x('M6 32h52') + a('M6 32l13-16v32l13-16 13-16v32l13-16'),

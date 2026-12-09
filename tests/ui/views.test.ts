@@ -9,6 +9,7 @@ import * as reverbView from '../../src/ui/effects/reverb.tsx';
 import * as formantView from '../../src/ui/filters/formant_filter.tsx';
 import * as mixerView from '../../src/ui/utilities/mixer.tsx';
 import { ModuleView } from '../../src/ui/module-view.tsx';
+import { bindModuleView } from '../../src/ui/bind.ts';
 import { VIEWS } from '../../src/ui/views.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,7 +32,7 @@ describe('module views', () => {
   test('every package export has a view file that names its module or its tool', async () => {
     const pkg = JSON.parse(readFileSync(join(import.meta.dir, '../../package.json'), 'utf8')) as { exports: Record<string, unknown> };
     const paths = Object.keys(pkg.exports).filter((k) => k !== '.' && k !== './worklet' && !k.startsWith('./ui/')).map((k) => k.slice(2)).sort();
-    expect(Object.keys(VIEWS).filter((k) => !k.startsWith('recorders/')).sort()).toEqual(paths);
+    expect(Object.keys(VIEWS).filter((k) => !k.startsWith('recorders/') && k !== 'modulators/midi_transformer').sort()).toEqual(paths);
     for (const path of paths) {
       const file = await VIEWS[path]!(), module = (await import(`../../src/${path}.ts`)) as Record<string, unknown>;
       expect([file.processor, file.tool].filter(Boolean).every((x) => Object.values(module).includes(x))).toBe(true);
@@ -45,6 +46,26 @@ describe('module views', () => {
       const file = await VIEWS[path]!(), markup = html(ModuleView({ spec: file.spec, id: 'r', kind: 'recorder', extras: file.Figures!({ id: 'r' }), screens: false }));
       expect(`${path} ${file.spec?.params.map((p) => p.name).join()} ${typeof file.recorder} ${/data-rec-record/.test(markup)} ${/data-param="position"/.test(markup)} ${/class="dap-screen"/.test(markup)}`).toBe(`${path} position function true true false`);
     }
+  });
+
+  // requested 2026-12-09 (plans/2026-12-09_22-58_midi-producers-transformer.md R2): a main-thread module like the recorders
+  test('the MIDI transformer view shows the controls of the algorithm chosen, its roll and the monitor made on it', async () => {
+    const file = await VIEWS['modulators/midi_transformer']!(), { window, root } = mount(html(ModuleView({ spec: file.spec, id: 't', kind: 'midi-transformer', extras: file.Figures!({ id: 't' }), screens: false })));
+    // the binder tells the control kinds apart by their DOM classes
+    const saved = { HTMLInputElement: globalThis.HTMLInputElement, HTMLSelectElement: globalThis.HTMLSelectElement, Event: globalThis.Event };
+    Object.assign(globalThis, { HTMLInputElement: window.HTMLInputElement, HTMLSelectElement: window.HTMLSelectElement, Event: window.Event });
+    try {
+      expect([typeof file.monitor, !!root.querySelector('[data-midi-roll] canvas'), !!root.querySelector('.dap-screen')]).toEqual(['function', true, false]);
+      const binding = bindModuleView(root, { set: () => undefined, send: () => undefined });
+      const shown = () => [...root.querySelectorAll<HTMLElement>('fieldset[data-group]')].filter((f) => !f.hidden).map((f) => f.dataset.group);
+      expect(shown()).toEqual(['Algorithm', "Can't Go Wrong"]);
+      for (const [k, group] of ['Note Repeater', 'Microtuner', 'Humanizer'].entries()) {
+        binding.setValue('algorithm', k + 1);
+        binding.refresh();
+        expect(shown()).toEqual(['Algorithm', group]);
+      }
+      expect(Object.keys(binding.params()).length).toBe(file.spec!.params.length);
+    } finally { Object.assign(globalThis, saved); }
   });
 
   test('a view renders the module\'s routing row, two screens and one control per shown parameter, and no input picker', () => {

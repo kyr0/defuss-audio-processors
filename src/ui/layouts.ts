@@ -3,6 +3,7 @@
  * fieldset; a module without an entry shows its parameters as one untitled group, so a new module still renders.
  * VERIFIED: tests/site/catalog.test.ts checks that every shown parameter of a module with an entry sits in exactly
  * one group and that every grouped name is a parameter of the module. */
+import { TUNING } from '../midi/transform.ts';
 
 export interface Group {
   title: string;
@@ -82,6 +83,9 @@ const LAYOUTS: Record<string, [string, readonly string[]][]> = {
   square: [['Pitch', ['note', 'cents']], ['Wave', ['width', 'phase', 'polarity']], ['Output', ['level', 'antialias']]],
   sample_source: [['Pitch', ['transpose', 'tune']], ['Playback', ['loop', 'bounce', 'randomStart']], ['Output', ['level', 'pan']]],
   portamento_slope: [['Glide', ['source', 'target', 'time', 'slope']], ['Voices', ['scale', 'force', 'notesHeld']]],
+  // one group per algorithm, shown while it is chosen (config.ts WHEN)
+  midi_transformer: [['Algorithm', ['algorithm']], ["Can't Go Wrong", ['key', 'scale']], ['Note Repeater', ['repeats', 'delay']],
+    ['Microtuner', TUNING], ['Humanizer', ['mode', 'timing', 'velocity', 'detune']]],
 };
 
 /** The groups of a module's shown controls, in order: its entry's groups with the names it shows, then any shown

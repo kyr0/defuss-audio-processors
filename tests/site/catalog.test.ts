@@ -19,7 +19,7 @@ describe('docs catalog', () => {
   });
 
   test('one card per package export, each with Live and Render; a card per recorder, with Live and the recorder', () => {
-    const modules = cards.filter((c) => c.group !== 'recorders');
+    const modules = cards.filter((c) => c.processor || c.group === 'analysis' || c.path === 'utilities/resampler');
     expect(modules.map((c) => `./${c.path}`).sort()).toEqual(exports.sort());
     for (const card of modules) {
       const html = renderCard(card);
@@ -33,6 +33,19 @@ describe('docs catalog', () => {
       const html = renderCard(card);
       expect(`${card.path} ${html.includes('data-action="live"')} ${html.includes('data-action="offline"')} ${html.includes('data-rec-record')} ${html.includes('data-param="position"')}`).toBe(`${card.path} true false true true`);
     }
+  });
+
+  // requested 2026-12-09 (plans/2026-12-09_22-58_midi-producers-transformer.md R1, R2, D4)
+  test('the cards of the modules MIDI plays have a MIDI in; the transformer card plays live only, with MIDI in and out', () => {
+    const midi = cards.filter((c) => renderCard(c).includes('data-card-midi-in') && c.processor).map((c) => c.path).sort();
+    expect(midi).toEqual(['modulators/envelope', 'modulators/trigger_random', 'producers/arp', 'producers/noise', 'producers/parameter_producer', 'producers/sample_source', 'producers/saw', 'producers/sine', 'producers/square', 'producers/triangle']);
+    const card = cards.find((c) => c.path === 'modulators/midi_transformer')!, html = renderCard(card);
+    expect([card.group, card.kind, html.includes('data-action="live"'), html.includes('data-action="offline"'), html.includes('data-card-midi-in'), html.includes('data-card-midi-out'), html.includes('data-midi-roll')])
+      .toEqual(['modulators', 'midi-transformer', true, false, true, true, true]);
+    expect(card.importHtml).toContain('MidiTransformer');
+    // one group per algorithm, shown while it is chosen; the tuning knobs read C to B
+    expect([...html.matchAll(/data-group="([^"]+)"(?: data-when="([^"]+)")?/g)].map((m) => `${m[1]}=${m[2] ?? ''}`)).toEqual(["Algorithm=", "Can't Go Wrong=algorithm=0", 'Note Repeater=algorithm=1', 'Microtuner=algorithm=2', 'Humanizer=algorithm=3']);
+    for (const name of ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']) expect(html).toContain(`>${name}</label>`);
   });
 
   test('every shown parameter of a processor has a control or an event button', () => {

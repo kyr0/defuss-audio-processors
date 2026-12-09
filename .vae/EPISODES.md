@@ -256,3 +256,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-09T12:05:18Z s=4f09d0b7 FINDING site/site.css .dap-patch-files learn=none: a style rule; no check reads a closed popover's visibility, and one would pin this panel's CSS
 2026-12-09T15:17:03Z s=4f09d0b7 FINDING src/ui/patch/editor.ts:canvas pointerup (pulled cable) learn=none: found by reading the workflow up() path; the e2e covers the drag that begins on the input, and a two-step-then-pan sequence is a gesture order no test drives ye
 2026-12-09T16:27:03Z s=4f09d0b7 FINDING src/ui/patch/editor.ts:canvas keydown (input and output stay) learn=none: found by reading the listener scope; a key test on the panel would pin which element hosts the listener rather than a requirement
+2026-12-09T23:45:17Z s=4f09d0b7 FINDING e2e/docs.ts:midi section learn=none: a defect of the new test itself, fixed in it; the product's output was right (the bend 6144, 15 note-ons for 5)

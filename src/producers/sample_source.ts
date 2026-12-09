@@ -59,11 +59,13 @@ export const sampleSource: Processor = {
   live: async (context, options = {}) => {
     const running = await base.live(context, { ...options, capacity: capacity(options, context.sampleRate) });
     // Channel count, lengths and rate are checked here, so the worklet can only reject a recording for its capacity.
+    const load = running.loadSample;
     const loadSample = async (sample: Recording) => {
       check(sample);
-      return running.loadSample(sample);
+      return load(sample);
     };
-    return { ...running, loadSample };
+    // assigned, not spread: a spread would freeze Live's getters (first) at their values now
+    return Object.assign(running, { loadSample });
   },
 };
 export const { spec, load, render, live } = sampleSource;

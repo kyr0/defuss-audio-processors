@@ -10,8 +10,9 @@ import { Figures, processor } from 'defuss-audio-processors/ui/filters/formant_f
 import { HIDDEN } from 'defuss-audio-processors/ui/config';
 import { VIEWS } from 'defuss-audio-processors/ui/views';
 import { createMemoryStorage } from 'defuss-storage';
-import { MidiStore, PcmStore, readSmf, writeSmf } from 'defuss-audio-processors';
+import { MidiStore, MidiTransformer, MidiVoice, PcmStore, readSmf, VOICES, writeSmf } from 'defuss-audio-processors';
 import * as sampleRecorder from 'defuss-audio-processors/ui/recorders/sample_recorder';
+import * as transformerView from 'defuss-audio-processors/ui/modulators/midi_transformer';
 
 // every patch component, as an app such as a DAW imports it (plans/2026-12-09_02-10_patch-components-param-cables.md R4)
 const patch = Object.fromEntries(await Promise.all(['model', 'route', 'engine', 'windows', 'editor', 'format', 'store', 'devices', 'midi', 'patch']
@@ -41,6 +42,14 @@ midi.add(0, Uint8Array.of(0x90, 60, 100));
 midi.add(0.5, Uint8Array.of(0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7));
 midi.add(1, Uint8Array.of(0x80, 60, 0));
 const back = readSmf(writeSmf(midi.messages, 2));
+// MIDI into a producer and the MIDI transformer (plans/2026-12-09_22-58_midi-producers-transformer.md): a note moved
+// into D major and repeated, a saw's voice, and the transformer's view with one group per algorithm
+const tf = new MidiTransformer(1), tfHost = globals.document.createElement('div');
+const moved = tf.process(Uint8Array.of(0x90, 60, 100), 0, { algorithm: 0, key: 2, scale: 0 }).map((m) => m.data[1]);
+const repeated = tf.process(Uint8Array.of(0x90, 64, 100), 0, { algorithm: 1, repeats: 2, delay: 100 }).map((m) => m.time);
+const voice = new MidiVoice(VOICES.saw, { note: 69, level: -12 }).message(Uint8Array.of(0x90, 62, 127)).map((e) => `${e.param} ${e.value}`);
+renderSync(ModuleView({ spec: transformerView.spec, id: 'tf', kind: 'midi-transformer', extras: transformerView.Figures(), screens: false }), tfHost, { browserGlobals: globals });
+const tfHtml = [...tfHost.childNodes].map((n) => renderToString(n)).join('');
 const store = patch.store.patchStore(createMemoryStorage());
 await store.save('Consumer rig', doc);
 const shown = formantFilter.spec.params.filter((p) => !HIDDEN[formantFilter.spec.name]?.includes(p.name)).map((p) => p.name);
@@ -54,7 +63,13 @@ console.log(JSON.stringify({
   inputPicker: /data-card-input/.test(html),
   // every module's and tool's view file loads from the installed package and names its module or tool
   views: Object.keys(VIEWS).length,
-  unnamed: (await Promise.all(Object.entries(VIEWS).map(async ([path, load]) => { const v = await load(); return v.processor || v.tool || v.recorder ? null : path; }))).filter(Boolean),
+  unnamed: (await Promise.all(Object.entries(VIEWS).map(async ([path, load]) => { const v = await load(); return v.processor || v.tool || v.recorder || v.monitor ? null : path; }))).filter(Boolean),
+  midi: {
+    moved: moved.join() === '59',
+    repeated: repeated.join() === '0,100,200',
+    voice: voice.join() === 'note 62,level -12',
+    view: /data-midi-roll/.test(tfHtml) && (tfHtml.match(/fieldset class="dap-group"/g) ?? []).length === 5 && /data-when="algorithm=2"/.test(tfHtml),
+  },
   recorders: {
     panel: /data-rec-record/.test(recHtml) && /data-rec-file/.test(recHtml) && /data-rec-chart="store"/.test(recHtml) && /data-param="position"/.test(recHtml) && !/class="dap-screen"/.test(recHtml),
     // the second write adds from frame 1 and runs one frame past the end

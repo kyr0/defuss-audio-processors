@@ -5,6 +5,8 @@
  * when a MIDI node first lists or opens a device, never on page load.
  * VERIFIED: e2e/docs.ts plays the app's demo source through a MIDI input node into a MIDI output node; a device
  * itself is the machine's, and the probe in the plan listed this machine's through Playwright's Chromium. */
+import type { Live } from '../../live.ts';
+import { voiceFrame, type MidiVoice, type VoiceEvent } from '../../midi/voice.ts';
 
 /** A MIDI message for a listener: raw bytes and a time in ms (performance.now's clock; 0 means now). */
 export type MidiListener = (data: Uint8Array, time: number) => void;
@@ -60,6 +62,14 @@ export async function openMidiOutput(value: string): Promise<{ send: MidiListene
   };
 }
 
+/** Context seconds of a MIDI time (ms on performance.now's clock), and back, through the context's output timestamp:
+ * the context time heard at that moment. */
+export function midiClock(ctx: BaseAudioContext): { toContext(ms: number): number; toPerformance(s: number): number } {
+  const ts = (ctx as AudioContext).getOutputTimestamp?.();
+  const c = ts?.contextTime ?? ctx.currentTime, p = ts?.performanceTime ?? performance.now();
+  return { toContext: (ms) => c + (ms - p) / 1000, toPerformance: (s) => p + (s - c) * 1000 };
+}
+
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 /** A note's name with its octave: 60 is C4. */
 export const noteName = (n: number): string => `${NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
@@ -74,4 +84,33 @@ export function describeMidi(data: Uint8Array): string {
   if (type === 0xe0) { const v = ((data[2] ?? 0) << 7 | (data[1] ?? 0)) - 8192; return `pitch bend ${v >= 0 ? '+' : ''}${v}`; }
   if (type === 0xc0) return `program ${data[1]}`;
   return [...data].map((b) => b.toString(16).padStart(2, '0')).join(' ');
+}
+
+/** A producer's or a triggered modulator's MIDI input (src/midi/voice.ts), for a patch node and a docs card: the voice
+ * turns each message into its module's parameter changes on the frames due at the message's time. While MIDI is plugged
+ * in (plugMidi), the voice owns the pitch and the level (the knobs then set its reference) and the module is silent
+ * between notes; unplugged, the knobs play again. `silent`: the module started silent (its start values from
+ * voice.silence()). */
+export function liveVoice(ctx: BaseAudioContext, live: Live, voice: MidiVoice | null, silent: boolean) {
+  let driving = 0;
+  const apply = (events: readonly VoiceEvent[], ms: number) => {
+    if (!events.length) return;
+    // a change due now lands on the next frame; a later one (a delayed note, the steps of a level) on its own frame
+    const base = Math.max(ctx.currentTime, ms ? midiClock(ctx).toContext(ms) : 0);
+    for (const e of events) live.control.set(e.param, e.value, ms || e.after ? voiceFrame(base + e.after, ctx.sampleRate, live.first, live.control.position) : -1);
+  };
+  return {
+    receive: (_port: string, data: Uint8Array, time: number) => { if (voice) apply(voice.message(data), time); },
+    plugMidi: (delta: number) => {
+      if (!voice) return;
+      if (delta > 0 && driving++ === 0 && !silent) apply(voice.silence(), 0);
+      if (delta < 0 && --driving === 0) { apply(voice.restore(), 0); silent = false; }
+      if (driving > 0) silent = true;
+    },
+    set: (name: string, value: number) => {
+      const events = voice?.knob(name, value) ?? [];
+      if (voice && driving > 0 && voice.drives(name)) apply(events, 0);
+      else live.control.set(name, value);
+    },
+  };
 }

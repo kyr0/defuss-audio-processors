@@ -7,11 +7,12 @@
  * VERIFIED: e2e/docs.ts records, plays and downloads on both cards. */
 import { graphInput } from 'defuss-audio-processors';
 import { bindModuleView } from 'defuss-audio-processors/ui/bind';
-import { describeMidi, isMidiDevice, midiInputs, midiOutputs, openMidiInput, openMidiOutput } from 'defuss-audio-processors/ui/patch/midi';
+import { describeMidi, midiInputs, midiOutputs, openMidiInput, openMidiOutput } from 'defuss-audio-processors/ui/patch/midi';
 import type { MidiMedium } from 'defuss-audio-processors/ui/recorders/midi';
 import type { Recorder, RecorderIo } from 'defuss-audio-processors/ui/recorders/recorder';
 import { VIEWS } from 'defuss-audio-processors/ui/views';
 import { begin, end, graph, liveReady, source, type Input, type Session } from './audio.ts';
+import { midiDevices } from './midi-select.ts';
 import { DEMO_MIDI, demoMidi } from './rig/midi-demo.ts';
 
 export class RecorderCard {
@@ -37,25 +38,12 @@ export class RecorderCard {
       select.addEventListener('change', () => { if (this.session) void this.toggle(true); });
     }
     // the devices are listed once a MIDI select is used, which asks for MIDI access
-    this.devices('[data-card-midi-in]', midiInputs);
-    this.devices('[data-card-midi-out]', midiOutputs);
+    midiDevices(el.querySelector('[data-card-midi-in]'), midiInputs);
+    midiDevices(el.querySelector('[data-card-midi-out]'), midiOutputs);
   }
 
   private set(name: string, value: number): void {
     if (name === 'position') this.position = value;
-  }
-
-  private devices(selector: string, list: () => Promise<{ value: string; label: string }[]>): void {
-    const select = this.el.querySelector<HTMLSelectElement>(selector);
-    if (!select) return;
-    let listed = false;
-    const fill = () => {
-      if (listed) return;
-      listed = true;
-      void list().then((devices) => select.append(...devices.filter((d) => isMidiDevice(d.value)).map((d) => Object.assign(document.createElement('option'), { value: d.value, textContent: d.label }))));
-    };
-    select.addEventListener('pointerdown', fill);
-    select.addEventListener('focus', fill);
   }
 
   private say(text: string, error = false): void {

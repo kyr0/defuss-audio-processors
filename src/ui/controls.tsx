@@ -6,7 +6,7 @@
  * VERIFIED: the plan's migration check rendered every card's controls equal to the old string builder's. */
 import type { ControlSpec, ParamSpec } from '../spec.ts';
 import { BEAT_LENGTHS, BEATS } from './beats.ts';
-import { EFFECT_EVENTS, EVENTS, HIDDEN, INTEGER, INTEGER_IN, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, WHEN } from './config.ts';
+import { EFFECT_EVENTS, EVENTS, HIDDEN, INTEGER, INTEGER_IN, LABELS, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, WHEN } from './config.ts';
 import { Knob, label } from './knob.tsx';
 import { groups, shortName } from './layouts.ts';
 
@@ -36,7 +36,12 @@ export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: 
   const shown = spec.params.filter((p) => !HIDDEN[spec.name]?.includes(p.name));
   const size = shown.length > 8 ? 'sm' : '';
   const control = new Map<string, JSX.Element | JSX.Element[]>(), events: JSX.Element[] = [], preset = PRESETS[spec.name] ?? {};
-  const text = (name: string) => label(shortName(spec.name, name));
+  const text = (name: string) => LABELS[spec.name]?.[name] ?? label(shortName(spec.name, name));
+  // a control (and a group of them) shown only while another parameter has one value
+  const when = (names: readonly string[]) => {
+    const all = names.map((n) => WHEN[spec.name]?.[n]), first = all[0];
+    return first && all.every((w) => w?.[0] === first[0] && w[1] === first[1]) ? `${first[0]}=${first[1]}` : undefined;
+  };
   for (const p of shown) {
     const start = preset[p.name] ?? p.default;
     if (isEvent(p, kind)) {
@@ -49,15 +54,15 @@ export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: 
     if (p.values && p.values.length === 2 && /^(off|standby)$/.test(p.values[0]!)) {
       control.set(p.name, <div class="dap-switch"><input class="switch" type="checkbox" role="switch" id={inputId} data-param={p.name} data-solo={solo} checked={start ? true : undefined} /><label for={inputId}>{text(p.name)}</label></div>);
     } else if (p.values) {
-      control.set(p.name, <div class="dap-field"><label class="label" for={inputId}>{text(p.name)}</label><select class="select" data-size="sm" id={inputId} data-param={p.name} data-solo={solo}>{p.values.map((v, i) => <option value={i} selected={i === start ? true : undefined}>{v}</option>)}</select></div>);
+      control.set(p.name, <div class="dap-field" data-when={when([p.name])}><label class="label" for={inputId}>{text(p.name)}</label><select class="select" data-size="sm" id={inputId} data-param={p.name} data-solo={solo}>{p.values.map((v, i) => <option value={i} selected={i === start ? true : undefined}>{v}</option>)}</select></div>);
     } else if (NUMBER_FIELDS[spec.name]?.includes(p.name)) {
       // a value typed in, not turned: the interpolator's target spans ±1,000,000
       control.set(p.name, <div class="dap-field"><label class="label" for={inputId}>{text(p.name)}</label><input class="input" data-size="sm" type="number" id={inputId} data-param={p.name} min={p.min} max={p.max} step="any" value={start} /></div>);
     } else if (p.name === 'seed') {
       control.set(p.name, <div class="dap-field"><label class="label" for={inputId}>seed</label><input class="input" data-size="sm" type="number" id={inputId} data-param="seed" min={p.min} max={p.max} step="1" value={p.default} /></div>);
     } else {
-      const when = WHEN[spec.name]?.[p.name];
-      const knob = <Knob id={id} param={p} size={size} attrs={when ? { 'data-when': `${when[0]}=${when[1]}` } : {}} value={start} integer={INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name)} text={text(p.name)} />;
+      const cond = when([p.name]);
+      const knob = <Knob id={id} param={p} size={size} attrs={cond ? { 'data-when': cond } : {}} value={start} integer={INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name)} text={text(p.name)} />;
       const beats = BEATS[spec.name]?.includes(p.name)
         ? <div class="dap-field"><label class="label" for={`${inputId}-beats`}>{`${text(p.name)} in beats`}</label><select class="select" data-size="sm" id={`${inputId}-beats`} data-beats={p.name}><option value="">free (seconds)</option>{BEAT_LENGTHS.map(([t, b]) => <option value={b}>{t}</option>)}</select></div>
         : null;
@@ -66,7 +71,7 @@ export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: 
   }
   // The controls in their groups (layouts.ts): a titled fieldset each, or the bare controls for one untitled group.
   const rack: JSX.Element[] = groups(spec.name, [...control.keys()]).flatMap((g) => g.title
-    ? [<fieldset class="dap-group" data-group={g.title}><legend>{g.title}</legend>{g.params.map((n) => control.get(n)!)}</fieldset>]
+    ? [<fieldset class="dap-group" data-group={g.title} data-when={when(g.params)}><legend>{g.title}</legend>{g.params.map((n) => control.get(n)!)}</fieldset>]
     : g.params.flatMap((n) => control.get(n)!));
   // sample_source sizes its capacity to the sample it gets; the others show theirs.
   if (spec.capacity && spec.name !== 'sample_source') {
@@ -75,11 +80,13 @@ export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: 
     const grouped = rack.some((g) => (g as unknown as { type?: string }).type === 'fieldset');
     rack.push(grouped ? <fieldset class="dap-group"><legend>Buffer</legend>{buffer}</fieldset> : buffer);
   }
-  // The oscillators play a pulsed note pattern by default, a steady tone with this switch off (site/pulse.ts).
-  if (OSCILLATORS.has(spec.name))
+  // The oscillators play a pulsed note pattern by default, a steady tone with this switch off (site/pulse.ts). In a
+  // patch, MIDI plays a producer or starts a triggered modulator, so it has no pattern.
+  const patterned = kind !== 'producer' && kind !== 'triggered';
+  if (OSCILLATORS.has(spec.name) && patterned)
     events.push(<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id={`${id}-auto`} data-auto checked /><label for={`${id}-auto`}>pattern pulsed</label></div>);
   // Live, these cards play Render's event pattern too, until this switch stops it (site/processor-card.ts).
-  if (events.length && PATTERNED.has(spec.name))
+  if (events.length && PATTERNED.has(spec.name) && patterned)
     events.push(<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id={`${id}-auto`} data-auto checked /><label for={`${id}-auto`}>play the pattern live</label></div>);
   return { rack, events };
 }

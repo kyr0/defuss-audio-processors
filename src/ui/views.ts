@@ -6,6 +6,7 @@
 import type { Processor } from '../processor.ts';
 import type { ControlSpec } from '../spec.ts';
 import type { Recorder } from './recorders/recorder.ts';
+import type { MidiMonitor } from './midi-monitor.ts';
 import type { ViewContext } from './bind.ts';
 import type { SetParam } from './pads.tsx';
 import type { ToolHost, ToolRun } from './analysis/live.ts';
@@ -22,10 +23,12 @@ export interface ViewFile {
   reading?: (root: HTMLElement, values: readonly number[]) => void;
   /** A tool's streaming analysis of a live input, with its screen and result panel. */
   live?: (host: ToolHost) => Promise<ToolRun>;
-  /** A module that runs on the main thread (a recorder): its controls' spec. */
+  /** A module that runs on the main thread (a recorder, the MIDI transformer): its controls' spec. */
   spec?: ControlSpec;
   /** A recorder made on the view's markup. */
   recorder?: (root: HTMLElement) => Recorder;
+  /** The MIDI transformer's monitor made on the view's markup. */
+  monitor?: (root: HTMLElement) => MidiMonitor;
 }
 
 export const VIEWS: Readonly<Record<string, () => Promise<ViewFile>>> = {
@@ -79,6 +82,7 @@ export const VIEWS: Readonly<Record<string, () => Promise<ViewFile>>> = {
   'modulators/step_gate': () => import('./modulators/step_gate.tsx'),
   'modulators/synth_lfo': () => import('./modulators/synth_lfo.tsx'),
   'modulators/trigger_random': () => import('./modulators/trigger_random.tsx'),
+  'modulators/midi_transformer': () => import('./modulators/midi_transformer.tsx'),
   'producers/arp': () => import('./producers/arp.tsx'),
   'recorders/midi_recorder': () => import('./recorders/midi_recorder.tsx'),
   'recorders/sample_recorder': () => import('./recorders/sample_recorder.tsx'),

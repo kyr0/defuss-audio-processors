@@ -44,6 +44,8 @@ export function mountRig(root: HTMLElement, desktop: HTMLElement, icons: () => v
           source: async (value) => (isDevice(value) ? openInput(g.context, value) : playing(g, (await recording(value.slice(4) as RecordingName)).channels, true, RATE, false)),
           started: (live) => meter(g, live),
           midiSource: (value, listener) => (value === DEMO_MIDI ? Promise.resolve(demoMidi(listener)) : null),
+          // a sample source node plays the keys, a melodic recording its MIDI notes transpose
+          sample: () => recording('keys'),
         }, doc);
       } catch (e) {
         end(s);

@@ -1160,6 +1160,136 @@ try {
       sampleCard.live && sampleCard.length > 1.3 && sampleCard.state === 'playing' && sampleCard.peak > 1e-3 && midiCard.live && midiCard.length > 2.2 && Number(midiCard.activity) > 0,
       JSON.stringify({ sampleCard, midiCard })));
   }
+  // MIDI into the producers and the MIDI transformer (requested 2026-12-09, plans/2026-12-09_22-58_midi-producers-transformer.md
+  // M5, M6). In the rig, a MIDI input feeds a transformer, whose output plays a sine and goes to a MIDI output, with an
+  // LFO cabled to the transformer's delay: the sine is silent while its MIDI input sends nothing, then plays the demo
+  // phrase moved into D major, silent between the phrases; the repeater plays each note twice more, the LFO moving the
+  // delay; the microtuner bends E down 50 cents; the humanizer in params mode delays each note by its timing knob and
+  // offsets its velocity. On the cards, the sine and the envelope follow the demo phrase, and the transformer card
+  // repeats it, heard on its triangle oscillator.
+  if (!only || only.includes('midi')) {
+    await stopAll();
+    await page.goto(`${origin}/#/`);
+    await page.waitForFunction(() => crossOriginIsolated && (window as unknown as { __docs?: { ready: boolean } }).__docs?.ready, null, { timeout: 30_000 });
+    const W = (code: string) => page.evaluate(code);
+    const record = (seconds: number) => page.evaluate((x) => (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(x), seconds).then((r) => r.samples);
+    // the notes a recording plays (each 40 ms window louder than -40 dBFS, its pitch from its rising zero crossings,
+    // kept when three windows agree) and its quietest and loudest window
+    const heard = (samples: number[]) => {
+      const win = 1920, counts = new Map<number, number>();
+      let quiet = Infinity, loud = 0;
+      for (let s = 0; s + win <= samples.length; s += win) {
+        let sum = 0;
+        for (let k = s; k < s + win; k++) sum += samples[k]! ** 2;
+        const rms = Math.sqrt(sum / win);
+        quiet = Math.min(quiet, rms);
+        loud = Math.max(loud, rms);
+        if (rms < 0.01) continue;
+        const ups: number[] = [];
+        for (let k = s + 1; k < s + win; k++) if (samples[k - 1]! < 0 && samples[k]! >= 0) ups.push(k - 1 + samples[k - 1]! / (samples[k - 1]! - samples[k]!));
+        if (ups.length < 4) continue;
+        const note = Math.round(12 * Math.log2((ups.length - 1) / ((ups.at(-1)! - ups[0]!) / 48000) / 440) + 69);
+        counts.set(note, (counts.get(note) ?? 0) + 1);
+      }
+      return { notes: [...counts].filter(([, c]) => c >= 3).map(([n]) => n).sort((a, b) => a - b), quiet, loud };
+    };
+    // a control of the transformer's window, set as its user would
+    const set = (name: string, value: number) => page.evaluate(([n, v]) => {
+      const input = document.querySelector<HTMLInputElement | HTMLSelectElement>(`#dap-win-tf [data-param="${n}"]`)!, knob = input.closest('.knob');
+      input.value = String(v);
+      if (knob) knob.dispatchEvent(new CustomEvent('knob-change', { detail: { value: v, committed: true } }));
+      else input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, [name, value] as const);
+    const sent = async (ms: number) => {
+      const read = () => page.evaluate(() => ({ ...document.querySelector<HTMLElement>('#dap-win-tf .dap-rig-view')!.dataset }));
+      const a = await read();
+      await page.waitForTimeout(ms);
+      const b = await read();
+      const recent = (b.midiRecent ?? '').split(' ').filter(Boolean).map((r) => { const [m, delay] = r.split('+'), [status, d1, d2] = m!.split('.'); return { status: status!, d1: Number(d1), d2: Number(d2), delay: Number(delay) }; });
+      return { notesIn: Number(b.midiIn) - Number(a.midiIn), notesOut: Number(b.midiOut) - Number(a.midiOut), recent };
+    };
+    const offered = await page.$$eval('#dap-rig-palette [data-workflow-type]', (b) => b.map((x) => (x as HTMLElement).dataset.workflowType!)
+      .filter((t) => t.startsWith('producers/') || ['modulators/midi_transformer', 'modulators/trigger_random', 'modulators/envelope'].includes(t)).sort());
+    const load = (source: string) => W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
+      const node = (type, id, x, y, data = {}) => ({ ...W.node(el, type, { x, y }), id, data });
+      await __rig.editor.load({ schemaVersion: 1, id: 'midi', title: 'MIDI', groups: [], nodes: [input, output, node('patch/midi-input', 'mi', 0, 200, { source: '${source}' }),
+        node('modulators/midi_transformer', 'tf', 240, 200, { params: { key: 2 } }), node('producers/sine', 'sine', 480, 200), node('patch/midi-output', 'mo', 480, 380), node('modulators/synth_lfo', 'lfo', 0, 380)], edges: [
+        { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'tf', port: 'in' } }, { id: 'm2', source: { node: 'tf', port: 'out' }, target: { node: 'sine', port: 'midi' } },
+        { id: 'm3', source: { node: 'tf', port: 'out' }, target: { node: 'mo', port: 'in' } }, { id: 'a1', source: { node: 'sine', port: 'out' }, target: { node: output.id, port: 'in' } },
+        { id: 'p1', source: { node: 'lfo', port: 'mod' }, target: { node: 'tf', port: 'params' }, type: 'param', data: { targets: [{ param: 'delay', amount: 0.25 }] } }] }, 'MIDI');
+    })()`);
+    await load('none');
+    await page.click('[data-rig-play]');
+    const playing = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 30_000 }).then(() => true, () => false);
+    await page.waitForSelector('#dap-win-tf .dap-rig-view', { state: 'attached', timeout: 15_000 });
+    await page.waitForTimeout(1500);
+    const unplayed = heard(await record(0.8));
+    await load('demo:phrase');
+    await page.waitForTimeout(600);
+    const played = heard(await record(2.6));
+    checks.push(expect('the rig offers every producer, the trigger random, the envelope and the MIDI transformer; a sine whose MIDI sends nothing is silent, and it plays the demo phrase moved into D major, silent between the phrases',
+      offered.length === 11 && playing && unplayed.loud < 1e-4 && played.notes.join() === '59,64,67,71' && played.quiet < 1e-3 && played.loud > 0.02,
+      JSON.stringify({ offered, playing, unplayed, played })));
+    // the repeater: each note and two copies, an LFO moving the delay
+    await set('algorithm', 1);
+    await set('repeats', 2);
+    const repeated = await sent(2500), ons = repeated.recent.filter((r) => r.status === '90');
+    // a note-on's three note-ons arrive together, so the newest nine are the newest three notes; the monitor rounds each
+    // delay to a millisecond, so twice the first copy's may differ from the second's by one
+    const tail = ons.slice(-9), firsts = [0, 3, 6].map((k) => tail[k + 1]?.delay);
+    const triples = tail.length === 9 && [0, 3, 6].every((k) => tail[k]!.delay === 0 && Math.abs(tail[k + 2]!.delay - 2 * tail[k + 1]!.delay) <= 1 && tail[k + 1]!.d1 === tail[k]!.d1 && tail[k + 2]!.d1 === tail[k]!.d1);
+    // the microtuner: E 50 cents down, a bend of 8192 - 2048 before it
+    await set('algorithm', 2);
+    await set('tuneE', -50);
+    const tuned = await sent(2200);
+    const bendE = tuned.recent.findIndex((r, k) => r.status === 'e0' && tuned.recent[k + 1]?.status === '90' && tuned.recent[k + 1]?.d1 === 64);
+    // the humanizer in params mode: 40 ms late, velocity 96 - 20
+    await set('algorithm', 3);
+    await set('mode', 1);
+    await set('timing', 40);
+    await set('velocity', -20);
+    await set('detune', 0);
+    const human = await sent(2200), late = human.recent.filter((r) => r.status === '90').slice(-4);
+    checks.push(expect('the transformer in the rig: the repeater plays each note and two copies, the second twice as late as the first, the LFO moving the delay; the microtuner bends E 50 cents down; the humanizer delays and softens each note as its knobs say',
+      repeated.notesOut === 3 * repeated.notesIn && repeated.notesIn > 3 && triples && new Set(firsts).size > 1
+        && bendE >= 0 && tuned.recent[bendE]!.d1 === 0 && tuned.recent[bendE]!.d2 === 48
+        && late.length === 4 && late.every((r) => r.delay === 40 && r.d2 === 76),
+      JSON.stringify({ in: repeated.notesIn, out: repeated.notesOut, firsts, triples, ons: tail.map((r) => `${r.d1}+${r.delay}`).join(' '), bendE, bend: tuned.recent[bendE], tuned: tuned.recent.slice(-6).map((r) => `${r.status}.${r.d1}.${r.d2}`).join(' '), late: late.map((r) => `${r.d2}+${r.delay}`).join(' ') })));
+    // a sample source plays the keys, restarted and transposed by each note, silent between the phrases
+    await W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
+      await __rig.editor.load({ schemaVersion: 1, id: 'sampler', title: 'Sampler', groups: [], nodes: [input, output, { ...W.node(el, 'patch/midi-input', { x: 0, y: 200 }), id: 'mi', data: { source: 'demo:phrase' } }, { ...W.node(el, 'producers/sample_source', { x: 240, y: 200 }), id: 'ss' }], edges: [
+        { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'ss', port: 'midi' } }, { id: 'a1', source: { node: 'ss', port: 'out' }, target: { node: output.id, port: 'in' } }] }, 'Sampler');
+    })()`);
+    await page.waitForTimeout(1200);
+    const sampler = heard(await record(2.6));
+    checks.push(expect('a sample source in the rig plays the keys on the demo phrase\'s notes and falls silent between the phrases', sampler.loud > 0.01 && sampler.quiet < 1e-3, JSON.stringify(sampler)));
+    await page.click('[data-rig-play]');
+    // the cards: a sine and an envelope on the demo phrase, the transformer repeating it on its triangle
+    const card = async (path: string, before: (id: string) => Promise<void>) => {
+      await page.evaluate((p) => { location.hash = `#/${p}`; }, path);
+      const id = `#${path.replace('/', '-')}`;
+      await page.waitForSelector(`${id}[data-ready]`, { timeout: 15_000 });
+      await before(id);
+      await page.$eval(`${id} [data-action="live"]`, (b) => (b as HTMLElement).click());
+      const live = await page.waitForFunction((p) => (window as unknown as { __docs: { session: string | null } }).__docs.session === `${p}:live`, path, { timeout: 15_000 }).then(() => true, () => false);
+      await page.waitForTimeout(500);
+      const out = heard(await record(2.6));
+      const d: Record<string, string | undefined> = await page.evaluate((s) => ({ ...document.querySelector<HTMLElement>(s)!.dataset, sent: document.querySelector<HTMLElement>(`${s} [data-midi-activity]`)?.dataset.midiActivity }), id);
+      await page.$eval(`${id} [data-action="live"]`, (b) => (b as HTMLElement).click());
+      return { live, ...out, in: Number(d.midiIn ?? 0), out: Number(d.midiOut ?? 0), sent: Number(d.sent ?? 0) };
+    };
+    const demo = (id: string) => page.selectOption(`${id} [data-card-midi-in]`, 'demo:phrase').then(() => undefined);
+    const sine = await card('producers/sine', demo), envelope = await card('modulators/envelope', demo);
+    const transformer = await card('modulators/midi_transformer', async (id) => { await page.selectOption(`${id} [data-param="algorithm"]`, '1'); });
+    checks.push(expect('the cards: the sine plays the demo phrase and the envelope opens and closes with it; the transformer card repeats each note three times, sends them and plays them',
+      sine.live && sine.notes.join() === '60,64,67,72' && sine.quiet < 1e-3 && envelope.live && envelope.loud > 0.01 && envelope.quiet < envelope.loud / 30
+        && transformer.live && transformer.in > 2 && transformer.out === 4 * transformer.in && transformer.sent > 0 && transformer.loud > 0.01,
+      JSON.stringify({ sine, envelope, transformer })));
+  }
   // The search (requested 2026-12-07): ⌘K opens the palette, a query lists the module and Enter opens its card; typing in
   // the header's field opens the palette with the text. ?models=off keeps it lexical, so this run, like the rest, loads
   // only the page's own files.

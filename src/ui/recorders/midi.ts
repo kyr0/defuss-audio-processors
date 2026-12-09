@@ -8,7 +8,7 @@
 import { MidiStore, type MidiMessage, type MidiNote } from '../../recorders/midi.ts';
 import { readSmf, writeSmf } from '../../recorders/smf.ts';
 import type { Piece } from '../../recorders/transport.ts';
-import type { MidiListener } from '../patch/midi.ts';
+import { midiClock, type MidiListener } from '../patch/midi.ts';
 import { rollChart, rowsFor, RULER, type Marks, type Rows } from './charts.ts';
 import type { Medium, MediumIo } from './recorder.ts';
 import type { TimeView } from './timeline.ts';
@@ -86,9 +86,7 @@ export class MidiMedium implements Medium {
 
   /** Context seconds of performance.now milliseconds, and back. */
   private clock(): { toContext(ms: number): number; toPerformance(s: number): number } {
-    const ctx = this.io!.context as AudioContext, ts = ctx.getOutputTimestamp?.();
-    const c = ts?.contextTime ?? ctx.currentTime, p = ts?.performanceTime ?? performance.now();
-    return { toContext: (ms) => c + (ms - p) / 1000, toPerformance: (s) => p + (s - c) * 1000 };
+    return midiClock(this.io!.context);
   }
 
   record(where: ((t: number) => number) | null): boolean {

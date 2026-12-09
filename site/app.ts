@@ -13,6 +13,7 @@ import { bindSearch } from './search.ts';
 import { animate, resetPalette } from 'defuss-audio-processors/ui/draw';
 import { ProcessorCard } from './processor-card.ts';
 import { RecorderCard } from './recorder-card.ts';
+import { TransformerCard } from './transformer-card.ts';
 import { ToolCard } from './tool-card.ts';
 import { mountRig } from './rig/editor.ts';
 import { BUFFERS, DEFAULT_BUFFER, formatShare, holdPeak, renderShare, trim, windowShare, type Load, type Share } from './share.ts';
@@ -37,7 +38,7 @@ const headIcons = [...document.querySelectorAll<SVGElement>('[data-head-icon]')]
 const views = new Map([...document.querySelectorAll<HTMLTemplateElement>('template[data-view]')].map((t) => [t.dataset.view!, t]));
 const pageTitle = document.title;
 /** The card of the module shown, if one is. */
-let current: Card | RecorderCard | null = null;
+let current: Card | RecorderCard | TransformerCard | null = null;
 let shown = 0;
 
 /** Shows the view of `key` ('' the sections, a section's id, or a module's path); leaving a module ends its demo and
@@ -63,7 +64,8 @@ async function show(key: string, focus: boolean): Promise<void> {
   // the knobs, envelopes and tachos initialise markup as it enters the page; the card binds to them after
   await new Promise((r) => requestAnimationFrame(r));
   if (ticket !== shown) return;
-  current = el.dataset.inputs !== undefined ? new ProcessorCard(el) : el.dataset.kind?.endsWith('recorder') ? new RecorderCard(el) : new ToolCard(el);
+  current = el.dataset.inputs !== undefined ? new ProcessorCard(el) : el.dataset.kind?.endsWith('recorder') ? new RecorderCard(el)
+    : el.dataset.kind === 'midi-transformer' ? new TransformerCard(el) : new ToolCard(el);
   current.sessionChanged(active());
   await current.ready;
   if (ticket !== shown) return;
@@ -121,7 +123,9 @@ async function record(seconds: number): Promise<{ samples: number[]; switches: n
 
 /** What the page exposes for make e2e: its cards, readiness, the session, the loudest output sample since the last
  * reset of `peak`, and a recorder of the output. */
-const docs = { cards: [...views.keys()].filter((k) => k.includes('/') && !k.startsWith('recorders/')), recorders: [...views.keys()].filter((k) => k.startsWith('recorders/')), ready: false, isolated: liveReady(), session: null as string | null, peak: 0, record };
+/** The cards of modules that run on the main thread, each played by its own e2e section. */
+const MAIN_THREAD = (k: string) => k.startsWith('recorders/') || k === 'modulators/midi_transformer';
+const docs = { cards: [...views.keys()].filter((k) => k.includes('/') && !MAIN_THREAD(k)), recorders: [...views.keys()].filter((k) => k.startsWith('recorders/')), transformers: [...views.keys()].filter((k) => k === 'modulators/midi_transformer'), ready: false, isolated: liveReady(), session: null as string | null, peak: 0, record };
 (globalThis as { __docs?: typeof docs }).__docs = docs;
 
 // One animation loop at the screens' rate (ui/draw animate, 20 frames a second): the playing session draws its card

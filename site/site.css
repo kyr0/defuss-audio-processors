@@ -261,6 +261,7 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 /* groups of controls by meaning (src/ui/layouts.ts): a quiet frame with a small title, the controls wrapping inside */
 .dap-rack:has(> .dap-group) { align-items: stretch; gap: 0.75rem; }
 .dap-group { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.9rem 1.2rem; min-width: 0; margin: 0; padding: 0.35rem 0.85rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); }
+.dap-group[hidden], .dap-field[hidden] { display: none; }
 .dap-group > legend { padding: 0 0.35rem; font: 600 0.68rem/1.4 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-foreground); }
 /* multiband_compressor: one band per row, High on top (src/ui/layouts.ts); Global and Crossovers share the last row */
 :is(#effects-multiband_compressor, [data-path="effects/multiband_compressor"]) .dap-group { flex: 1 1 0; }
@@ -460,3 +461,12 @@ html:has(.dap-rig[data-fullscreen]) { overflow: hidden; }
 .dap-recorder-zoom { display: flex; position: absolute; right: 0.25rem; bottom: 0.25rem; gap: 0.125rem; border-radius: var(--radius); background: color-mix(in oklch, var(--background) 70%, transparent); }
 .dap-recorder > .dap-status { display: block; min-height: 1.25rem; color: var(--muted-foreground); font-size: 0.8rem; }
 .dap-rig-window:has(.dap-recorder) { width: min(52rem, calc(100vw - 2rem)) !important; }
+
+/* --- the MIDI transformer (plans/2026-12-09_22-58_midi-producers-transformer.md): the last 4 s as a piano roll, the
+   notes heard in grey under the notes sent */
+.dap-midi-monitor { display: grid; min-width: 0; margin: 0; gap: 0.25rem; }
+.dap-midi-monitor figcaption { color: var(--muted-foreground); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.dap-midi-monitor canvas { display: block; width: 100%; height: 10rem; border: 1px solid var(--border); border-radius: var(--radius); background: oklch(0.13 0.02 240 / 0.55); }
+.dap-midi-key { display: inline-block; width: 0.9rem; height: 0.5rem; margin: 0 0.2rem; border-radius: 2px; vertical-align: middle; }
+.dap-midi-key[data-in] { background: oklch(0.8 0.02 250 / 0.6); }
+.dap-midi-key[data-out] { background: oklch(0.7 0.25 340); }

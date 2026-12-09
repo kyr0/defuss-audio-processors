@@ -123,6 +123,8 @@ class DspProcessor extends AudioWorkletProcessor {
       budget -= n;
     }
     this.drain();
+    // the quantum of frame 0: a module without inputs computes frame k at context frame first + k (Live.first)
+    if (this.status[FIRST_FRAME] === 0 && engine.position > 0) this.status[FIRST_FRAME] = currentFrame + 1;
     this.status[0] = engine.position;
     this.status[2]! += Date.now() - started; // whole ticks: see Control.busy
     return this.status[CLOSED] === 0;

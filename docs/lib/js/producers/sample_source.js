@@ -1,4 +1,4 @@
-import { d as defineProcessor } from '../processor-CmgShDlP.js';
+import { d as defineProcessor } from '../processor-CJFzvYGf.js';
 import '../offline-DEPWny7A.js';
 import '../engine-CPoA2AI7.js';
 import '../spec-Bbndk8nJ.js';
@@ -46,11 +46,12 @@ const sampleSource = {
   render: async (options) => base.render({ ...options, capacity: capacity(options, options.sampleRate) }),
   live: async (context, options = {}) => {
     const running = await base.live(context, { ...options, capacity: capacity(options, context.sampleRate) });
+    const load2 = running.loadSample;
     const loadSample = async (sample) => {
       check(sample);
-      return running.loadSample(sample);
+      return load2(sample);
     };
-    return { ...running, loadSample };
+    return Object.assign(running, { loadSample });
   }
 };
 const { spec, load, render, live } = sampleSource;

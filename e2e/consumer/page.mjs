@@ -54,8 +54,11 @@ async function liveEqualsOffline(context, processor, params, event, sweep, sampl
     } else await sleep(5);
   }
   const output = await readOutput(live, spec.name);
+  // a generator computes its frame k at context frame first + k (Live.first): with its rings not full, first plus the
+  // frames it made is the context's next frame, within a quantum or two of when the main thread reads both
+  const drift = Math.round(context.currentTime * context.sampleRate) - ((live.first ?? NaN) + live.control.position);
   live.node.disconnect();
-  return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing: differing(output, offline), generator: spec.inputs === 0 };
+  return { name: spec.name + (sweep ? ' + ramp' : ''), channels: output.length, frames: FRAMES, position: live.control.position, differing: differing(output, offline), generator: spec.inputs === 0, drift };
 }
 
 /** The first FRAMES frames of a live node's output rings, once they are all there. */

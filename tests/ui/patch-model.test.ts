@@ -133,4 +133,25 @@ describe('patch model', () => {
     crossed.edges.push(audioCable('x', 'mi', 'reverb'));
     expect(validate(crossed)).toContain('joins a midi port to an input of type audio');
   });
+
+  // requested 2026-12-09 (plans/2026-12-09_22-58_midi-producers-transformer.md R1, R2, D4)
+  test('MIDI: producers and triggered modulators take MIDI and parameters; the transformer passes MIDI on', () => {
+    const ports = (kind: Parameters<typeof modulePorts>[0]) => modulePorts(kind).map((p) => `${p.id}:${p.type}:${p.direction}`).join(' ');
+    expect(ports('producer')).toBe('midi:midi:input params:param:input out:audio:output');
+    expect(ports('triggered')).toBe('midi:midi:input params:param:input mod:param:output');
+    expect(ports('midi-transformer')).toBe('in:midi:input params:param:input out:midi:output');
+    const rig = defaultRig(), ms: Record<string, number | null> = { reverb: 3, saturator: 5, mixer: 2 };
+    rig.nodes.push(patchNode('mi', MIDI_INPUT, 'MIDI input', 0, 300, MIDI_INPUT_PORTS), patchNode('tf', 'modulators/midi_transformer', 'MIDI transformer', 230, 300, modulePorts('midi-transformer')),
+      patchNode('sine', 'producers/sine', 'Sine', 460, 300, modulePorts('producer')), patchNode('env', 'modulators/envelope', 'Envelope', 460, 400, modulePorts('triggered')),
+      patchNode('lfo', 'modulators/synth_lfo', 'LFO', 0, 500, modulePorts('modulator')));
+    rig.edges.push(audioCable('m1', 'mi', 'tf'), { ...audioCable('m2', 'tf', 'sine', 'midi') }, { ...audioCable('m3', 'mi', 'env', 'midi') }, audioCable('a1', 'sine', 'mixer', 'in3'),
+      paramCable('p1', 'lfo', 'tf', [{ param: 'delay', amount: 0.5 }]), paramCable('p2', 'env', 'sine', [{ param: 'cents', amount: 0.2 }]));
+    expect(validate(rig)).toBeNull();
+    expect(['m1', 'm2', 'm3', 'a1', 'p1'].map((id) => cableType(rig, rig.edges.find((e) => e.id === id)!))).toEqual(['midi', 'midi', 'midi', 'audio', 'param']);
+    // a producer adds no path from the input: the delay is the input's
+    expect(chainDelay(rig, (id) => ms[id] ?? null)).toBe(7);
+    const crossed = clone(rig);
+    crossed.edges.push(audioCable('x', 'sine', 'tf'));
+    expect(validate(crossed)).toContain('joins a audio port to an input of type midi');
+  });
 });

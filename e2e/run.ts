@@ -52,7 +52,9 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
 log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
-if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 76 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 77 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+// MIDI into a producer and the MIDI transformer in the consumer
+if (!(ui.midi.moved && ui.midi.repeated && ui.midi.voice && ui.midi.view)) throw new Error(`midi: ${JSON.stringify(ui.midi)}`);
 // the recorders' view and stores in the consumer
 if (!(ui.recorders.panel && ui.recorders.overdub && ui.recorders.midiFile)) throw new Error(`recorders: ${JSON.stringify(ui.recorders)}`);
 // the patch components (./ui/patch/*) import, render and save a patch in the consumer
@@ -89,7 +91,7 @@ try {
   const report = { chromium: browser.version(), ...result, problems };
   writeFileSync(join(output, 'e2e-browser.json'), JSON.stringify(report, null, 2));
   log('browser run', { report: 'output/e2e-browser.json' });
-  const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number; generator: boolean }[];
+  const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number; generator: boolean; drift?: number }[];
   const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number; closed: boolean } | undefined;
   const modulated = result.modulated as { closed: number; open: number; after: number } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
@@ -117,6 +119,8 @@ try {
       ? [] : [`chords in Chromium ${JSON.stringify(chords)}, in Node ${JSON.stringify(offline.chords)}`]),
     // A processor consumes exactly its input; a generator keeps running on the audio clock past the compared frames.
     ...runs.filter((r) => r.differing !== 0 || (r.generator ? r.position < r.frames : r.position !== r.frames)).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
+    // a generator's frames follow the context's clock from Live.first (plans/2026-12-09_22-58_midi-producers-transformer.md M2)
+    ...runs.filter((r) => r.generator && !r.name.endsWith('swap') && !(Math.abs(r.drift ?? NaN) <= 256)).map((r) => `${r.name}: Live.first plus its position is ${r.drift} frames off the context's clock`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
     // Live.close() and Bridge.close() stop their nodes (process() returns false): the counters stand still after
     ...(chain?.closed ? [] : [`closed chain still running: ${JSON.stringify(chain)}`]),

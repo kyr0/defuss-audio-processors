@@ -55,7 +55,7 @@ export interface PatchWindowsOptions {
 /** The file a module's view comes from: its processor (or an analysis tool's live analysis) and its figures. */
 export async function viewFile(path: string): Promise<ViewFile> {
   const file = await VIEWS[path]?.();
-  if (!file?.processor && !file?.live && !file?.recorder) throw new Error(`${path}: no module view`);
+  if (!file?.processor && !file?.live && !file?.recorder && !file?.monitor) throw new Error(`${path}: no module view`);
   return file;
 }
 
@@ -136,8 +136,8 @@ export class PatchWindows {
     // An analyzer shows its figures (a tool also its options, its screen's analysis and its result panel) and a status
     // line for what it reports.
     const effect = mod.kind === 'effect' || mod.kind === 'keyed';
-    // A recorder draws its own charts in its figures.
-    df$(el).morph(<ModuleView spec={spec} id={id} kind={mod.kind} power={effect} match={effect} pair={effect} extras={file.Figures?.({ id })} rack={spec ? undefined : file.Controls?.({ id }) ?? ''} screens={!file.recorder} />);
+    // A recorder and the MIDI transformer draw their own charts in their figures.
+    df$(el).morph(<ModuleView spec={spec} id={id} kind={mod.kind} power={effect} match={effect} pair={effect} extras={file.Figures?.({ id })} rack={spec ? undefined : file.Controls?.({ id }) ?? ''} screens={!file.recorder && !file.monitor} />);
     if (mod.kind === 'analyzer') {
       const status = document.createElement('output');
       status.className = 'dap-status';
@@ -167,7 +167,7 @@ export class PatchWindows {
       const box = el.querySelector<HTMLInputElement>(`[data-${key}]`);
       if (box && typeof saved[key] === 'boolean') box.checked = saved[key];
     }
-    const recorder = file.recorder?.(el);
+    const recorder = file.recorder?.(el), monitor = file.monitor?.(el);
     if (recorder) this.o.icons?.();
     const capacity = () => { const input = el.querySelector<HTMLInputElement>('[data-capacity] input'); return input && Number(input.value) > 0 ? Number(input.value) : undefined; };
     return {
@@ -175,6 +175,8 @@ export class PatchWindows {
       ...(file.reading ? { reading: (values: readonly number[]) => file.reading!(el, values) } : {}),
       ...(file.live ? { live: file.live } : {}),
       ...(recorder ? { recorder } : {}),
+      ...(monitor ? { monitor } : {}),
+      ...(file.spec && !file.processor ? { spec: file.spec } : {}),
     };
   }
 }

@@ -7,7 +7,10 @@
  * card offline and live in Chromium and fails when one stays silent. */
 import { clipperLatency } from 'defuss-audio-processors/effects/clipper';
 import { bindCardTempo } from './tempo.ts';
-import { audioRings, graphInput, graphOutput, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
+import { audioRings, graphInput, graphOutput, MidiVoice, VOICES, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
+import { liveVoice, midiInputs, NO_MIDI, openMidiInput } from 'defuss-audio-processors/ui/patch/midi';
+import { midiDevices } from './midi-select.ts';
+import { DEMO_MIDI, demoMidi } from './rig/midi-demo.ts';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
 import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
@@ -105,6 +108,10 @@ export class ProcessorCard extends Card {
     this.view = bindModuleView(el, { set: (name, v) => this.changed(name, v), send: (name, v) => this.send(name, v), site: () => this.bands?.() });
     // the module's own figures (its view file, src/ui/<path>.tsx): charts, measured curves, pads
     this.ready = (VIEWS[this.path]?.() ?? Promise.resolve({} as ViewFile)).then((file) => { this.file = file; if (file.bind) this.view.attach(file.bind); });
+    // a MIDI in (plans/2026-12-09_22-58_midi-producers-transformer.md R1): a new choice restarts a live demo
+    const midiIn = el.querySelector<HTMLSelectElement>('[data-card-midi-in]');
+    midiIn?.addEventListener('change', () => { if (this.session?.mode === 'live') void this.toggle('live', true); });
+    midiDevices(midiIn, midiInputs);
     // the page's tempo: the bpm knob follows the bottom bar's Tempo, and the beat pickers convert note lengths
     bindCardTempo(el, this.path.split('/')[1]!, (name, v) => this.setKnob(name, v));
     for (const t of el.querySelectorAll<HTMLButtonElement>('[data-band-picker] .toggle'))
@@ -248,11 +255,24 @@ export class ProcessorCard extends Card {
       silence.start();
       stops.push(() => silence.stop());
     }
-    const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: rings ?? undefined, frames: 16384, sample });
+    // MIDI plays the module instead of its pattern (src/midi/voice.ts): it starts silent, and its notes come from the
+    // demo phrase or a device
+    const map = VOICES[spec.name], midiIn = this.el.querySelector<HTMLSelectElement>('[data-card-midi-in]')?.value ?? NO_MIDI;
+    const voice = map && midiIn !== NO_MIDI ? new MidiVoice(map, params) : null, start = { ...params };
+    if (voice) for (const e of voice.silence()) start[e.param] = e.value;
+    const live = await processor.live(ctx, { channels: 2, params: start, capacity: this.capacity(), input: rings ?? undefined, frames: 16384, sample });
     const from = { get frames() { return bridge?.frames ?? 0; } };
     meter(g, live);
     this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
     stops.push(() => { this.control = null; });
+    if (voice) {
+      const notes = liveVoice(ctx, live, voice, true);
+      notes.plugMidi(1);
+      const listen = (data: Uint8Array, time: number) => notes.receive('in', data, time);
+      const input = midiIn === DEMO_MIDI ? demoMidi(listen) : await openMidiInput(midiIn, listen);
+      stops.push(() => input.stop());
+      this.control = (name, value) => notes.set(name, value);
+    }
     const inputTap = new AnalyserNode(ctx, { fftSize: 2048 });
     if (src) src.node.connect(inputTap);
     let readings: RingReader | null = null, tick: (() => void) | undefined, route: LiveRoute | null = null;
@@ -398,7 +418,7 @@ export class ProcessorCard extends Card {
     // Modulators that wait for gate or note-on events play Render's pattern live as well, so they are heard at once;
     // the event buttons still work, and the switch stops the pattern (the envelope was silent until Gate was pressed).
     // VERIFIED: e2e/docs.ts runs every modulator live without pressing a button and requires sound at the master.
-    const auto = kind === 'modulator' || kind === 'pitch' ? pattern(spec.name, 3600) : [];
+    const auto = !voice && (kind === 'modulator' || kind === 'pitch') ? pattern(spec.name, 3600) : [];
     const autoSwitch = this.el.querySelector<HTMLInputElement>('[data-auto]');
     if (auto.length) {
       const start = ctx.currentTime, inner = tick;
@@ -414,7 +434,7 @@ export class ProcessorCard extends Card {
       };
     }
     // The oscillators' pulsed pattern (site/pulse.ts) follows the knobs as it plays; switched off, the steady tone.
-    if (OSCILLATORS.has(spec.name)) {
+    if (OSCILLATORS.has(spec.name) && !voice) {
       const start = ctx.currentTime, inner = tick;
       // what was last sent: a knob turned mid-step sends its own value (processor-card's changed), so a change of
       // the knobs sends the pattern's values again, as a change of step or gate does

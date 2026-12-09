@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParamSpec, Processor } from '../src/index.ts';
+import { VOICES } from 'defuss-audio-processors';
 import { controls as moduleControls } from 'defuss-audio-processors/ui/controls';
 import { Knob } from 'defuss-audio-processors/ui/knob';
 import { ModuleView } from 'defuss-audio-processors/ui/module-view';
@@ -19,7 +20,8 @@ import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
   | 'effect' | 'keyed' | 'generator' | 'modulator' | 'follower' | 'pitch' | 'events' | 'meter' | 'split' | 'match' | 'value' | 'steps' | 'mix'
-  | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo' | 'recorder' | 'midi-recorder';
+  | 'fft' | 'tapping' | 'chords' | 'basic_pitch' | 'sung_notes' | 'resampler' | 'key' | 'tempo' | 'recorder' | 'midi-recorder'
+  | 'midi-transformer';
 
 export interface Card {
   group: string;
@@ -40,8 +42,8 @@ export interface Card {
 export const GROUPS = [
   { id: 'effects', title: 'Effects', blurb: 'Saturation, dynamics, EQ, modulation, stereo, pitch, delays, space and stutter.' },
   { id: 'filters', title: 'Filters', blurb: 'Filter models, crossovers and the resampling stages.' },
-  { id: 'modulators', title: 'Modulators', blurb: 'Envelopes, LFOs, a trance gate, an envelope follower and an interpolator for automation. Most shape the gain of the input here, so you hear them; the interpolator plays its value as a note.' },
-  { id: 'producers', title: 'Producers', blurb: 'Sources: noise, a sample player, and band-limited sine, saw, triangle and square oscillators.' },
+  { id: 'modulators', title: 'Modulators', blurb: 'Envelopes, LFOs, a trance gate, an envelope follower, an interpolator for automation and a MIDI transformer. Most shape the gain of the input here, so you hear them; the interpolator plays its value as a note.' },
+  { id: 'producers', title: 'Producers', blurb: 'Sources: noise, a sample player, and band-limited sine, saw, triangle and square oscillators, each playable from MIDI.' },
   { id: 'utilities', title: 'Utilities', blurb: 'Meters, loudness matching, glide and voice logic, resampling.' },
   { id: 'analysis', title: 'Analysis', blurb: 'FFT, pitch, loudness, stereo correlation, taps, notes, chords, key and tempo, in Wasm.' },
   { id: 'recorders', title: 'Recorders', blurb: 'A sample recorder and a MIDI recorder for looping: overdub, loop regions, reverse, a movable start, WAV and MIDI files in and out.' },
@@ -144,6 +146,8 @@ export async function catalog(root: string, load: (path: string) => Promise<Reco
     cards.push({ group, name, path, symbol, kind, processor, description: describe(file, `export const ${symbol}`) }); // also `export const x: Processor =`
   }
   for (const r of RECORDERS) cards.push({ group: 'recorders', name: r.path.split('/')[1]!, path: r.path, symbol: 'recorder', kind: r.kind, description: RECORDER_TEXT[r.path]!, importPath: `ui/${r.path}` });
+  // the transformer's core is the package root's
+  for (const t of TRANSFORMERS) cards.push({ group: 'modulators', name: t.path.split('/')[1]!, path: t.path, symbol: 'MidiTransformer', kind: t.kind, description: TRANSFORMER_TEXT, importPath: '' });
   const highlight = await highlighter();
   for (const card of cards) card.importHtml = highlight(importLine(card));
   // the cards render their modules' views (src/ui/views.ts)
@@ -208,6 +212,19 @@ const NO_INPUT: readonly Kind[] = ['generator', 'pitch', 'events', 'value', 'ste
  * also get a picker for their key, recordings only, since both play at once. One field per picker; they sit in the in
  * screen over the Live and Render buttons (requested 2026-12-07) and move with them (site/card.ts). */
 function inputPicker(card: Card): string[] {
+  return [...audioPicker(card), ...midiPicker(card)];
+}
+
+/** A MIDI input for the cards of the modules MIDI plays (plans/2026-12-09_22-58_midi-producers-transformer.md R1, D4):
+ * the card's own pattern (or the steady tone) by default, the demo phrase, and the devices once the select is used
+ * (site/midi-select.ts), which asks for MIDI access. */
+function midiPicker(card: Card): string[] {
+  if (!card.processor || !VOICES[card.processor.spec.name]) return [];
+  const id = card.path.replace('/', '-');
+  return [`<div class="dap-field dap-card-input"><label class="label" for="${id}-midi-in">MIDI in:</label><select class="select" data-size="sm" id="${id}-midi-in" data-card-midi-in><option value="none" selected>None</option><option value="demo:phrase">Demo phrase</option></select></div>`];
+}
+
+function audioPicker(card: Card): string[] {
   if (NO_INPUT.includes(card.kind)) return [];
   const preferred = CARD_INPUTS[card.path] ?? 'keys', analyzer = ANALYZERS(card), key = KEY_INPUTS[card.path];
   const id = card.path.replace('/', '-');
@@ -228,11 +245,11 @@ const MATCHED: readonly Kind[] = ['effect', 'keyed', 'split', 'modulator', 'foll
 const ICON = (name: string) => `<i data-lucide="${name}" aria-hidden="true"></i>`;
 
 /** The line that imports a card's module. */
-const importLine = (card: Card) => `import { ${card.symbol} } from 'defuss-audio-processors/${card.importPath ?? card.path}';`;
+const importLine = (card: Card) => `import { ${card.symbol} } from 'defuss-audio-processors${card.importPath === '' ? '' : `/${card.importPath ?? card.path}`}';`;
 /** A card's badge: its channels in and out, or "tool". */
 const channels = (card: Card) => {
   const spec = card.processor?.spec;
-  return spec ? `${spec.inputs ?? 'n'} → ${spec.outputs ?? 'n'} channels` : card.kind === 'recorder' ? '2 → 2 channels' : card.kind === 'midi-recorder' ? 'MIDI → MIDI' : 'tool';
+  return spec ? `${spec.inputs ?? 'n'} → ${spec.outputs ?? 'n'} channels` : card.kind === 'recorder' ? '2 → 2 channels' : card.kind === 'midi-recorder' || card.kind === 'midi-transformer' ? 'MIDI → MIDI' : 'tool';
 };
 
 /** One card's HTML: the header with name, channels and the demo buttons at its top right, Render offline before Live
@@ -258,6 +275,23 @@ const RECORDER_TEXT: Record<string, string> = {
   'recorders/midi_recorder': 'Records every MIDI message as it arrives (notes, controllers, pitch bend, SysEx) and plays them back unchanged on its MIDI output: overdub, loop, a loop region, reverse, a movable start, a piano roll, MIDI files in and out.',
 };
 
+/** What the MIDI transformer's card says it does. */
+const TRANSFORMER_TEXT = "Transforms MIDI as it passes: Can't Go Wrong moves each note into a key and scale, Note Repeater plays each note again a delay apart, Microtuner detunes each pitch class in cents, Humanizer varies timing, velocity and pitch at random or as cables move its knobs.";
+
+/** The MIDI transformer (plans/2026-12-09_22-58_midi-producers-transformer.md): a modulator of the patch library that
+ * runs on the main thread. */
+export const TRANSFORMERS: readonly { path: string; label: string; kind: 'midi-transformer' }[] = [
+  { path: 'modulators/midi_transformer', label: 'MIDI transformer', kind: 'midi-transformer' },
+];
+
+/** The modules MIDI plays in the rig (plans/2026-12-09_22-58_midi-producers-transformer.md D4): the producers, and the
+ * modulators a note starts. */
+const RIG_MIDI: Readonly<Record<string, 'producer' | 'triggered'>> = {
+  'producers/sine': 'producer', 'producers/saw': 'producer', 'producers/triangle': 'producer', 'producers/square': 'producer',
+  'producers/noise': 'producer', 'producers/sample_source': 'producer',
+  'producers/arp': 'triggered', 'producers/parameter_producer': 'triggered', 'modulators/trigger_random': 'triggered', 'modulators/envelope': 'triggered',
+};
+
 /** The recorders (plans/2026-12-09_17-05_recorders.md): modules of the patch library that run on the main thread. */
 export const RECORDERS: readonly { path: string; label: string; kind: 'recorder' | 'midi-recorder' }[] = [
   { path: 'recorders/sample_recorder', label: 'Sample recorder', kind: 'recorder' },
@@ -265,29 +299,35 @@ export const RECORDERS: readonly { path: string; label: string; kind: 'recorder'
 ];
 
 /** The modules the hero's rig offers (src/ui/patch/model.ts PatchModule): the audio effects and filters, the keyed
- * effects with their key input, the mixer, the free-running modulators, the analyzers and the recorders. */
+ * effects with their key input, the mixer, the free-running modulators, the analyzers, the recorders, the producers
+ * and the modulators MIDI plays, and the MIDI transformer. */
 export function rigModules(cards: readonly Card[]): PatchModule[] {
-  return [...rigCards(cards), ...RECORDERS.map((r) => ({ ...r, group: 'Recorders', icon: icon(MODULE_ICONS[r.path] ?? '', 'dap-rig-icon') }))];
+  return [
+    ...rigCards(cards),
+    ...RECORDERS.map((r) => ({ ...r, group: 'Recorders', icon: icon(MODULE_ICONS[r.path] ?? '', 'dap-rig-icon') })),
+    ...TRANSFORMERS.map((t) => ({ ...t, group: 'Modulators', icon: icon(MODULE_ICONS[t.path] ?? '', 'dap-rig-icon') })),
+  ];
 }
 
 function rigCards(cards: readonly Card[]): PatchModule[] {
-  return cards.filter((c) => ((c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)) || RIG_MODULATORS.has(c.path) || RIG_ANALYZERS[c.kind]).map((c) => ({
+  return cards.filter((c) => ((c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)) || RIG_MODULATORS.has(c.path) || RIG_ANALYZERS[c.kind] || RIG_MIDI[c.path]).map((c) => ({
     path: c.path,
     label: RIG_LABELS[c.path] ?? c.name.split('_').map((w, k) => (ACRONYMS.has(w) ? w.toUpperCase() : k ? w : w[0]!.toUpperCase() + w.slice(1))).join(' '),
     group: GROUPS.find((g) => g.id === c.group)!.title,
-    kind: RIG_ANALYZERS[c.kind] ?? c.kind as PatchModule['kind'],
+    kind: RIG_MIDI[c.path] ?? RIG_ANALYZERS[c.kind] ?? c.kind as PatchModule['kind'],
     icon: icon(MODULE_ICONS[c.path] ?? '', 'dap-rig-icon'),
   }));
 }
 
-/** A recorder's card: its picture, name and Live demo button with the input (and for MIDI the output) to play it on,
- * then the recorder's own view (src/ui/recorders) and its position knob; it has no offline render, it records. */
+/** A recorder's card, and the MIDI transformer's: its picture, name and Live demo button with the input (and for MIDI
+ * the output) to play it on, then the module's own view (src/ui/recorders, src/ui/modulators/midi_transformer.tsx); it
+ * has no offline render, it plays live. */
 function renderRecorderCard(card: Card): string {
-  const id = card.path.replace('/', '-'), file = viewFiles.get(card.path)!, midi = card.kind === 'midi-recorder';
+  const id = card.path.replace('/', '-'), file = viewFiles.get(card.path)!, midi = card.kind !== 'recorder';
   const select = (key: string, label: string, options: [string, string][]) => `<div class="dap-field dap-card-input"><label class="label" for="${id}-${key}">${label}:</label><select class="select" data-size="sm" id="${id}-${key}" data-card-${key}>${options.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>`;
   const pickers = midi ? select('midi-in', 'MIDI in', [['demo:phrase', 'Demo phrase']]) + select('midi-out', 'MIDI out', [['none', 'No MIDI output']])
     : select('input', 'Input', [...RECORDING_TITLES, ['mic', 'Microphone']]);
-  return `<article class="card dap-card dap-recorder-card" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}">
+  return `<article class="card dap-card ${card.kind === 'midi-transformer' ? 'dap-transformer-card' : 'dap-recorder-card'}" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}">
 <div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title">${moduleIcon(card, 'dap-module-icon dap-card-icon')}<h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${channels(card)}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions">${pickers}<button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>
 ${html(ModuleView({ spec: file.spec, id, kind: card.kind, extras: file.Figures?.({ id }), screens: false }))}
 <div class="card-footer dap-card-foot">${midi ? '<output class="dap-rig-midi-activity" data-midi-activity="0">Nothing sent yet</output>' : ''}<output class="dap-status" data-status aria-live="polite"></output></div>
@@ -295,7 +335,7 @@ ${html(ModuleView({ spec: file.spec, id, kind: card.kind, extras: file.Figures?.
 }
 
 export function renderCard(card: Card): string {
-  if (card.kind === 'recorder' || card.kind === 'midi-recorder') return renderRecorderCard(card);
+  if (card.kind === 'recorder' || card.kind === 'midi-recorder' || card.kind === 'midi-transformer') return renderRecorderCard(card);
   const id = card.path.replace('/', '-');
   const spec = card.processor?.spec, io = channels(card);
 
