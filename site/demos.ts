@@ -15,7 +15,7 @@
  * VERIFIED: e2e/docs.ts checks that the matched render's integrated loudness is within 1 LU of the dry input's, that
  * legato on lets fewer note-ons through than legato off, that every distortion type renders, and that the upsampler card
  * renders the plain and oversampled distortion. */
-import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
+import { audioRings, graphInput, graphOutput, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { encodeWav, meter, playing, RATE, RingReader, source, type Graph, type Input, type Session } from './audio.ts';
 import { amountOf, describeMode, driveFor } from './distortion-modes.ts';
 import { spectrum, waveform } from 'defuss-audio-processors/ui/draw';
@@ -96,17 +96,18 @@ function abButtons(host: DemoHost, pick: () => void): () => void {
 export async function liveMatch(host: DemoHost, g: Graph): Promise<Parts> {
   const ctx = g.context, path = chainOf(host), chain = await processorAt(path), { params } = CHAIN[path]!;
   const dry = await source(g, host.input());
-  // Three ring pairs from the same source: one per chain instance and the dry reference; a ring has one reader.
-  const [toMatched, toHeard, reference] = await Promise.all([0, 1, 2].map(() => graphInput(ctx, { channels: 2, frames: 16384 })));
-  for (const b of [toMatched!, toHeard!, reference!]) dry.node.connect(b.node);
-  const processed = await chain.live(ctx, { channels: 2, input: toMatched!.rings, params, frames: 16384 });
-  const shown = await chain.live(ctx, { channels: 2, input: toHeard!.rings, params, frames: 16384 });
-  const match = await host.processor.live(ctx, { params: host.params(), input: [...reference!.rings, ...processed.output], frames: 16384 });
+  // Three ring pairs from the same source: one per chain instance and the dry reference; a ring has one reader. The
+  // bridges into them start last, once everything that drains them runs (see routeLive in site/routing.ts).
+  const [toMatched, toHeard, reference] = [0, 1, 2].map(() => audioRings(2, 16384));
+  const processed = await chain.live(ctx, { channels: 2, input: toMatched!, params, frames: 16384 });
+  const shown = await chain.live(ctx, { channels: 2, input: toHeard!, params, frames: 16384 });
+  const match = await host.processor.live(ctx, { params: host.params(), input: [...reference!, ...processed.output], frames: 16384 });
   for (const l of [processed, shown, match]) meter(g, l);
   const { gains, pick } = abGains(g, host);
   dry.node.connect(gains.dry);
   (await graphOutput(ctx, { rings: shown.output })).node.connect(gains.processed);
   (await graphOutput(ctx, { rings: match.output })).node.connect(gains.matched);
+  for (const b of await Promise.all([toMatched!, toHeard!, reference!].map((rings) => graphInput(ctx, { rings })))) dry.node.connect(b.node);
   host.control = (name, value) => void match.control.set(name, value);
   const unwire = abButtons(host, pick);
   host.screenLabel.textContent = `live · input → ${CHAIN[path]!.name} → loudness_match (reference: the dry input)`;
@@ -284,9 +285,9 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
   const ctx = g.context, p = host.params(), order = p.filterOrder ?? 0;
   const [module, svf, dc] = await Promise.all(['effects/distortion', 'filters/svf_filter', 'filters/dc_filter'].map(processorAt));
   const src = await source(g, host.input());
-  const into = await graphInput(ctx, { channels: 2, frames: 16384 });
-  src.node.connect(into.node);
-  let rings = into.rings, filter: Live | null = null;
+  // the bridge into the first ring starts last, once the stages and the route run (see routeLive in site/routing.ts)
+  const intoRings = audioRings(2, 16384);
+  let rings = intoRings, filter: Live | null = null, into: Bridge | null = null;
   const stage = async (proc: Processor, params: Record<string, number> = {}) => {
     const l = await proc.live(ctx, { channels: 2, input: rings, params, frames: 16384 });
     meter(g, l);
@@ -302,7 +303,9 @@ export async function liveDistortion(host: DemoHost, g: Graph): Promise<Parts> {
   const align = new DelayNode(ctx, { maxDelayTime: 1 });
   out.node.connect(wet).connect(level);
   src.node.connect(align).connect(dry).connect(level);
-  const route = await routeLive(g, host.el, { dry: src.node, wet: level, held: () => into.frames - out.frames });
+  const route = await routeLive(g, host.el, { dry: src.node, wet: level, held: () => (into?.frames ?? 0) - out.frames });
+  into = await graphInput(ctx, { rings: intoRings });
+  src.node.connect(into.node);
   const smooth = (param: AudioParam, v: number) => param.setTargetAtTime(v, ctx.currentTime, 0.01);
   host.control = (name, value) => {
     const q = host.params();
@@ -398,13 +401,16 @@ export async function liveOversampling(host: DemoHost, g: Graph): Promise<Parts>
   const ctx = g.context, o = host.params().oversampling ?? 2;
   const [down, up] = await Promise.all(['filters/decimator', 'filters/upsampler'].map(processorAt));
   const src = await source(g, host.input());
-  const into = await graphInput(ctx, { channels: 2, frames: 16384 });
-  src.node.connect(into.node);
-  const decimated = await down!.live(ctx, { channels: 2, input: into.rings, params: { oversampling: o }, frames: 16384 });
+  // the bridge into the first ring starts last, once the stages and the route run (see routeLive in site/routing.ts)
+  const intoRings = audioRings(2, 16384);
+  let into: Bridge | null = null;
+  const decimated = await down!.live(ctx, { channels: 2, input: intoRings, params: { oversampling: o }, frames: 16384 });
   const held = await up!.live(ctx, { channels: 2, input: decimated.output, params: { oversampling: o }, frames: 16384 });
   meter(g, decimated);
   meter(g, held);
-  const route = await routeLive(g, host.el, { dry: src.node, wet: held.output, from: into });
+  const route = await routeLive(g, host.el, { dry: src.node, wet: held.output, from: { get frames() { return into?.frames ?? 0; } } });
+  into = await graphInput(ctx, { rings: intoRings });
+  src.node.connect(into.node);
   host.control = (name) => { if (name === 'oversampling') host.restart(); };
   host.screenLabel.textContent = `live · decimator → upsampler at ×${2 ** o}: in band-limited, then interpolated`;
   host.say('Live runs at one rate: Render compares the distortion with and without oversampling');

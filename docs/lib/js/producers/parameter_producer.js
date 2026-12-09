@@ -2,7 +2,7 @@ import { defineProcessor } from '../index.js';
 import { RANGE_PARAMS, PATTERN_PARAMS } from './arp.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-ORLYOZOX.js';
+import '../rings-e2b4-8gI.js';
 
 const POINTS = 16;
 const DEFAULT_POINTS = [{ time: 0, value: 0 }, { time: 2, value: 1 }];

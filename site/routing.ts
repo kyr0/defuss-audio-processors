@@ -20,7 +20,7 @@
  * Why a crossfade of two running paths rather than reconnecting nodes: a reconnection switches between two signals in
  * one sample, which is the click the switch must avoid. VERIFIED: e2e/docs.ts records the master while it switches a
  * live module off and on, renders a module with the match on (within 1 LU of the input), and reads the delay. */
-import { graphInput, graphOutput, type Bridge } from 'defuss-audio-processors';
+import { audioRings, graphInput, graphOutput, type Bridge } from 'defuss-audio-processors';
 import { render as loudness } from 'defuss-audio-processors/analysis/loudness_meter';
 import { loudnessMatch } from 'defuss-audio-processors/utilities/loudness_match';
 import { playing, RATE, type Graph } from './audio.ts';
@@ -28,10 +28,10 @@ import { spectrum, waveform } from 'defuss-audio-processors/ui/draw';
 import { tap, violins } from './stereo-field.ts';
 
 /** The card's stereo field view, when it has one: the input's and the output's balance as violins. */
-function field(g: Graph, el: HTMLElement, input: AudioNode | null): void {
+function field(g: Graph, el: HTMLElement, input: AudioNode | null, output: AudioNode = g.master): void {
   const canvas = el.querySelector<HTMLCanvasElement>('canvas[data-stereo-field]');
   if (!canvas || !input) return;
-  const before = tap(g.context, input), after = tap(g.context, g.master);
+  const before = tap(g.context, input), after = tap(g.context, output);
   g.views.push(() => violins(canvas, [{ name: 'input', density: before() }, { name: 'output', density: after() }]));
 }
 
@@ -76,8 +76,9 @@ export interface LivePaths {
   dry: AudioNode | null;
   /** The module's output: its two (stereo) rings, which the match stage reads directly, or a node. */
   wet: SharedArrayBuffer[] | AudioNode;
-  /** With rings: the bridge where the input enters the ring chain they come out of. */
-  from?: Bridge;
+  /** With rings: the bridge where the input enters the ring chain they come out of (its frame counter; the bridge may
+   * start after the route, see the rig's engine). */
+  from?: { readonly frames: number };
   /** With a node: frames the card's ring chain holds before it; omitted when its audio passes no rings. */
   held?: () => number;
 }
@@ -90,44 +91,55 @@ export interface LiveRoute {
   stop(): void;
 }
 
-export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Promise<LiveRoute> {
+/** Plays a module's paths into `output` (the master for a card; a rig node's own output in the hero, site/rig). */
+export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths, output: AudioNode = g.master): Promise<LiveRoute> {
   const ctx = g.context, { power, matching, onMatch } = switches(el);
   const on = () => power?.checked !== false;
   const wetGain = new GainNode(ctx, { gain: 0 }), dryGain = new GainNode(ctx, { gain: 0 });
-  wetGain.connect(g.master);
-  dryGain.connect(g.master);
+  wetGain.connect(output);
+  dryGain.connect(output);
+  const bridges: Bridge[] = [], closers: (() => void)[] = [];
   let out: Bridge | null = null, wetIn: Bridge | null = null, setMatch: ((v: number) => void) | null = null;
   // the card's before screen: the input's spectrum, beside the output's on the card's own screen
   const before = el.querySelector<HTMLCanvasElement>('[data-before] canvas');
   if (before && paths.dry) {
     const analyser = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.6 });
     paths.dry.connect(analyser);
-    g.views.push(() => spectrum(before, analyser));
+    // a rig window's view leaves the page while its window is closed: nothing to draw then
+    g.views.push(() => { if (before.isConnected) spectrum(before, analyser); });
   }
-  field(g, el, paths.dry);
+  field(g, el, paths.dry, output);
   if (paths.dry) {
-    const reference = await graphInput(ctx, { channels: 2, frames: 16384 });
-    paths.dry.connect(reference.node);
-    let rings: SharedArrayBuffer[];
-    if (Array.isArray(paths.wet)) rings = paths.wet;
-    else {
-      wetIn = await graphInput(ctx, { channels: 2, frames: 16384 });
-      paths.wet.connect(wetIn.node);
-      rings = wetIn.rings;
-    }
-    const m = await loudnessMatch.live(ctx, { input: [...reference.rings, ...rings], params: { maxGain: matching() ? MATCH_DB : 0 }, frames: 16384 });
+    // The bridges that fill rings start last, once everything that drains them runs: a bridge pushes every quantum from
+    // its creation, so one made before the match stage loaded would queue those frames for good, a delay that never
+    // shrinks. VERIFIED: the rig measured 37 to 149 ms per node with the bridges first, 2026-12-09.
+    const referenceRings = audioRings(2, 16384), rings = Array.isArray(paths.wet) ? paths.wet : audioRings(2, 16384);
+    const m = await loudnessMatch.live(ctx, { input: [...referenceRings, ...rings], params: { maxGain: matching() ? MATCH_DB : 0 }, frames: 16384 });
+    closers.push(() => m.close());
     setMatch = (v) => void m.control.set('maxGain', v);
     out = await graphOutput(ctx, { rings: m.output });
+    bridges.push(out);
     out.node.connect(wetGain);
+    const reference = await graphInput(ctx, { rings: referenceRings });
+    bridges.push(reference);
+    paths.dry.connect(reference.node);
+    if (!Array.isArray(paths.wet)) {
+      wetIn = await graphInput(ctx, { rings });
+      bridges.push(wetIn);
+      paths.wet.connect(wetIn.node);
+    }
   } else if (Array.isArray(paths.wet)) {
     out = await graphOutput(ctx, { rings: paths.wet });
+    bridges.push(out);
     out.node.connect(wetGain);
   } else paths.wet.connect(wetGain);
   const align = new DelayNode(ctx, { maxDelayTime: 1 });
   paths.dry?.connect(align).connect(dryGain);
 
   const lag = (): number | null => {
-    if (!paths.dry || !out || !(out.frames > 0)) return null;
+    if (!out || !(out.frames > 0)) return null;
+    // without a dry path (a generator, the rig's mixer) only a ring chain from a bridge has a lag to read
+    if (!paths.dry) return paths.from ? paths.from.frames - out.frames : null;
     if (wetIn) return (paths.held?.() ?? 0) + wetIn.frames - out.frames;
     return paths.from ? paths.from.frames - out.frames : null;
   };
@@ -161,7 +173,14 @@ export async function routeLive(g: Graph, el: HTMLElement, paths: LivePaths): Pr
       const e = estimate()!;
       if (on() && ctx.currentTime - switched > 8 * FADE && Math.abs(e - align.delayTime.value * ctx.sampleRate) >= 32) realign();
     },
-    stop: () => { power?.removeEventListener('change', toggled); unmatch(); },
+    stop: () => {
+      power?.removeEventListener('change', toggled);
+      unmatch();
+      // a card's session closes its whole context; a rig node removed while the rig plays closes its own parts
+      for (const c of closers) c();
+      for (const b of bridges) b.close();
+      for (const n of [wetGain, dryGain, align]) n.disconnect();
+    },
   };
 }
 

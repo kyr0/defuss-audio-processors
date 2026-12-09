@@ -2,8 +2,8 @@ import { p as paramId } from './spec-Bbv9TSF_.js';
 export { E as Engine, R as RESET, r as ramp } from './spec-Bbv9TSF_.js';
 import { l as load, c as capacitySeconds, r as render } from './offline-CaLPeepB.js';
 export { a as createEngine } from './offline-CaLPeepB.js';
-import { c as audioRings, d as controlRing, s as statusBuffer, D as DSP, C as Control, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-ORLYOZOX.js';
-export { R as RECORD, a as RingBuffer } from './rings-ORLYOZOX.js';
+import { c as audioRings, d as controlRing, s as statusBuffer, D as DSP, e as Control, C as CLOSED, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-e2b4-8gI.js';
+export { R as RECORD, a as RingBuffer } from './rings-e2b4-8gI.js';
 
 const installed = /* @__PURE__ */ new WeakMap();
 function install(context) {
@@ -53,13 +53,18 @@ async function live(spec, context, options = {}) {
     node.port.postMessage(message, channels2.map((c) => c.buffer));
     waiting.push({ resolve, reject });
   });
-  return { node, input, output, control: new Control(spec, control, status, options.params), loadSample };
+  return { node, input, output, control: new Control(spec, control, status, options.params), loadSample, close: closer(node, status) };
 }
+const closer = (node, status) => () => {
+  new Float64Array(status)[CLOSED] = 1;
+  node.disconnect();
+};
 function bridge(node, rings, status) {
   const counters = new Float64Array(status);
   return {
     node,
     rings,
+    close: closer(node, status),
     get frames() {
       return counters[0];
     },

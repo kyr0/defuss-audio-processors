@@ -1,7 +1,7 @@
 import { defineProcessor } from '../index.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-ORLYOZOX.js';
+import '../rings-e2b4-8gI.js';
 
 const FREQUENCIES = [50, 120, 300, 700, 1600, 3600, 8e3, 15e3];
 const PARAMETRIC_EQ_TYPES = ["off", "bell", "lowShelf", "highShelf", "lowCut", "highCut", "notch", "bandPass"];

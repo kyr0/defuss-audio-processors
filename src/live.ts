@@ -8,7 +8,7 @@ import {
   DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type SampleMessage,
   type SampleReply,
 } from './protocol.ts';
-import { audioRings, Control, controlRing, statusBuffer } from './rings.ts';
+import { audioRings, CLOSED, Control, controlRing, statusBuffer } from './rings.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
 const installed = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -61,6 +61,9 @@ export interface Live {
    * so the audio thread copies them only into the module, where it builds the band-limited copies (the same work and
    * time as `sample` at creation). Calls are answered in order. */
   loadSample(sample: Recording): Promise<number>;
+  /** Stops the processor for good: its node leaves the graph and the audio thread stops running it from the next
+   * quantum (its process() returns false). A processor otherwise runs until its context closes. Idempotent. */
+  close(): void;
 }
 
 /** Starts a processor on the audio thread, consuming its input rings and filling its output rings. */
@@ -96,7 +99,7 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
     node.port.postMessage(message, channels.map((c) => c.buffer)); // a throw here rejects before anything waits
     waiting.push({ resolve, reject });
   });
-  return { node, input, output, control: new Control(spec, control, status, options.params), loadSample };
+  return { node, input, output, control: new Control(spec, control, status, options.params), loadSample, close: closer(node, status) };
 }
 
 export interface Bridge {
@@ -106,13 +109,22 @@ export interface Bridge {
   readonly frames: number;
   /** Graph input: frames dropped because the rings were full. Graph output: frames of silence played for lack of data. */
   readonly lost: number;
+  /** Stops the bridge for good, as Live.close does. */
+  close(): void;
 }
+
+/** Sets a node's closed flag, which its process() reads every quantum, and takes it out of the graph. */
+const closer = (node: AudioWorkletNode, status: SharedArrayBuffer) => () => {
+  new Float64Array(status)[CLOSED] = 1;
+  node.disconnect();
+};
 
 function bridge(node: AudioWorkletNode, rings: SharedArrayBuffer[], status: SharedArrayBuffer): Bridge {
   const counters = new Float64Array(status);
   return {
     node,
     rings,
+    close: closer(node, status),
     get frames() { return counters[0]!; },
     get lost() { return counters[1]!; },
   };

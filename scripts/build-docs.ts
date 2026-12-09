@@ -8,7 +8,7 @@
 // VERIFIED: two builds on one machine write identical bytes; make e2e rebuilds into tmp/ and fails when docs/ differs.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { catalog, GROUPS, renderBrowser } from '../site/catalog.ts';
+import { catalog, GROUPS, renderBrowser, rigModules } from '../site/catalog.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from '../site/icons.ts';
 import { searchDocuments } from '../site/search-docs.ts';
 import { highlighter } from '../site/highlight.ts';
@@ -21,8 +21,8 @@ const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.log(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
 /** The defuss-shadcn parts the page uses: core, then components (CSS) and their scripts, in load order. */
-const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders', 'search-box', 'kbd', 'command', 'progress'];
-const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders', 'command'];
+const SHADCN_CSS = ['core', 'card', 'button', 'badge', 'label', 'input', 'select', 'switch', 'swap', 'navigation-menu', 'site-header', 'toggle-group', 'text-rotate', 'knob', 'number-input', 'envelope', 'tacho', 'shaders', 'search-box', 'kbd', 'command', 'progress', 'workflow', 'window'];
+const SHADCN_JS = ['core', 'toggle-group', 'number-input', 'knob', 'envelope', 'tacho', 'shaders', 'command', 'workflow', 'window'];
 const FONTS = ['bricolage-grotesque', 'instrument-sans', 'jetbrains-mono'];
 /** The search worker's packages (site/search-worker.ts), whose licenses ship with the page. */
 const SEARCH_PACKAGES = ['defuss-search', 'defuss-lexicalsearch', 'defuss-vectorsearch', 'defuss-brotli', 'onnxruntime-web', '@huggingface/tokenizers'];
@@ -150,7 +150,9 @@ const html = readFileSync(join(root, 'site/index.html'), 'utf8')
   .replace('<!--INDEX-->', index)
   .replace('<!--FACTS-->', facts)
   .replace('<!--INSTALL-->', (await highlighter())('bun add defuss-audio-processors', 'shellscript'))
-  .replace('<!--SECTIONS-->', browser);
+  .replace('<!--SECTIONS-->', browser)
+  // the hero rig's palette (site/rig): JSON in a script element, with < escaped so no text in it can close the element
+  .replace('<!--RIG_MODULES-->', JSON.stringify(rigModules(cards)).replaceAll('<', '\\u003c'));
 writeFileSync(join(out, 'index.html'), html);
 cpSync(join(root, 'site/site.css'), join(out, 'site.css'));
 cpSync(join(root, 'site/coi.js'), join(out, 'coi.js'));

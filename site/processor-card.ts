@@ -7,7 +7,7 @@
  * card offline and live in Chromium and fails when one stays silent. */
 import { clipperLatency } from 'defuss-audio-processors/effects/clipper';
 import { bindCardTempo } from './tempo.ts';
-import { graphInput, graphOutput, type ParamEvent, type Processor } from 'defuss-audio-processors';
+import { audioRings, graphInput, graphOutput, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
 import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { bindModes, filterParams, moduleParams, processorAt, liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
@@ -461,11 +461,14 @@ export class ProcessorCard extends Card {
     const key = kind === 'keyed' || kind === 'follower' ? await source(g, this.key()) : null;
     if (key) stops.push(() => key.stop());
     const sample = spec.name === 'sample_source' && this.input() !== 'mic' ? await recording(this.input() as RecordingName) : undefined;
-    const bridge = inputs > 0 ? await graphInput(ctx, { channels: inputs, frames: 16384 }) : null;
-    if (bridge && kind === 'keyed') pairs(ctx, [src!.node, key!.node]).connect(bridge.node);
-    else if (bridge && key) key.node.connect(bridge.node);
-    else if (bridge && src) src.node.connect(bridge.node);
-    else if (bridge && kind === 'mix') {
+    // The module's input rings, and what fills them: the bridge into them starts last, once the module and its route
+    // run, as a bridge started earlier would queue the frames it took meanwhile for good (site/routing.ts routeLive).
+    const rings = inputs > 0 ? audioRings(inputs, 16384) : null;
+    let bridge: Bridge | null = null, feed: AudioNode | null = null;
+    if (rings && kind === 'keyed') feed = pairs(ctx, [src!.node, key!.node]);
+    else if (rings && key) feed = key.node;
+    else if (rings && src) feed = src.node;
+    else if (rings && kind === 'mix') {
       // the mixer's slots: each recording plays once, split into its slot's channel pair
       const merge = new ChannelMergerNode(ctx, { numberOfInputs: inputs }), heard = new Map<RecordingName, Source>();
       for (const [k, slot] of MIX_SLOTS.entries()) {
@@ -478,15 +481,16 @@ export class ProcessorCard extends Card {
         if (slot.invertRight) { const invert = new GainNode(ctx, { gain: -1 }); split.connect(invert, 1); invert.connect(merge, 0, 2 * k + 1); }
         else split.connect(merge, 1, 2 * k + 1);
       }
-      merge.connect(bridge.node);
-    } else if (bridge) {
+      feed = merge;
+    } else if (rings) {
       // the interpolator's input, silence: its value parameter drives it on the card
       const silence = new ConstantSourceNode(ctx, { offset: 0 });
-      silence.connect(bridge.node);
+      feed = silence;
       silence.start();
       stops.push(() => silence.stop());
     }
-    const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: bridge?.rings, frames: 16384, sample });
+    const live = await processor.live(ctx, { channels: 2, params, capacity: this.capacity(), input: rings ?? undefined, frames: 16384, sample });
+    const from = { get frames() { return bridge?.frames ?? 0; } };
     meter(g, live);
     this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
     stops.push(() => { this.control = null; });
@@ -513,7 +517,7 @@ export class ProcessorCard extends Card {
       case 'effect': case 'keyed': case 'generator': case 'mix': {
         tick = screen;
         this.screenLabel.textContent = 'out';
-        if (!src || !bridge) route = await routeLive(g, this.el, { dry: null, wet: live.output });
+        if (!src || !rings) route = await routeLive(g, this.el, { dry: null, wet: live.output });
         else if (spec.name === 'delay_line') {
           // A delay line outputs only the delayed signal; the dry signal beside it is the glue code that makes an echo.
           const echo = new GainNode(ctx);
@@ -523,8 +527,8 @@ export class ProcessorCard extends Card {
         } else if (moduleTap) {
           const out = await graphOutput(ctx, { rings: live.output });
           out.node.connect(moduleTap);
-          route = await routeLive(g, this.el, { dry: src.node, wet: out.node, held: () => bridge.frames - out.frames });
-        } else route = await routeLive(g, this.el, { dry: src.node, wet: live.output, from: bridge });
+          route = await routeLive(g, this.el, { dry: src.node, wet: out.node, held: () => from.frames - out.frames });
+        } else route = await routeLive(g, this.el, { dry: src.node, wet: live.output, from });
         break;
       }
       case 'split': {
@@ -533,7 +537,7 @@ export class ProcessorCard extends Card {
         const gains = [0, 1, 2, 3].map(() => new GainNode(ctx));
         out.node.connect(split);
         gains.forEach((gn, k) => { split.connect(gn, k); gn.connect(merge, 0, k % 2); });
-        route = await routeLive(g, this.el, { dry: src!.node, wet: merge, held: () => bridge!.frames - out.frames });
+        route = await routeLive(g, this.el, { dry: src!.node, wet: merge, held: () => from.frames - out.frames });
         this.bands = () => gains.forEach((gn, k) => gn.gain.setTargetAtTime(this.bandGain(k), ctx.currentTime, 0.01));
         this.bands();
         stops.push(() => { this.bands = null; });
@@ -627,6 +631,10 @@ export class ProcessorCard extends Card {
         this.screenLabel.textContent = 'in';
         break;
       }
+    }
+    if (rings && feed) {
+      bridge = await graphInput(ctx, { rings });
+      feed.connect(bridge.node);
     }
     // Modulators that wait for gate or note-on events play Render's pattern live as well, so they are heard at once;
     // the event buttons still work, and the switch stops the pattern (the envelope was silent until Gate was pressed).

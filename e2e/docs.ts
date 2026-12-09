@@ -649,6 +649,63 @@ try {
     const status = (await page.textContent('#effects-chorus [data-status]')) ?? '';
     checks.push(expect('a new input restarts a live run', restarted && session === 'effects/chorus:live', `${session} ${status}`));
   }
+  // The hero's rig (requested 2026-12-08, plans/2026-12-08_21-49_hero-rig-workflow.md P2): the default rig, its locked
+  // input and output, Play on a recording, mute, a module's window, a module off, and edits while it plays. Each
+  // check reads the master's loudest sample since a reset (__docs.peak).
+  if (!only || only.includes('rig')) {
+    await stopAll();
+    await page.evaluate(() => { location.hash = '#/'; });
+    type Rig = { element: HTMLElement; doc(): { nodes: { id: string; type: string; locked?: boolean }[]; edges: unknown[] }; delays(): Record<string, number | null> | null };
+    const rig = () => page.evaluate(() => { const r = (window as unknown as { __rig: Rig }).__rig; return { doc: r.doc(), delays: r.delays() }; });
+    const W = (code: string) => page.evaluate(code);
+    const listen = async (ms: number) => { await page.evaluate(() => { (window as unknown as { __docs: { peak: number } }).__docs.peak = 0; }); await page.waitForTimeout(ms); return (await state()).peak; };
+    const start = await rig();
+    const locked = start.doc.nodes.filter((n) => n.locked).map((n) => n.type).join(',');
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['output']); W.action(el, 'delete'); W.select(el, ['input']); W.action(el, 'delete'); })()`);
+    const kept = (await rig()).doc.nodes.length;
+    checks.push(expect('the rig: 5 nodes and 5 cables, the input and output locked and kept on delete', start.doc.nodes.length === 5 && start.doc.edges.length === 5 && locked === 'rig/input,rig/output' && kept === 5,
+      JSON.stringify({ nodes: start.doc.nodes.length, edges: start.doc.edges.length, locked, kept })));
+    await page.selectOption('[data-rig-source]', 'rec:plucks');
+    await page.waitForFunction(() => (window as unknown as { __rig: Rig }).__rig.doc().nodes.some((n) => (n as { data?: { source?: string } }).data?.source === 'rec:plucks'));
+    await page.click('[data-rig-play]');
+    const playing = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 20_000 }).then(() => true, () => false);
+    await page.waitForTimeout(1500);
+    const sounding = await listen(1500);
+    const delay = Number.parseFloat((await page.getAttribute('#dap-share', 'data-delay')) ?? '');
+    checks.push(expect('Play plays the rig on a recording, its delay in the footer under 30 ms', playing && sounding > 1e-3 && delay > 0 && delay < 30, JSON.stringify({ playing, sounding, delay })));
+    await page.click('[data-rig-mute]');
+    await page.waitForTimeout(400);
+    const muted = await listen(800);
+    await page.click('[data-rig-mute]');
+    await page.waitForTimeout(400);
+    const unmuted = await listen(800);
+    checks.push(expect('the output node mutes the rig and unmutes it', muted < 1e-4 && unmuted > 1e-3, JSON.stringify({ muted, unmuted })));
+    await page.dblclick('#dap-rig-flow [data-node-id="reverb"] .dap-rig-icon');
+    const opened = await page.waitForSelector('#dap-win-reverb[open]', { timeout: 10_000 }).then(() => true, () => false);
+    const knobs = await page.$$eval('#dap-win-reverb .knob', (k) => k.length);
+    const pickers = await page.$$eval('#dap-win-reverb [data-card-input]', (k) => k.length);
+    await page.waitForTimeout(600);
+    const screens = await page.$$eval('#dap-win-reverb .dap-screen canvas', (cs) => cs.map((c) => (c as HTMLCanvasElement).width > 0));
+    checks.push(expect('a double click on Reverb opens its window: its knobs and screens, no input picker', opened && knobs >= 10 && pickers === 0 && screens.length === 2 && screens.every(Boolean), JSON.stringify({ opened, knobs, pickers, screens })));
+    await page.locator('#dap-win-reverb [data-power]').setChecked(false, { force: true });
+    await page.waitForTimeout(300);
+    const off = await listen(1000);
+    await page.locator('#dap-win-reverb [data-power]').setChecked(true, { force: true });
+    checks.push(expect('the reverb off still plays its input through', off > 1e-3, JSON.stringify({ off })));
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; const id = W.addNode(el, 'effects/chorus', { x: 330, y: 380 }); W.connect(el, { node: 'input', port: 'out' }, { node: id, port: 'in' }); W.connect(el, { node: id, port: 'out' }, { node: 'mixer', port: 'in3' }); })()`);
+    const added = await page.waitForFunction(() => Object.keys((window as unknown as { __rig: Rig }).__rig.delays() ?? {}).length === 6, null, { timeout: 15_000 }).then(() => true, () => false);
+    const withChorus = await listen(1000);
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['saturator']); W.action(el, 'delete'); })()`);
+    await page.waitForTimeout(500);
+    const after = await rig();
+    const withoutSaturator = await listen(1000);
+    checks.push(expect('a module added and cabled while the rig plays joins it; a module deleted leaves it playing', added && withChorus > 1e-3 && !after.doc.nodes.some((n) => n.id === 'saturator') && !Object.keys(after.delays ?? {}).includes('saturator') && withoutSaturator > 1e-3,
+      JSON.stringify({ added, withChorus, nodes: after.doc.nodes.map((n) => n.id), delays: Object.keys(after.delays ?? {}), withoutSaturator })));
+    await page.click('[data-rig-play]');
+    const stopped = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).then(() => true, () => false);
+    checks.push(expect('Stop ends the rig', stopped, String(stopped)));
+    log('rig', { sounding, delay, muted, off });
+  }
   // The search (requested 2026-12-07): ⌘K opens the palette, a query lists the module and Enter opens its card; typing in
   // the header's field opens the palette with the text. ?models=off keeps it lexical, so this run, like the rest, loads
   // only the page's own files.
@@ -683,4 +740,4 @@ try {
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exitCode = 1;
-} else log('docs e2e passed', { runs: runs.length, slowest: runs.reduce((a, b) => (b.ms > a.ms ? b : a)).card });
+} else log('docs e2e passed', { runs: runs.length, slowest: runs.length ? runs.reduce((a, b) => (b.ms > a.ms ? b : a)).card : '-' });

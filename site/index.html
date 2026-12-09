@@ -40,6 +40,22 @@
       </div>
       <ul class="dap-facts"><!--FACTS--></ul>
     </div>
+    <div class="dap-rig" id="dap-rig" role="region" aria-labelledby="dap-rig-title">
+      <div class="dap-rig-bar">
+        <h2 class="dap-rig-title" id="dap-rig-title">Guitar rig</h2>
+        <button class="btn" data-size="sm" type="button" data-rig-play aria-pressed="false"><i data-lucide="play" aria-hidden="true"></i> <span>Play</span></button>
+        <button class="btn" data-variant="outline" data-size="sm" type="button" popovertarget="dap-rig-palette" data-rig-add><i data-lucide="plus" aria-hidden="true"></i> Add module</button>
+        <span class="dap-rig-tools">
+          <button class="btn" data-variant="ghost" data-size="icon" type="button" data-workflow-for="dap-rig-flow" data-workflow-action="undo" aria-label="Undo" title="Undo"><i data-lucide="undo-2" aria-hidden="true"></i></button>
+          <button class="btn" data-variant="ghost" data-size="icon" type="button" data-workflow-for="dap-rig-flow" data-workflow-action="redo" aria-label="Redo" title="Redo"><i data-lucide="redo-2" aria-hidden="true"></i></button>
+          <button class="btn" data-variant="ghost" data-size="icon" type="button" data-workflow-for="dap-rig-flow" data-workflow-action="fit" aria-label="Fit the rig into view" title="Fit the rig into view"><i data-lucide="scan" aria-hidden="true"></i></button>
+        </span>
+      </div>
+      <div class="workflow" id="dap-rig-flow" aria-label="Guitar rig: the input, the modules and the output" data-minimap="none" data-controls="none"></div>
+      <p class="dap-rig-status" data-rig-status aria-live="polite">Play runs the rig on your default input; pick a recording at the input to play without one. Double-click a module, or press Details, for its controls; drag from a port to cable.</p>
+      <aside class="dap-rig-palette" id="dap-rig-palette" popover data-workflow-for="dap-rig-flow" data-workflow-outlet="palette" data-workflow-types="effects/* filters/* utilities/*" aria-label="Add a module"></aside>
+      <script type="application/json" id="dap-rig-modules"><!--RIG_MODULES--></script>
+    </div>
   </section>
   <section class="dap-transport" aria-label="Input and output">
     <div class="dap-transport-inner">
@@ -63,6 +79,7 @@
   <p><b>defuss-audio-processors</b>, <a href="./LICENSE.txt">GPL-3.0-or-later</a>, source on <a href="https://github.com/kyr0/defuss-audio-processors" rel="noopener">GitHub</a>. The ported synthesizer DSP by Matt Tytel, PFFFT, Spotify's Basic Pitch weights and the other sources are listed in <a href="./THIRD_PARTY.txt">THIRD_PARTY.txt</a>. Page built with defuss-shadcn (its core runtime is defuss-query on defuss-morph), defuss-dom-router, lucide icons and self-hosted fonts, whose licenses ship in <code>vendor/licenses/</code>; the three input recordings are synthesized by <code>scripts/docs-audio.ts</code> through this package's own effects.</p>
 </footer>
 </div>
+<div class="window-desktop dap-desktop" id="dap-desktop"></div>
 <dialog id="dap-command" class="command dap-command" data-filter="none" role="dialog" aria-modal="true" aria-label="Search the modules">
   <div class="command-content">
     <div class="command-input-wrapper"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="command-input" type="text" placeholder="Search the modules, or describe what you want to do to a sound…" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Search the modules" /></div>

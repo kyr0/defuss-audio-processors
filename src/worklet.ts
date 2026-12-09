@@ -8,7 +8,7 @@ import {
   DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type SampleMessage,
   type SampleReply,
 } from './protocol.ts';
-import { RECORD } from './rings.ts';
+import { CLOSED, RECORD } from './rings.ts';
 
 declare const sampleRate: number;
 declare class AudioWorkletProcessor {
@@ -73,7 +73,7 @@ class DspProcessor extends AudioWorkletProcessor {
     this.drain();
     this.status[0] = engine.position;
     this.status[2]! += Date.now() - started; // whole ticks: see Control.busy
-    return true;
+    return this.status[CLOSED] === 0;
   }
 
   /** Moves control records into the engine queue as far as it has room; true if some remain in the ring. */
@@ -105,12 +105,12 @@ class GraphInputProcessor extends AudioWorkletProcessor {
     for (const r of this.rings) room = Math.min(room, r.available_write());
     if (room < n) {
       this.status[1]! += n; // the whole quantum, so channels stay aligned
-      return true;
+      return this.status[CLOSED] === 0;
     }
     if (this.silence.length < n) this.silence = new Float32Array(n);
     this.rings.forEach((r, c) => r.push(channels[c] ?? this.silence, n));
     this.status[0]! += n;
-    return true;
+    return this.status[CLOSED] === 0;
   }
 }
 
@@ -133,7 +133,7 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
     let queued = Infinity;
     for (const r of this.rings) queued = Math.min(queued, r.available_read());
     if (!this.playing && queued >= this.prefill) this.playing = true;
-    if (!this.playing) return true;
+    if (!this.playing) return this.status[CLOSED] === 0;
     const got = Math.min(queued, n);
     // outputChannelCount equals the ring count, so every ring has its output channel.
     this.rings.forEach((r, c) => {
@@ -146,7 +146,7 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
       this.status[1]! += n - got;
       this.playing = false; // rebuffer to the prefill level instead of crackling frame by frame
     }
-    return true;
+    return this.status[CLOSED] === 0;
   }
 }
 

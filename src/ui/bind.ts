@@ -23,6 +23,8 @@ export interface ModuleViewBinding {
   params(): Record<string, number>;
   /** Moves a parameter's knob as a turn would: the knob fires its change, which reaches the host. */
   setKnob(name: string, value: unknown): void;
+  /** Sets any parameter's control (a knob, a select, a switch) as the user would: the host hears the change. */
+  setValue(name: string, value: number): void;
   /** Redraws what depends on the parameters: the pads and the controls shown for one value of another. */
   refresh(): void;
 }
@@ -53,6 +55,14 @@ export function bindModuleView(root: HTMLElement, host: ModuleHost, options: Bin
       if (!input || typeof v !== 'number' || !Number.isFinite(v)) return;
       const knob = input.closest('.knob');
       if (knob) shadcn()?.knob?.value(knob, v);
+    },
+    setValue(name, v) {
+      const input = root.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-param="${name}"]`);
+      if (!input || !Number.isFinite(v)) return;
+      if (input.closest('.knob')) return binding.setKnob(name, v);
+      if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = v !== 0;
+      else input.value = String(v);
+      input.dispatchEvent(new Event(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input'));
     },
     refresh() {
       const p = binding.params();

@@ -328,8 +328,9 @@ function audioRings(channels, frames = 8192) {
 function controlRing(records = 4096) {
   return RingBuffer.getStorageForCapacity(records * RECORD, Float64Array);
 }
+const STATUS_SLOTS = 4, CLOSED = 3;
 function statusBuffer() {
-  return new SharedArrayBuffer(3 * Float64Array.BYTES_PER_ELEMENT);
+  return new SharedArrayBuffer(STATUS_SLOTS * Float64Array.BYTES_PER_ELEMENT);
 }
 class Control {
   constructor(spec, ring, status, initial = {}) {
@@ -383,4 +384,4 @@ class Control {
   }
 }
 
-export { Control as C, DSP as D, GRAPH_INPUT as G, RECORD as R, RingBuffer as a, GRAPH_OUTPUT as b, audioRings as c, controlRing as d, statusBuffer as s };
+export { CLOSED as C, DSP as D, GRAPH_INPUT as G, RECORD as R, RingBuffer as a, GRAPH_OUTPUT as b, audioRings as c, controlRing as d, Control as e, statusBuffer as s };

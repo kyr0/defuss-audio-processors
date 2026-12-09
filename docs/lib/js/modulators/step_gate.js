@@ -1,7 +1,7 @@
 import { defineProcessor } from '../index.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-ORLYOZOX.js';
+import '../rings-e2b4-8gI.js';
 
 const PATTERN = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1];
 const stepGate = defineProcessor({

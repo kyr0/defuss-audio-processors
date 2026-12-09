@@ -1,7 +1,7 @@
 import { defineProcessor } from '../index.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-ORLYOZOX.js';
+import '../rings-e2b4-8gI.js';
 
 const ratio = (band, kind, value) => ({ name: `${band}${kind}Ratio`, default: value, min: kind === "Upper" ? 0 : -1, max: 1 });
 const threshold = (band, kind, value) => ({ name: `${band}${kind}Threshold`, default: value, min: -100, max: 12, unit: "dB" });

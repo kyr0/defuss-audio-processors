@@ -1,4 +1,4 @@
-import { R as RECORD, a as RingBuffer, D as DSP, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-ORLYOZOX.js';
+import { R as RECORD, a as RingBuffer, C as CLOSED, D as DSP, G as GRAPH_INPUT, b as GRAPH_OUTPUT } from './rings-e2b4-8gI.js';
 import { E as Engine } from './spec-Bbv9TSF_.js';
 
 const f32 = (sab) => new RingBuffer(sab, Float32Array);
@@ -47,7 +47,7 @@ class DspProcessor extends AudioWorkletProcessor {
     this.drain();
     this.status[0] = engine.position;
     this.status[2] += Date.now() - started;
-    return true;
+    return this.status[CLOSED] === 0;
   }
   /** Moves control records into the engine queue as far as it has room; true if some remain in the ring. */
   drain() {
@@ -75,12 +75,12 @@ class GraphInputProcessor extends AudioWorkletProcessor {
     for (const r of this.rings) room = Math.min(room, r.available_write());
     if (room < n) {
       this.status[1] += n;
-      return true;
+      return this.status[CLOSED] === 0;
     }
     if (this.silence.length < n) this.silence = new Float32Array(n);
     this.rings.forEach((r, c) => r.push(channels[c] ?? this.silence, n));
     this.status[0] += n;
-    return true;
+    return this.status[CLOSED] === 0;
   }
 }
 class GraphOutputProcessor extends AudioWorkletProcessor {
@@ -100,7 +100,7 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
     let queued = Infinity;
     for (const r of this.rings) queued = Math.min(queued, r.available_read());
     if (!this.playing && queued >= this.prefill) this.playing = true;
-    if (!this.playing) return true;
+    if (!this.playing) return this.status[CLOSED] === 0;
     const got = Math.min(queued, n);
     this.rings.forEach((r, c) => {
       const out = channels[c];
@@ -112,7 +112,7 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
       this.status[1] += n - got;
       this.playing = false;
     }
-    return true;
+    return this.status[CLOSED] === 0;
   }
 }
 registerProcessor(DSP, DspProcessor);

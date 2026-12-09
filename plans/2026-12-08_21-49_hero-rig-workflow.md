@@ -197,7 +197,7 @@ One owner per concern. Every other module asks the owner through its API.
     - `bun test` renders each view on the server: one knob per visible parameter, with the spec's range and default.
     - The existing `make e2e` card checks pass for the three cards.
     - The consumer e2e imports `defuss-audio-processors/ui/effects/reverb` from the packed tarball and renders it.
-- [ ] P2 Hero rig: model, engine, editor and windows as above.
+- [x] P2 Hero rig: model, engine, editor and windows as above (2026-12-09: `site/rig/`, `tests/site/rig-model.test.ts`, the rig checks in `e2e/docs.ts`; the rig's delay is 13.3 ms after the bridges moved last, `Live.close` and `Bridge.close` added).
   - Proof, unit: `defaultRig()` equals R4; the input and output are locked and their delete is refused; the diff ops
     for add, remove and connect; mixer slots follow their connected ports.
   - Proof, e2e, with a recording as input (no microphone in CI):

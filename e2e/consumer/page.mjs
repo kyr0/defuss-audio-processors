@@ -130,11 +130,16 @@ async function graphChain(context, saturate, svf) {
   analyser.getFloatTimeDomainData(buffer);
   const rms = Math.sqrt(buffer.reduce((e, v) => e + v * v, 0) / buffer.length);
   const lostAfterStart = sink.lost;
+  const counts = { captured: source.frames, saturated: drive.control.position, filtered: filter.control.position, played: sink.frames };
+  // close(): every node of the chain stops for good, so its counter stands still from the next quantum on
+  for (const n of [source, drive, filter, sink]) n.close();
+  await sleep(100);
+  const counters = () => [source.frames, drive.control.position, filter.control.position, sink.frames];
+  const at = counters();
+  await sleep(400);
+  const closed = counters().every((v, k) => v === at[k]);
   osc.stop();
-  return {
-    captured: source.frames, saturated: drive.control.position, filtered: filter.control.position, played: sink.frames,
-    dropped: source.lost, underrunFrames: lostAfterStart, rms,
-  };
+  return { ...counts, dropped: source.lost, underrunFrames: lostAfterStart, rms, closed };
 }
 
 try {

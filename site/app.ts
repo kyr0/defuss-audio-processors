@@ -4,7 +4,7 @@
  * built then from its template, so the page holds one card's controls at a time. VERIFIED: e2e/docs.ts opens the page from a header-less static server, waits for
  * __docs.ready, and drives every card through these listeners. */
 import { createRouter } from 'defuss-dom-router';
-import { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Radio, Search, Square, Sun, Zap, createIcons } from 'lucide';
+import { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Play, Plus, Radio, Redo2, Scan, Search, Square, Sun, Undo2, Zap, createIcons } from 'lucide';
 import { graphInput } from 'defuss-audio-processors';
 import { active, end, liveReady, onSession, RATE, RingReader } from './audio.ts';
 import { setVolume, shadcn, supersede, type Card } from './card.ts';
@@ -13,12 +13,13 @@ import { bindSearch } from './search.ts';
 import { resetPalette } from 'defuss-audio-processors/ui/draw';
 import { ProcessorCard } from './processor-card.ts';
 import { ToolCard } from './tool-card.ts';
+import { mountRig } from './rig/editor.ts';
 import { BUFFERS, DEFAULT_BUFFER, formatShare, holdPeak, renderShare, trim, windowShare, type Load, type Share } from './share.ts';
 
 const log = (msg: string, kv: Record<string, unknown> = {}) =>
   console.info(`${new Date().toISOString()} INFO ${msg}`, ...Object.entries(kv).map(([k, v]) => `${k}=${v}`));
 
-const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Radio, Search, Square, Sun, Zap } });
+const icons = () => createIcons({ icons: { ArrowLeft, ArrowRight, Copy, Cpu, Download, Moon, Play, Plus, Radio, Redo2, Scan, Search, Square, Sun, Undo2, Zap } });
 icons();
 
 // Knob readouts for MIDI-note parameters: the frequency, as the knob's unit says nothing about Hz.
@@ -211,5 +212,7 @@ router.attachLinks(document);
 await router.start();
 await showing;
 started = true;
+// The hero's rig (site/rig): its editor and windows; it plays only on its Play button.
+mountRig(document.querySelector<HTMLElement>('#dap-rig')!, document.querySelector<HTMLElement>('#dap-desktop')!);
 docs.ready = true;
 log('docs ready', { cards: docs.cards.length, isolated: liveReady() });

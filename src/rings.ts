@@ -19,10 +19,14 @@ export function controlRing(records = 4096): SharedArrayBuffer {
   return RingBuffer.getStorageForCapacity(records * RECORD, Float64Array);
 }
 
-/** Counters a node publishes for other threads: [frames processed or played, frames dropped or missing, milliseconds
- * a processor spent processing (see Control.busy)]. */
+/** The status slots a worklet node shares with the main thread: 0 frames (its position), 1 lost frames, 2 busy
+ * milliseconds, 3 closed (set by close(): the node's process() returns false from its next quantum on, so the audio
+ * thread stops running it). */
+export const STATUS_SLOTS = 4, CLOSED = 3;
+
+/** The slots a node shares with other threads (STATUS_SLOTS): the counters it publishes and the closed flag. */
 export function statusBuffer(): SharedArrayBuffer {
-  return new SharedArrayBuffer(3 * Float64Array.BYTES_PER_ELEMENT);
+  return new SharedArrayBuffer(STATUS_SLOTS * Float64Array.BYTES_PER_ELEMENT);
 }
 
 /** Producer side of a processor's control ring. Any thread may own it, one at a time. */

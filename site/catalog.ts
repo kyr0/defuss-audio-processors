@@ -333,6 +333,25 @@ const channels = (card: Card) => { const spec = card.processor?.spec; return spe
 /** One card's HTML: the header with name, channels and the demo buttons at its top right, Render offline before Live
  * as in the browser's cards (requested 2026-12-06), then the screens, controls and footer. Card scripts find the
  * buttons by data-action anywhere in the card, so their place is free. */
+/** Words a module's name spells in capitals. */
+const ACRONYMS = new Set(['svf', 'dc', 'eq', 'fir', 'iir', 'lfo', 'adaa']);
+/** Names the rig shows instead of the module's (the request's words). */
+const RIG_LABELS: Record<string, string> = { 'effects/adaa_saturate': 'Saturator' };
+/** Modules whose card plays glue around them (site/demos.ts), so the module alone is not what its card shows. */
+const RIG_SKIP = new Set(['effects/distortion', 'filters/upsampler']);
+
+/** The modules the hero's rig offers (site/rig/model.ts RigModule): the audio effects and filters, the keyed effects
+ * with their key input, and the mixer. */
+export function rigModules(cards: readonly Card[]): { path: string; label: string; group: string; kind: 'effect' | 'keyed' | 'mix'; icon: string }[] {
+  return cards.filter((c) => (c.kind === 'effect' || c.kind === 'keyed' || c.kind === 'mix') && !RIG_SKIP.has(c.path)).map((c) => ({
+    path: c.path,
+    label: RIG_LABELS[c.path] ?? c.name.split('_').map((w, k) => (ACRONYMS.has(w) ? w.toUpperCase() : k ? w : w[0]!.toUpperCase() + w.slice(1))).join(' '),
+    group: GROUPS.find((g) => g.id === c.group)!.title,
+    kind: c.kind as 'effect' | 'keyed' | 'mix',
+    icon: icon(MODULE_ICONS[c.path] ?? '', 'dap-rig-icon'),
+  }));
+}
+
 export function renderCard(card: Card): string {
   const id = card.path.replace('/', '-');
   const spec = card.processor?.spec, io = channels(card);

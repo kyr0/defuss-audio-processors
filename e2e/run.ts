@@ -83,7 +83,7 @@ try {
   writeFileSync(join(output, 'e2e-browser.json'), JSON.stringify(report, null, 2));
   log('browser run', { report: 'output/e2e-browser.json' });
   const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number; generator: boolean }[];
-  const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number } | undefined;
+  const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number; closed: boolean } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
   // The page's taps, whole and streamed, must be the Node consumer's, frame for frame.
   const tapping = result.tapping as { frames: number[]; streamed: number[] } | undefined;
@@ -110,6 +110,8 @@ try {
     // A processor consumes exactly its input; a generator keeps running on the audio clock past the compared frames.
     ...runs.filter((r) => r.differing !== 0 || (r.generator ? r.position < r.frames : r.position !== r.frames)).map((r) => `${r.name}: ${r.differing} samples differ, position ${r.position}`),
     ...(chain && chain.rms > 0.01 && chain.saturated > 0 && chain.filtered > 0 && chain.played > 0 ? [] : [`graph chain silent: ${JSON.stringify(chain)}`]),
+    // Live.close() and Bridge.close() stop their nodes (process() returns false): the counters stand still after
+    ...(chain?.closed ? [] : [`closed chain still running: ${JSON.stringify(chain)}`]),
     ...(key && JSON.stringify(key.best) === JSON.stringify(offline.key.best) && key.streamed === offline.key.streamed ? [] : [`key in Chromium ${JSON.stringify(key)}, in Node ${JSON.stringify(offline.key.best)}`]),
     ...(tempo && tempo.bpm === offline.tempo.bpm && tempo.beatOffset === offline.tempo.beatOffset && tempo.streamed === offline.tempo.streamed ? [] : [`tempo in Chromium ${JSON.stringify(tempo)}, in Node ${JSON.stringify(offline.tempo)}`]),
   ];

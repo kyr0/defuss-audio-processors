@@ -2,7 +2,7 @@ import { defineProcessor } from '../index.js';
 import { O as OSCILLATOR_PARAMS } from '../oscillator-nBJH93TR.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-ORLYOZOX.js';
+import '../rings-e2b4-8gI.js';
 
 const triangle = defineProcessor({
   name: "triangle",

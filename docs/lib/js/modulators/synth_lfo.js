@@ -2,7 +2,7 @@ import { defineProcessor } from '../index.js';
 import { T as TEMPO_NOTES } from '../tempo-BCaGSfCP.js';
 import '../spec-Bbv9TSF_.js';
 import '../offline-CaLPeepB.js';
-import '../rings-ORLYOZOX.js';
+import '../rings-e2b4-8gI.js';
 
 const synthLfo = defineProcessor({
   name: "synth_lfo",
