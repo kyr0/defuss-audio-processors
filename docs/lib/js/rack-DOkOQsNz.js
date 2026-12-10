@@ -1,5 +1,6 @@
 import { E as Engine, M as MOD_STEP, m as modulated, a as capacitySeconds, l as load } from './offline-Xc1DnsRj.js';
 import { R as RESET, p as paramId } from './spec-Bbndk8nJ.js';
+import { B as BEND_RANGE } from './voice-BN2GhCh6.js';
 
 const DSP = "dap-processor";
 const GRAPH_INPUT = "dap-graph-input";
@@ -424,6 +425,62 @@ function curveSignal(baked, spans, out, offset, right = false) {
   }
 }
 
+const MIDI_CONTROL_OUTPUTS = ["gate", "note", "velocity", "cc"];
+class MidiControl {
+  /** gate, note, velocity, cc: the current values. */
+  values = new Float32Array(4);
+  stack = [];
+  bend = new Float64Array(16);
+  filter;
+  constructor(filter = {}) {
+    const range = (r, lo, what) => {
+      const [a, b] = r ?? [lo, 127];
+      if (!(Number.isInteger(a) && Number.isInteger(b) && lo <= a && a <= b && b <= 127)) throw new RangeError(`MIDI filter: ${what} must be whole numbers, ${lo} <= low <= high <= 127`);
+      return [a, b];
+    };
+    if (filter.channel !== void 0 && !(Number.isInteger(filter.channel) && filter.channel >= 0 && filter.channel <= 15)) throw new RangeError("MIDI filter: channel must be 0 to 15");
+    if (filter.cc !== void 0 && !(Number.isInteger(filter.cc) && filter.cc >= 0 && filter.cc <= 119)) throw new RangeError("MIDI filter: cc must be 0 to 119");
+    this.filter = { ...filter, notes: range(filter.notes, 0, "notes"), velocities: range(filter.velocities, 1, "velocities") };
+  }
+  /** Applies one message; true when a value changed. Messages the filter drops, and malformed ones, change nothing. */
+  message(data) {
+    const status = data[0] ?? 0, type = status & 240, channel = status & 15, f = this.filter;
+    if (status < 128 || status >= 240 || data.length < 2 || f.channel !== void 0 && channel !== f.channel) return false;
+    const before = Array.from(this.values);
+    const a = data[1] & 127, b = (data[2] ?? 0) & 127;
+    if (type === 144 && b > 0) {
+      if (a < f.notes[0] || a > f.notes[1] || b < f.velocities[0] || b > f.velocities[1]) return false;
+      const k = this.stack.findIndex((h) => h.channel === channel && h.note === a);
+      const held = k >= 0 ? this.stack.splice(k, 1)[0] : { channel, note: a, velocity: b, count: 0 };
+      held.count++;
+      held.velocity = b;
+      this.stack.push(held);
+    } else if (type === 128 || type === 144) {
+      const k = this.stack.findIndex((h) => h.channel === channel && h.note === a);
+      if (k < 0 || --this.stack[k].count > 0) return false;
+      this.stack.splice(k, 1);
+    } else if (type === 176 && (a === 120 || a === 123)) this.stack.length = 0;
+    else if (type === 176 && a === f.cc) this.values[3] = b / 127;
+    else if (type === 224 && data.length >= 3) this.bend[channel] = ((b << 7 | a) - 8192) / 8192 * BEND_RANGE;
+    else return false;
+    this.update();
+    return this.values.some((v, i) => v !== before[i]);
+  }
+  /** Ends every note (a source disconnected, a stuck note); the controller and the bends stay. */
+  release() {
+    this.stack.length = 0;
+    this.update();
+  }
+  update() {
+    const top = this.stack.at(-1);
+    this.values[0] = top ? 1 : 0;
+    if (top) {
+      this.values[1] = (top.note + this.bend[top.channel]) / 127;
+      this.values[2] = top.velocity / 127;
+    }
+  }
+}
+
 const finite = (x) => typeof x === "number" && Number.isFinite(x);
 function checkSteps(input) {
   const p = input;
@@ -534,7 +591,10 @@ async function compileRack(doc, options) {
       add({ id: node.id, kind: "gain", outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.gain ?? 1, source: node });
     } else if (node.kind === "curve") add({ id: node.id, kind: "curve", outs: 2, ins: 0, latency: 0, arrival: 0, curve: bakeCurve(node.curve, 1e-5), source: node });
     else if (node.kind === "steps") add({ id: node.id, kind: "steps", outs: 1, ins: 0, latency: 0, arrival: 0, pattern: checkSteps(node.pattern), source: node });
-    else fail(`node ${node.id}: unknown kind`);
+    else if (node.kind === "midi") {
+      new MidiControl(node.filter);
+      add({ id: node.id, kind: "midi", outs: 4, ins: 0, latency: 0, arrival: 0, filter: { ...node.filter }, source: node });
+    } else fail(`node ${node.id}: unknown kind`);
   }
   const after = new Map([...drafts.values()].map((d) => [d, /* @__PURE__ */ new Set()]));
   const ends = (from, to, what) => {
@@ -545,7 +605,7 @@ async function compileRack(doc, options) {
   };
   const audio = doc.audio.map((c, k) => {
     const [a, b] = ends(c.from, c.to, `audio cable ${k} (${c.from} to ${c.to})`);
-    if (a.kind === "curve" || a.kind === "steps") fail(`audio cable ${k}: ${a.id} gives a control signal`);
+    if (a.kind === "curve" || a.kind === "steps" || a.kind === "midi") fail(`audio cable ${k}: ${a.id} gives a control signal`);
     const port = c.port ?? "in";
     if (b.ins === 0) fail(`audio cable ${k}: ${b.id} takes no audio`);
     if (port === "key" && b.ins !== 4) fail(`audio cable ${k}: ${b.id} has no key input`);
@@ -671,7 +731,9 @@ class PreparedRack {
       mods: /* @__PURE__ */ new Map(),
       base: node.gain ?? 1,
       queue: [],
-      synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN)
+      synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN),
+      ...node.kind === "midi" ? { midi: new MidiControl(node.filter) } : {},
+      messages: []
     }));
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to].audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
@@ -706,8 +768,13 @@ class PreparedRack {
     const share = /* @__PURE__ */ new Map();
     for (const e of events) {
       if (!Number.isFinite(e.frame)) fail(`event frame ${e.frame} is not finite`);
-      if (e.kind !== "base" && e.kind !== "reset" && e.kind !== "bypass") continue;
+      if (e.kind !== "base" && e.kind !== "reset" && e.kind !== "bypass" && e.kind !== "midi") continue;
       const r = this.byId.get(e.node) ?? fail(`event for no node ${e.node}`);
+      if (e.kind === "midi" || r.midi) {
+        if (!r.midi || e.kind !== "midi" && e.kind !== "reset") fail(`event: ${e.kind} for ${r.node.id}: a midi node takes midi and reset, midi only a midi node`);
+        if (e.kind === "midi" && !(Array.isArray(e.data) && e.data.length >= 1 && e.data.every((b) => Number.isInteger(b) && b >= 0 && b <= 255))) fail(`event: midi for ${r.node.id} needs bytes 0 to 255`);
+        continue;
+      }
       if (e.kind === "bypass") {
         if (!r.bypass || typeof e.on !== "boolean") fail("event: bypass takes a processor and on: true or false");
         continue;
@@ -723,7 +790,7 @@ class PreparedRack {
     }
     for (const [engine, n] of share) if (engine.free < n) return false;
     for (const e of events) {
-      if (e.kind !== "base" && e.kind !== "reset" && e.kind !== "bypass") {
+      if (e.kind !== "base" && e.kind !== "reset" && e.kind !== "bypass" && e.kind !== "midi") {
         this.clock.schedule(e);
         continue;
       }
@@ -733,7 +800,9 @@ class PreparedRack {
         while (i > 0 && queue[i - 1].frame > frame) i--;
         queue.splice(i, 0, item);
       };
-      if (e.kind === "bypass") insert(r.bypass.queue, { frame, on: e.on });
+      if (e.kind === "midi") insert(r.messages, { frame, data: [...e.data] });
+      else if (r.midi) insert(r.messages, { frame, data: null });
+      else if (e.kind === "bypass") insert(r.bypass.queue, { frame, on: e.on });
       else if (e.kind === "base" && r.node.kind === "gain") insert(r.queue, { frame, value: e.value });
       else if (e.kind === "base") r.engine.schedule(frame, r.node.processor.names.indexOf(e.param), e.value);
       else r.engine.schedule(frame, RESET, 0);
@@ -768,6 +837,7 @@ class PreparedRack {
         curveSignal(node.curve, spans, r.out[0], this.position);
         curveSignal(node.curve, spans, r.out[1], this.position, true);
       } else if (node.kind === "steps") stepSignal(node.pattern, spans, r.out[0], this.position);
+      else if (r.midi) this.runMidi(r, frames);
     }
     for (const r of this.running) {
       for (const { delay } of r.audio) delay.advance(frames);
@@ -807,6 +877,21 @@ class PreparedRack {
       for (let c = 0; c < r.node.outs; c++) r.out[c][i] = share === 1 ? dry[c][i] : (1 - share) * r.out[c][i] + share * dry[c][i];
     }
   }
+  /** A midi node: its messages applied on their frames, its four values held between them. */
+  runMidi(r, frames) {
+    const midi = r.midi, values = midi.values, end = this.position + frames;
+    let at = 0;
+    while (at < frames) {
+      while (r.messages.length && r.messages[0].frame <= this.position + at) {
+        const m = r.messages.shift();
+        if (m.data) midi.message(m.data);
+        else midi.release();
+      }
+      const next = Math.min(frames, (r.messages[0]?.frame ?? end) - this.position);
+      for (let c = 0; c < 4; c++) r.out[c].fill(values[c], at, next);
+      at = next;
+    }
+  }
   runGain(r, frames) {
     const [left, right] = this.staging, m = r.mods.get(0);
     for (let i = 0; i < frames; i++) {
@@ -838,4 +923,4 @@ async function renderRack(doc, options) {
   return out.map((x) => x.slice(latency));
 }
 
-export { DSP as D, GRAPH_INPUT as G, MeterMap as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MusicalClock as a, RACK_OUTPUT as b, bakeCurve as c, checkCurve as d, checkSteps as e, compileRack as f, curveSignal as g, draw as h, evaluateCurve as i, stepSignal as j, RACK as k, lookupCurve as l, GRAPH_OUTPUT as m, renderRack as r, stepLevel as s };
+export { DSP as D, GRAPH_INPUT as G, MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, MusicalClock as c, RACK_OUTPUT as d, bakeCurve as e, checkCurve as f, checkSteps as g, compileRack as h, curveSignal as i, draw as j, evaluateCurve as k, lookupCurve as l, stepSignal as m, RACK as n, GRAPH_OUTPUT as o, renderRack as r, stepLevel as s };

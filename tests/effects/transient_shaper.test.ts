@@ -318,3 +318,31 @@ describe('transientShaper: jumps and slow turns', () => {
     }
   });
 });
+
+describe('transient_shaper: plan 01 A5 acceptance', () => {
+  const n = SR / 2, at = 2000;
+  /** A click (a 1 ms ramp) on a decaying 180 Hz tone starting at frame 2000, peaking near `db` dBFS. */
+  const hit = (db: number) => {
+    const g = 10 ** (db / 20);
+    return Float32Array.from({ length: n }, (_, i) => (i < at ? 0
+      : g * (Math.exp(-(i - at) / (0.08 * SR)) * Math.sin((2 * Math.PI * 180 * (i - at)) / SR) + (i < at + 48 ? 0.8 * (1 - (i - at) / 48) : 0))));
+  };
+  const windowRms = (x: Float32Array, from: number, to: number) => Math.sqrt(x.subarray(from, to).reduce((e, v) => e + v * v, 0) / (to - from));
+  /** dB change of the onset (its first 5 ms) and of the held part (100 to 300 ms in). */
+  const changes = async (db: number, params: Record<string, number>) => {
+    const x = hit(db), [y] = await transientShaper.render({ sampleRate: SR, input: [x, x], params });
+    const onset = [at, at + 0.005 * SR] as const, held = [at + 0.1 * SR, at + 0.3 * SR] as const;
+    return [20 * Math.log10(windowRms(y!, ...onset) / windowRms(x, ...onset)), 20 * Math.log10(windowRms(y!, ...held) / windowRms(x, ...held))];
+  };
+
+  test('a click-plus-decay changes onset and held RMS in the chosen directions, the same at -12 and -30 dBFS', async () => {
+    for (const [params, onsetSign, heldSign] of [[{ attack: 0.8 }, 1, 0], [{ attack: -0.8 }, -1, 0], [{ sustain: 0.8 }, 0, 1], [{ sustain: -0.8 }, 0, -1]] as const) {
+      const [loud, quiet] = [await changes(-12, params), await changes(-30, params)];
+      for (const [k, sign] of [[0, onsetSign], [1, heldSign]] as const) {
+        if (sign) expect(Math.sign(loud[k]!)).toBe(sign);
+        if (sign) expect(Math.abs(loud[k]!)).toBeGreaterThan(1);
+        expect(Math.abs(loud[k]! - quiet[k]!)).toBeLessThan(0.01); // level independence
+      }
+    }
+  });
+});

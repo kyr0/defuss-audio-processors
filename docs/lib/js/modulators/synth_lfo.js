@@ -1,8 +1,9 @@
-import { d as defineProcessor } from '../processor-T7yCnQJT.js';
+import { d as defineProcessor } from '../processor-FkSAyTI-.js';
 import { T as TEMPO_NOTES } from '../tempo-BCaGSfCP.js';
 import '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-C_oiKCOE.js';
+import '../rack-DOkOQsNz.js';
+import '../voice-BN2GhCh6.js';
 import '../rings-Beh1ngaQ.js';
 
 const synthLfo = defineProcessor({

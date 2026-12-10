@@ -28,4 +28,5 @@ export { Transport, type Piece } from './recorders/transport.ts';
 // MIDI into modules and the MIDI transformer (plans/2026-12-09_22-58_midi-producers-transformer.md): pure, so an app
 // can play the producers from MIDI or transform MIDI without the views.
 export { BEND_RANGE, MidiVoice, VOICES, voiceFrame, type VoiceEvent, type VoiceMap } from './midi/voice.ts';
+export { MIDI_CONTROL_OUTPUTS, MidiControl, type MidiFilter } from './midi/control.ts';
 export { ALGORITHMS, KEYS, MidiTransformer, quantize, SCALES, TUNING, type TimedMidi, type TransformSettings } from './midi/transform.ts';

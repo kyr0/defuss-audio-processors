@@ -180,7 +180,8 @@ async function modulation(context, svf) {
 
 // A rack played live in an OfflineAudioContext equals its offline render, sample for sample after its latency
 // (plans/01-existing-processors-20261210-bfd26955.md A3): a pitch shift up a fifth ducked by a drawn curve on the
-// clock and gated by steps, over the dry input, with a bypass switched and a gain changed during the run.
+// clock and gated by steps, over the dry input, with a bypass switched, a gain changed and a MIDI note held during the
+// run (plans/01 A8: the note's gate opens the wet gain further from frame 4000 to 25000).
 async function rackPlayback(pitchShifter) {
   const frames = 30000, input = [noise(frames, 11), noise(frames, 12)];
   const doc = {
@@ -188,13 +189,14 @@ async function rackPlayback(pitchShifter) {
       { id: 'up', kind: 'processor', processor: 'effects/pitch_shifter', params: { semitones: 7 } },
       { id: 'duck', kind: 'curve', curve: { format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 1 }, points: [{ id: 'a', x: 0, y: 0, segment: 'power', power: -3 }, { id: 'b', x: 0.75, y: 1, segment: 'hold' }] } },
       { id: 'gate', kind: 'steps', pattern: { format: 'defuss-steps', version: 1, division: 0.25, steps: [{ level: 1 }, { level: 0.5, ratchet: 2 }, { level: 1, probability: 0.5 }], seed: 3 } },
-      { id: 'wet', kind: 'gain', gain: 0.2 }, { id: 'dry', kind: 'gain', gain: 0.5 },
+      { id: 'wet', kind: 'gain', gain: 0.2 }, { id: 'dry', kind: 'gain', gain: 0.5 }, { id: 'keys', kind: 'midi', filter: { channel: 0 } },
     ],
     audio: [{ from: 'input', to: 'up' }, { from: 'up', to: 'wet' }, { from: 'wet', to: 'output' }, { from: 'input', to: 'dry' }, { from: 'dry', to: 'output' }],
-    mod: [{ from: 'duck', to: 'wet', param: 'gain', amount: 0.8, range: { min: 0, max: 1, scale: { kind: 'linear' } } }, { from: 'gate', to: 'dry', param: 'gain', amount: 0.5, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+    mod: [{ from: 'duck', to: 'wet', param: 'gain', amount: 0.8, range: { min: 0, max: 1, scale: { kind: 'linear' } } }, { from: 'gate', to: 'dry', param: 'gain', amount: 0.5, range: { min: 0, max: 1, scale: { kind: 'linear' } } }, { from: 'keys', to: 'wet', param: 'gain', amount: 0.3, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
     tempo: [{ beat: 0, bpm: 140 }],
   };
-  const events = [{ frame: 0, kind: 'play' }, { frame: 9000, kind: 'bypass', node: 'up', on: true }, { frame: 17000, kind: 'bypass', node: 'up', on: false }, { frame: 21000, kind: 'base', node: 'dry', param: 'gain', value: 0.25 }];
+  const events = [{ frame: 0, kind: 'play' }, { frame: 9000, kind: 'bypass', node: 'up', on: true }, { frame: 17000, kind: 'bypass', node: 'up', on: false }, { frame: 21000, kind: 'base', node: 'dry', param: 'gain', value: 0.25 },
+    { frame: 4000, kind: 'midi', node: 'keys', data: [0x90, 60, 100] }, { frame: 25000, kind: 'midi', node: 'keys', data: [0x80, 60, 0] }];
   const processors = { 'effects/pitch_shifter': pitchShifter };
   const offline = await renderRack(doc, { sampleRate: SR, processors, input, events });
   const context = new OfflineAudioContext({ numberOfChannels: 2, length: frames + 2048, sampleRate: SR });

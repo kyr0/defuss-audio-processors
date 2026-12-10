@@ -1,7 +1,8 @@
 import { R as RECORD, a as RingBuffer, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { E as Engine, M as MOD_STEP } from './offline-Xc1DnsRj.js';
-import { P as PreparedRack, D as DSP, k as RACK, G as GRAPH_INPUT, m as GRAPH_OUTPUT } from './rack-C_oiKCOE.js';
+import { P as PreparedRack, D as DSP, n as RACK, G as GRAPH_INPUT, o as GRAPH_OUTPUT } from './rack-DOkOQsNz.js';
 import './spec-Bbndk8nJ.js';
+import './voice-BN2GhCh6.js';
 
 const f32 = (sab) => new RingBuffer(sab, Float32Array);
 const MAX_FRAMES = 8192;

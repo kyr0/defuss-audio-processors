@@ -233,3 +233,39 @@ describe('rack: parameters synced to the tempo (plan 01 A6)', () => {
     expect(() => rack.enqueue([{ frame: 0, kind: 'base', node: 'd', param: 'time', value: 1 }])).toThrow('follows the tempo');
   });
 });
+
+describe('rack: a midi node (plan 01 A8)', () => {
+  const unit = { min: 0, max: 1, scale: { kind: 'linear' as const } };
+  test('its gate opens a gain on the note-on frame and closes it on the note-off frame, in any block split', async () => {
+    const pad = new Float32Array(8000).fill(0.5);
+    const doc: RackDoc = {
+      nodes: [{ id: 'keys', kind: 'midi', filter: { channel: 0 } }, { id: 'g', kind: 'gain', gain: 0 }],
+      audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }],
+      mod: [{ from: 'keys', channel: 0, to: 'g', param: 'gain', amount: 1, range: unit }],
+    };
+    const events = [{ frame: 1000, kind: 'midi' as const, node: 'keys', data: [0x90, 60, 100] }, { frame: 1500, kind: 'midi' as const, node: 'keys', data: [0x91, 62, 100] },
+      { frame: 3001, kind: 'midi' as const, node: 'keys', data: [0x80, 60, 0] }, { frame: 5000, kind: 'midi' as const, node: 'keys', data: [0x90, 61, 90] }, { frame: 6000, kind: 'reset' as const, node: 'keys' }];
+    for (const maxBlockFrames of [256, 37]) {
+      const [left] = await renderRack(doc, { sampleRate: SR, processors, input: [pad, pad], events, maxBlockFrames });
+      const open = [...left!.keys()].filter((i) => left![i] !== 0);
+      expect(open).toEqual([...Array.from({ length: 2001 }, (_, k) => 1000 + k), ...Array.from({ length: 1000 }, (_, k) => 5000 + k)]);
+    }
+  });
+
+  test('its note tracks the keys: from a base of note 0, a range of 0 to 127 sets a sine\'s note to the key played', async () => {
+    const doc = (note: { note?: number; base?: number }): RackDoc => ({ nodes: [{ id: 'keys', kind: 'midi' }, { id: 'osc', kind: 'processor', processor: 'producers/sine', params: { level: -6, note: note.note ?? note.base ?? 0 } }], audio: [{ from: 'osc', to: 'output' }],
+      mod: 'note' in note ? [] : [{ from: 'keys', channel: 1, to: 'osc', param: 'note', amount: 1, range: { min: 0, max: 127, scale: { kind: 'linear' } } }] });
+    const [tracked] = await renderRack(doc({ base: 0 }), { sampleRate: SR, processors, frames: 4800, events: [{ frame: 0, kind: 'midi', node: 'keys', data: [0x90, 69, 100] }] });
+    const [fixed] = await renderRack(doc({ note: 69 }), { sampleRate: SR, processors, frames: 4800 });
+    let worst = 0;
+    for (let i = 64; i < 4800; i++) worst = Math.max(worst, Math.abs(tracked![i]! - fixed![i]!));
+    expect(worst).toBeLessThan(1e-3);
+  });
+
+  test('midi events go to midi nodes only, with bytes 0 to 255', async () => {
+    const rack = await PreparedRack.prepare({ nodes: [{ id: 'keys', kind: 'midi' }, { id: 'g', kind: 'gain' }], audio: [] }, { sampleRate: SR, processors });
+    expect(() => rack.enqueue([{ frame: 0, kind: 'midi', node: 'g', data: [0x90, 60, 1] }])).toThrow('midi only a midi node');
+    expect(() => rack.enqueue([{ frame: 0, kind: 'midi', node: 'keys', data: [0x90, 300, 1] }])).toThrow('bytes 0 to 255');
+    expect(() => rack.enqueue([{ frame: 0, kind: 'bypass', node: 'keys', on: true }])).toThrow('a midi node takes midi and reset');
+  });
+});

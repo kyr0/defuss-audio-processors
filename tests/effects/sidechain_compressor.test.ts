@@ -312,3 +312,13 @@ describe('sidechainCompressor: jumps and slow turns', () => {
     }
   });
 });
+
+describe('sidechain_compressor: plan 01 A5 acceptance', () => {
+  test('no key audio leaks: a silent program stays silent under a loud key, at any setting', async () => {
+    const silence = new Float32Array(SR / 2), key = noise(SR / 2, 7, 0.9);
+    for (const params of [{}, { ratio: 20, threshold: -40, makeup: 24, mix: 1 }, { lookahead: 0.005, keyHighpass: 200, mix: 0.5 }] as Record<string, number>[]) {
+      const out = await sidechainCompressor.render({ sampleRate: SR, input: [silence, silence, key, key], params, tail: 0.01 });
+      expect(out.every((c) => c.every((v) => v === 0))).toBe(true);
+    }
+  });
+});
