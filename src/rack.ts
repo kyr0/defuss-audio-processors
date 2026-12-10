@@ -35,8 +35,10 @@ const GAIN_GLIDE = 0.005;
 const BYPASS_FADE = 0.005;
 
 export type RackNode =
-  /** A processor by its export path ("effects/pitch_shifter"), found in `RackOptions.processors`. */
-  | { id: string; kind: 'processor'; processor: string; params?: Readonly<Record<string, number>>; capacity?: number; bypass?: boolean; sync?: Readonly<Record<string, TempoSync>> }
+  /** A processor by its export path ("effects/pitch_shifter"), found in `RackOptions.processors`. `preset` names a
+   * preset of a rack file (src/rack-file.ts), whose parameters `rackOf` puts under `params`; compileRack takes only
+   * resolved nodes. */
+  | { id: string; kind: 'processor'; processor: string; params?: Readonly<Record<string, number>>; capacity?: number; bypass?: boolean; sync?: Readonly<Record<string, TempoSync>>; preset?: string }
   /** Stereo audio times `gain` (linear, -4 to 4, default 1), per sample. A base event glides to its value along a
    * smoothstep over `glide` seconds (0 to 1, default 0.005; 0 steps on the event's frame), so a level change does not click. */
   | { id: string; kind: 'gain'; gain?: number; glide?: number }
@@ -200,6 +202,7 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
     if (typeof node.id !== 'string' || !node.id) fail('a node needs an id');
     if (node.kind === 'processor') {
       const spec = options.processors[node.processor]?.spec ?? fail(`node ${node.id}: unknown processor ${node.processor}`);
+      if (node.preset !== undefined) fail(`node ${node.id}: preset ${node.preset} is not resolved (rackOf resolves a rack file's presets)`);
       const ins = spec.inputs ?? 2;
       if (![0, 1, 2, 4].includes(ins)) fail(`node ${node.id}: ${spec.name} takes ${ins} input channels; a rack joins 0, 1, 2 or 4`);
       for (const [name, value] of Object.entries(node.params ?? {})) paramId(spec, name, value);

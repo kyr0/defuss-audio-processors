@@ -580,6 +580,7 @@ async function compileRack(doc, options) {
     if (typeof node.id !== "string" || !node.id) fail("a node needs an id");
     if (node.kind === "processor") {
       const spec = options.processors[node.processor]?.spec ?? fail(`node ${node.id}: unknown processor ${node.processor}`);
+      if (node.preset !== void 0) fail(`node ${node.id}: preset ${node.preset} is not resolved (rackOf resolves a rack file's presets)`);
       const ins = spec.inputs ?? 2;
       if (![0, 1, 2, 4].includes(ins)) fail(`node ${node.id}: ${spec.name} takes ${ins} input channels; a rack joins 0, 1, 2 or 4`);
       for (const [name, value] of Object.entries(node.params ?? {})) paramId(spec, name, value);

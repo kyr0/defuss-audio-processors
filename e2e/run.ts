@@ -47,6 +47,8 @@ writeFileSync(page, readFileSync(page, 'utf8').replace('IMPORT_MAP', JSON.string
 
 const offline = JSON.parse(run(['node', 'offline.mjs', join(root, 'input/e2e.wav'), output], consumer).trim());
 log('offline renders', { processors: Object.keys(offline).length });
+if (!(offline.rackFile?.sameAsInline && offline.rackFile.presets?.join() === 'dark')) throw new Error(`rack file: ${JSON.stringify(offline.rackFile)}`);
+log('rack file', { name: offline.rackFile.name, refused: offline.rackFile.refused });
 // examples/drum-enhance.mjs from the installed package, in Node and in Bun, on the mono 24 kHz drum taps; then the
 // WAV file API (readWav, writeWav, decodeWav, encodeWav) against the consumer's own decoder and the example's output
 cpSync(join(root, 'examples/drum-enhance.mjs'), join(consumer, 'drum-enhance.mjs'));

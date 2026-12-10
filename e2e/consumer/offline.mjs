@@ -18,7 +18,7 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { renderRack, stamps } from 'defuss-audio-processors';
+import { rackOf, readRackFile, renderRack, stamps, writeRackFile } from 'defuss-audio-processors';
 import { ladderFilter } from 'defuss-audio-processors/filters/ladder_filter';
 import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
 import { patchToRack } from 'defuss-audio-processors/ui/patch/to-rack';
@@ -300,6 +300,23 @@ const acidRms = Math.sqrt(acid.reduce((e, v) => e + v * v, 0) / acid.length);
 if (!(Math.abs(pumpDb + 15) < 0.01 && pumpBack === 1 && acid.every(Number.isFinite) && acidRms > 1e-3))
   throw new Error(`stamps: pump ${pumpDb} dB on the beat, ${pumpBack} at 70%; acid rms ${acidRms}`);
 report.stamps = { pumpDb, pumpAt70: pumpBack, acidRms };
+
+// A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
+// it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.
+const filePresets = { dark: { name: 'Dark', processor: 'filters/ladder_filter', params: { cutoff: 400, resonance: 0.2 } } };
+const fileRack = { nodes: [{ id: 'f', kind: 'processor', processor: 'filters/ladder_filter', preset: 'dark', params: { resonance: 0.5 } }], audio: [{ from: 'input', to: 'f' }, { from: 'f', to: 'output' }] };
+const rackText = await writeRackFile('Dark bus', fileRack, { presets: filePresets });
+writeFileSync(join(outDir, 'dark-bus.drack'), rackText);
+const rackFile = await readRackFile(rackText, { 'filters/ladder_filter': ladderFilter });
+const resolved = rackOf(rackFile), inline = { ...fileRack, nodes: [{ id: 'f', kind: 'processor', processor: 'filters/ladder_filter', params: { cutoff: 400, resonance: 0.5 } }] };
+const [fromFile] = await renderRack(resolved, { sampleRate, processors: { 'filters/ladder_filter': ladderFilter }, input: channels });
+const [fromInline] = await renderRack(inline, { sampleRate, processors: { 'filters/ladder_filter': ladderFilter }, input: channels });
+const rackFileSame = fromFile.length === fromInline.length && fromFile.every((v, i) => Object.is(v, fromInline[i]));
+let rackFileRefused = '';
+try { await readRackFile(rackText, {}); } catch (e) { rackFileRefused = e.message; } // compiled without its processor
+if (!(rackFile.name === 'Dark bus' && rackFileSame && fromFile.some((v) => v !== 0) && rackFileRefused.includes('unknown processor filters/ladder_filter')))
+  throw new Error(`rack file: name ${rackFile.name}, same ${rackFileSame}, refused '${rackFileRefused}'`);
+report.rackFile = { name: rackFile.name, presets: Object.keys(rackFile.presets), sameAsInline: rackFileSame, refused: rackFileRefused };
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));
