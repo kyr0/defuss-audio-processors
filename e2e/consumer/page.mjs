@@ -3,7 +3,7 @@
 // of the example take, the notes of a sung phrase, the chord and the key of a guitar take and the tempo of a click
 // track, each whole and streamed in render quanta.
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
-import { audioRings, createEngine, graphInput, graphOutput, liveRack, ramp, renderRack, RingBuffer } from 'defuss-audio-processors';
+import { audioRings, compileRack, createEngine, graphInput, graphOutput, liveRack, PreparedRack, RackSlot, ramp, renderRack, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
 import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
@@ -220,6 +220,52 @@ async function rackPlayback(pitchShifter) {
   return { latency: rack.latency, differing, metered, rms: Math.sqrt(offline[0].reduce((e, v) => e + v * v, 0) / frames) };
 }
 
+// A rack replaced while it plays (plans/01-existing-processors-20261210-bfd26955.md A3): at frame 4096 a half gain is
+// replaced by a pitch shift up a fifth (its latency 2047) on frame 12000 with a 10 ms crossfade, its gain halved again
+// on frame 14000 by an event sent with it; a replacement of a revision the rack never had is refused. The played
+// stream equals RackSlot's offline, frame for frame (no latency trim: the latency changes on the swap).
+async function rackReplace(pitchShifter) {
+  const frames = 188 * 128, input = [noise(frames, 21), noise(frames, 22)], processors = { 'effects/pitch_shifter': pitchShifter };
+  const first = { nodes: [{ id: 'g', kind: 'gain', gain: 0.5 }], audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }] };
+  const second = { nodes: [{ id: 'up', kind: 'processor', processor: 'effects/pitch_shifter', params: { semitones: 7 } }, { id: 'g', kind: 'gain', gain: 0.5 }],
+    audio: [{ from: 'input', to: 'up' }, { from: 'up', to: 'g' }, { from: 'g', to: 'output' }] };
+  const swap = { frame: 12000, fade: 0.01, events: [{ frame: 14000, kind: 'base', node: 'g', param: 'gain', value: 0.25 }] };
+  // offline: RackSlot in 128-frame blocks, the replacement given before the block at 4096
+  const options = { sampleRate: SR, processors, maxBlockFrames: 128 }, plan = await compileRack(second, options);
+  const slot = new RackSlot(await PreparedRack.prepare(first, options)), offline = [new Float32Array(frames), new Float32Array(frames)];
+  const block = [new Float32Array(128), new Float32Array(128)];
+  let offlineReply;
+  for (let f = 0; f < frames; f += 128) {
+    if (f === 4096) slot.replace(plan, { revision: 0, ...swap, tempo: null }, (r) => (offlineReply = r));
+    slot.processInto(input.map((x) => x.subarray(f, f + 128)), block, 128);
+    for (let c = 0; c < 2; c++) offline[c].set(block[c], f);
+  }
+  // live: the same replacement sent while the context is suspended at frame 4096
+  const context = new OfflineAudioContext({ numberOfChannels: 2, length: frames, sampleRate: SR });
+  const buffer = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate: SR });
+  input.forEach((x, c) => buffer.getChannelData(c).set(x));
+  const source = new AudioBufferSourceNode(context, { buffer }), rack = await liveRack(context, first, { processors });
+  source.connect(rack.node).connect(context.destination);
+  source.start(0);
+  let replaced, stale;
+  context.suspend(4096 / SR).then(async () => {
+    replaced = rack.replace(second, swap);
+    // a replacement of a revision the rack never had is refused at once, even while suspended; its courier follows the
+    // first one's, so its reply also says the worklet holds the replacement before rendering resumes
+    stale = await rack.replace(first, { revision: 5 });
+    await context.resume();
+  });
+  const played = await context.startRendering();
+  let differing = 0;
+  for (let c = 0; c < 2; c++) {
+    const live = played.getChannelData(c);
+    for (let n = 0; n < frames; n++) if (live[n] !== offline[c][n]) differing++;
+  }
+  const result = { differing, reply: await replaced, offlineReply, stale, revision: rack.revision, playing: rack.playing, latency: rack.latency, swapped: offline[0][13000] !== Math.fround(0.5 * input[0][13000]) };
+  rack.close();
+  return { ...result, afterClose: await rack.replace(first).then(() => 'taken', (e) => e.message) };
+}
+
 // A set due at frame 192 lands on frame 192 with a cable carrying zeros on its parameter, as without one
 // (plans/01-existing-processors-20261210-bfd26955.md A1: before the fix the cable moved it to frame 0).
 async function cabledSet(context, interpolator) {
@@ -285,6 +331,7 @@ try {
   const modulated = await modulation(context, byName.trapezoidal_svf);
   const cabled = await cabledSet(context, byName.interpolator);
   const rack = await rackPlayback(byName.pitch_shifter);
+  const replaced = await rackReplace(byName.pitch_shifter);
   await context.close();
   // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
   const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
@@ -318,7 +365,7 @@ try {
   for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
   const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
   const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, replaced, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

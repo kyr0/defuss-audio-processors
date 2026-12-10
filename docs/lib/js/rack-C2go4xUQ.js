@@ -6,6 +6,8 @@ const DSP = "dap-processor";
 const GRAPH_INPUT = "dap-graph-input";
 const GRAPH_OUTPUT = "dap-graph-output";
 const RACK = "dap-rack";
+const RACK_COURIER = "dap-rack-courier";
+const RACK_PLAYING = 1;
 
 const SEGMENTS = ["hold", "line", "power", "cubic"];
 const finite$1 = (x) => typeof x === "number" && Number.isFinite(x);
@@ -718,6 +720,7 @@ class Delay {
     this.at = this.at + frames & this.mask;
   }
 }
+let rackInternals;
 class PreparedRack {
   /** Frames from the rack's input (and its program clock) to its output. */
   outputLatencyFrames;
@@ -729,12 +732,15 @@ class PreparedRack {
   byId;
   staging;
   dry;
-  constructor(plan) {
+  /** Processor nodes whose engine `build` has yet to instantiate. */
+  unbuilt;
+  /** A rack without engines (build adds them), on its own clock or on `clock`, shared with the rack it replaces. */
+  constructor(plan, clock) {
     const block = plan.maxBlockFrames;
     this.sampleRate = plan.sampleRate;
     this.maxBlockFrames = block;
     this.outputLatencyFrames = plan.outputLatencyFrames;
-    this.clock = new MusicalClock(plan.sampleRate, new TempoMap(plan.tempo));
+    this.clock = clock ?? new MusicalClock(plan.sampleRate, new TempoMap(plan.tempo));
     this.staging = Array.from({ length: 4 }, () => new Float32Array(block));
     this.dry = [new Float32Array(block), new Float32Array(block)];
     this.running = plan.nodes.map((node) => ({
@@ -768,25 +774,43 @@ class PreparedRack {
       entry.cables.push({ cable, delay: new Delay(1, cable.delay, block) });
       target.mods.set(cable.param, entry);
     }
-    for (const r of this.running) {
-      const p = r.node.processor;
-      if (!p) continue;
-      const engine = new Engine(p.module, plan.sampleRate, p.channels, p.capacity);
+    this.unbuilt = this.running.filter((r) => r.node.processor);
+  }
+  /** Instantiates the next processor's engine, if one is left; true when none is. Why one at a time: an engine takes
+   * up to about 1 ms to instantiate (a sine or saw producer, Node 26 on an M5 Max), so a rack replacing another in an
+   * AudioWorklet (RackSlot) is built one engine per quantum, never several in one 2.667 ms quantum. */
+  build() {
+    const r = this.unbuilt.shift();
+    if (r) {
+      const p = r.node.processor, engine = new Engine(p.module, this.sampleRate, p.channels, p.capacity);
       for (const [id, value] of p.params) engine.set(id, value);
       for (const [param, m] of r.mods) engine.modulate(param, m.range, p.defaults[param]);
       r.engine = engine;
       const on = p.bypass ? 1 : 0;
-      r.bypass = { dry: new Delay(2, r.node.latency, block), share: on, target: on, queue: [] };
+      r.bypass = { dry: new Delay(2, r.node.latency, this.maxBlockFrames), share: on, target: on, queue: [] };
     }
+    return this.unbuilt.length === 0;
+  }
+  static {
+    rackInternals = {
+      shell: (plan, clock) => new PreparedRack(plan, clock),
+      build: (rack) => rack.build(),
+      start: (rack, frame) => {
+        rack.position = frame;
+      },
+      run: (rack, input, output, frames, spans) => rack.run(input, output, frames, spans)
+    };
   }
   /** A prepared rack from a compiled plan: engines instantiated, delay lines allocated. Synchronous, so an
    * AudioWorklet can call it on a plan posted to it. */
   static fromPlan(plan) {
-    return new PreparedRack(plan);
+    const rack = new PreparedRack(plan);
+    while (!rack.build()) ;
+    return rack;
   }
   /** compileRack, then fromPlan. */
   static async prepare(doc, options) {
-    return new PreparedRack(await compileRack(doc, options));
+    return PreparedRack.fromPlan(await compileRack(doc, options));
   }
   /** Queues events, all or none: false (nothing queued) when a node's queue lacks room for its share. */
   enqueue(events) {
@@ -852,7 +876,11 @@ class PreparedRack {
   /** Runs `frames` (1 to maxBlockFrames) frames: `input` (two channels) in, the rack's output into `output`. */
   processInto(input, output, frames) {
     if (!(Number.isInteger(frames) && frames >= 1 && frames <= this.maxBlockFrames)) fail(`frames ${frames} outside 1 to ${this.maxBlockFrames}`);
-    const spans = this.clock.advance(frames), staging = this.staging;
+    this.run(input, output, frames, this.clock.advance(frames));
+  }
+  /** processInto on the clock's spans for these frames, advanced by the caller (RackSlot runs two racks on one). */
+  run(input, output, frames, spans) {
+    const staging = this.staging;
     for (const r of this.running) {
       const { node } = r;
       if (node.kind === "input") {
@@ -1036,6 +1064,112 @@ class PreparedRack {
     }
   }
 }
+const REPLACE_FADE = 0.02;
+class RackSlot {
+  /** The revision of the newest rack scheduled: 0 for the first, one more per accepted replacement. */
+  revision = 0;
+  /** The revision of the rack playing now. */
+  playing = 0;
+  current;
+  clock;
+  scratch;
+  /** The rack giving way, and the fade's frames done and in all. */
+  fading = null;
+  /** Built racks waiting for their frame, in swap order. */
+  waiting = [];
+  preparing = null;
+  constructor(rack) {
+    this.current = rack;
+    this.clock = rack.clock;
+    this.scratch = [new Float32Array(rack.maxBlockFrames), new Float32Array(rack.maxBlockFrames)];
+  }
+  /** The next program frame the slot plays. */
+  get position() {
+    return this.clock.position;
+  }
+  /** The newest rack scheduled: the one `enqueue` addresses. */
+  get rack() {
+    return this.waiting[this.waiting.length - 1]?.rack ?? this.current;
+  }
+  /** Queues events for the newest rack scheduled (PreparedRack.enqueue). */
+  enqueue(events) {
+    return this.rack.enqueue(events);
+  }
+  /** Starts replacing the rack: `reply` is called once, at once on a refusal (a revision other than the slot's, a
+   * replacement already being built, a plan for another sample rate or block size), otherwise from processInto when
+   * the new rack is built and its events are queued, or refused. */
+  replace(plan, options, reply) {
+    const refuse = (error) => reply({ ok: false, revision: this.revision, ...error === void 0 ? {} : { error } });
+    if (options.revision !== this.revision || this.preparing) return refuse();
+    const { sampleRate, maxBlockFrames } = this.current;
+    if (plan.sampleRate !== sampleRate || plan.maxBlockFrames !== maxBlockFrames) return refuse(`rack: a replacement needs sample rate ${sampleRate} and blocks of ${maxBlockFrames} frames`);
+    const fade = options.fade ?? REPLACE_FADE;
+    if (!(Number.isFinite(fade) && fade >= 0 && fade <= 1)) return refuse(`rack: replacement fade ${fade} outside 0 to 1 s`);
+    if (options.frame !== void 0 && !Number.isFinite(options.frame)) return refuse(`rack: replacement frame ${options.frame} is not finite`);
+    try {
+      const tempo = options.tempo ? new TempoMap(options.tempo) : null;
+      this.preparing = { rack: rackInternals.shell(plan, this.clock), ...options.frame === void 0 ? {} : { frame: options.frame }, fade: Math.round(fade * sampleRate), events: options.events ?? [], tempo, reply };
+    } catch (e) {
+      refuse(e instanceof Error ? e.message : String(e));
+    }
+  }
+  /** PreparedRack.processInto for the rack playing, swapping and crossfading on the frames due, then one step of a
+   * replacement's build. */
+  processInto(input, output, frames) {
+    if (!(Number.isInteger(frames) && frames >= 1 && frames <= this.current.maxBlockFrames)) fail(`frames ${frames} outside 1 to ${this.current.maxBlockFrames}`);
+    for (let at = 0; at < frames; ) {
+      const position = this.clock.position;
+      while (this.waiting.length && this.waiting[0].frame <= position) {
+        const next = this.waiting.shift();
+        this.fading = next.fade > 0 ? { rack: this.current, done: 0, total: next.fade } : null;
+        this.current = next.rack;
+        this.playing = next.revision;
+      }
+      const fading = this.fading;
+      const n = Math.min(frames - at, (this.waiting[0]?.frame ?? Infinity) - position, fading ? fading.total - fading.done : Infinity);
+      const ins = at ? input.map((x) => x.subarray(at)) : input, outs = at ? output.map((x) => x.subarray(at)) : output;
+      const spans = this.clock.advance(n);
+      rackInternals.run(this.current, ins, outs, n, spans);
+      if (fading) {
+        rackInternals.run(fading.rack, ins, this.scratch, n, spans);
+        for (let i = 0; i < n; i++) {
+          const u = (fading.done + i + 1) / fading.total, share = u * u * (3 - 2 * u);
+          for (let c = 0; c < 2; c++) outs[c][i] = (1 - share) * this.scratch[c][i] + share * outs[c][i];
+        }
+        fading.done += n;
+        if (fading.done === fading.total) this.fading = null;
+      }
+      at += n;
+    }
+    this.prepareStep();
+  }
+  /** PreparedRack.meters of the rack playing. */
+  meters() {
+    return this.current.meters();
+  }
+  /** PreparedRack.drainPeaks of the rack playing. */
+  drainPeaks(into) {
+    this.current.drainPeaks(into);
+  }
+  /** One engine of the replacement being built; when it is complete, its frame is fixed and its events queued. */
+  prepareStep() {
+    const p = this.preparing;
+    if (!p || !rackInternals.build(p.rack)) return;
+    this.preparing = null;
+    const now = this.clock.position, last = this.waiting[this.waiting.length - 1];
+    const free = last ? last.frame + last.fade : this.fading ? now + this.fading.total - this.fading.done : now;
+    const frame = Math.max(now, free, p.frame === void 0 ? now : Math.round(p.frame));
+    rackInternals.start(p.rack, frame);
+    try {
+      if (!p.rack.enqueue(p.events)) return p.reply({ ok: false, revision: this.revision, error: "rack: too many events for one node queue" });
+    } catch (e) {
+      return p.reply({ ok: false, revision: this.revision, error: e instanceof Error ? e.message : String(e) });
+    }
+    if (p.tempo) this.clock.schedule({ frame, kind: "tempo", tempo: p.tempo });
+    this.waiting.push({ rack: p.rack, frame, fade: p.fade, revision: ++this.revision });
+    p.reply({ ok: true, revision: this.revision, frame });
+  }
+}
 async function renderRack(doc, options) {
   const rack = await PreparedRack.prepare(doc, options);
   const input = options.input ?? [];
@@ -1057,4 +1191,4 @@ async function renderRack(doc, options) {
   return out.map((x) => x.slice(latency));
 }
 
-export { DSP as D, GRAPH_INPUT as G, MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, MusicalClock as c, RACK_OUTPUT as d, bakeCurve as e, checkCurve as f, checkSteps as g, compileRack as h, curveSignal as i, draw as j, evaluateCurve as k, lookupCurve as l, meterChannels as m, stepSignal as n, RACK as o, GRAPH_OUTPUT as p, renderRack as r, stepLevel as s };
+export { DSP as D, GRAPH_INPUT as G, MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, MusicalClock as c, RACK_OUTPUT as d, RackSlot as e, bakeCurve as f, checkCurve as g, checkSteps as h, compileRack as i, curveSignal as j, draw as k, evaluateCurve as l, lookupCurve as m, meterChannels as n, stepSignal as o, RACK_PLAYING as p, RACK as q, renderRack as r, stepLevel as s, RACK_COURIER as t, GRAPH_OUTPUT as u };

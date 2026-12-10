@@ -3,12 +3,15 @@
 
 import type { Recording } from './engine.ts';
 import type { ParamRange } from './modulation.ts';
-import type { RackEvent, RackPlan } from './rack.ts';
+import type { RackEvent, RackPlan, ReplaceOptions } from './rack.ts';
 
 export const DSP = 'dap-processor';
 export const GRAPH_INPUT = 'dap-graph-input';
 export const GRAPH_OUTPUT = 'dap-graph-output';
 export const RACK = 'dap-rack';
+export const RACK_COURIER = 'dap-rack-courier';
+/** The rack processor's status slot holding the revision playing (RackSlot.playing); slot 0 holds the frames played. */
+export const RACK_PLAYING = 1;
 
 export interface DspOptions {
   module: WebAssembly.Module;
@@ -43,6 +46,8 @@ export type SampleReply = { frame: number; error?: undefined } | { error: string
 
 /** liveRack → rack processor: the compiled plan (src/rack.ts), events queued before the first quantum, the status. */
 export interface RackProcessorOptions {
+  /** The rack's key among the racks of its AudioWorkletGlobalScope, for RackCourierOptions.rack. */
+  key: number;
   plan: RackPlan;
   events: RackEvent[];
   status: SharedArrayBuffer;
@@ -51,16 +56,32 @@ export interface RackProcessorOptions {
   meters: SharedArrayBuffer;
 }
 
-/** liveRack → rack processor port: events to queue (RackEvent frames are program frames); the reply says if they were
- * taken, all or none. */
+/** LiveRack.replace → a courier node's processor, which hands it to rack `rack` (RackSlot.replace); the rack replies
+ * on its own port with RackReply `id`. Why a courier node rather than a port message: Chromium cannot deserialize a
+ * WebAssembly.Module posted to an AudioWorklet port (a messageerror; a SharedArrayBuffer posted alongside arrives),
+ * while processorOptions carry one, as they carry a rack's first plan. VERIFIED: make e2e probe, 2026-12-10. */
+export interface RackCourierOptions {
+  rack: number;
+  id: number;
+  plan: RackPlan;
+  options: ReplaceOptions;
+  /** The new rack's meter memory (as RackProcessorOptions.meters), written once it plays. */
+  meters: SharedArrayBuffer;
+}
+
+/** liveRack → rack processor port: events to queue (RackEvent frames are program frames). */
 export interface RackMessage {
   id: number;
   events: RackEvent[];
 }
+/** The reply to a RackMessage or a RackCourierOptions: for events, whether they were taken, all or none; for a
+ * replacement, its ReplaceResult. */
 export interface RackReply {
   id: number;
   ok: boolean;
   error?: string;
+  revision?: number;
+  frame?: number;
 }
 
 export interface GraphInputOptions {

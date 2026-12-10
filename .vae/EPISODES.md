@@ -276,3 +276,7 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T04:19:58Z s=7c46fd42 FINDING process: test edited during a gate run learn=none: kept the attested tree equal to the verified one
 2026-12-10T04:40:12Z s=7c46fd42 FINDING gate docs attestation learn=none: attestation format
 2026-12-10T05:20:41Z s=7c46fd42 FINDING scripts/rack-bench.mjs learn=none: benchmark under make bench
+2026-12-10T05:51:31Z s=7c46fd42 FINDING src/curve.ts / src/rack.ts:curveValue one-shot end learn=none: read of bakeCurve; the one-shot test checks the held value
+2026-12-10T05:51:31Z s=7c46fd42 FINDING branch-wide observability and pages learn=none: grep and vae.py prose
+2026-12-10T13:30:43Z s=7c46fd42 FINDING src/live.ts liveRack playing() learn=none: the interleaving depends on main-thread scheduling; no deterministic browser test can force the reply to lag the swap
+2026-12-10T13:30:43Z s=7c46fd42 FINDING e2e/run.ts browser wait learn=none: the runner itself now reports it; no further check needed

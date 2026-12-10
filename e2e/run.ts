@@ -86,7 +86,9 @@ try {
   page.on('requestfailed', (r) => problems.push(`requestfailed: ${r.url()}`));
   page.on('response', (r) => r.status() >= 400 && problems.push(`HTTP ${r.status()}: ${r.url()}`));
   await page.goto(`http://127.0.0.1:${server.port}/page.html`);
-  await page.waitForFunction(() => (window as unknown as { __result?: unknown }).__result, null, { timeout: 60_000 });
+  // on a timeout, say what the page reported: a page that fails to parse otherwise shows only the timeout
+  await page.waitForFunction(() => (window as unknown as { __result?: unknown }).__result, null, { timeout: 60_000 })
+    .catch((e: Error) => { throw new Error(`${e.message} page problems: ${problems.join('; ') || 'none'}`); });
   const result = await page.evaluate(() => (window as unknown as { __result: Record<string, unknown> }).__result);
   const report = { chromium: browser.version(), ...result, problems };
   writeFileSync(join(output, 'e2e-browser.json'), JSON.stringify(report, null, 2));
@@ -95,6 +97,7 @@ try {
   const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number; closed: boolean } | undefined;
   const modulated = result.modulated as { closed: number; open: number; after: number } | undefined;
   const rack = result.rack as { latency: number; differing: number; metered: boolean; rms: number } | undefined;
+  const replaced = result.replaced as { differing: number; reply: unknown; offlineReply: unknown; stale: unknown; revision: number; playing: number; latency: number; swapped: boolean; afterClose: string } | undefined;
   const cabled = result.cabled as { uncabled: number | string; cabled: number | string } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
   // The page's taps, whole and streamed, must be the Node consumer's, frame for frame.
@@ -130,6 +133,10 @@ try {
     ...(modulated && modulated.closed > 0.005 && modulated.open > 2 * modulated.closed && modulated.after < 1.5 * modulated.closed ? [] : [`modulation did not move the cutoff: ${JSON.stringify(modulated)}`]),
     // a rack played live in an OfflineAudioContext equals its offline render after its latency (plans/01 A3)
     ...(rack && rack.latency === 2047 && rack.differing === 0 && rack.metered && rack.rms > 0.01 ? [] : [`live rack differs from its offline render: ${JSON.stringify(rack)}`]),
+    // a live rack replaced while it plays equals RackSlot offline, the swap on its frame, a stale revision refused (plans/01 A3)
+    ...(replaced && replaced.differing === 0 && replaced.swapped && JSON.stringify(replaced.reply) === JSON.stringify({ ok: true, revision: 1, frame: 12000 }) &&
+      JSON.stringify(replaced.offlineReply) === JSON.stringify(replaced.reply) && JSON.stringify(replaced.stale) === JSON.stringify({ ok: false, revision: 0 }) &&
+      replaced.revision === 1 && replaced.playing === 1 && replaced.latency === 2047 && replaced.afterClose === 'rack: closed' ? [] : [`live rack replacement differs: ${JSON.stringify(replaced)}`]),
     // a set due at frame 192 lands there with and without a cable on its parameter (plans/01 A1)
     ...(cabled?.uncabled === 192 && cabled.cabled === 192 ? [] : [`a set due at frame 192 landed elsewhere: ${JSON.stringify(cabled)}`]),
     ...(key && JSON.stringify(key.best) === JSON.stringify(offline.key.best) && key.streamed === offline.key.streamed ? [] : [`key in Chromium ${JSON.stringify(key)}, in Node ${JSON.stringify(offline.key.best)}`]),

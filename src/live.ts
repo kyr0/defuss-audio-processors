@@ -6,15 +6,17 @@ import type { Recording } from './engine.ts';
 import type { ParamRange } from './modulation.ts';
 import { capacitySeconds, load } from './offline.ts';
 import {
-  DSP, GRAPH_INPUT, GRAPH_OUTPUT, RACK, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
-  type RackMessage, type RackProcessorOptions, type RackReply, type SampleMessage, type SampleReply,
+  DSP, GRAPH_INPUT, GRAPH_OUTPUT, RACK, RACK_COURIER, RACK_PLAYING, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
+  type RackCourierOptions, type RackMessage, type RackProcessorOptions, type RackReply, type SampleMessage, type SampleReply,
 } from './protocol.ts';
 import { audioRings, CLOSED, Control, controlRing, FIRST_FRAME, statusBuffer } from './rings.ts';
 import { bakeCurve } from './curve.ts';
-import { compileRack, meterChannels, type RackDoc, type RackEvent, type RackOptions } from './rack.ts';
+import { compileRack, meterChannels, type RackDoc, type RackEvent, type RackOptions, type RackPlan, type ReplaceOptions, type ReplaceResult } from './rack.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
 const installed = new WeakMap<BaseAudioContext, Promise<void>>();
+/** The next rack key (RackProcessorOptions.key). */
+let racks = 0;
 
 /** Loads the package's worklet module into `context` once. Live use needs a cross-origin-isolated page
  * (SharedArrayBuffer). */
@@ -195,15 +197,28 @@ export async function graphOutput(
 /** A rack playing in one AudioWorklet node: connect sources to `node` (stereo) and `node` to a destination. */
 export interface LiveRack {
   node: AudioWorkletNode;
-  /** Frames from the node's input to its output: the rack's compensated latency. */
+  /** Frames from the node's input to its output: the playing rack's compensated latency. */
   readonly latency: number;
   /** Frames the rack has played: the program clock that event frames refer to. */
   readonly position: number;
-  /** Queues events, all or none; resolves false when a node's queue lacks room, rejects on an invalid event. */
+  /** The revision of the newest rack scheduled (RackSlot.revision): 0 for the one liveRack made, one more per
+   * replacement accepted. */
+  readonly revision: number;
+  /** The revision playing, as of the last quantum. */
+  readonly playing: number;
+  /** Queues events for the newest rack scheduled, all or none; resolves false when a node's queue lacks room, rejects
+   * on an invalid event. */
   enqueue(events: readonly RackEvent[]): Promise<boolean>;
-  /** The largest |sample| of each output channel of every node since the last call (PreparedRack.meters), read from
-   * memory the worklet raises every quantum; this call zeroes it. A quantum's peak written between the read and the
-   * zeroing is lost, which a view's meter does not notice. */
+  /** Replaces the rack while it plays (plans/01 A3, src/rack.ts RackSlot): compiles `doc` on this thread, then the
+   * worklet builds it one engine per quantum and swaps it in on `frame` (default: once built) with a `fade` crossfade
+   * (default 20 ms), the clock going on; a `doc.tempo` takes effect on the swap frame. Resolves with the swap's
+   * revision and frame, or `{ ok: false, revision }` when `revision` (default: this.revision at the call) is no longer
+   * the rack's or another replacement is being built. Rejects, the old rack playing on, when `doc` does not compile or
+   * the new rack refuses `events`, or after close. `processors` and `compensate` default to liveRack's. */
+  replace(doc: RackDoc, options?: Partial<Omit<ReplaceOptions, 'tempo'>> & Partial<Pick<RackOptions, 'processors' | 'compensate'>>): Promise<ReplaceResult>;
+  /** The largest |sample| of each output channel of every node of the playing rack since the last call
+   * (PreparedRack.meters), read from memory the worklet raises every quantum; this call zeroes it. A quantum's peak
+   * written between the read and the zeroing is lost, which a view's meter does not notice. */
   meters(): Record<string, number[]>;
   /** Stops the node for good, as Live.close. */
   close(): void;
@@ -218,27 +233,51 @@ const baked = (events: readonly RackEvent[]): RackEvent[] =>
  * even in an OfflineAudioContext. Why one node for the whole rack rather than a node per module: the modules then run
  * in one order on one clock, sample-aligned with the offline render, without a ring hop between them. */
 export async function liveRack(context: BaseAudioContext, doc: RackDoc, options: Omit<RackOptions, 'sampleRate' | 'maxBlockFrames'> & { events?: readonly RackEvent[] }): Promise<LiveRack> {
-  const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
-  const status = statusBuffer(), layout = plan.nodes.map((n) => [n.id, meterChannels(n)] as const);
-  const meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0)), peaks = new Float32Array(meters);
-  const processorOptions: RackProcessorOptions = { plan, events: baked(options.events ?? []), status, meters };
+  const compile = (d: RackDoc, o: Partial<Pick<RackOptions, 'processors' | 'compensate'>> = {}) => {
+    const compensate = o.compensate ?? options.compensate;
+    return compileRack(d, { processors: o.processors ?? options.processors, ...(compensate === undefined ? {} : { compensate }), sampleRate: context.sampleRate, maxBlockFrames: 128 });
+  };
+  const [plan] = await Promise.all([compile(doc), install(context)]);
+  /** A revision's latency and meter memory, laid out by node (meterChannels). */
+  const entry = (p: RackPlan) => {
+    const layout = p.nodes.map((n) => [n.id, meterChannels(n)] as const), meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0));
+    return { latency: p.outputLatencyFrames, layout, peaks: new Float32Array(meters), meters };
+  };
+  /** The entries of the revisions scheduled. */
+  const revisions = new Map([[0, entry(plan)]]);
+  const key = racks++, status = statusBuffer(), processorOptions: RackProcessorOptions = { key, plan, events: baked(options.events ?? []), status, meters: revisions.get(0)!.meters };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete', processorOptions,
   });
-  const waiting = new Map<number, { resolve: (ok: boolean) => void; reject: (e: Error) => void }>();
-  let next = 0;
+  const waiting = new Map<number, (reply: RackReply) => void>();
+  let next = 0, revision = 0;
   node.port.onmessage = ({ data }: MessageEvent<RackReply>) => {
     const call = waiting.get(data.id);
     waiting.delete(data.id);
-    if (data.error === undefined) call?.resolve(data.ok);
-    else call?.reject(new RangeError(data.error));
+    call?.(data);
+  };
+  const ask = (answer: (reply: RackReply) => void) => {
+    const id = next++;
+    waiting.set(id, answer);
+    return id;
   };
   const counters = new Float64Array(status);
+  /** The playing revision's entry, or while the reply that announces it is on its way (a swap on the next quantum
+   * can come first) the newest before it; entries of older revisions are dropped. */
+  const playing = () => {
+    let now = counters[RACK_PLAYING]!;
+    while (!revisions.has(now)) now--;
+    for (const k of revisions.keys()) if (k < now) revisions.delete(k);
+    return revisions.get(now)!;
+  };
   return {
-    node, latency: plan.outputLatencyFrames, close: closer(node, status),
+    node, close: closer(node, status),
+    get latency() { return playing().latency; },
     get position() { return counters[0]!; },
+    get revision() { return revision; },
+    get playing() { return counters[RACK_PLAYING]!; },
     meters: () => {
-      const out: Record<string, number[]> = {};
+      const { layout, peaks } = playing(), out: Record<string, number[]> = {};
       let k = 0;
       for (const [id, n] of layout) {
         out[id] = Array.from(peaks.subarray(k, k + n));
@@ -248,9 +287,26 @@ export async function liveRack(context: BaseAudioContext, doc: RackDoc, options:
       return out;
     },
     enqueue: (events) => new Promise((resolve, reject) => {
-      const message: RackMessage = { id: next++, events: baked(events) };
-      waiting.set(message.id, { resolve, reject });
+      const message: RackMessage = { id: ask((r) => (r.error === undefined ? resolve(r.ok) : reject(new RangeError(r.error)))), events: baked(events) };
       node.port.postMessage(message);
     }),
+    replace: async (replacement, o = {}) => {
+      if (counters[CLOSED]) throw new RangeError('rack: closed');
+      const expected = o.revision ?? revision, p = await compile(replacement, o);
+      const replace: ReplaceOptions = { revision: expected, ...(o.frame === undefined ? {} : { frame: o.frame }), ...(o.fade === undefined ? {} : { fade: o.fade }), events: baked(o.events ?? []), tempo: replacement.tempo ? [...replacement.tempo] : null };
+      const e = entry(p);
+      return new Promise<ReplaceResult>((resolve, reject) => {
+        const id = ask((r) => {
+          if (r.error !== undefined) return reject(new RangeError(r.error));
+          if (!r.ok) return resolve({ ok: false, revision: r.revision! });
+          revisions.set(r.revision!, e);
+          revision = Math.max(revision, r.revision!);
+          resolve({ ok: true, revision: r.revision!, frame: r.frame! });
+        });
+        // the plan's WebAssembly.Modules travel in processorOptions (RackCourierOptions); the courier ends at once
+        const processorOptions: RackCourierOptions = { rack: key, id, plan: p, options: replace, meters: e.meters };
+        new AudioWorkletNode(context, RACK_COURIER, { numberOfInputs: 0, numberOfOutputs: 1, processorOptions });
+      });
+    },
   };
 }

@@ -1,6 +1,6 @@
 import { R as RECORD, a as RingBuffer, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { E as Engine, M as MOD_STEP } from './offline-Xc1DnsRj.js';
-import { P as PreparedRack, D as DSP, o as RACK, G as GRAPH_INPUT, p as GRAPH_OUTPUT } from './rack-CYHbLovO.js';
+import { P as PreparedRack, e as RackSlot, p as RACK_PLAYING, D as DSP, q as RACK, t as RACK_COURIER, G as GRAPH_INPUT, u as GRAPH_OUTPUT } from './rack-C2go4xUQ.js';
 import './spec-Bbndk8nJ.js';
 import './voice-BN2GhCh6.js';
 
@@ -150,35 +150,72 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
     return this.status[CLOSED] === 0;
   }
 }
+const racks = /* @__PURE__ */ new Map(), early = /* @__PURE__ */ new Map();
 class RackProcessor extends AudioWorkletProcessor {
-  rack;
+  key;
+  slot;
   status;
-  meters;
+  /** Meter memory by revision; the playing revision's is written, older ones are dropped once it plays. */
+  meters = /* @__PURE__ */ new Map();
   constructor({ processorOptions: o }) {
     super();
-    this.rack = PreparedRack.fromPlan(o.plan);
+    const rack = PreparedRack.fromPlan(o.plan);
+    if (!rack.enqueue(o.events)) throw new RangeError("rack: too many events for one node queue");
+    this.key = o.key;
+    this.slot = new RackSlot(rack);
     this.status = new Float64Array(o.status);
-    this.meters = new Float32Array(o.meters);
-    if (!this.rack.enqueue(o.events)) throw new RangeError("rack: too many events for one node queue");
+    this.meters.set(0, new Float32Array(o.meters));
     this.port.onmessage = ({ data }) => {
       let reply;
       try {
-        reply = { id: data.id, ok: this.rack.enqueue(data.events) };
+        reply = { id: data.id, ok: this.slot.enqueue(data.events) };
       } catch (e) {
         reply = { id: data.id, ok: false, error: e instanceof Error ? e.message : String(e) };
       }
       this.port.postMessage(reply);
     };
+    racks.set(o.key, this);
+    for (const c of early.get(o.key) ?? []) this.replace(c);
+    early.delete(o.key);
+  }
+  /** A replacement a courier brought (RackSlot.replace); the reply goes out on this rack's port. */
+  replace(c) {
+    try {
+      this.slot.replace(c.plan, c.options, (result) => {
+        if (result.ok) this.meters.set(result.revision, new Float32Array(c.meters));
+        this.port.postMessage({ id: c.id, ...result });
+      });
+    } catch (e) {
+      this.port.postMessage({ id: c.id, ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
   }
   process(inputs, outputs) {
-    const out = outputs[0], n = out[0].length;
-    this.rack.processInto(inputs[0] ?? [], out, n);
-    this.rack.drainPeaks(this.meters);
+    const out = outputs[0], n = out[0].length, slot = this.slot;
+    slot.processInto(inputs[0] ?? [], out, n);
+    if (slot.playing !== this.status[RACK_PLAYING]) {
+      for (const k of this.meters.keys()) if (k < slot.playing) this.meters.delete(k);
+    }
+    slot.drainPeaks(this.meters.get(slot.playing));
     this.status[0] += n;
-    return this.status[CLOSED] === 0;
+    this.status[RACK_PLAYING] = slot.playing;
+    if (this.status[CLOSED] === 0) return true;
+    racks.delete(this.key);
+    return false;
+  }
+}
+class RackCourier extends AudioWorkletProcessor {
+  constructor({ processorOptions: c }) {
+    super();
+    const rack = racks.get(c.rack);
+    if (rack) rack.replace(c);
+    else early.set(c.rack, [...early.get(c.rack) ?? [], c]);
+  }
+  process() {
+    return false;
   }
 }
 registerProcessor(DSP, DspProcessor);
 registerProcessor(RACK, RackProcessor);
+registerProcessor(RACK_COURIER, RackCourier);
 registerProcessor(GRAPH_INPUT, GraphInputProcessor);
 registerProcessor(GRAPH_OUTPUT, GraphOutputProcessor);

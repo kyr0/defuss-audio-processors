@@ -1,9 +1,10 @@
 import { l as load, a as capacitySeconds, r as render } from './offline-Xc1DnsRj.js';
-import { D as DSP, G as GRAPH_INPUT, p as GRAPH_OUTPUT, h as compileRack, m as meterChannels, o as RACK, e as bakeCurve } from './rack-CYHbLovO.js';
+import { D as DSP, G as GRAPH_INPUT, u as GRAPH_OUTPUT, q as RACK, t as RACK_COURIER, p as RACK_PLAYING, i as compileRack, n as meterChannels, f as bakeCurve } from './rack-C2go4xUQ.js';
 import { c as audioRings, d as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
 
 const installed = /* @__PURE__ */ new WeakMap();
+let racks = 0;
 function install(context) {
   let done = installed.get(context);
   if (!done) {
@@ -121,10 +122,17 @@ async function graphOutput(context, options) {
 }
 const baked = (events) => events.map((e) => e.kind === "curve" && !("table" in e.curve) ? { ...e, curve: bakeCurve(e.curve, 1e-5) } : e);
 async function liveRack(context, doc, options) {
-  const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
-  const status = statusBuffer(), layout = plan.nodes.map((n) => [n.id, meterChannels(n)]);
-  const meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0)), peaks = new Float32Array(meters);
-  const processorOptions = { plan, events: baked(options.events ?? []), status, meters };
+  const compile = (d, o = {}) => {
+    const compensate = o.compensate ?? options.compensate;
+    return compileRack(d, { processors: o.processors ?? options.processors, ...compensate === void 0 ? {} : { compensate }, sampleRate: context.sampleRate, maxBlockFrames: 128 });
+  };
+  const [plan] = await Promise.all([compile(doc), install(context)]);
+  const entry = (p) => {
+    const layout = p.nodes.map((n) => [n.id, meterChannels(n)]), meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0));
+    return { latency: p.outputLatencyFrames, layout, peaks: new Float32Array(meters), meters };
+  };
+  const revisions = /* @__PURE__ */ new Map([[0, entry(plan)]]);
+  const key = racks++, status = statusBuffer(), processorOptions = { key, plan, events: baked(options.events ?? []), status, meters: revisions.get(0).meters };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1,
     numberOfOutputs: 1,
@@ -135,23 +143,41 @@ async function liveRack(context, doc, options) {
     processorOptions
   });
   const waiting = /* @__PURE__ */ new Map();
-  let next = 0;
+  let next = 0, revision = 0;
   node.port.onmessage = ({ data }) => {
     const call = waiting.get(data.id);
     waiting.delete(data.id);
-    if (data.error === void 0) call?.resolve(data.ok);
-    else call?.reject(new RangeError(data.error));
+    call?.(data);
+  };
+  const ask = (answer) => {
+    const id = next++;
+    waiting.set(id, answer);
+    return id;
   };
   const counters = new Float64Array(status);
+  const playing = () => {
+    let now = counters[RACK_PLAYING];
+    while (!revisions.has(now)) now--;
+    for (const k of revisions.keys()) if (k < now) revisions.delete(k);
+    return revisions.get(now);
+  };
   return {
     node,
-    latency: plan.outputLatencyFrames,
     close: closer(node, status),
+    get latency() {
+      return playing().latency;
+    },
     get position() {
       return counters[0];
     },
+    get revision() {
+      return revision;
+    },
+    get playing() {
+      return counters[RACK_PLAYING];
+    },
     meters: () => {
-      const out = {};
+      const { layout, peaks } = playing(), out = {};
       let k = 0;
       for (const [id, n] of layout) {
         out[id] = Array.from(peaks.subarray(k, k + n));
@@ -161,10 +187,26 @@ async function liveRack(context, doc, options) {
       return out;
     },
     enqueue: (events) => new Promise((resolve, reject) => {
-      const message = { id: next++, events: baked(events) };
-      waiting.set(message.id, { resolve, reject });
+      const message = { id: ask((r) => r.error === void 0 ? resolve(r.ok) : reject(new RangeError(r.error))), events: baked(events) };
       node.port.postMessage(message);
-    })
+    }),
+    replace: async (replacement, o = {}) => {
+      if (counters[CLOSED]) throw new RangeError("rack: closed");
+      const expected = o.revision ?? revision, p = await compile(replacement, o);
+      const replace = { revision: expected, ...o.frame === void 0 ? {} : { frame: o.frame }, ...o.fade === void 0 ? {} : { fade: o.fade }, events: baked(o.events ?? []), tempo: replacement.tempo ? [...replacement.tempo] : null };
+      const e = entry(p);
+      return new Promise((resolve, reject) => {
+        const id = ask((r) => {
+          if (r.error !== void 0) return reject(new RangeError(r.error));
+          if (!r.ok) return resolve({ ok: false, revision: r.revision });
+          revisions.set(r.revision, e);
+          revision = Math.max(revision, r.revision);
+          resolve({ ok: true, revision: r.revision, frame: r.frame });
+        });
+        const processorOptions2 = { rack: key, id, plan: p, options: replace, meters: e.meters };
+        new AudioWorkletNode(context, RACK_COURIER, { numberOfInputs: 0, numberOfOutputs: 1, processorOptions: processorOptions2 });
+      });
+    }
   };
 }
 
