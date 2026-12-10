@@ -1,7 +1,7 @@
-import { l as load, c as capacitySeconds, r as render } from './offline-Dqgk37bq.js';
+import { l as load, c as capacitySeconds, r as render } from './offline-aYTj2ogD.js';
 import { D as DSP, G as GRAPH_INPUT, a as GRAPH_OUTPUT, R as RACK, b as RACK_COURIER, c as RACK_PLAYING } from './protocol-BsO-_d7a.js';
 import { a as audioRings, c as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, b as CLOSED } from './rings-DeOlI-Em.js';
-import { c as compileRack, m as meterChannels, t as telemetryOf, b as bakeCurve } from './rack-BFuYY15I.js';
+import { c as compileRack, m as meterChannels, t as telemetryOf, b as bakeCurve } from './rack-20wgK1cA.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
 
 const installed = /* @__PURE__ */ new WeakMap();
@@ -125,7 +125,7 @@ const baked = (events) => events.map((e) => e.kind === "curve" && !("table" in e
 async function liveRack(context, doc, options) {
   const compile = (d, o = {}) => {
     const compensate = o.compensate ?? options.compensate;
-    return compileRack(d, { processors: o.processors ?? options.processors, ...compensate === void 0 ? {} : { compensate }, sampleRate: context.sampleRate, maxBlockFrames: 128 });
+    return compileRack(d, { processors: o.processors ?? options.processors, ...compensate === void 0 ? {} : { compensate }, ...options.assets ? { assets: options.assets } : {}, sampleRate: context.sampleRate, maxBlockFrames: 128 });
   };
   const [plan] = await Promise.all([compile(doc), install(context)]);
   const entry = (p) => {

@@ -185,6 +185,12 @@ function createEngine(spec, module, sampleRate, channels, params = {}, capacity)
   for (const [name, value] of Object.entries(params)) engine.set(paramId(spec, name, value), value);
   return engine;
 }
+function sampleCapacity(frames, sampleRate) {
+  const rate = Math.fround(sampleRate);
+  let seconds = Math.fround(frames / rate);
+  if (seconds * rate < frames) seconds = Math.fround(seconds * (1 + 2 ** -23));
+  return seconds;
+}
 function capacitySeconds(spec, capacity) {
   if (!spec.capacity) return 0;
   const seconds = capacity ?? spec.capacity.default;
@@ -244,4 +250,4 @@ async function render(spec, options) {
   return output;
 }
 
-export { Engine as E, MOD_STEP as M, createEngine as a, capacitySeconds as c, fromTurn as f, load as l, modulated as m, render as r, toTurn as t };
+export { Engine as E, MOD_STEP as M, createEngine as a, capacitySeconds as c, fromTurn as f, load as l, modulated as m, render as r, sampleCapacity as s, toTurn as t };

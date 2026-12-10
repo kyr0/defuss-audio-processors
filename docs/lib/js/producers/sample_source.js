@@ -1,9 +1,9 @@
-import { d as defineProcessor } from '../processor-UShfFi47.js';
-import '../offline-Dqgk37bq.js';
+import { s as sampleCapacity } from '../offline-aYTj2ogD.js';
+import { d as defineProcessor } from '../processor-BlZZWqAj.js';
 import '../spec-Bbndk8nJ.js';
 import '../protocol-BsO-_d7a.js';
 import '../rings-DeOlI-Em.js';
-import '../rack-BFuYY15I.js';
+import '../rack-20wgK1cA.js';
 import '../voice-BN2GhCh6.js';
 
 const base = defineProcessor({
@@ -37,10 +37,7 @@ function capacity(options, sampleRate) {
   if (!sample) return options.capacity;
   check(sample);
   if (options.capacity !== void 0) return options.capacity;
-  const frames = sample.channels[0].length, rate = Math.fround(sampleRate);
-  let seconds = Math.fround(frames / rate);
-  if (seconds * rate < frames) seconds = Math.fround(seconds * (1 + 2 ** -23));
-  return seconds;
+  return sampleCapacity(sample.channels[0].length, sampleRate);
 }
 const sampleSource = {
   ...base,

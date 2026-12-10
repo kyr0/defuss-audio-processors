@@ -2,12 +2,15 @@
  * decisions 2026-12-10: racks get their own extension, .drack, and a rack file hosts the module presets its nodes
  * refer to, so a rack with custom settings per module is one file without references to others):
  *
- *     { format: 'defuss-rack', version: 1, name: string, saved: Date, presets: { [id]: RackPreset }, rack: RackDoc }
+ *     { format: 'defuss-rack', version: 1, name: string, saved: Date, presets: { [id]: RackPreset },
+ *       assets: { [id]: RackAsset }, rack: RackDoc }
  *
  * as DSON text (defuss-dson, as the patch editor's .dpatch files): DSON keeps the save date as a Date, and later
  * versions can hold values JSON loses (a baked curve's Float32Array) without a format of their own. A processor node
  * with `preset: id` takes that preset's parameters, under any it sets itself; `rackOf` resolves them into the RackDoc
- * that compileRack and renderRack take. Why presets inside the file rather than references to preset files: a rack is
+ * that compileRack and renderRack take. The file hosts the recordings its nodes play (`sample: id`, A3 assets) the same
+ * way, each versioned by a SHA-256 over its rate, channel count, length and samples, which reading checks, so a file
+ * altered or cut short is refused rather than played; `assets` goes to RackOptions as it is. Why presets inside the file rather than references to preset files: a rack is
  * shared as one file, and a reference to a file that did not travel with it would play a different sound. Why a kind of
  * its own rather than version 2 of .dpatch: a .dpatch holds the patch editor's graph, with its layout and its view
  * settings; a version number tracks how one kind of file changes, not which kind it is.
@@ -17,6 +20,7 @@
  * optional peer of this package, loaded when a rack file is read or written, so the package root stays importable
  * without it.
  * VERIFIED: tests/rack-file.test.ts; make e2e writes, reads and renders a rack file from the packed package. */
+import type { Recording } from './engine.ts';
 import { compileRack, type RackDoc, type RackNode, type RackOptions } from './rack.ts';
 
 export const RACK_FORMAT = 'defuss-rack';
@@ -32,13 +36,34 @@ export interface RackPreset {
   params: Readonly<Record<string, number>>;
 }
 
+/** A recording a rack file hosts: a Recording under a name, with the SHA-256 (hex) of its rate as a float64, its
+ * channel count and length as uint32 and its samples, channel after channel, as float32, little-endian. */
+export interface RackAsset extends Recording {
+  name: string;
+  hash: string;
+}
+
 export interface RackFile {
   format: typeof RACK_FORMAT;
   version: typeof RACK_VERSION;
   name: string;
   saved: Date;
   presets: Readonly<Record<string, RackPreset>>;
+  assets: Readonly<Record<string, RackAsset>>;
   rack: RackDoc;
+}
+
+/** An asset's hash (RackAsset). */
+export async function assetHash(r: Recording): Promise<string> {
+  const frames = r.channels[0]?.length ?? 0, head = new DataView(new ArrayBuffer(16));
+  head.setFloat64(0, r.sampleRate, true);
+  head.setUint32(8, r.channels.length, true);
+  head.setUint32(12, frames, true);
+  const bytes = new Uint8Array(16 + 4 * frames * r.channels.length), view = new DataView(bytes.buffer);
+  bytes.set(new Uint8Array(head.buffer));
+  r.channels.forEach((x, c) => { for (let i = 0; i < frames; i++) view.setFloat32(16 + 4 * (c * frames + i), x[i]!, true); });
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 async function dson(): Promise<{ stringify(v: unknown): string; parse(t: string): unknown }> {
@@ -70,8 +95,24 @@ function checkPresets(presets: unknown): Record<string, RackPreset> {
   return out;
 }
 
-/** The shape of a rack document, and the presets its nodes name; compileRack checks the rest. */
-function checkRack(rack: unknown, presets: Readonly<Record<string, RackPreset>>): RackDoc {
+/** The assets in `assets` (a name, a rate and channels of equal length), each against its hash when `check`. */
+async function checkAssets(assets: unknown, hashes: 'check' | 'compute'): Promise<Record<string, RackAsset>> {
+  if (!obj(assets)) fail('assets is not an object of recordings by id');
+  const out: Record<string, RackAsset> = {};
+  for (const [id, a] of Object.entries(assets as Record<string, unknown>)) {
+    const r = a as Record<string, unknown>, channels = r?.channels as unknown[];
+    if (!id || !obj(a) || !(typeof r.sampleRate === 'number' && r.sampleRate > 0 && Number.isFinite(r.sampleRate)) || !Array.isArray(channels) || !channels.length
+      || !channels.every((x) => x instanceof Float32Array && x.length === (channels[0] as Float32Array).length)) fail(`asset ${id} needs a sample rate and channels (Float32Array) of equal length`);
+    const asset = { name: name(r.name, `asset ${id}`), sampleRate: r.sampleRate as number, channels: channels as Float32Array[] };
+    const hash = await assetHash(asset);
+    if (hashes === 'check' && r.hash !== hash) fail(`asset ${id} does not match its hash: altered or cut short`);
+    out[id] = { ...asset, hash };
+  }
+  return out;
+}
+
+/** The shape of a rack document, and the presets and assets its nodes name; compileRack checks the rest. */
+function checkRack(rack: unknown, presets: Readonly<Record<string, RackPreset>>, assets: Readonly<Record<string, RackAsset>>): RackDoc {
   if (!obj(rack) || !Array.isArray(rack.nodes) || !Array.isArray(rack.audio)) fail('rack needs nodes and audio cables');
   const r = rack as Record<string, unknown>;
   if (r.mod !== undefined && !Array.isArray(r.mod)) fail('rack: mod is not a list of cables');
@@ -79,6 +120,7 @@ function checkRack(rack: unknown, presets: Readonly<Record<string, RackPreset>>)
   for (const n of r.nodes as unknown[]) {
     if (!obj(n) || typeof n.id !== 'string' || typeof n.kind !== 'string') fail('a node needs an id and a kind');
     const node = n as Record<string, unknown>;
+    if (node.sample !== undefined && !assets[node.sample as string]) fail(`node ${node.id}: no asset ${String(node.sample)} in the file`);
     if (node.preset === undefined) continue;
     const p = presets[node.preset as string] ?? fail(`node ${node.id}: no preset ${String(node.preset)} in the file`);
     if (node.kind !== 'processor' || node.processor !== p.processor) fail(`node ${node.id}: preset ${String(node.preset)} is for ${p.processor}`);
@@ -96,16 +138,18 @@ export function rackOf(file: Pick<RackFile, 'presets' | 'rack'>): RackDoc {
   return { ...file.rack, nodes };
 }
 
-/** The DSON text of `rack` saved as `name`, with the presets its nodes name. Refuses a rack whose nodes name a preset
- * it lacks, so a written file always reads. */
-export async function writeRackFile(rackName: string, rack: RackDoc, options: { presets?: Readonly<Record<string, RackPreset>>; saved?: Date } = {}): Promise<string> {
-  const presets = checkPresets(options.presets ?? {});
-  const file: RackFile = { format: RACK_FORMAT, version: RACK_VERSION, name: name(rackName, 'a rack'), saved: options.saved ?? new Date(), presets, rack: checkRack(rack, presets) };
+/** The DSON text of `rack` saved as `name`, with the presets and the recordings (each with a name; the hash is
+ * computed) its nodes name. Refuses a rack whose nodes name a preset or an asset it lacks, so a written file always
+ * reads. */
+export async function writeRackFile(rackName: string, rack: RackDoc, options: { presets?: Readonly<Record<string, RackPreset>>; assets?: Readonly<Record<string, Recording & { name: string }>>; saved?: Date } = {}): Promise<string> {
+  const presets = checkPresets(options.presets ?? {}), assets = await checkAssets(options.assets ?? {}, 'compute');
+  const file: RackFile = { format: RACK_FORMAT, version: RACK_VERSION, name: name(rackName, 'a rack'), saved: options.saved ?? new Date(), presets, assets, rack: checkRack(rack, presets, assets) };
   return (await dson()).stringify(file);
 }
 
 /** The rack file in `text`; throws with the reason for text that is not one: not DSON, another format (a .dpatch is
- * the patch editor's graph), a newer version, a malformed rack or preset, a node naming a preset the file lacks, and,
+ * the patch editor's graph), a newer version, a malformed rack, preset or asset, an asset that does not match its hash,
+ * a node naming a preset or an asset the file lacks or a preset for another processor, and,
  * given `processors`, anything compileRack refuses in the resolved rack. */
 export async function readRackFile(text: string, processors?: RackOptions['processors']): Promise<RackFile> {
   const DSON = await dson();
@@ -118,8 +162,8 @@ export async function readRackFile(text: string, processors?: RackOptions['proce
   if (!Number.isInteger(f.version) || (f.version as number) < 1) fail('no valid version');
   if ((f.version as number) > RACK_VERSION) fail(`version ${f.version} is newer than this version reads (${RACK_VERSION})`);
   const saved = f.saved instanceof Date && !Number.isNaN(f.saved.getTime()) ? f.saved : fail('no save date');
-  const presets = checkPresets(f.presets ?? {});
-  const out: RackFile = { format: RACK_FORMAT, version: RACK_VERSION, name: name(f.name, 'a rack'), saved, presets, rack: checkRack(f.rack, presets) };
-  if (processors) await compileRack(rackOf(out), { sampleRate: 48000, processors });
+  const presets = checkPresets(f.presets ?? {}), assets = await checkAssets(f.assets ?? {}, 'check');
+  const out: RackFile = { format: RACK_FORMAT, version: RACK_VERSION, name: name(f.name, 'a rack'), saved, presets, assets, rack: checkRack(f.rack, presets, assets) };
+  if (processors) await compileRack(rackOf(out), { sampleRate: 48000, processors, assets });
   return out;
 }

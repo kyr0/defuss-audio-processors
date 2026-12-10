@@ -284,6 +284,22 @@ async function rackTelemetry(limiter) {
   return { live: rack.telemetry(), offline: offline.telemetry() };
 }
 
+// A rack whose sample player names a recording (plans/01 A3 assets): live in an OfflineAudioContext it plays what the
+// offline render plays, every sample; the recording reaches the worklet inside the compiled plan.
+async function rackSample(sampleSource) {
+  const frames = 60 * 128, assets = { tone: { sampleRate: 44100, channels: [Float32Array.from({ length: 6000 }, (_, i) => 0.5 * Math.exp(-i / 2000) * Math.sin((2 * Math.PI * 330 * i) / 44100))] } };
+  const doc = { nodes: [{ id: 's', kind: 'processor', processor: 'producers/sample_source', sample: 'tone', params: { loop: 0 } }], audio: [{ from: 's', to: 'output' }] };
+  const processors = { 'producers/sample_source': sampleSource };
+  const [offline] = await renderRack(doc, { sampleRate: SR, processors, assets, frames });
+  const context = new OfflineAudioContext({ numberOfChannels: 2, length: frames, sampleRate: SR });
+  const rack = await liveRack(context, doc, { processors, assets });
+  rack.node.connect(context.destination);
+  const live = (await context.startRendering()).getChannelData(0);
+  let differing = 0;
+  for (let i = 0; i < frames; i++) if (!Object.is(live[i], offline[i])) differing++;
+  return { differing, peak: Math.max(...offline.map(Math.abs)) };
+}
+
 // A set due at frame 192 lands on frame 192 with a cable carrying zeros on its parameter, as without one
 // (plans/01-existing-processors-20261210-bfd26955.md A1: before the fix the cable moved it to frame 0).
 async function cabledSet(context, interpolator) {
@@ -351,6 +367,7 @@ try {
   const rack = await rackPlayback(byName.pitch_shifter);
   const replaced = await rackReplace(byName.pitch_shifter);
   const telemetry = await rackTelemetry(byName.limiter);
+  const rackSampled = await rackSample(byName.sample_source);
   await context.close();
   // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
   const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
@@ -384,7 +401,7 @@ try {
   for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
   const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
   const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, replaced, telemetry, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, replaced, telemetry, rackSampled, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

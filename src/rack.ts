@@ -18,9 +18,9 @@
 
 import { MusicalClock, TempoMap, type ClockCommand, type Span, type TempoSegment } from './clock.ts';
 import { bakeCurve, lookupCurve, type BakedCurve, type Curve } from './curve.ts';
-import { Engine } from './engine.ts';
+import { Engine, type Recording } from './engine.ts';
 import { modulated, MOD_STEP, type ParamRange } from './modulation.ts';
-import { capacitySeconds, load } from './offline.ts';
+import { capacitySeconds, load, sampleCapacity } from './offline.ts';
 import { paramId, RESET, type ProcessorSpec, type TelemetrySpec } from './spec.ts';
 import { MidiControl, type MidiFilter } from './midi/control.ts';
 import { checkSteps, stepSignal, type StepPattern } from './steps.ts';
@@ -37,8 +37,9 @@ const BYPASS_FADE = 0.005;
 export type RackNode =
   /** A processor by its export path ("effects/pitch_shifter"), found in `RackOptions.processors`. `preset` names a
    * preset of a rack file (src/rack-file.ts), whose parameters `rackOf` puts under `params`; compileRack takes only
-   * resolved nodes. */
-  | { id: string; kind: 'processor'; processor: string; params?: Readonly<Record<string, number>>; capacity?: number; bypass?: boolean; sync?: Readonly<Record<string, TempoSync>>; preset?: string }
+   * resolved nodes. `sample` names a recording of `RackOptions.assets` the processor plays (sample_source), loaded
+   * before the first sample; without `capacity` the processor is sized to it. */
+  | { id: string; kind: 'processor'; processor: string; params?: Readonly<Record<string, number>>; capacity?: number; bypass?: boolean; sync?: Readonly<Record<string, TempoSync>>; preset?: string; sample?: string }
   /** Stereo audio times `gain` (linear, -4 to 4, default 1), per sample. A base event glides to its value along a
    * smoothstep over `glide` seconds (0 to 1, default 0.005; 0 steps on the event's frame), so a level change does not click. */
   | { id: string; kind: 'gain'; gain?: number; glide?: number }
@@ -115,6 +116,8 @@ export interface RackOptions {
   maxBlockFrames?: number;
   /** false leaves out the delay compensation (for comparisons): every cable then delays by 0. */
   compensate?: boolean;
+  /** Recordings a processor node names by `sample` (plans/01 A3, assets), by id. */
+  assets?: Readonly<Record<string, Recording>>;
 }
 
 /** A node of a plan: its index is its place in the order. */
@@ -142,6 +145,8 @@ export interface PlanNode {
     sync: [number, number, boolean][];
     /** The readings its core keeps (ProcessorSpec.telemetry). */
     telemetry: TelemetrySpec[];
+    /** The recording it plays, loaded when its engine is built. */
+    sample?: Recording;
   };
   gain?: number;
   /** A gain node's glide, frames. */
@@ -297,9 +302,21 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
   for (const d of order) {
     const { spec, source, ...node } = d;
     if (spec && source?.kind === 'processor') {
+      const sample = source.sample === undefined ? undefined : options.assets?.[source.sample] ?? fail(`node ${source.id}: no asset ${source.sample}`);
+      const module = await load(spec), channels = spec.inputs === 0 ? spec.outputs! : spec.inputs ?? 2;
+      const capacity = capacitySeconds(spec, source.capacity ?? (sample ? sampleCapacity(sample.channels[0]?.length ?? 0, sampleRate) : undefined));
+      // loaded once here, so a sample the processor does not take, or one too long for it, is refused before any
+      // engine plays (a replacement keeps the playing rack)
+      if (sample) {
+        try {
+          new Engine(module, sampleRate, channels, capacity).loadSample(sample);
+        } catch (e) {
+          fail(`node ${source.id}: sample ${source.sample}: ${(e as Error).message}`);
+        }
+      }
       node.processor = {
-        module: await load(spec), channels: spec.inputs === 0 ? spec.outputs! : spec.inputs ?? 2,
-        capacity: capacitySeconds(spec, source.capacity),
+        module, channels, sample,
+        capacity,
         params: Object.entries(source.params ?? {}).map(([name, value]): [number, number] => [paramId(spec, name, value), value]),
         names: spec.params.map((p) => p.name), defaults: spec.params.map((p) => p.default), bypass: !!source.bypass,
         sync: Object.entries(source.sync ?? {}).map(([name, s]): [number, number, boolean] => [paramId(spec, name, 0), s.beats, s.unit === 'Hz']),
@@ -439,6 +456,7 @@ export class PreparedRack {
     if (r) {
       const p = r.node.processor!, engine = new Engine(p.module, this.sampleRate, p.channels, p.capacity);
       for (const [id, value] of p.params) engine.set(id, value);
+      if (p.sample) engine.loadSample(p.sample);
       for (const [param, m] of r.mods) engine.modulate(param, m.range, p.defaults[param]!);
       r.engine = engine;
       const on = p.bypass ? 1 : 0;

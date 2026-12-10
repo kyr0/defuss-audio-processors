@@ -1,4 +1,4 @@
-import { E as Engine, M as MOD_STEP, m as modulated, c as capacitySeconds, l as load } from './offline-Dqgk37bq.js';
+import { E as Engine, M as MOD_STEP, m as modulated, c as capacitySeconds, l as load, s as sampleCapacity } from './offline-aYTj2ogD.js';
 import { R as RESET, p as paramId } from './spec-Bbndk8nJ.js';
 import { B as BEND_RANGE } from './voice-BN2GhCh6.js';
 
@@ -662,10 +662,21 @@ async function compileRack(doc, options) {
   for (const d of order) {
     const { spec, source, ...node } = d;
     if (spec && source?.kind === "processor") {
+      const sample = source.sample === void 0 ? void 0 : options.assets?.[source.sample] ?? fail(`node ${source.id}: no asset ${source.sample}`);
+      const module = await load(spec), channels = spec.inputs === 0 ? spec.outputs : spec.inputs ?? 2;
+      const capacity = capacitySeconds(spec, source.capacity ?? (sample ? sampleCapacity(sample.channels[0]?.length ?? 0, sampleRate) : void 0));
+      if (sample) {
+        try {
+          new Engine(module, sampleRate, channels, capacity).loadSample(sample);
+        } catch (e) {
+          fail(`node ${source.id}: sample ${source.sample}: ${e.message}`);
+        }
+      }
       node.processor = {
-        module: await load(spec),
-        channels: spec.inputs === 0 ? spec.outputs : spec.inputs ?? 2,
-        capacity: capacitySeconds(spec, source.capacity),
+        module,
+        channels,
+        sample,
+        capacity,
         params: Object.entries(source.params ?? {}).map(([name, value]) => [paramId(spec, name, value), value]),
         names: spec.params.map((p) => p.name),
         defaults: spec.params.map((p) => p.default),
@@ -780,6 +791,7 @@ class PreparedRack {
     if (r) {
       const p = r.node.processor, engine = new Engine(p.module, this.sampleRate, p.channels, p.capacity);
       for (const [id, value] of p.params) engine.set(id, value);
+      if (p.sample) engine.loadSample(p.sample);
       for (const [param, m] of r.mods) engine.modulate(param, m.range, p.defaults[param]);
       r.engine = engine;
       const on = p.bypass ? 1 : 0;

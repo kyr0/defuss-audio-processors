@@ -238,7 +238,7 @@ const baked = (events: readonly RackEvent[]): RackEvent[] =>
 export async function liveRack(context: BaseAudioContext, doc: RackDoc, options: Omit<RackOptions, 'sampleRate' | 'maxBlockFrames'> & { events?: readonly RackEvent[] }): Promise<LiveRack> {
   const compile = (d: RackDoc, o: Partial<Pick<RackOptions, 'processors' | 'compensate'>> = {}) => {
     const compensate = o.compensate ?? options.compensate;
-    return compileRack(d, { processors: o.processors ?? options.processors, ...(compensate === undefined ? {} : { compensate }), sampleRate: context.sampleRate, maxBlockFrames: 128 });
+    return compileRack(d, { processors: o.processors ?? options.processors, ...(compensate === undefined ? {} : { compensate }), ...(options.assets ? { assets: options.assets } : {}), sampleRate: context.sampleRate, maxBlockFrames: 128 });
   };
   const [plan] = await Promise.all([compile(doc), install(context)]);
   /** A revision's latency and meter and telemetry memory, laid out by node (meterChannels, telemetryOf). */

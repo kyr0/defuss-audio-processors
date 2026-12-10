@@ -75,6 +75,15 @@ export function createEngine(
   return engine;
 }
 
+/** The smallest float32 number of seconds whose frames, ceil(seconds * sampleRate) in a module, hold `frames`: the
+ * capacity a sample player (sample_source) is created with for a recording of `frames` frames. */
+export function sampleCapacity(frames: number, sampleRate: number): number {
+  const rate = Math.fround(sampleRate);
+  let seconds = Math.fround(frames / rate);
+  if (seconds * rate < frames) seconds = Math.fround(seconds * (1 + 2 ** -23)); // one float32 step up
+  return seconds;
+}
+
 export function capacitySeconds(spec: ProcessorSpec, capacity?: number): number {
   if (!spec.capacity) return 0;
   const seconds = capacity ?? spec.capacity.default;

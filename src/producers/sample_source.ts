@@ -1,5 +1,6 @@
 // VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
 import type { Recording } from '../engine.ts';
+import { sampleCapacity } from '../offline.ts';
 import { defineProcessor, type Processor } from '../processor.ts';
 
 export type { Recording } from '../engine.ts';
@@ -40,10 +41,7 @@ function capacity(options: { sample?: Recording; capacity?: number }, sampleRate
   if (!sample) return options.capacity;
   check(sample);
   if (options.capacity !== undefined) return options.capacity;
-  const frames = sample.channels[0]!.length, rate = Math.fround(sampleRate);
-  let seconds = Math.fround(frames / rate);
-  if (seconds * rate < frames) seconds = Math.fround(seconds * (1 + 2 ** -23)); // one float32 step up
-  return seconds;
+  return sampleCapacity(sample.channels[0]!.length, sampleRate);
 }
 
 /** Sample player ported from Vital, a generator with a stereo output: plays `sample` (a recording as Web Audio gives
