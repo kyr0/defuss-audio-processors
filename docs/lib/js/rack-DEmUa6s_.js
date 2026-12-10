@@ -556,6 +556,7 @@ function stepSignal(p, spans, out, offset) {
 
 const RACK_INPUT = "input", RACK_OUTPUT = "output";
 const GAIN_RANGE = { min: -4, max: 4, scale: { kind: "linear" } };
+const GAIN_GLIDE = 5e-3;
 const BYPASS_FADE = 5e-3;
 const fail = (why) => {
   throw new RangeError(`rack: ${why}`);
@@ -589,7 +590,8 @@ async function compileRack(doc, options) {
       add({ id: node.id, kind: "processor", outs: spec.outputs ?? 2, ins, latency, arrival: 0, spec, source: node });
     } else if (node.kind === "gain") {
       if (!(node.gain === void 0 || Number.isFinite(node.gain) && Math.abs(node.gain) <= 4)) fail(`node ${node.id}: gain outside [-4, 4]`);
-      add({ id: node.id, kind: "gain", outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.gain ?? 1, source: node });
+      if (!(node.glide === void 0 || Number.isFinite(node.glide) && node.glide >= 0 && node.glide <= 1)) fail(`node ${node.id}: glide outside 0 to 1 s`);
+      add({ id: node.id, kind: "gain", outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.gain ?? 1, glide: Math.round((node.glide ?? GAIN_GLIDE) * sampleRate), source: node });
     } else if (node.kind === "curve") {
       const sync = node.sync ?? "project";
       if (sync !== "project" && sync !== "free" && sync !== "oneshot") fail(`node ${node.id}: sync is project, free or oneshot`);
@@ -742,6 +744,9 @@ class PreparedRack {
       mods: /* @__PURE__ */ new Map(),
       base: node.gain ?? 1,
       queue: [],
+      from: node.gain ?? 1,
+      target: node.gain ?? 1,
+      done: 0,
       synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN),
       ...node.kind === "midi" ? { midi: new MidiControl(node.filter) } : {},
       messages: [],
@@ -1008,10 +1013,21 @@ class PreparedRack {
       at = next;
     }
   }
+  /** A gain node: a base event starts a smoothstep glide (3u^2 - 2u^3) from the gain it finds, its first step on the
+   * event's frame and its last exactly on the target; cables add their modulation in the gain's range on top. Why a
+   * smoothstep rather than a linear ramp: on tests/click.ts's measure a linear 5 ms ramp's corners score 4.2, over the
+   * limit of 3, a smoothstep 1.1 (a step 966). */
   runGain(r, frames) {
-    const [left, right] = this.staging, m = r.mods.get(0);
+    const [left, right] = this.staging, m = r.mods.get(0), glide = r.node.glide ?? 0;
     for (let i = 0; i < frames; i++) {
-      while (r.queue.length && r.queue[0].frame <= this.position + i) r.base = r.queue.shift().value;
+      while (r.queue.length && r.queue[0].frame <= this.position + i) {
+        [r.from, r.target, r.done] = [r.base, r.queue.shift().value, 0];
+        if (glide === 0) r.base = r.target;
+      }
+      if (glide > 0 && r.base !== r.target) {
+        const u = ++r.done / glide;
+        r.base = u >= 1 ? r.target : r.from + (r.target - r.from) * u * u * (3 - 2 * u);
+      }
       const g = m ? modulated(m.range, r.base, m.sum[i]) : r.base;
       r.out[0][i] = left[i] * g;
       r.out[1][i] = right[i] * g;

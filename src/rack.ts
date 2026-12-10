@@ -28,14 +28,17 @@ import { checkSteps, stepSignal, type StepPattern } from './steps.ts';
 export const RACK_INPUT = 'input', RACK_OUTPUT = 'output';
 /** A gain node's range. */
 const GAIN_RANGE: ParamRange = { min: -4, max: 4, scale: { kind: 'linear' } };
+/** A gain node's glide to a new base, seconds (plans/01 A7: input gains move over 5 to 10 ms). */
+const GAIN_GLIDE = 0.005;
 /** Bypass crossfade, seconds. */
 const BYPASS_FADE = 0.005;
 
 export type RackNode =
   /** A processor by its export path ("effects/pitch_shifter"), found in `RackOptions.processors`. */
   | { id: string; kind: 'processor'; processor: string; params?: Readonly<Record<string, number>>; capacity?: number; bypass?: boolean; sync?: Readonly<Record<string, TempoSync>> }
-  /** Stereo audio times `gain` (linear, -4 to 4, default 1), per sample. */
-  | { id: string; kind: 'gain'; gain?: number }
+  /** Stereo audio times `gain` (linear, -4 to 4, default 1), per sample. A base event glides to its value along a
+   * smoothstep over `glide` seconds (0 to 1, default 0.005; 0 steps on the event's frame), so a level change does not click. */
+  | { id: string; kind: 'gain'; gain?: number; glide?: number }
   /** A drawn curve played on the rack's clock: a control signal, left (channel 0) and right (channel 1). */
   | { id: string; kind: 'curve'; curve: Curve; sync?: CurveSync }
   /** A step pattern played on the rack's clock: a gate level as a control signal (channel 0). */
@@ -136,6 +139,8 @@ export interface PlanNode {
     sync: [number, number, boolean][];
   };
   gain?: number;
+  /** A gain node's glide, frames. */
+  glide?: number;
   curve?: BakedCurve;
   pattern?: StepPattern;
   filter?: MidiFilter;
@@ -203,7 +208,8 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
       add({ id: node.id, kind: 'processor', outs: spec.outputs ?? 2, ins, latency, arrival: 0, spec, source: node });
     } else if (node.kind === 'gain') {
       if (!(node.gain === undefined || (Number.isFinite(node.gain) && Math.abs(node.gain) <= 4))) fail(`node ${node.id}: gain outside [-4, 4]`);
-      add({ id: node.id, kind: 'gain', outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.gain ?? 1, source: node });
+      if (!(node.glide === undefined || (Number.isFinite(node.glide) && node.glide >= 0 && node.glide <= 1))) fail(`node ${node.id}: glide outside 0 to 1 s`);
+      add({ id: node.id, kind: 'gain', outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.gain ?? 1, glide: Math.round((node.glide ?? GAIN_GLIDE) * sampleRate), source: node });
     } else if (node.kind === 'curve') {
       const sync = node.sync ?? 'project';
       if (sync !== 'project' && sync !== 'free' && sync !== 'oneshot') fail(`node ${node.id}: sync is project, free or oneshot`);
@@ -341,6 +347,10 @@ interface Running {
   engine?: Engine;
   base: number;
   queue: { frame: number; value: number }[];
+  /** A gain node's glide: from where, to where, and the frames done of `glide`. */
+  from: number;
+  target: number;
+  done: number;
   /** The last value set per synced parameter. */
   synced: Float64Array;
   /** A curve node: the curve playing, the swaps queued by frame (fade in frames), and while one fades in, the curve
@@ -383,7 +393,7 @@ export class PreparedRack {
     this.staging = Array.from({ length: 4 }, () => new Float32Array(block));
     this.dry = [new Float32Array(block), new Float32Array(block)];
     this.running = plan.nodes.map((node) => ({
-      node, out: Array.from({ length: node.outs }, () => new Float32Array(block)), audio: [], mods: new Map(), base: node.gain ?? 1, queue: [],
+      node, out: Array.from({ length: node.outs }, () => new Float32Array(block)), audio: [], mods: new Map(), base: node.gain ?? 1, queue: [], from: node.gain ?? 1, target: node.gain ?? 1, done: 0,
       synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN),
       ...(node.kind === 'midi' ? { midi: new MidiControl(node.filter) } : {}), messages: [],
       peaks: new Float32Array(node.kind === 'output' ? 2 : node.outs), phase: 0, fired: false, triggers: [],
@@ -653,10 +663,21 @@ export class PreparedRack {
     }
   }
 
+  /** A gain node: a base event starts a smoothstep glide (3u^2 - 2u^3) from the gain it finds, its first step on the
+   * event's frame and its last exactly on the target; cables add their modulation in the gain's range on top. Why a
+   * smoothstep rather than a linear ramp: on tests/click.ts's measure a linear 5 ms ramp's corners score 4.2, over the
+   * limit of 3, a smoothstep 1.1 (a step 966). */
   private runGain(r: Running, frames: number): void {
-    const [left, right] = this.staging, m = r.mods.get(0);
+    const [left, right] = this.staging, m = r.mods.get(0), glide = r.node.glide ?? 0;
     for (let i = 0; i < frames; i++) {
-      while (r.queue.length && r.queue[0]!.frame <= this.position + i) r.base = r.queue.shift()!.value;
+      while (r.queue.length && r.queue[0]!.frame <= this.position + i) {
+        [r.from, r.target, r.done] = [r.base, r.queue.shift()!.value, 0];
+        if (glide === 0) r.base = r.target;
+      }
+      if (glide > 0 && r.base !== r.target) {
+        const u = ++r.done / glide;
+        r.base = u >= 1 ? r.target : r.from + (r.target - r.from) * u * u * (3 - 2 * u);
+      }
       const g = m ? modulated(m.range, r.base, m.sum[i]!) : r.base;
       r.out[0]![i] = left![i]! * g;
       r.out[1]![i] = right![i]! * g;

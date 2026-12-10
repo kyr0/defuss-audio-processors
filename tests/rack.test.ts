@@ -138,7 +138,7 @@ describe('rack: audio-rate gain', () => {
   test('a base change after a latency lands with its audio', async () => {
     const x = new Float32Array(12000).fill(0.5);
     const [left] = await renderRack({
-      nodes: [{ id: 'pitch', kind: 'processor', processor: 'effects/pitch_shifter', bypass: true }, { id: 'g', kind: 'gain' }],
+      nodes: [{ id: 'pitch', kind: 'processor', processor: 'effects/pitch_shifter', bypass: true }, { id: 'g', kind: 'gain', glide: 0 }],
       audio: [{ from: 'input', to: 'pitch' }, { from: 'pitch', to: 'g' }, { from: 'g', to: 'output' }],
     }, { sampleRate: SR, processors, input: [x, x], events: [{ frame: 5000, kind: 'base', node: 'g', param: 'gain', value: 0 }] });
     expect([left![4999], left![5000]]).toEqual([0.5, 0]);
@@ -158,7 +158,7 @@ describe('rack: kick and bass duck on the clock (scene 1)', () => {
     points: [{ id: 'a', x: 0, y: 0, segment: 'power', power: -3 }, { id: 'b', x: 0.75, y: 1, segment: 'hold' }],
   };
   const doc: RackDoc = {
-    nodes: [{ id: 'bass', kind: 'processor', processor: 'producers/sine', params: { note: 45, level: -6 } }, { id: 'duck', kind: 'curve', curve: duck }, { id: 'g', kind: 'gain', gain: 0.2 }],
+    nodes: [{ id: 'bass', kind: 'processor', processor: 'producers/sine', params: { note: 45, level: -6 } }, { id: 'duck', kind: 'curve', curve: duck }, { id: 'g', kind: 'gain', gain: 0.2, glide: 0 }],
     audio: [{ from: 'input', to: 'output' }, { from: 'bass', to: 'g' }, { from: 'g', to: 'output' }],
     mod: [{ from: 'duck', to: 'g', param: 'gain', amount: 0.8, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
   };
@@ -423,5 +423,38 @@ describe('rack: block splits (plan 01 A9)', () => {
     let seed = 11;
     const fixed = await render(() => 256), random = await render(() => 1 + ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % 256));
     expect(random.every((v, i) => Object.is(v, fixed[i]))).toBe(true);
+  });
+});
+
+describe('rack: gain glides (plan 01 A7)', () => {
+  const level = (glide?: number) => renderRack({ nodes: [{ id: 'g', kind: 'gain', gain: 0.2, ...(glide === undefined ? {} : { glide }) }], audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }] },
+    { sampleRate: SR, processors, input: [new Float32Array(3000).fill(1), new Float32Array(3000).fill(1)], events: [{ frame: 1000, kind: 'base', node: 'g', param: 'gain', value: 1 }] }).then(([l]) => l!);
+  test('a base event glides along a smoothstep over 5 ms by default and ends exactly on its value', async () => {
+    const x = await level(), n = 0.005 * SR;
+    expect(x[999]).toBe(Math.fround(0.2));
+    for (let k = 0; k < n; k++) {
+      const u = (k + 1) / n;
+      expect(Math.abs(x[1000 + k]! - (0.2 + 0.8 * u * u * (3 - 2 * u)))).toBeLessThan(1e-6);
+    }
+    expect(x.subarray(1000 + n - 1).every((v) => v === 1)).toBe(true);
+  });
+
+  test('the glide does not click on a 220 Hz tone where a step does (tests/click.ts measure: below 3)', async () => {
+    const SINE = Float32Array.from({ length: 48000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / SR)), J = 24055;
+    const score = async (glide?: number) => {
+      const [y] = await renderRack({ nodes: [{ id: 'g', kind: 'gain', gain: 0.2, ...(glide === undefined ? {} : { glide }) }], audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }] },
+        { sampleRate: SR, processors, input: [SINE, SINE], events: [{ frame: J, kind: 'base', node: 'g', param: 'gain', value: 1 }] });
+      const d2 = (n: number) => Math.abs(y![n]! - 2 * y![n - 1]! + y![n - 2]!);
+      let steady = 0, jump = 0;
+      for (const [a, b] of [[20000, 24000], [36000, 40000]] as const) for (let n = a; n < b; n++) steady = Math.max(steady, d2(n));
+      for (let n = J; n < J + 0.005 * SR + 64; n++) jump = Math.max(jump, d2(n));
+      return jump / steady;
+    };
+    expect(await score()).toBeLessThan(3);
+    expect(await score(0)).toBeGreaterThan(100);
+  });
+  test('glide 0 steps on the event\'s frame', async () => {
+    const x = await level(0);
+    expect([x[999], x[1000]]).toEqual([Math.fround(0.2), 1]);
   });
 });

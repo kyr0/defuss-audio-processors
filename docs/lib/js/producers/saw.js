@@ -1,8 +1,8 @@
-import { d as defineProcessor } from '../processor-DPKXY9yF.js';
+import { d as defineProcessor } from '../processor-CJACH6v0.js';
 import { O as OSCILLATOR_PARAMS } from '../oscillator-nBJH93TR.js';
 import '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-CLspu0Yq.js';
+import '../rack-DEmUa6s_.js';
 import '../voice-BN2GhCh6.js';
 import '../rings-Beh1ngaQ.js';
 
