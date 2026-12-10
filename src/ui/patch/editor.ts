@@ -16,6 +16,9 @@ import { DEFAULT_INPUT, inputDevices, isDevice, type InputChoice, type Remembere
 import { describeMidi, isMidiDevice, midiInputs, midiOutputs, NO_MIDI, type MidiChoice } from './midi.ts';
 import type { NodeView, PatchEngine } from './engine.ts';
 import { PATCH_EXTENSION, readPatch, writePatch } from './format.ts';
+import { RACK_EXTENSION, writeRackFile } from '../../rack-file.ts';
+import type { ProcessorSpec } from '../../spec.ts';
+import { patchToRack } from './to-rack.ts';
 import {
   cableLabel, diff, heightFor, INPUT, INPUT_PORTS, isParamCable, MIDI_INPUT, MIDI_INPUT_PORTS, MIDI_OUTPUT, MIDI_OUTPUT_PORTS, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, validate,
   type ParamTarget, type PatchDoc, type PatchEdge, type PatchModule, type PatchNode, type PatchPort,
@@ -610,13 +613,29 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
         await refresh();
       })().catch(fail('Could not save it'));
     });
-    files.querySelector('[data-patch-export]')!.addEventListener('click', () => void snapshot().then((d) => {
-      const url = URL.createObjectURL(new Blob([writePatch(title, d)], { type: 'application/json' }));
-      const a = el('a', { href: url, download: `${title.trim().replace(/[^\p{L}\p{N}._-]+/gu, '-') || 'patch'}${PATCH_EXTENSION}` });
+    const download = (text: string, extension: string) => {
+      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      const a = el('a', { href: url, download: `${title.trim().replace(/[^\p{L}\p{N}._-]+/gu, '-') || 'patch'}${extension}` });
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    files.querySelector('[data-patch-export]')!.addEventListener('click', () => void snapshot().then((d) => {
+      download(writePatch(title, d), PATCH_EXTENSION);
       say(`Exported “${title}”.`);
     }).catch(fail('Could not export it')));
+    // the patch as a rack file (.drack, plan 01 A3): its modules' processors from their view files, then patchToRack,
+    // which refuses with the reason what a rack cannot play yet (a recorder, a MIDI cable)
+    files.querySelector('[data-patch-export-rack]')!.addEventListener('click', () => void snapshot().then(async (d) => {
+      const processors: Record<string, { readonly spec: ProcessorSpec }> = {};
+      for (const n of d.nodes) {
+        const m = modules.get(n.type);
+        if (!m || processors[n.type] || ['mix', 'meter', 'analyzer', 'recorder', 'midi-recorder'].includes(m.kind)) continue;
+        const p = (await viewFile(n.type)).processor;
+        if (p) processors[n.type] = p;
+      }
+      download(await writeRackFile(title, patchToRack(d, modules, processors).doc), RACK_EXTENSION);
+      say(`Exported “${title}” as a rack.`);
+    }).catch(fail('Could not export it as a rack')));
     const importer = files.querySelector<HTMLInputElement>('[data-patch-import]')!;
     importer.addEventListener('change', () => {
       const file = importer.files?.[0];

@@ -908,6 +908,12 @@ try {
     await page.click('[data-patch-export]');
     const file = await (await download).path();
     const text = (await Bun.file(file).text());
+    // and as a rack file (.drack, plan 01 A3): the same modules through patchToRack, for headless rendering
+    const rackDownload = page.waitForEvent('download', { timeout: 10_000 });
+    await page.click('[data-patch-export-rack]');
+    const rackFile = await rackDownload, rackText = await Bun.file(await rackFile.path()).text();
+    checks.push(expect('the patch exports as a rack file (.drack) naming its modules\' processors', rackFile.suggestedFilename() === 'E2E-patch.drack' && rackText.includes('defuss-rack') && rackText.includes('filters/svf_filter') && rackText.includes('E2E patch'),
+      JSON.stringify({ name: rackFile.suggestedFilename(), length: rackText.length, rack: rackText.includes('defuss-rack'), svf: rackText.includes('filters/svf_filter') })));
     await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; W.select(el, ['svf']); W.action(el, 'delete'); })()`);
     await page.setInputFiles('[data-patch-import]', file);
     await page.waitForTimeout(500);

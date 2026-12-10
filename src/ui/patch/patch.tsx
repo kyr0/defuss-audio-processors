@@ -65,6 +65,7 @@ export function PatchEditorView({ id, title, hint = 'Play runs the patch on your
         <ul class="dap-patch-list" data-patch-list><li class="dap-patch-empty">None yet.</li></ul>
         <div class="dap-patch-row">
           <button class="btn" data-variant="outline" data-size="sm" type="button" data-patch-export>{icon('download')} Export</button>
+          <button class="btn" data-variant="outline" data-size="sm" type="button" data-patch-export-rack title="Save the patch as a rack file (.drack) to render it headless">{icon('download')} Export rack</button>
           <label class="btn" data-variant="outline" data-size="sm">{icon('upload')} Import<input type="file" accept=".dpatch,.dson,application/json" hidden data-patch-import /></label>
         </div>
       </aside>

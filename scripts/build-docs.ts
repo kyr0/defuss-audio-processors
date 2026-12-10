@@ -60,6 +60,11 @@ const libFiles = copyTree(join(root, 'dist'), join(out, 'lib/js'), (n) => n.ends
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, { import: string }>; version: string };
 // the views are bundled into app.js (uiSource), so the import map holds the modules only
 const imports = Object.fromEntries(Object.entries(pkg.exports).filter(([key]) => !key.startsWith('./ui/')).map(([key, e]) => [`defuss-audio-processors${key.slice(1)}`, `./lib/js/${e.import.slice('./dist/'.length)}`]));
+// defuss-dson by its bare name for the package's rack files (src/rack-file.ts imports it when one is read or written,
+// the patch editor's Export rack): its ESM build, which imports nothing. Without it the import fails in the page.
+mkdirSync(join(out, 'vendor'), { recursive: true });
+cpSync(join(root, 'node_modules/defuss-dson/dist/index.mjs'), join(out, 'vendor/defuss-dson.js'));
+imports['defuss-dson'] = './vendor/defuss-dson.js'; // .js: static servers send .mjs as octet-stream
 
 // defuss-shadcn: the minified core and components, unchanged.
 const shadcn = join(root, 'node_modules/defuss-shadcn/dist/components');
@@ -70,9 +75,10 @@ for (const name of new Set([...SHADCN_CSS.map((n) => file(n, 'css')), ...SHADCN_
   cpSync(join(shadcn, name), join(out, 'vendor/shadcn', name));
 }
 cpSync(join(shadcn, 'NOTICE.txt'), join(out, 'vendor/shadcn/NOTICE.txt'));
-// The licenses of what the page ships: shadcn (with its NOTICE above), the router and lucide in app.js, the fonts, and
+// The licenses of what the page ships: shadcn (with its NOTICE above), the router, defuss-dson and lucide in app.js (and
+// defuss-dson in vendor/), the fonts, and
 // the search worker's packages (search-worker.js; ONNX Runtime Web's WASM it loads from jsDelivr).
-for (const name of ['defuss-shadcn', 'defuss-dom-router', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`), ...SEARCH_PACKAGES]) {
+for (const name of ['defuss-shadcn', 'defuss-dom-router', 'defuss-dson', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`), ...SEARCH_PACKAGES]) {
   mkdirSync(join(out, 'vendor/licenses'), { recursive: true });
   // onnxruntime-web's package carries no license file: site/licenses/ holds its MIT text from microsoft/onnxruntime
   const own = join(root, 'site/licenses', `${name.replace('/', '-')}.txt`), text = statSync(own, { throwIfNoEntry: false }) ? own : join(root, 'node_modules', name, 'LICENSE');
