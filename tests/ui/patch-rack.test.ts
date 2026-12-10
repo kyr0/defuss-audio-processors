@@ -42,14 +42,16 @@ describe('a v1 patch as a rack', () => {
     for (let c = 0; c < 2; c++) expect(same(out[c]!, Float32Array.from(r[c]!, (v, i) => v + s[c]![i]!))).toBe(true);
   });
 
-  test('a parameter cable moves the knob in its scale by its amount, as render with that modulation', async () => {
+  test('a parameter cable moves the knob in its scale by its amount, as render with that modulation one 64-frame step later', async () => {
     const doc = patch([module('lfo', 'modulators/synth_lfo', { params: { frequency: 3, sync: 0 } }), module('lp', 'filters/onepole_filter', { params: { cutoff: 800 } })],
       [audioCable('e1', 'in', 'lp'), audioCable('e2', 'lp', 'out'), paramCable('p1', 'lfo', 'lp', [{ param: 'cutoff', amount: -0.6 }])]);
     const { doc: rack } = patchToRack(doc, modules, processors);
     expect(rack.mod).toEqual([{ from: 'lfo', channel: 0, to: 'lp', param: 'cutoff', amount: -0.6, range: paramRange(onepoleFilter.spec.params[1]!) }]);
     const out = await renderRack(rack, { sampleRate: SR, processors, input });
     const [lfo] = await synthLfo.render({ sampleRate: SR, frames: SR / 2, params: { frequency: 3, sync: 0 } });
-    const signal = Float32Array.from(lfo!, (v) => -0.6 * v);
+    // the rack steps a cable once per 64 frames with the value of the frame before the step; render with the cable's
+    // value at the end of each step, so the same steps come from the signal one step later
+    const signal = Float32Array.from(lfo!, (_, i) => (i >= 64 ? -0.6 * lfo![i - 64]! : 0));
     const want = await onepoleFilter.render({ sampleRate: SR, input, params: { cutoff: 800 }, modulation: { cutoff: { signal, range: paramRange(onepoleFilter.spec.params[1]!) } } });
     for (let c = 0; c < 2; c++) expect(same(out[c]!, want[c]!)).toBe(true);
   });

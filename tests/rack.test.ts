@@ -101,6 +101,16 @@ describe('rack: compile', () => {
     await expect(PreparedRack.prepare(doc, { sampleRate: SR, processors })).rejects.toThrow(RangeError);
   });
 
+  test('a refused cycle is named node by node, the nodes behind it left out', async () => {
+    const doc: RackDoc = {
+      nodes: ['a', 'b', 'c', 'd', 'tail'].map((id) => ({ id, kind: 'gain' as const })),
+      audio: [{ from: 'input', to: 'a' }, { from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'c', to: 'd' }, { from: 'd', to: 'b' }, { from: 'd', to: 'tail' }, { from: 'tail', to: 'output' }],
+    };
+    await expect(PreparedRack.prepare(doc, { sampleRate: SR, processors })).rejects.toThrow('a cycle without delay: b to c to d to b');
+    const viaMod: RackDoc = { nodes: [{ id: 'x', kind: 'gain' }, { id: 'y', kind: 'gain' }], audio: [{ from: 'x', to: 'y' }], mod: [{ from: 'y', to: 'x', param: 'gain', amount: 0.5 }] };
+    await expect(PreparedRack.prepare(viaMod, { sampleRate: SR, processors })).rejects.toThrow('a cycle without delay: x to y to x');
+  });
+
   test('a key arrives with the program: the compressor sees its key on the program frame', async () => {
     // the program passes the limiter (latency L); the key comes straight from the input and is delayed by L to meet it
     const rack = await PreparedRack.prepare({
@@ -263,10 +273,11 @@ describe('rack: a midi node (plan 01 A8)', () => {
     const doc = (note: { note?: number; base?: number }): RackDoc => ({ nodes: [{ id: 'keys', kind: 'midi' }, { id: 'osc', kind: 'processor', processor: 'producers/sine', params: { level: -6, note: note.note ?? note.base ?? 0 } }], audio: [{ from: 'osc', to: 'output' }],
       mod: 'note' in note ? [] : [{ from: 'keys', channel: 1, to: 'osc', param: 'note', amount: 1, range: { min: 0, max: 127, scale: { kind: 'linear' } } }] });
     const [tracked] = await renderRack(doc({ base: 0 }), { sampleRate: SR, processors, frames: 4800, events: [{ frame: 0, kind: 'midi', node: 'keys', data: [0x90, 69, 100] }] });
+    // the cable takes the note from the frame before each 64-frame step: from frame 64 on the sine plays A4, 440 Hz
+    const crossings = (x: Float32Array, from: number) => { let k = 0; for (let i = from + 1; i < x.length; i++) if ((x[i - 1]! < 0) !== (x[i]! < 0)) k++; return k; };
     const [fixed] = await renderRack(doc({ note: 69 }), { sampleRate: SR, processors, frames: 4800 });
-    let worst = 0;
-    for (let i = 64; i < 4800; i++) worst = Math.max(worst, Math.abs(tracked![i]! - fixed![i]!));
-    expect(worst).toBeLessThan(1e-3);
+    expect(Math.abs(crossings(tracked!, 64) - crossings(fixed!, 64))).toBeLessThanOrEqual(1);
+    expect(Math.abs(crossings(tracked!, 64) / 2 / ((4800 - 64) / SR) - 440)).toBeLessThan(10);
   });
 
   test('midi events go to midi nodes only, with bytes 0 to 255', async () => {
@@ -378,5 +389,39 @@ describe('rack: curve edits on a frame (plan 01 A2)', () => {
     expect(() => rack.enqueue([{ frame: 0, kind: 'curve', node: 'g', curve: smooth }])).toThrow('not a curve node');
     const broken = { ...smooth, points: [{ id: 'a', x: 0.5, y: 0, segment: 'line' as const }, { id: 'b', x: 0.2, y: 1, segment: 'line' as const }] };
     expect(() => rack.enqueue([{ frame: 10, kind: 'curve', node: 'c', curve: stairs }, { frame: 20, kind: 'curve', node: 'c', curve: broken }])).toThrow();
+  });
+});
+
+describe('rack: block splits (plan 01 A9)', () => {
+  test('any split from 1 to 256 frames renders the same samples, with a cable on an engine parameter, a synced one, events and a reset', async () => {
+    const doc: RackDoc = {
+      tempo: [{ beat: 0, bpm: 120 }, { beat: 2, bpm: 140, slope: 10 }],
+      nodes: [
+        { id: 'lfo', kind: 'processor', processor: 'modulators/synth_lfo', params: { sync: 0, frequency: 3 } },
+        { id: 'osc', kind: 'processor', processor: 'producers/sine', params: { note: 57, level: -6 } },
+        { id: 'd', kind: 'processor', processor: 'effects/delay_line', sync: { time: { beats: 0.25 } } },
+        { id: 'keys', kind: 'midi' }, { id: 'g', kind: 'gain', gain: 0.2 },
+      ],
+      audio: [{ from: 'osc', to: 'd' }, { from: 'd', to: 'g' }, { from: 'osc', to: 'g' }, { from: 'g', to: 'output' }],
+      mod: [{ from: 'lfo', to: 'osc', param: 'note', amount: 0.1 }, { from: 'keys', to: 'g', param: 'gain', amount: 0.8, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+    };
+    const processors = { 'modulators/synth_lfo': synthLfo, 'producers/sine': sine, 'effects/delay_line': delayLine };
+    const events = [{ frame: 0, kind: 'play' }, { frame: 700, kind: 'midi', node: 'keys', data: [0x90, 60, 100] }, { frame: 9001, kind: 'base', node: 'osc', param: 'level', value: -12 },
+      { frame: 15000, kind: 'reset', node: 'lfo' }, { frame: 20000, kind: 'seek', beat: 1 }, { frame: 26000, kind: 'midi', node: 'keys', data: [0x80, 60, 0] }] as const;
+    const render = async (next: () => number) => {
+      const rack = await PreparedRack.prepare(doc, { sampleRate: SR, processors, maxBlockFrames: 256 });
+      rack.enqueue(events as never);
+      const n = 36000, out = new Float32Array(n), blk = [new Float32Array(256), new Float32Array(256)], none = [new Float32Array(256), new Float32Array(256)];
+      for (let at = 0; at < n;) {
+        const f = Math.min(n - at, next());
+        rack.processInto(none, blk, f);
+        out.set(blk[0]!.subarray(0, f), at);
+        at += f;
+      }
+      return out;
+    };
+    let seed = 11;
+    const fixed = await render(() => 256), random = await render(() => 1 + ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % 256));
+    expect(random.every((v, i) => Object.is(v, fixed[i]))).toBe(true);
   });
 });

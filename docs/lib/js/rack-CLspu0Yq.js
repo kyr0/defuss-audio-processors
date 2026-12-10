@@ -640,10 +640,17 @@ async function compileRack(doc, options) {
     for (const t of after.get(d)) if (degree.set(t, degree.get(t) - 1).get(t) === 0) ready.push(t);
   }
   if (order.length !== drafts.size) {
-    const stuck = new Set([...drafts.values()].filter((d) => !order.includes(d)));
-    const on = (c) => stuck.has(drafts.get(c.from)) && stuck.has(drafts.get(c.to));
-    const cable = doc.audio.find(on) ?? doc.mod?.find(on);
-    fail(`the cable from ${cable?.from} to ${cable?.to} closes a cycle without delay`);
+    const all = [...drafts.values()], stuck = all.filter((d) => !order.includes(d));
+    const path = [];
+    let at = stuck[0];
+    while (!path.includes(at)) {
+      path.push(at);
+      const here = at;
+      at = stuck.find((s) => after.get(s).has(here));
+    }
+    const loop = path.slice(path.indexOf(at)).reverse(), first = loop.reduce((k, d, i) => all.indexOf(d) < all.indexOf(loop[k]) ? i : k, 0);
+    const cycle = [...loop.slice(first), ...loop.slice(0, first), loop[first]].map((d) => d.id);
+    fail(`a cycle without delay: ${cycle.join(" to ")}`);
   }
   for (const d of order) {
     let arrival = 0;
@@ -751,7 +758,7 @@ class PreparedRack {
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to].audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
     for (const cable of plan.mod) {
-      const target = this.running[cable.to], entry = target.mods.get(cable.param) ?? { cables: [], range: cable.range, sum: new Float32Array(block) };
+      const target = this.running[cable.to], entry = target.mods.get(cable.param) ?? { cables: [], range: cable.range, sum: new Float32Array(block), tail: 0 };
       if (JSON.stringify(entry.range) !== JSON.stringify(cable.range)) fail(`node ${target.node.id}: modulation cables on one parameter need one range`);
       entry.cables.push({ cable, delay: new Delay(1, cable.delay, block) });
       target.mods.set(cable.param, entry);
@@ -901,12 +908,18 @@ class PreparedRack {
       r.peaks.fill(0);
     }
   }
+  /** A processor's frames. A cabled or tempo-synced parameter steps once per window of MOD_STEP frames counted from
+   * the rack's frame 0: a cable gives the window its sum at the frame before the window, the tempo its value at the
+   * window's first frame. Why windows on the rack's frames, valued from before the window: both are known when the
+   * window starts, whatever block it starts in, so any block split renders the same samples. */
   runEngine(r, frames, spans) {
-    const engine = r.engine, sync = r.node.processor.sync, step = r.mods.size || sync.length ? MOD_STEP : engine.block, ins = engine.inputs.length;
-    for (let at = 0; at < frames; at += step) {
-      const n = Math.min(step, frames - at, engine.block);
-      if (sync.length) {
-        const frame = this.position + at, span = spans.find((s) => frame < s.frame + s.frames) ?? spans[spans.length - 1];
+    const engine = r.engine, sync = r.node.processor.sync, stepped = r.mods.size > 0 || sync.length > 0, ins = engine.inputs.length;
+    for (let at = 0, n = 0; at < frames; at += n) {
+      const frame = this.position + at, into = frame % MOD_STEP;
+      n = Math.min(stepped ? MOD_STEP - into : engine.block, frames - at, engine.block);
+      if (stepped && into === 0) for (const [param, m] of r.mods) engine.modulation(param, at > 0 ? m.sum[at - 1] : m.tail);
+      if (sync.length && into === 0) {
+        const span = spans.find((s) => frame < s.frame + s.frames) ?? spans[spans.length - 1];
         const bpm = span.tempo.bpmAt(this.clock.beatAt(span, frame));
         sync.forEach(([id, beats, hz], k) => {
           const value = hz ? bpm / (60 * beats) : 60 * beats / bpm;
@@ -914,10 +927,10 @@ class PreparedRack {
         });
       }
       for (let c = 0; c < ins; c++) engine.inputs[c].set(this.staging[c].subarray(at, at + n));
-      for (const [param, m] of r.mods) engine.modulation(param, m.sum[at + n - 1]);
       engine.process(n);
       for (let c = 0; c < r.node.outs; c++) r.out[c].set(engine.outputs[c].subarray(0, n), at);
     }
+    for (const m of r.mods.values()) m.tail = m.sum[frames - 1];
   }
   /** Crossfades a processor's output with its input delayed by its latency, so bypass keeps the timeline. */
   mixBypass(r, frames) {

@@ -275,3 +275,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T04:07:16Z s=7c46fd42 FINDING tests/producers/noise.test.ts:pearson learn=none: lint caught it
 2026-12-10T04:19:58Z s=7c46fd42 FINDING process: test edited during a gate run learn=none: kept the attested tree equal to the verified one
 2026-12-10T04:40:12Z s=7c46fd42 FINDING gate docs attestation learn=none: attestation format
+2026-12-10T05:20:41Z s=7c46fd42 FINDING scripts/rack-bench.mjs learn=none: benchmark under make bench

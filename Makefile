@@ -130,10 +130,12 @@ metrics: wasm ## print each module's Wasm size and per-instance memory
 # built) is present, and the port alone otherwise. scripts/sung-eval.mjs evaluates the sung-note accumulator on Cantoria's
 # single-voice stems when plans/defuss-chord-ranking/data holds them (gitignored, CC BY-NC 4.0) and warns otherwise.
 # scripts/chords-eval.mjs compares the chord ranker with the lab's results on its corpora in the same folder.
-bench: build tmp/yin-direct.wasm ## time every processor, YIN's FFT vs direct difference, the tap detector, the sung-note accumulator, the chord ranker and Basic Pitch under Node (V8) and Bun (JSC) → output/
+bench: build tmp/yin-direct.wasm ## time every processor, a representative rack's render quanta, YIN's FFT vs direct difference, the tap detector, the sung-note accumulator, the chord ranker and Basic Pitch under Node (V8) and Bun (JSC) → output/
 	@mkdir -p output
 	node scripts/bench.mjs output/bench-node.json
 	bun scripts/bench.mjs output/bench-bun.json
+	node scripts/rack-bench.mjs output/rack-bench-node.json
+	bun scripts/rack-bench.mjs output/rack-bench-bun.json
 	node scripts/yin-ab.mjs output/yin-ab-node.json
 	bun scripts/yin-ab.mjs output/yin-ab-bun.json
 	node scripts/tapping-eval.mjs --out=output/tapping-eval-node.json
