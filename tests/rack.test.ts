@@ -9,6 +9,7 @@ import { clipperLatency } from '../src/effects/clipper.ts';
 import { sidechainCompressor, sidechainLatency } from '../src/effects/sidechain_compressor.ts';
 import { sine } from '../src/producers/sine.ts';
 import { delayLine } from '../src/effects/delay_line.ts';
+import { frequencyShifter } from '../src/effects/frequency_shifter.ts';
 import { synthLfo } from '../src/modulators/synth_lfo.ts';
 import { stepLevel, type StepPattern } from '../src/steps.ts';
 import { PreparedRack, renderRack, type RackDoc } from '../src/rack.ts';
@@ -456,5 +457,20 @@ describe('rack: gain glides (plan 01 A7)', () => {
   test('glide 0 steps on the event\'s frame', async () => {
     const x = await level(0);
     expect([x[999], x[1000]]).toEqual([Math.fround(0.2), 1]);
+  });
+});
+
+describe('rack: bypass crossfade (plan 01 A3)', () => {
+  test('switching a processor off does not click (tests/click.ts measure: below 3)', async () => {
+    const x = Float32Array.from({ length: 48000 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 220 * i) / SR)), J = 24055;
+    // the processed tone is 440 Hz, the dry one 220 Hz: the crossfade between them is all the output does
+    const [y] = await renderRack({ nodes: [{ id: 'f', kind: 'processor', processor: 'effects/frequency_shifter', params: { shift: 220 } }], audio: [{ from: 'input', to: 'f' }, { from: 'f', to: 'output' }] },
+      { sampleRate: SR, processors: { 'effects/frequency_shifter': frequencyShifter }, input: [x, x], events: [{ frame: J, kind: 'bypass', node: 'f', on: true }] });
+    const d2 = (n: number) => Math.abs(y![n]! - 2 * y![n - 1]! + y![n - 2]!);
+    let steady = 0, jump = 0;
+    for (const [a, b] of [[20000, 24000], [36000, 40000]] as const) for (let n = a; n < b; n++) steady = Math.max(steady, d2(n));
+    for (let n = J; n < J + 240 + 64; n++) jump = Math.max(jump, d2(n));
+    expect(jump / steady).toBeLessThan(3);
+    expect(y!.subarray(J + 240).every((v, i) => v === x[J + 240 + i])).toBe(true); // then the input, bit for bit
   });
 });

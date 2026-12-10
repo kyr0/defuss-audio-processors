@@ -92,7 +92,7 @@ export interface RackDoc {
 export type RackEvent =
   | { frame: number; kind: 'base'; node: string; param: string; value: number }
   | { frame: number; kind: 'reset'; node: string }
-  /** Bypass on or off: a 5 ms crossfade between the processed audio and the input delayed by the node's latency. */
+  /** Bypass on or off: a 5 ms smoothstep crossfade between the processed audio and the input delayed by the node's latency. */
   | { frame: number; kind: 'bypass'; node: string; on: boolean }
   /** A MIDI message for a midi node, on its frame. A reset of a midi node ends every note held. */
   | { frame: number; kind: 'midi'; node: string; data: readonly number[] }
@@ -583,7 +583,9 @@ export class PreparedRack {
     for (const m of r.mods.values()) m.tail = m.sum[frames - 1]!;
   }
 
-  /** Crossfades a processor's output with its input delayed by its latency, so bypass keeps the timeline. */
+  /** Crossfades a processor's output with its input delayed by its latency, so bypass keeps the timeline, along a 5 ms
+   * smoothstep: on tests/click.ts's measure a linear crossfade from a 440 Hz shift of a 220 Hz tone to the tone scored
+   * 3.49, over the limit of 3. */
   private mixBypass(r: Running, frames: number): void {
     const b = r.bypass!, dry = this.dry, step = 1 / (BYPASS_FADE * this.sampleRate);
     for (const x of dry) x.fill(0, 0, frames);
@@ -592,8 +594,9 @@ export class PreparedRack {
     for (let i = 0; i < frames; i++) {
       while (b.queue.length && b.queue[0]!.frame <= this.position + i) b.target = b.queue.shift()!.on ? 1 : 0;
       if (b.share !== b.target) b.share = b.target > b.share ? Math.min(b.target, b.share + step) : Math.max(b.target, b.share - step);
-      const share = b.share;
-      for (let c = 0; c < r.node.outs; c++) r.out[c]![i] = share === 1 ? dry[c]![i]! : (1 - share) * r.out[c]![i]! + share * dry[c]![i]!;
+      // b.share moves linearly; the mix follows its smoothstep, whose ends have no corner (see runGain)
+      const share = b.share * b.share * (3 - 2 * b.share);
+      for (let c = 0; c < r.node.outs; c++) r.out[c]![i] = b.share === 1 ? dry[c]![i]! : (1 - share) * r.out[c]![i]! + share * dry[c]![i]!;
     }
   }
 
