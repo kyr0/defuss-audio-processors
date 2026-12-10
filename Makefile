@@ -144,10 +144,12 @@ bench: build tmp/yin-direct.wasm ## time every processor, YIN's FFT vs direct di
 	bun scripts/chords-eval.mjs --out=output/chords-eval-bun.json
 	node scripts/basic-pitch-eval.mjs --skip-corpus --out=output/basic-pitch-node.json
 	bun scripts/basic-pitch-eval.mjs --skip-corpus --out=output/basic-pitch-bun.json
+# --timeout: Bun's default of 5 s per test failed the SIMD limiter comparison (0.95 s alone) at 5.6 s while other
+# projects' jobs held the machine at a load average of 41 (2026-12-10); the heavy tests need room on a shared machine.
 test: wasm tmp/yin-direct.wasm ## DSP contracts against their specs, runtime and control-ring behavior
-	bun test ./tests
+	bun test --timeout 60000 ./tests
 coverage: wasm tmp/yin-direct.wasm ## the same tests with Bun line coverage
-	bun test --coverage ./tests
+	bun test --timeout 60000 --coverage ./tests
 lint: ## oxlint (warnings fail) and typecheck; C warnings fail in `make wasm`
 	bun run lint
 e2e: ## pack, install in a clean consumer, render input/ offline, live vs offline in real Chromium, then the docs site's every card → output/

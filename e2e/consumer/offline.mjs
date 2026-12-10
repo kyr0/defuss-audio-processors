@@ -16,6 +16,8 @@ import { combine, sungNotes } from 'defuss-audio-processors/analysis/sung_notes'
 import { detectTaps, kickEvents, quantizeKicks, refineCountIn } from 'defuss-audio-processors/analysis/tapping';
 import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tempo_detect';
 import { resample } from 'defuss-audio-processors/utilities/resampler';
+import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
+import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
 import { clickTrack, processors, sungPhrase } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
@@ -233,6 +235,28 @@ const tempoStreamed = tempoStream.finish();
 if (Math.abs(tempo.bpm - 128) > 0.1 || Math.abs(tempo.beatOffset - 0.25) > 0.015 || tempoStreamed.bpm !== tempo.bpm)
   throw new Error(`tempo: ${JSON.stringify(tempo)}, streamed ${tempoStreamed.bpm}`);
 report.tempo = { bpm: tempo.bpm, beatOffset: tempo.beatOffset, confidence: tempo.confidence, streamed: tempoStreamed.bpm };
+
+// A drawn curve read back from its saved text, baked and played on the musical clock at 120 BPM across a seek, then
+// rendered as a modulation signal (plans/01-existing-processors-20261210-bfd26955.md A2): every frame within the bake's
+// 1e-4 of the curve at its beat, and the render's output the signal at the end of each 64-frame step.
+const saved = JSON.stringify({ format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 1 }, points: [
+  { id: 'a', x: 0, y: 0, segment: 'power', power: 4, smooth: true }, { id: 'b', x: 0.7, y: 1, segment: 'line' }, { id: 'c', x: 0.9, y: 0.2, segment: 'line' }] });
+const curve = checkCurve(JSON.parse(saved)), baked = bakeCurve(curve, 1e-4);
+const clockRun = new MusicalClock(48000, new TempoMap([{ beat: 0, bpm: 120 }]));
+clockRun.schedule({ frame: 0, kind: 'play' });
+clockRun.schedule({ frame: 30000, kind: 'seek', beat: 3.25 });
+const curveOut = new Float32Array(96000);
+let curveError = 0;
+for (let at = 0; at < curveOut.length; at += 128) {
+  const spans = clockRun.advance(128);
+  curveSignal(baked, spans, curveOut.subarray(at), at);
+  for (const s of spans) for (let f = s.frame; f < s.frame + s.frames; f++) curveError = Math.max(curveError, Math.abs(curveOut[f] - evaluateCurve(curve, clockRun.beatAt(s, f))));
+}
+const [moved] = await interpolator.render({ sampleRate: 48000, input: [new Float32Array(96000)], params: { value: 0, time: 0 },
+  modulation: { value: { signal: curveOut, range: { min: 0, max: 1, scale: { kind: 'linear' } } } } });
+const stepped = moved.every((v, n) => v === curveOut[Math.min(curveOut.length, (Math.floor(n / 64) + 1) * 64) - 1]);
+if (!(curveError <= 1e-4 + 1e-7) || !stepped) throw new Error(`curve on the clock: error ${curveError}, render follows the signal: ${stepped}`);
+report.curve = { maxError: curveError, atSeek: curveOut[30000], renderFollowsSignal: stepped };
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

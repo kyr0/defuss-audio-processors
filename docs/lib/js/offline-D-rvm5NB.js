@@ -85,4 +85,4 @@ async function render(spec, options) {
   return output;
 }
 
-export { capacitySeconds as a, createEngine as c, load as l, render as r };
+export { createEngine as a, capacitySeconds as c, load as l, render as r };

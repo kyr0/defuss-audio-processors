@@ -265,3 +265,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/01-existing-processors-20261210-bfd26955.md:9 B09 learn=none: evidence pinned in the page
 2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/audit/reference_checks.py, plans/audit/reference-results.json B01 learn=none: no defect
 2026-12-10T02:34:47Z s=7c46fd42 FINDING ARCH.md:29-30 learn=none: one-off stale doc
+2026-12-10T03:20:19Z s=7c46fd42 FINDING src/clock.ts:wrapFrame learn=none: found by review; a tie needs a constructed tempo to reproduce
+2026-12-10T03:20:19Z s=7c46fd42 FINDING Makefile:test,coverage learn=none: environmental load, fixed in the verb for every heavy test

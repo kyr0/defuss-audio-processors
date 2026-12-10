@@ -352,6 +352,23 @@ const [left, right] = await volumeShaper.render({
 });
 ```
 
+### Musical clock and drawn curves
+
+`MusicalClock` maps the stream frame to project beats for clocked devices: a `TempoMap` of segments in quarter-note beats, each holding its tempo or ramping it linearly in elapsed seconds (`slope`, BPM per second), a `MeterMap` for bars (a 7/8 bar spans 3.5 quarter notes), and commands on frames: `play`, `stop`, `seek`, `loop` and `tempo`. `advance(frames)` returns the spans of the next frames; `grid(span, division)` gives the frames where multiples of `division` beats start, rounded once from absolute time since the latest play, seek, loop wrap or tempo change, so they never drift. A span's `epoch` changes at every play, seek while playing and loop wrap. VERIFIED (`tests/clock.test.ts`): ten minutes at 123.45 BPM keep every sixteenth within half a frame of its analytic time, a loop across a tempo ramp repeats on the same frames every pass, and the grid does not depend on how the stream is split.
+
+A `Curve` is a drawn shape over one cycle as plain data: points with stable ids, each starting a `hold`, `line`, `power` or `cubic` segment to the next, in a unipolar or bipolar domain, one cycle per `rate.beats` or `rate.hz`. A `power` segment is the shipped custom shapes' curve, so the points of `customShape` play the same levels as a curve (VERIFIED: `tests/curve.test.ts` renders volume_shaper within 2e-6 of `evaluateCurve`). Two points on one x are a step. `checkCurve` validates a curve read from a file; `bakeCurve(curve, maxError)` builds tables within `maxError` of the curve, off the audio thread, and `curveSignal` writes a baked curve's values for the clock's spans, following the project through seeks, loops and tempo changes. The values can drive a parameter through `render`'s `modulation`.
+
+```ts
+import { bakeCurve, checkCurve, curveSignal, MusicalClock, TempoMap } from 'defuss-audio-processors';
+
+const curve = checkCurve(JSON.parse(savedText));          // { format: 'defuss-curve', version: 1, points, rate, ... }
+const baked = bakeCurve(curve, 1e-4);
+const clock = new MusicalClock(48000, new TempoMap([{ beat: 0, bpm: 128 }]));
+clock.schedule({ frame: 0, kind: 'play' });
+const signal = new Float32Array(48000);
+for (let at = 0; at < signal.length; at += 128) curveSignal(baked, clock.advance(128), signal.subarray(at), at);
+```
+
 ### Comparing processed and dry signals
 
 An A/B comparison of a dry and a processed signal should judge the processing, not a difference in level. `loudnessMatch` takes the dry signal as its reference and the processed one as its signal, and outputs the processed signal at the dry one's loudness (ITU-R BS.1770-4, over the last `window` seconds), so switching between the two compares the processing, not the level:

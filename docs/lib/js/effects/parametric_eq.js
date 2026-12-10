@@ -1,9 +1,9 @@
-import { d as defineProcessor } from '../processor-CkuKXY3b.js';
-import '../offline-Cso5SrRk.js';
+import { d as defineProcessor } from '../processor-YJFbiifq.js';
+import '../offline-D-rvm5NB.js';
 import '../engine-DzR_yWgX.js';
 import '../spec-Bbndk8nJ.js';
 import '../protocol-96zQJdNa.js';
-import '../rings-Beh1ngaQ.js';
+import '../rings-DeOlI-Em.js';
 
 const FREQUENCIES = [50, 120, 300, 700, 1600, 3600, 8e3, 15e3];
 const PARAMETRIC_EQ_TYPES = ["off", "bell", "lowShelf", "highShelf", "lowCut", "highCut", "notch", "bandPass"];

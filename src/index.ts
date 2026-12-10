@@ -7,6 +7,10 @@ export { graphInput, graphOutput, install, type Bridge, type Live, type LiveOpti
 export { createEngine, load, render, type Modulation, type RenderOptions } from './offline.ts';
 export { fromTurn, MOD_STEP, modulated, toTurn, type ParamRange, type Scale } from './modulation.ts';
 export { defineProcessor, type Processor } from './processor.ts';
+// Musical time and editable curves (plans/01-existing-processors-20261210-bfd26955.md A2): pure, so a DAW can clock
+// devices and play drawn curves on its transport.
+export { MeterMap, MusicalClock, TempoMap, type ClockCommand, type GridPoint, type Loop, type MeterChange, type Span, type TempoSegment } from './clock.ts';
+export { bakeCurve, checkCurve, curveSignal, evaluateCurve, lookupCurve, type BakedCurve, type Curve, type CurvePoint, type CurveSegment, type Handle } from './curve.ts';
 export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */
 export { RingBuffer } from 'ringbuf.js';

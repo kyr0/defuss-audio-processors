@@ -1,0 +1,127 @@
+/** The editable curve (plans/01-existing-processors-20261210-bfd26955.md A2, "Curve document" and "Release checks"):
+ * its evaluator against the segment formulas and the shipped volume_shaper, its baked tables against the evaluator,
+ * and its playback on the musical clock across a seek, a tempo change and a loop. */
+import { describe, expect, test } from 'bun:test';
+import { MusicalClock, TempoMap } from '../src/clock.ts';
+import { bakeCurve, checkCurve, curveSignal, evaluateCurve, lookupCurve, type Curve, type CurvePoint } from '../src/curve.ts';
+import { customShape, volumeShaper } from '../src/effects/volume_shaper.ts';
+
+const SR = 48000;
+const curve = (points: CurvePoint[], rest: Partial<Curve> = {}): Curve =>
+  ({ format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 1 }, points, ...rest });
+const pt = (id: string, x: number, y: number, rest: Partial<CurvePoint> = {}): CurvePoint => ({ id, x, y, segment: 'line', ...rest });
+
+describe('evaluateCurve', () => {
+  test('lines, holds and the wrap segment from the last point to the first', () => {
+    const c = curve([pt('a', 0.25, 0), pt('b', 0.5, 1, { segment: 'hold' }), pt('c', 0.75, 0.5)]);
+    expect(evaluateCurve(c, 0.375)).toBe(0.5);
+    expect(evaluateCurve(c, 0.6)).toBe(1);
+    // from c (0.75, 0.5) across the cycle's end to a (1.25, 0): halfway at phase 0
+    expect(evaluateCurve(c, 0)).toBeCloseTo(0.25, 15);
+    expect(evaluateCurve(c, 1.375)).toBe(evaluateCurve(c, 0.375));
+  });
+
+  test('two points on one x are a step whose own phase takes the later value', () => {
+    const c = curve([pt('a', 0, 1), pt('b', 0.5, 1), pt('c', 0.5, 0), pt('d', 1, 0)]);
+    expect(evaluateCurve(c, 0.5 - 1e-12)).toBe(1);
+    expect(evaluateCurve(c, 0.5)).toBe(0);
+    expect(evaluateCurve(c, 0)).toBe(1);
+  });
+
+  test('a power segment bends t by expm1(p t) / expm1(p), after a half-sine ease when smooth', () => {
+    const c = curve([pt('a', 0, 0, { segment: 'power', power: 3 }), pt('b', 0.5, 1, { segment: 'power', power: -2, smooth: true })]);
+    expect(evaluateCurve(c, 0.25)).toBeCloseTo(Math.expm1(1.5) / Math.expm1(3), 14);
+    const h = (1 - Math.cos(Math.PI * 0.5)) / 2;
+    expect(evaluateCurve(c, 0.75)).toBeCloseTo(1 - Math.expm1(-2 * h) / Math.expm1(-2), 14);
+  });
+
+  test('a cubic segment solves its x for the phase and returns its y', () => {
+    // handles relative to their points: (0, 0) out to (0.4, 0); (end - 0.1, 1) in to (end, 1)
+    const end = 0.999999;
+    const c = curve([pt('a', 0, 0, { segment: 'cubic', out: { x: 0.4, y: 0 } }), pt('b', end, 1, { in: { x: -0.1, y: 0 } })]);
+    for (const u of [0.1, 0.37, 0.5, 0.9]) {
+      const x = 3 * (1 - u) ** 2 * u * 0.4 + 3 * (1 - u) * u * u * (end - 0.1) + u ** 3 * end;
+      const y = 3 * (1 - u) * u * u + u ** 3;
+      expect(evaluateCurve(c, x)).toBeCloseTo(y, 12);
+    }
+  });
+
+  test('round-trips a v1 power curve: the shipped volume_shaper plays the same levels', async () => {
+    for (const smooth of [false, true]) {
+      const shape = [{ x: 0.1, y: 0.2, power: 3 }, { x: 0.5, y: 0.9, power: -4 }, { x: 0.8, y: 0.4, power: 0 }];
+      const c = curve(shape.map((p, i) => pt(`p${i}`, p.x, p.y, { segment: 'power', power: p.power, smooth })));
+      // 120 BPM, division 1/16: a cycle of exactly 6,000 samples; depth 1 plays the level itself on a DC input
+      const [out] = await volumeShaper.render({
+        sampleRate: SR, input: [new Float32Array(12000).fill(1)],
+        params: { bpm: 120, division: 0, depth: 1 }, events: customShape(shape, 0, smooth),
+      });
+      let worst = 0;
+      for (let n = 0; n < 12000; n++) worst = Math.max(worst, Math.abs(out![n]! - evaluateCurve(c, (n % 6000) / 6000)));
+      expect(worst).toBeLessThan(2e-6);
+    }
+  });
+});
+
+describe('checkCurve', () => {
+  const bad: [string, Curve][] = [
+    ['unordered points', curve([pt('a', 0.5, 0), pt('b', 0.25, 1)])],
+    ['three points on one x', curve([pt('a', 0.5, 0), pt('b', 0.5, 1), pt('c', 0.5, 0)])],
+    ['a value outside the domain', curve([pt('a', 0, 1.5)])],
+    ['a duplicate id', curve([pt('a', 0, 0), pt('a', 0.5, 1)])],
+    ['a power beyond 20', curve([pt('a', 0, 0, { segment: 'power', power: 21 })])],
+    ['a handle that turns back in x', curve([pt('a', 0, 0, { segment: 'cubic', out: { x: 0.6, y: 0 } }), pt('b', 0.5, 1, { in: { x: 0, y: 0 } })])],
+    ['no points', curve([])],
+    ['a rate of 0 beats', curve([pt('a', 0, 0)], { rate: { beats: 0 } })],
+  ];
+  for (const [name, c] of bad) test(`rejects ${name}`, () => expect(() => checkCurve(c)).toThrow(RangeError));
+
+  test('a bipolar curve takes values down to -1, and a saved curve reads back equal', () => {
+    const c = curve([pt('a', 0, -1, { segment: 'cubic' }), pt('b', 0.5, 1)], { domain: 'bipolar', phase: 0.25 });
+    expect(checkCurve(JSON.parse(JSON.stringify(c)))).toEqual(c);
+  });
+});
+
+describe('bakeCurve', () => {
+  const c = curve([
+    pt('a', 0, 0, { segment: 'power', power: 6, smooth: true }), pt('b', 0.3, 1, { segment: 'cubic', out: { x: 0.05, y: 0.4 } }),
+    pt('c', 0.6, 0.2, { in: { x: -0.2, y: -0.3 } }), pt('d', 0.8, 0.7, { segment: 'hold' }), pt('e', 0.8, 0.1, { segment: 'power', power: -9 }),
+  ]);
+
+  for (const maxError of [1e-3, 1e-5]) {
+    test(`tables stay within ${maxError} of the evaluator, and steps stay exact`, () => {
+      const baked = bakeCurve(c, maxError);
+      let worst = 0;
+      for (let i = 0; i < 100000; i++) worst = Math.max(worst, Math.abs(lookupCurve(baked, i / 100000) - evaluateCurve(c, i / 100000)));
+      expect(worst).toBeLessThanOrEqual(maxError);
+      expect(lookupCurve(baked, 0.8 - 1e-9)).toBeCloseTo(0.7, 6);
+      expect(lookupCurve(baked, 0.8)).toBe(Math.fround(0.1));
+    });
+  }
+
+  test('reports a curve the budget cannot hold', () => {
+    expect(() => bakeCurve(c, 1e-9, 256)).toThrow(RangeError);
+  });
+});
+
+describe('curveSignal', () => {
+  test('plays on the clock at its phase across a seek, a tempo change and a loop', () => {
+    const c = curve([pt('a', 0, 0, { segment: 'power', power: 4 }), pt('b', 0.7, 1), pt('c', 0.9, 0.3)], { rate: { beats: 2 }, phase: 0.1 });
+    const baked = bakeCurve(c, 1e-4);
+    const clock = new MusicalClock(SR, new TempoMap([{ beat: 0, bpm: 128 }]));
+    clock.schedule({ frame: 0, kind: 'play' });
+    clock.schedule({ frame: 20000, kind: 'seek', beat: 7.3 });
+    clock.schedule({ frame: 50000, kind: 'tempo', tempo: new TempoMap([{ beat: 0, bpm: 90, slope: 1 }]) });
+    clock.schedule({ frame: 60000, kind: 'loop', loop: { start: 9, end: 11.5 } });
+    const frames = 4 * SR, signal = new Float32Array(frames), reference = new Float64Array(frames);
+    for (let at = 0; at < frames; at += 300) {
+      const spans = clock.advance(Math.min(300, frames - at));
+      curveSignal(baked, spans, signal.subarray(at), at);
+      for (const s of spans) for (let f = s.frame; f < s.frame + s.frames; f++) reference[f] = evaluateCurve(c, clock.beatAt(s, f) / 2 + 0.1);
+    }
+    let worst = 0;
+    for (let f = 0; f < frames; f++) worst = Math.max(worst, Math.abs(signal[f]! - reference[f]!));
+    expect(worst).toBeLessThanOrEqual(1e-4 + 1e-7);
+    // the seek lands on its frame: beat 7.3 is phase 0.75 of the 2-beat cycle, plus 0.1
+    expect(signal[20000]).toBeCloseTo(evaluateCurve(c, 0.75), 4);
+  });
+});

@@ -1,9 +1,9 @@
-import { d as defineProcessor } from '../processor-CkuKXY3b.js';
-import '../offline-Cso5SrRk.js';
+import { d as defineProcessor } from '../processor-YJFbiifq.js';
+import '../offline-D-rvm5NB.js';
 import '../engine-DzR_yWgX.js';
 import '../spec-Bbndk8nJ.js';
 import '../protocol-96zQJdNa.js';
-import '../rings-Beh1ngaQ.js';
+import '../rings-DeOlI-Em.js';
 
 const band = (name, modes, cutoff, resonance) => [
   { name: `${name}Mode`, default: 0, min: 0, max: 1, values: modes },
