@@ -1,6 +1,6 @@
 {
   "name": "defuss-audio-processors",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Single-purpose audio processors in C compiled to Wasm: offline rendering and AudioWorklets wired by ringbuf.js rings, plus a SIMD FFT and a YIN pitch detector",
   "type": "module",
   "license": "GPL-3.0-or-later",
