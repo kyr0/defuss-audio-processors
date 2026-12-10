@@ -285,3 +285,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T15:28:10Z s=7c46fd42 FINDING c/effects/gate.h, c/effects/limiter.h (fminf) learn=none: a disproved hypothesis; the measurement is in c/effects/ARCH.md
 2026-12-10T15:28:10Z s=7c46fd42 FINDING src/spec.ts TelemetrySpec.fold learn=none: YAGNI removal; nothing to guard
 2026-12-10T15:28:10Z s=7c46fd42 FINDING src/rack.ts PreparedRack.telemetry learn=none: documented behavior
+2026-12-10T15:39:34Z s=a6e635fa FINDING review scope: Makefile, c/effects/ARCH.md, c/effects/gate.h, c/effects/limiter.h, e2e/consumer/page.mjs, src/effects/gate.ts, src/effects/limiter.ts, src/engine.ts, src/live.ts, src/protocol.ts, src/rack.ts, src/spec.ts, src/worklet.ts, tests/runtime.test.ts, tests/telemetry.test.ts, wasm/abi.h, wasm/effects/gate.c, wasm/effects/limiter.c, docs/* (regenerated) learn=none: shared working tree, not a code defect

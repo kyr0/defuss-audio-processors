@@ -3,7 +3,7 @@
  * AudioWorklet processors it started. VERIFIED: the package's processors (src/worklet.ts) return true from every
  * process() call, so a live node runs until its context closes; one shared context would keep every node a visitor
  * ever started. */
-import { encodeWav as wavBytes, graphInput, RingReader } from 'defuss-audio-processors';
+import { decodeWav as decode, encodeWav as wavBytes, graphInput, RingReader } from 'defuss-audio-processors';
 
 export { RingReader };
 
@@ -17,27 +17,8 @@ export interface Recording {
   channels: Float32Array[];
 }
 
-/** Decodes a 16-bit PCM WAV, the format of docs/audio/*.wav. */
-export function decodeWav(bytes: Uint8Array): Recording {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('not a RIFF/WAVE file');
-  let format: { channels: number; sampleRate: number; bits: number; type: number } | undefined;
-  for (let at = 12; at + 8 <= bytes.length; ) {
-    const size = view.getUint32(at + 4, true);
-    if (tag(at) === 'fmt ') format = { type: view.getUint16(at + 8, true), channels: view.getUint16(at + 10, true), sampleRate: view.getUint32(at + 12, true), bits: view.getUint16(at + 22, true) };
-    if (tag(at) === 'data') {
-      if (!format || format.type !== 1 || format.bits !== 16) throw new Error('only 16-bit PCM WAV is supported');
-      const frames = size / (2 * format.channels);
-      const channels = Array.from({ length: format.channels }, () => new Float32Array(frames));
-      for (let i = 0; i < frames; i++)
-        for (let c = 0; c < format.channels; c++) channels[c]![i] = view.getInt16(at + 8 + 2 * (i * format.channels + c), true) / 32768;
-      return { sampleRate: format.sampleRate, channels };
-    }
-    at += 8 + size + (size & 1);
-  }
-  throw new Error('no data chunk');
-}
+/** Decodes a WAV (the package's decoder; docs/audio/*.wav are 16-bit PCM). */
+export const decodeWav = (bytes: Uint8Array): Recording => decode(bytes) as Recording; // fresh arrays, so mutable
 
 /** Encodes channels as a 32-bit float WAV, for the download of a render (the package's encoder, the recorders'). */
 export const encodeWav = (sampleRate: number, channels: readonly Float32Array[]): Blob => new Blob([wavBytes(sampleRate, channels) as BlobPart], { type: 'audio/wav' });

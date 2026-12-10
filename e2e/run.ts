@@ -1,9 +1,9 @@
 // e2e: build and pack the library, install the tarball in a clean consumer, render input/e2e.wav offline in Node and
 // transcribe the taps of input/tap-example.wav and the notes of a synthesized sung phrase, rank the chord of
-// input/c-major.wav, type-check a consumer against the declarations, then run every
-// processor live in Chromium against its offline render, play a graph → rings → processor → rings → graph chain,
-// round-trip the FFT and detect the example's taps, the phrase's notes, the guitar take's chord and key and a click
-// track's tempo in the page. Results go to output/.
+// input/c-major.wav, run examples/drum-enhance.mjs in Node and Bun on the taps and check the WAV file API, type-check
+// a consumer against the declarations, then run every processor live in Chromium against its offline render, play a
+// graph → rings → processor → rings → graph chain, round-trip the FFT and detect the example's taps, the phrase's
+// notes, the guitar take's chord and key and a click track's tempo in the page. Results go to output/.
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -47,6 +47,19 @@ writeFileSync(page, readFileSync(page, 'utf8').replace('IMPORT_MAP', JSON.string
 
 const offline = JSON.parse(run(['node', 'offline.mjs', join(root, 'input/e2e.wav'), output], consumer).trim());
 log('offline renders', { processors: Object.keys(offline).length });
+// examples/drum-enhance.mjs from the installed package, in Node and in Bun, on the mono 24 kHz drum taps; then the
+// WAV file API (readWav, writeWav, decodeWav, encodeWav) against the consumer's own decoder and the example's output
+cpSync(join(root, 'examples/drum-enhance.mjs'), join(consumer, 'drum-enhance.mjs'));
+const enhanced = ['node', 'bun'].map((runtime) => {
+  const to = join(output, `drum-enhance-${runtime}.wav`);
+  run([runtime, 'drum-enhance.mjs', join(root, 'input/tap-example.wav'), to], consumer);
+  return to;
+});
+const files = JSON.parse(run(['node', 'files.mjs', join(root, 'input/tap-example.wav'), ...enhanced, output], consumer).trim());
+const ex = files.example;
+if (!(files.readWav && files.roundTrip && ex.channels === 2 && ex.frames === ex.inputFrames && ex.sampleRate === ex.inputRate && ex.finite && ex.rms > 1e-4 && ex.nodeIsBun))
+  throw new Error(`WAV files or examples/drum-enhance.mjs: ${JSON.stringify(files)}`);
+log('example and WAV files', { frames: ex.frames, rms: ex.rms.toFixed(4), nodeIsBun: ex.nodeIsBun });
 run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUncheckedIndexedAccess', '--module', 'NodeNext',
   '--target', 'ES2022', '--lib', 'ES2022,DOM', '--skipLibCheck', 'false', 'check.ts'], consumer);
 log('consumer typecheck passed');

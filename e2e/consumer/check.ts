@@ -1,6 +1,6 @@
 // Type-level use of the published declarations (compiled with tsc --noEmit, never run).
 // VERIFIED: make e2e compiles it with tsc --strict against the packed tarball.
-import { graphInput, graphOutput, RingBuffer, type Live, type ParamEvent, type Recording, type ResetEvent } from 'defuss-audio-processors';
+import { decodeWav, encodeWav, graphInput, graphOutput, readWav, RingBuffer, writeWav, type Live, type ParamEvent, type Recording, type ResetEvent } from 'defuss-audio-processors';
 import { plate } from 'defuss-audio-processors/effects/plate';
 import { render as renderSvf, spec } from 'defuss-audio-processors/filters/trapezoidal_svf';
 import { create, type FFT } from 'defuss-audio-processors/analysis/fft';
@@ -86,4 +86,12 @@ export async function notes(window: Float32Array, slice: Float32Array): Promise<
   const roll = await noteActivations(window);
   if (roll.length !== FRAMES * NOTES) throw new Error('unexpected roll');
   return { roll, mean: await sliceActivation(slice), model: await basicPitch.create() };
+}
+
+// WAV files on disk in Node and Bun: read, decode and write with the package's own codec.
+export async function wavFiles(path: string): Promise<Recording> {
+  const take: Recording = await readWav(path);
+  const bytes: Uint8Array = encodeWav(take.sampleRate, take.channels);
+  await writeWav(`${path}.copy.wav`, take.sampleRate, take.channels);
+  return decodeWav(bytes);
 }

@@ -154,6 +154,31 @@ Events on one frame apply in the order you list them, so a reset listed after a 
 
 `ramp(param, from, to, startFrame, frames, step)` builds the events of a linear parameter ramp, one step every `step` frames (default 32). For streaming or custom loops, `createEngine(spec, await processor.load(), sampleRate, channels)` returns the `Engine` that `render` uses: fill `engine.inputs`, call `engine.process(frames)` with at most `engine.block` frames, read `engine.outputs`. `engine.modulate(id, range, initial)` starts a modulation (null ends it) and `engine.modulation(id, amount)` moves the parameter from its set value until the next call.
 
+### WAV files in Node and Bun
+
+`readWav(path)` reads a WAV file into `{ sampleRate, channels }`, and `writeWav(path, sampleRate, channels)` writes channels as 32-bit floats, so a file on disk goes through a processor or a rack and back. This rack saturates a stereo drum loop, then compresses it:
+
+```js
+import { readWav, renderRack, writeWav } from 'defuss-audio-processors';
+import { adaaSaturate } from 'defuss-audio-processors/effects/adaa_saturate';
+import { sidechainCompressor } from 'defuss-audio-processors/effects/sidechain_compressor';
+
+const { sampleRate, channels } = await readWav('drums.wav'); // a rack takes two channels
+const output = await renderRack({
+  nodes: [
+    { id: 'sat', kind: 'processor', processor: 'effects/adaa_saturate', params: { drive: 9, output: -6, mix: 0.3 } },
+    // source 1 (internal): the compressor hears the audio itself instead of a key
+    { id: 'comp', kind: 'processor', processor: 'effects/sidechain_compressor', params: { source: 1, threshold: -18, ratio: 3, attack: 0.01, makeup: 3 } },
+  ],
+  audio: [{ from: 'input', to: 'sat' }, { from: 'sat', to: 'comp' }, { from: 'comp', to: 'output' }],
+}, { sampleRate, input: channels, processors: { 'effects/adaa_saturate': adaaSaturate, 'effects/sidechain_compressor': sidechainCompressor } });
+await writeWav('drums-enhanced.wav', sampleRate, output);
+```
+
+[`examples/drum-enhance.mjs`](examples/drum-enhance.mjs) is this chain as a script that also takes mono files: run `make build` once, then `node examples/drum-enhance.mjs in.wav out.wav` or the same with `bun`. VERIFIED (`make e2e`): run from the packed package on a mono 16-bit drum recording at 24 kHz, Node and Bun write the same samples, in stereo, as many frames as the input holds.
+
+`decodeWav(bytes)` and `encodeWav(sampleRate, channels)` are the codec under them, for browsers too. The decoder reads integer PCM of 8, 16, 24 or 32 bits and 32- or 64-bit floats, in plain or WAVE_FORMAT_EXTENSIBLE headers; integers scale so the most negative sample reads -1, and floats keep values above 1. `readWav` and `writeWav` need Node 22.3 or later, or Bun, and `writeWav` does not create folders. VERIFIED: `tests/recorders/wav.test.ts` and `tests/files.test.ts`.
+
 ### Generators
 
 Every modulator but envelope_follower, which reads a stereo input, is a generator, and so are sample_source, noise, legato_filter and portamento_slope: they take no input, so `render` takes a number of `frames` instead. A trigger is a parameter event, such as a `gate` of 1 for a note-on and 0 for a note-off:

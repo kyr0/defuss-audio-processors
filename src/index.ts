@@ -22,7 +22,9 @@ export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSp
 export { PcmStore } from './recorders/pcm.ts';
 export { MidiStore, type MidiMessage, type MidiNote } from './recorders/midi.ts';
 export { readSmf, writeSmf, PPQ, TICKS_PER_SECOND } from './recorders/smf.ts';
-export { encodeWav } from './recorders/wav.ts';
+export { decodeWav, encodeWav } from './recorders/wav.ts';
+// WAV files on disk in Node and Bun; the root stays importable in browsers (src/files.ts)
+export { readWav, writeWav } from './files.ts';
 export { nextPass, passFrom, positionIn, span, startAt, type Pass, type Playback } from './recorders/passes.ts';
 export { Transport, type Piece } from './recorders/transport.ts';
 // MIDI into modules and the MIDI transformer (plans/2026-12-09_22-58_midi-producers-transformer.md): pure, so an app

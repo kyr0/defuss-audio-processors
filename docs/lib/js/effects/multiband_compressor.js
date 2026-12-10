@@ -1,9 +1,9 @@
-import { d as defineProcessor } from '../processor-DjTa4kUr.js';
-import '../offline-BMOTut6P.js';
+import { d as defineProcessor } from '../processor-xUGoLVik.js';
+import '../offline-Dqgk37bq.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-n46v95C5.js';
+import '../rack-bSGUKsoI.js';
 import '../voice-BN2GhCh6.js';
-import '../rings-Beh1ngaQ.js';
+import '../rings-DeOlI-Em.js';
 
 const ratio = (band, kind, value) => ({ name: `${band}${kind}Ratio`, default: value, min: kind === "Upper" ? 0 : -1, max: 1 });
 const threshold = (band, kind, value) => ({ name: `${band}${kind}Threshold`, default: value, min: -100, max: 12, unit: "dB" });

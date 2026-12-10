@@ -134,6 +134,7 @@ class PcmStore {
 
 function encodeWav(sampleRate, channels) {
   const frames = channels[0]?.length ?? 0, data = frames * channels.length * 4;
+  if (channels.some((c) => c.length !== frames)) throw new RangeError("encodeWav: channels need equal lengths");
   const bytes = new Uint8Array(44 + data), out = new DataView(bytes.buffer);
   const put = (at, s) => [...s].forEach((ch, i) => out.setUint8(at + i, ch.charCodeAt(0)));
   put(0, "RIFF");
@@ -152,5 +153,41 @@ function encodeWav(sampleRate, channels) {
   for (let i = 0; i < frames; i++) channels.forEach((c, k) => out.setFloat32(44 + 4 * (i * channels.length + k), c[i], true));
   return bytes;
 }
+const PCM = 1, FLOAT = 3, EXTENSIBLE = 65534;
+function sampleReader(type, bits) {
+  if (type === PCM && bits === 8) return (v, at) => (v.getUint8(at) - 128) / 128;
+  if (type === PCM && bits === 16) return (v, at) => v.getInt16(at, true) / 32768;
+  if (type === PCM && bits === 24) return (v, at) => (v.getUint8(at) | v.getUint8(at + 1) << 8 | v.getInt8(at + 2) << 16) / 8388608;
+  if (type === PCM && bits === 32) return (v, at) => v.getInt32(at, true) / 2147483648;
+  if (type === FLOAT && bits === 32) return (v, at) => v.getFloat32(at, true);
+  if (type === FLOAT && bits === 64) return (v, at) => v.getFloat64(at, true);
+  return void 0;
+}
+function decodeWav(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.length < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("decodeWav: not a RIFF/WAVE file");
+  let format;
+  for (let at = 12; at + 8 <= bytes.length; ) {
+    const id = tag(at), body = at + 8, size = Math.min(view.getUint32(at + 4, true), bytes.length - body);
+    if (id === "fmt ") {
+      if (size < 16) throw new Error("decodeWav: fmt chunk shorter than 16 bytes");
+      const tagged = view.getUint16(body, true);
+      const type = tagged === EXTENSIBLE && size >= 26 ? view.getUint16(body + 24, true) : tagged;
+      format = { type, channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) };
+    } else if (id === "data") {
+      if (!format) throw new Error("decodeWav: data chunk before the fmt chunk");
+      const { type, channels: count, sampleRate, bits } = format, read = sampleReader(type, bits);
+      if (!read) throw new Error(`decodeWav: format ${type} with ${bits} bits is not supported (integer PCM of 8, 16, 24 or 32 bits, or 32- or 64-bit float)`);
+      if (count < 1 || !(sampleRate > 0)) throw new Error(`decodeWav: ${count} channels at ${sampleRate} Hz`);
+      const width = bits / 8, stride = width * count, frames = Math.floor(size / stride);
+      const channels = Array.from({ length: count }, () => new Float32Array(frames));
+      for (let i = 0; i < frames; i++) for (let c = 0; c < count; c++) channels[c][i] = read(view, body + i * stride + c * width);
+      return { sampleRate, channels };
+    }
+    at = body + size + (size & 1);
+  }
+  throw new Error("decodeWav: no data chunk");
+}
 
-export { PcmStore as P, encodeWav as e };
+export { PcmStore as P, decodeWav as d, encodeWav as e };

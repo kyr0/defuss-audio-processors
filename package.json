@@ -357,7 +357,7 @@
   "scripts": {
     "build": "make wasm && pkgroll --clean-dist",
     "test": "bun test ./tests",
-    "lint": "oxlint --deny-warnings src tests scripts e2e site && tsc --noEmit"
+    "lint": "oxlint --deny-warnings src tests scripts e2e site examples && tsc --noEmit"
   },
   "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "5.3.0",

@@ -1,10 +1,10 @@
-import { d as defineProcessor } from '../processor-DjTa4kUr.js';
+import { d as defineProcessor } from '../processor-xUGoLVik.js';
 import { O as OSCILLATOR_PARAMS } from '../oscillator-nBJH93TR.js';
-import '../offline-BMOTut6P.js';
+import '../offline-Dqgk37bq.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-n46v95C5.js';
+import '../rack-bSGUKsoI.js';
 import '../voice-BN2GhCh6.js';
-import '../rings-Beh1ngaQ.js';
+import '../rings-DeOlI-Em.js';
 
 const sine = defineProcessor({
   name: "sine",
