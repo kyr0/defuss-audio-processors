@@ -9,8 +9,9 @@ import { ModuleView } from 'defuss-audio-processors/ui/module-view';
 import { Figures, processor } from 'defuss-audio-processors/ui/filters/formant_filter';
 import { HIDDEN } from 'defuss-audio-processors/ui/config';
 import { VIEWS } from 'defuss-audio-processors/ui/views';
+import { CurveHistory, factoryShape, invertY, reverseX } from 'defuss-audio-processors/ui/curve-edit';
 import { createMemoryStorage } from 'defuss-storage';
-import { MidiStore, MidiTransformer, MidiVoice, PcmStore, readSmf, VOICES, writeSmf } from 'defuss-audio-processors';
+import { evaluateCurve, MidiStore, MidiTransformer, MidiVoice, PcmStore, readSmf, VOICES, writeSmf } from 'defuss-audio-processors';
 import * as sampleRecorder from 'defuss-audio-processors/ui/recorders/sample_recorder';
 import * as transformerView from 'defuss-audio-processors/ui/modulators/midi_transformer';
 
@@ -54,7 +55,12 @@ const store = patch.store.patchStore(createMemoryStorage());
 await store.save('Consumer rig', doc);
 const shown = formantFilter.spec.params.filter((p) => !HIDDEN[formantFilter.spec.name]?.includes(p.name)).map((p) => p.name);
 const params = [...html.matchAll(/data-param="([^"]+)"/g)].map((m) => m[1]);
+// The curve edits (plans/01 A2): a factory ramp reversed reads backwards, inverted upside down, and undo restores it.
+const ramp = factoryShape('ramp'), reversed = reverseX(ramp), history = new CurveHistory(ramp);
+history.commit(reversed);
+const curveEdit = Math.abs(evaluateCurve(reversed, 0.25) - evaluateCurve(ramp, 0.75)) < 1e-12 && Math.abs(evaluateCurve(invertY(ramp), 0.25) - 0.25) < 1e-12 && history.undo() === ramp;
 console.log(JSON.stringify({
+  curveEdit,
   tiedToItsModule: processor === formantFilter,
   everyShownParam: shown.every((n) => params.includes(n)) && params.length === shown.length,
   xyPad: /data-xy/.test(html) && /aria-label="Vowel position"/.test(html),

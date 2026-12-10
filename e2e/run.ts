@@ -74,6 +74,8 @@ if (!(ui.midi.moved && ui.midi.repeated && ui.midi.voice && ui.midi.view)) throw
 if (!(ui.recorders.panel && ui.recorders.overdub && ui.recorders.midiFile)) throw new Error(`recorders: ${JSON.stringify(ui.recorders)}`);
 // the patch components (./ui/patch/*) import, render and save a patch in the consumer
 if (!(ui.patch.modules === 10 && ui.patch.editor && ui.patch.roundTrip && ui.patch.saved)) throw new Error(`patch components: ${JSON.stringify(ui.patch)}`);
+// the curve edits (./ui/curve-edit) in the consumer
+if (!ui.curveEdit) throw new Error('curve edits failed in the consumer');
 log('consumer views rendered', ui);
 
 const types: Record<string, string> = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wav': 'audio/wav' };
