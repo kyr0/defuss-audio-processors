@@ -2,7 +2,7 @@
  * delay compensation, bypass, audio-rate gain, events and the clocked kick and bass duck, rendered offline. */
 import { describe, expect, test } from 'bun:test';
 import { TempoMap } from '../src/clock.ts';
-import { evaluateCurve, type Curve } from '../src/curve.ts';
+import { bakeCurve, evaluateCurve, lookupCurve, type Curve } from '../src/curve.ts';
 import { pitchShifter, pitchShifterLatency } from '../src/effects/pitch_shifter.ts';
 import { limiter, limiterLatency } from '../src/effects/limiter.ts';
 import { clipperLatency } from '../src/effects/clipper.ts';
@@ -287,5 +287,49 @@ describe('rack: meters (plan 01 A3 telemetry)', () => {
     rack.processInto([right, right], out, 128);
     expect(rack.meters()).toEqual({ input: [0.25, 0.25], g: [0.125, 0.125], output: [0.125, 0.125] });
     expect(rack.meters()).toEqual({ input: [0, 0], g: [0, 0], output: [0, 0] });
+  });
+});
+
+describe('rack: curve sync modes (plan 01 A2)', () => {
+  // rises from 0 to 1 over the first half of its cycle and holds 1 to the end
+  const rise = (rate: Curve['rate']): Curve => ({ format: 'defuss-curve', version: 1, domain: 'unipolar', rate, points: [{ id: 'a', x: 0, y: 0, segment: 'line' }, { id: 'b', x: 0.5, y: 1, segment: 'hold' }] });
+  const baked = bakeCurve(rise({ hz: 10 }), 1e-5);
+  /** The curve node's left output over `frames` frames, through a probe: a gain node of 0 with the curve as its cable. */
+  const signal = async (sync: 'project' | 'free' | 'oneshot', events: object[], rate: Curve['rate'] = { hz: 10 }, frames = 20000) => {
+    const ones = new Float32Array(frames).fill(1);
+    const [left] = await renderRack({
+      nodes: [{ id: 'c', kind: 'curve', curve: rise(rate), sync }, { id: 'g', kind: 'gain', gain: 0 }],
+      audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }],
+      mod: [{ from: 'c', to: 'g', param: 'gain', amount: 1, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+    }, { sampleRate: SR, processors, input: [ones, ones], events: events as never });
+    return left!;
+  };
+  const worst = (x: Float32Array, want: (k: number) => number, from = 0, to = x.length) => {
+    let e = 0;
+    for (let k = from; k < to; k++) e = Math.max(e, Math.abs(x[k]! - want(k)));
+    return e;
+  };
+
+  test('free runs on the stream clock: a seek leaves it alone, where a project curve jumps with the playhead', async () => {
+    const events = [{ frame: 0, kind: 'play' }, { frame: 2000, kind: 'seek', beat: 5.3 }];
+    expect(worst(await signal('free', events), (k) => lookupCurve(baked, (k * 10) / SR))).toBeLessThan(1e-5);
+    expect(worst(await signal('project', events), (k) => lookupCurve(baked, (k * 10) / SR), 2000)).toBeGreaterThan(0.1);
+  });
+
+  test('free in beats advances at each frame\'s tempo, also with the transport stopped: one beat at 120 BPM is 2 Hz', async () => {
+    const twoHz = bakeCurve(rise({ hz: 2 }), 1e-5);
+    expect(worst(await signal('free', [], { beats: 1 }), (k) => lookupCurve(twoHz, (k * 2) / SR))).toBeLessThan(1e-5);
+  });
+
+  test('one-shot waits for its trigger, plays once and holds the end; a second trigger plays it again', async () => {
+    const x = await signal('oneshot', [{ frame: 1000, kind: 'trigger', node: 'c' }, { frame: 12000, kind: 'trigger', node: 'c' }]);
+    const want = (k: number) => (k < 1000 ? 0 : k < 1000 + 4800 ? lookupCurve(baked, ((k - 1000) * 10) / SR) : k < 12000 ? 1 : k < 12000 + 4800 ? lookupCurve(baked, ((k - 12000) * 10) / SR) : 1);
+    expect(worst(x, want)).toBeLessThan(1e-5);
+    expect(x[1000 + 4800 + 10]).toBe(1);
+  });
+
+  test('a trigger goes to a free or one-shot curve only', async () => {
+    const rack = await PreparedRack.prepare({ nodes: [{ id: 'c', kind: 'curve', curve: rise({ hz: 1 }) }], audio: [] }, { sampleRate: SR, processors });
+    expect(() => rack.enqueue([{ frame: 0, kind: 'trigger', node: 'c' }])).toThrow('only a free or one-shot curve');
   });
 });
