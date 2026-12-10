@@ -108,6 +108,16 @@
    ns per sample, Node 26.13.1 / Bun 1.4.3, identical output): 2.74 -> 2.81 and 3.45 -> 3.63 / 2.97 -> 2.85 and 2.96
    -> 2.96 (x1.03 and x1.05 / x0.96 and x1.00): no cost above the noise; a block at rest checks the glides once and
    takes the loop of the build before. */
+/* Downward expander (plans/01-existing-processors-20261210-bfd26955.md A5): `mode` 1 keeps the detection above, open
+   while the gate would be open, and closed sets the target to the expansion of the held peak instead of the range:
+   gain dB = max(range, (ratio - 1) (peak dB - threshold)), so a level 12 dB under the threshold gets -12 dB at 2:1 and
+   0 dB at 1:1. The held peak is the largest |x| (through the detector highpass when on), held for `hold` after it and
+   then following |x| down until a new peak: a steady tone reads its amplitude when hold covers half its period, as the
+   gate's hold does. The gain follows the target through the gate's attack and release follower. The target is
+   recomputed only when the held peak changes, so the expansion's exp and log run once per new peak, not per sample.
+   Why the held peak rather than the instantaneous |x|: |x| falls to 0 twice per period, and a target that follows it
+   modulates the tone at twice its frequency. Gate mode (0, the default) is unchanged.
+   Parameters: mode (0 gate, 1 expander; 0), ratio (1 to 10; 2). */
 #ifndef DAP_GATE_H
 #define DAP_GATE_H
 
@@ -121,7 +131,9 @@ enum {
   DAP_GATE_RELEASE = 4,
   DAP_GATE_RANGE = 5,
   DAP_GATE_KEY_HIGHPASS = 6,
-  DAP_GATE_PARAMS = 7
+  DAP_GATE_MODE = 7,
+  DAP_GATE_RATIO = 8,
+  DAP_GATE_PARAMS = 9
 };
 
 #define DAP_GATE_KEY_MIN 20.0f /* Hz: a keyHighpass below this is off */
@@ -140,6 +152,11 @@ typedef struct {
   dap_dyn_svf key;               /* the detector highpass */
   float *key_state;              /* its state, 2 floats per channel (caller memory) */
   uint32_t channels;
+  uint32_t expander;             /* mode 1 */
+  float ratio;
+  float peak;                    /* expander: the held peak */
+  uint32_t peak_count;           /* samples its hold has left */
+  float expanded, expanded_for;  /* the expansion gain and the peak it was computed for */
 } dap_gate;
 
 /* Bytes of caller memory for `channels` channels: the detector highpass state. */
@@ -176,7 +193,10 @@ DAP_INLINE void dap_gate_set(dap_gate *g, uint32_t param, float value) {
     case DAP_GATE_RANGE:
       g->closed = dap_gate_db(dap_clamp(value, -100.0f, 0.0f));
       if (g->fresh) g->target = g->closed; /* before the first sample the gate starts at the new range */
+      g->expanded_for = -1.0f;
       return;
+    case DAP_GATE_MODE: g->expander = value >= 0.5f; g->expanded_for = -1.0f; return;
+    case DAP_GATE_RATIO: g->ratio = dap_clamp(value, 1.0f, 10.0f); g->expanded_for = -1.0f; return;
     case DAP_GATE_KEY_HIGHPASS: {
       float hz = dap_clamp(value, 0.0f, 2000.0f);
       if (hz >= DAP_GATE_KEY_MIN) {
@@ -190,6 +210,7 @@ DAP_INLINE void dap_gate_set(dap_gate *g, uint32_t param, float value) {
   }
   g->open_level = dap_gate_db(g->threshold_db);
   g->close_level = dap_gate_db(g->threshold_db - g->hysteresis_db);
+  g->expanded_for = -1.0f; /* the expansion follows the threshold */
 }
 
 DAP_INLINE void dap_gate_reset(dap_gate *g) {
@@ -197,6 +218,9 @@ DAP_INLINE void dap_gate_reset(dap_gate *g) {
   g->fresh = 1;
   g->target = g->closed;
   g->error = 0.0f;
+  g->peak = 0.0f;
+  g->peak_count = 0;
+  g->expanded_for = -1.0f;
   dap_smooth2_reset(&g->glide_attack);
   dap_smooth2_reset(&g->glide_release);
   dap_gate_key_clear(g);
@@ -219,6 +243,8 @@ DAP_INLINE void dap_gate_init(dap_gate *g, float sample_rate, uint32_t channels,
   dap_gate_set(g, DAP_GATE_RELEASE, 0.1f);
   dap_gate_set(g, DAP_GATE_RANGE, -80.0f);
   dap_gate_set(g, DAP_GATE_KEY_HIGHPASS, 0.0f);
+  dap_gate_set(g, DAP_GATE_MODE, 0.0f);
+  dap_gate_set(g, DAP_GATE_RATIO, 2.0f);
   dap_gate_reset(g);
 }
 
@@ -235,6 +261,21 @@ DAP_INLINE float dap_gate_tick(dap_gate *g, float level, float attack, float rel
     g->open = 0;
   }
   float target = g->open ? 1.0f : g->closed;
+  if (g->expander) {
+    /* the held peak: a new peak restarts the hold; after it the peak follows |x| down */
+    if (level >= g->peak) g->peak = level, g->peak_count = g->hold;
+    else if (g->peak_count) g->peak_count--;
+    else g->peak = level;
+    if (!g->open) {
+      if (g->peak != g->expanded_for) {
+        g->expanded_for = g->peak;
+        /* (peak / threshold)^(ratio - 1), at least the range; a silent peak takes the range */
+        double e = g->peak > 0.0f ? exp((double)(g->ratio - 1.0f) * log((double)g->peak / (double)g->open_level)) : 0.0;
+        g->expanded = e > (double)g->closed ? (float)e : g->closed;
+      }
+      target = g->expanded;
+    }
+  }
   if (target != g->target) {
     g->error = (g->target + g->error) - target;
     g->target = target;

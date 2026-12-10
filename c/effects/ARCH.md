@@ -220,6 +220,10 @@ VERIFIED (`tests/effects/gate.test.ts`, as gate.h summarizes it):
 
 gate.h reports that swapping the attack and release coefficients, or closing one sample early, fails these tests.
 
+### Downward expander mode
+
+`mode` 1 keeps the gate's detection (threshold, hysteresis, hold, linked channels, `keyHighpass`) and changes only the closed target: `max(range, (ratio - 1)(peak dB - threshold))` instead of `range`, followed by the same attack and release. The peak is the largest |x| held for `hold`, then following |x| down until a new one, so a tone's gain reads its amplitude rather than every sample's |x|, which falls to zero twice per period and would modulate the tone. Why parameters appended to the gate rather than a new module: the detection and its tests stay one, and an old patch's seven parameters keep their ids. VERIFIED (`tests/effects/gate.test.ts`): a 100 Hz tone 12 dB under the threshold settles at 0, -12 and -36 dB at 1:1, 2:1 and 4:1, and at -80 dB (the range) at 10:1; a level between the two thresholds stays at unity from open and expanded from closed; sine and noise bursts follow a double-precision model within 1e-5 of their peak under three settings; a reset forgets the held peak. VERIFIED (2026-12-10, against the build before the mode, compared with Object.is): gate mode renders bit for bit the same under three settings, 1, 2 and 5 channels, a threshold event and a reset, and at the same speed (`scripts/ab.mjs`, 16 rounds, Node 26.13.1, load average 14: 2.82 and 2.85 ns per sample).
+
 ## Sidechain compressor, transient shaper and dynamic EQ
 
 The three share `c/lib/dynamics.h`: levels in dB with a −120 dB floor, the soft-knee gain computer and the smooth branching follower of Giannoulis, Massberg and Reiss (JAES 60(6), 2012), and a TPT state-variable filter for the detectors ([c/lib/](../lib/ARCH.md#dynamics-toolkit)).

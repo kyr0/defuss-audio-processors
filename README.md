@@ -44,7 +44,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/effects/delay_line` | `delayLine` | Fractional delay line; a time change crossfades over 10 ms | one per input | this library |
 | `defuss-audio-processors/effects/delay` | `delay` | Vital's stereo feedback delay, ping-pong styles included | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/plate` | `plate` | Dattorro plate reverb with a dry/wet mix (wet only by default) | 1 in, 2 out | this library |
-| `defuss-audio-processors/effects/gate` | `gate` | Noise gate with hysteresis, hold, a closed-gain range and a highpass on its detector (`keyHighpass`), detection linked across channels | one per input | this library |
+| `defuss-audio-processors/effects/gate` | `gate` | Noise gate with hysteresis, hold, a closed-gain range and a highpass on its detector (`keyHighpass`), detection linked across channels; `mode` expander turns it into a downward expander at `ratio` 1 to 10 below the threshold | one per input | this library |
 | `defuss-audio-processors/effects/limiter` | `limiter` | True-peak lookahead limiter with an input gain to push into its ceiling and one gain for both channels; its lookahead is its latency | 2 in, 2 out | this library |
 | `defuss-audio-processors/effects/reverb` | `reverb` | Vital's 16-line feedback-delay-network reverb with chorus and predelay | 2 in, 2 out | Vital |
 | `defuss-audio-processors/effects/chorus` | `chorus` | Vital's chorus: up to four voice pairs of modulated delays | 2 in, 2 out | Vital |
@@ -370,6 +370,8 @@ for (let at = 0; at < signal.length; at += 128) curveSignal(baked, clock.advance
 ```
 
 ### Racks: graphs with delay compensation
+
+`patchToRack(doc, modules, processors)` from `defuss-audio-processors/ui/patch/to-rack` turns a saved v1 patch into a rack, so a patch made in the editor renders offline or plays in one node: the modules with their saved parameters (off modules bypassed), parameter cables in the knob's scale, the mixer as a unity sum, meters and analyzers passing their input on, a muted output as silence. It refuses recorders, MIDI cables and the mixer in mono or switched off, naming the node or cable, and lists the MIDI input and output nodes it leaves out. VERIFIED (`tests/ui/patch-rack.test.ts`): the default rig renders bit for bit the sum of its two effects' renders, and an LFO cabled to a cutoff renders bit for bit what `render` gives with the same modulation.
 
 `liveRack(context, doc, { processors, events })` plays the same rack in one AudioWorklet node: connect a stereo source to `node` and `node` to a destination; `enqueue(events)` queues more events against `position`, and `latency` is the delay from input to output. VERIFIED (`make e2e`, Chromium): a rack with a pitch shift ducked by a curve, steps gating the dry path, a bypass switched and a gain changed during the run plays in an OfflineAudioContext the samples `renderRack` renders, every one, 2047 frames later.
 

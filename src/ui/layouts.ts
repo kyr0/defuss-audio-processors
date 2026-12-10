@@ -43,7 +43,7 @@ const LAYOUTS: Record<string, [string, readonly string[]][]> = {
     ['Detector', ['source', 'detectorFrequency', 'detectorQ', 'listen']]],
   stereo_imager: [['Width', ['width', 'lowWidth', 'highWidth']], ['Bands', ['lowCrossover', 'highCrossover']], ['Mono', ['monoBelow']], ['Monitor', ['output']]],
   volume_shaper: [['Rhythm', ['bpm', 'division', 'phase']], ['Shape', ['shape', 'depth', 'edge']]],
-  gate: [['Threshold', ['threshold', 'hysteresis', 'range']], ['Detector', ['keyHighpass']], ['Timing', ['attack', 'hold', 'release']]],
+  gate: [['Threshold', ['threshold', 'hysteresis', 'range']], ['Mode', ['mode', 'ratio']], ['Detector', ['keyHighpass']], ['Timing', ['attack', 'hold', 'release']]],
   transient_shaper: [['Attack', ['attack', 'speed']], ['Sustain', ['sustain', 'length']], ['Output', ['output', 'mix']]],
   adaa_saturate: [['Drive', ['shape', 'drive']], ['Output', ['output', 'mix']], ['Quality', ['oversampling']]],
   clipper: [['Drive', ['drive', 'knee']], ['Output', ['ceiling', 'output', 'mix', 'delta']], ['Quality', ['oversampling', 'safety']]],

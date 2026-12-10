@@ -26,7 +26,7 @@ if (!name || files.length < 2) throw new Error('usage: ab.mjs <module> <a.wasm> 
 const { exports } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 let spec;
 for (const [key, e] of Object.entries(exports))
-  if (key !== '.' && key !== './worklet')
+  if (key !== '.' && key !== './worklet' && !key.includes('*')) // a pattern export (./ui/*) names no file
     for (const v of Object.values(await import(new URL(`.${e.import.slice(1)}`, new URL('../', import.meta.url)).href)))
       if (v?.spec?.name === name) spec = v.spec;
 if (!spec) throw new Error(`no processor named ${name} in the package's exports`);

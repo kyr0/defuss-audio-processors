@@ -20,6 +20,8 @@ import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoM
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
 import { renderRack } from 'defuss-audio-processors';
 import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
+import { patchToRack } from 'defuss-audio-processors/ui/patch/to-rack';
+import { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, patchNode } from 'defuss-audio-processors/ui/patch/model';
 import { clickTrack, processors, sungPhrase } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
@@ -271,6 +273,21 @@ const inputPeak = Math.max(...channels.map((c) => c.reduce((m, v) => Math.max(m,
 if (!(rackPeak < 1e-4 * inputPeak) || rackOut[0].length !== channels[0].length + Math.round(0.1 * sampleRate))
   throw new Error(`rack: the compensated null left a peak of ${rackPeak} (input peak ${inputPeak})`);
 report.rack = { nullPeak: rackPeak, inputPeak };
+
+// A saved v1 patch bounced as a rack (plans/01 A3, "read v1"): the input into the pitch shifter switched off, so the
+// patch plays its input, delayed by nothing once the rack trims the latency it compensates.
+const patchDoc = {
+  schemaVersion: 1, id: 'bounce', title: 'bounce', groups: [],
+  nodes: [patchNode('in', INPUT, 'Input', 0, 0, INPUT_PORTS), patchNode('out', OUTPUT, 'Output', 0, 0, OUTPUT_PORTS, { muted: false }),
+    patchNode('pitch', 'effects/pitch_shifter', 'Pitch', 0, 0, modulePorts('effect'), { params: { semitones: 5 }, power: false })],
+  edges: [audioCable('e1', 'in', 'pitch'), audioCable('e2', 'pitch', 'out')],
+};
+const bounceModules = new Map([['effects/pitch_shifter', { path: 'effects/pitch_shifter', label: 'Pitch', group: 'effects', kind: 'effect', icon: '' }]]);
+const bounce = patchToRack(patchDoc, bounceModules, { 'effects/pitch_shifter': pitchShifter });
+const bounced = await renderRack(bounce.doc, { sampleRate, processors: { 'effects/pitch_shifter': pitchShifter }, input: channels });
+const bounceSame = bounced.every((c, k) => c.every((v, i) => v === channels[k][i]));
+if (!bounceSame) throw new Error('patch bounce: a patch with its one module off did not play its input bit for bit');
+report.patchBounce = { nodes: bounce.doc.nodes.length, sameAsInput: bounceSame };
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

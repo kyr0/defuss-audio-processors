@@ -294,3 +294,101 @@ describe('gate: attack and release glide their coefficients', () => {
     expect(y![40_000]! / x[40_000]!).toBeCloseTo(dbGain(-80), 9); // and then it is closed at the range
   });
 });
+
+describe('gate: mode expander, a downward expander below the threshold (plan 01 A5)', () => {
+  /** The expander as c/effects/gate.h documents it, in double: the gate's detection, and while closed the target
+   * max(range, (peak / threshold)^(ratio - 1)) for the held peak. */
+  function expander(input: Float32Array[], s: Settings & { ratio: number }): Float64Array {
+    const open = dbGain(s.threshold), close = dbGain(s.threshold - s.hysteresis), closed = dbGain(s.range);
+    const hold = Math.round(f(s.hold) * SR), attack = coefficient(s.attack), release = coefficient(s.release);
+    const gains = new Float64Array(input[0]!.length);
+    let isOpen = false, count = 0, g = closed, peak = 0, peakCount = 0;
+    for (let n = 0; n < gains.length; n++) {
+      const level = Math.max(...input.map((c) => Math.abs(c[n]!)));
+      if (level >= open || (isOpen && level >= close)) {
+        isOpen = true;
+        count = hold;
+      } else if (count) count--;
+      else isOpen = false;
+      if (level >= peak) [peak, peakCount] = [level, hold];
+      else if (peakCount) peakCount--;
+      else peak = level;
+      const target = isOpen ? 1 : Math.max(closed, peak > 0 ? (peak / open) ** (s.ratio - 1) : 0);
+      g = target + (g - target) * (target > g ? attack : release);
+      gains[n] = g;
+    }
+    return gains;
+  }
+  const SETTINGS = { ...DEFAULTS, hold: 0.01, release: 0.05, ratio: 2 };
+  /** The gain at the end of a steady 100 Hz tone at `db`, its last peak's output over its input. */
+  const settled = async (db: number, params: Record<string, number>) => {
+    const x = sine(SR, 100, dbGain(db));
+    const [y] = await gate.render({ sampleRate: SR, input: [x], params: { ...SETTINGS, mode: 1, ...params } });
+    let at = x.length - 480;
+    for (let n = at; n < x.length; n++) if (Math.abs(x[n]!) > Math.abs(x[at]!)) at = n;
+    return 20 * Math.log10(y![at]! / x[at]!);
+  };
+
+  test('a tone 12 dB under the threshold settles at (ratio - 1) times -12 dB: 0, -12 and -36 dB at 1:1, 2:1 and 4:1', async () => {
+    for (const [ratio, db] of [[1, 0], [2, -12], [4, -36]] as const) expect(Math.abs((await settled(-52, { ratio })) - db)).toBeLessThan(0.01);
+  });
+
+  test('range floors the expansion: 9 times -12 dB at 10:1 stops at -80 dB', async () => {
+    expect(Math.abs((await settled(-52, { ratio: 10 })) + 80)).toBeLessThan(0.01);
+  });
+
+  test('at the threshold and above it opens to unity, as the gate', async () => {
+    expect(Math.abs(await settled(-30, { ratio: 4 }))).toBeLessThan(1e-4);
+  });
+
+  test('sine and noise bursts follow the documented expander sample for sample, whatever the settings', async () => {
+    const cases = [
+      SETTINGS,
+      { threshold: -30, hysteresis: 0, attack: 0, hold: 0, release: 0, range: -100, ratio: 3 },
+      { threshold: -24, hysteresis: 12, attack: 0.01, hold: 0.002, release: 0.3, range: -20, ratio: 1.5 },
+    ];
+    const burst = (x: Float32Array, from: number, to: number) => x.map((v, i) => (i >= from && i < to ? v : v * 1e-2));
+    const inputs = [
+      [burst(sine(SR, 50, 0.1), 0.2 * SR, 0.6 * SR), burst(sine(SR, 3000, 0.05), 0.3 * SR, 0.5 * SR)],
+      [burst(noise(SR, 3, 0.2), 0.1 * SR, 0.4 * SR), burst(noise(SR, 4, 0.02), 0.5 * SR, 0.9 * SR)],
+    ];
+    for (const settings of cases)
+      for (const input of inputs) {
+        const out = await gate.render({ sampleRate: SR, input, params: { ...settings, mode: 1 } });
+        const g = expander(input, settings);
+        out.forEach((y, c) => expect(deviation(y, input[c]!, g)).toBeLessThan(1e-5));
+      }
+  });
+
+  test('hovering at the threshold honors hysteresis: open stays open at unity, closed stays expanded', async () => {
+    // threshold -40, hysteresis 6: -43 dB lies between the thresholds
+    const from = (lead: number) => steps([0.05, dbGain(lead)], [0.5, dbGain(-43)]);
+    const params = { ...SETTINGS, hold: 0.01, mode: 1, ratio: 2 };
+    const opened = from(-30), closed = from(-60);
+    const [yo] = await gate.render({ sampleRate: SR, input: [opened], params });
+    const [yc] = await gate.render({ sampleRate: SR, input: [closed], params });
+    expect(gainOf(yo!, opened).subarray(0.05 * SR).every((g) => Math.abs(g - 1) < 1e-6)).toBe(true);
+    expect(Math.abs(20 * Math.log10(gainOf(yc!, closed).at(-1)!) + 3)).toBeLessThan(0.01); // 3 dB under: -3 dB at 2:1
+  });
+
+  test('gate mode ignores ratio, bit for bit', async () => {
+    const input = [noise(SR, 5, 0.3).map((v, i) => (i < SR / 2 ? v : v * 1e-3))];
+    const [a] = await gate.render({ sampleRate: SR, input, params: { ratio: 2 } });
+    const [b] = await gate.render({ sampleRate: SR, input, params: { ratio: 7 } });
+    expect(same(a!, b!)).toBe(true);
+  });
+
+  test('a reset forgets the held peak: after it the output equals a fresh instance', async () => {
+    const loud = sine(SR, 100, dbGain(-50)), quiet = sine(SR, 100, dbGain(-70));
+    const run = createEngine(gate.spec, await gate.load(), SR, 1, { ...SETTINGS, mode: 1, hold: 1 });
+    run.inputs[0]!.set(loud.subarray(0, 128));
+    run.process(128);
+    run.reset();
+    const fresh = createEngine(gate.spec, await gate.load(), SR, 1, { ...SETTINGS, mode: 1, hold: 1 });
+    for (const e of [run, fresh]) {
+      e.inputs[0]!.set(quiet.subarray(0, 128));
+      e.process(128);
+    }
+    expect(same(run.outputs[0]!.subarray(0, 128), fresh.outputs[0]!.subarray(0, 128))).toBe(true);
+  });
+});
