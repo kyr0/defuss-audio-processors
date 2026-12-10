@@ -570,6 +570,10 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
     const patches = () => (store ??= (o.store ?? opfsPatches)()).catch((e: Error) => { store = null; throw e; });
     const list = files.querySelector<HTMLElement>('[data-patch-list]')!, nameInput = files.querySelector<HTMLInputElement>('[data-patch-name]')!;
     const fail = (what: string) => (e: unknown) => say(`${what}: ${(e as Error).message}`);
+    // The patch whose delete button asks "Delete?", kept here rather than on the button: opening the panel refreshes the
+    // list, which replaces its buttons, and a refresh between the two clicks used to drop the question, so the second
+    // click asked again instead of deleting (the docs e2e caught it once listing read each revision's head).
+    let armed: { name: string } | null = null;
     const refresh = async () => {
       const saved = await (await patches()).list();
       list.replaceChildren(...(saved.length ? saved.map((p) => {
@@ -581,14 +585,20 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
         const del = button('', 'trash-2', { patchDelete: '' }, 'ghost', `Delete “${p.name}”`);
         del.dataset.size = 'icon-sm';
         del.setAttribute('aria-label', `Delete “${p.name}”`);
+        const ask = () => {
+          del.dataset.confirm = '';
+          del.replaceChildren('Delete?');
+          del.dataset.size = 'sm';
+        };
+        if (armed?.name === p.name) ask();
         del.addEventListener('click', () => {
-          if (del.dataset.confirm === undefined) {
-            del.dataset.confirm = '';
-            del.replaceChildren('Delete?');
-            del.dataset.size = 'sm';
-            setTimeout(() => { if (del.isConnected) void refresh(); }, 4000);
+          if (armed?.name !== p.name) {
+            const mine = (armed = { name: p.name });
+            ask();
+            setTimeout(() => { if (armed === mine) { armed = null; void refresh().catch(() => undefined); } }, 4000);
             return;
           }
+          armed = null;
           void patches().then((s) => s.remove(p.name)).then(() => { say(`Deleted “${p.name}”.`); return refresh(); }).catch(fail('Could not delete it'));
         });
         li.append(name, open, del);

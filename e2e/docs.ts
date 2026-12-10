@@ -923,8 +923,14 @@ try {
     await page.setInputFiles('[data-patch-import]', { name: 'other.dpatch', mimeType: 'application/json', buffer: Buffer.from(text.replaceAll('filters/svf_filter', 'effects/distortion')) });
     const refused = await page.waitForFunction(() => /does not offer effects\/distortion/.test(document.querySelector('#dap-rig [data-rig-status]')?.textContent ?? ''), null, { timeout: 5_000 }).then(() => true, () => false);
     const unchanged = (await rig()).doc.nodes.length === statusBefore;
+    // Delete asks once more on the same button, and keeps asking across a refresh of the list between the clicks: the
+    // first click, then the panel closed and opened again, which lists anew and replaces the button, then the second.
     await page.click('[data-patch-files-open]');
     await page.click('[data-patch-item="E2E patch"] [data-patch-delete]');
+    const asked = await page.waitForSelector('[data-patch-item="E2E patch"] [data-patch-delete][data-confirm]', { timeout: 5_000 });
+    await page.keyboard.press('Escape');
+    await page.click('[data-patch-files-open]');
+    await page.waitForFunction((b) => !b!.isConnected, asked, { timeout: 5_000 });
     await page.click('[data-patch-item="E2E patch"] [data-patch-delete]');
     const deleted = await page.waitForSelector('[data-patch-item="E2E patch"]', { state: 'detached', timeout: 5_000 }).then(() => true, () => false);
     await page.keyboard.press('Escape');
