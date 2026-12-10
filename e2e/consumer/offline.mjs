@@ -18,7 +18,8 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { renderRack } from 'defuss-audio-processors';
+import { renderRack, stamps } from 'defuss-audio-processors';
+import { ladderFilter } from 'defuss-audio-processors/filters/ladder_filter';
 import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
 import { patchToRack } from 'defuss-audio-processors/ui/patch/to-rack';
 import { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, patchNode } from 'defuss-audio-processors/ui/patch/model';
@@ -288,6 +289,17 @@ const bounced = await renderRack(bounce.doc, { sampleRate, processors: { 'effect
 const bounceSame = bounced.every((c, k) => c.every((v, i) => v === channels[k][i]));
 if (!bounceSame) throw new Error('patch bounce: a patch with its one module off did not play its input bit for bit');
 report.patchBounce = { nodes: bounce.doc.nodes.length, sameAsInput: bounceSame };
+
+// The factory stamps (plans/01 A4): Trance Pump ducks to -15 dB on the beat and is back at unity by 70% of it (a DC
+// input at the default 120 BPM), and Acid Movement filters the e2e file to finite, audible output.
+const beat = sampleRate / 2, one = new Float32Array(beat).fill(1);
+const [pump] = await renderRack(stamps['trance-pump'].rack, { sampleRate, processors: {}, input: [one, one], events: [{ frame: 0, kind: 'play' }] });
+const pumpDb = 20 * Math.log10(pump[0]), pumpBack = pump[Math.round(0.7 * beat)];
+const [acid] = await renderRack(stamps['acid-movement'].rack, { sampleRate, processors: { 'filters/ladder_filter': ladderFilter }, input: channels, events: [{ frame: 0, kind: 'play' }] });
+const acidRms = Math.sqrt(acid.reduce((e, v) => e + v * v, 0) / acid.length);
+if (!(Math.abs(pumpDb + 15) < 0.01 && pumpBack === 1 && acid.every(Number.isFinite) && acidRms > 1e-3))
+  throw new Error(`stamps: pump ${pumpDb} dB on the beat, ${pumpBack} at 70%; acid rms ${acidRms}`);
+report.stamps = { pumpDb, pumpAt70: pumpBack, acidRms };
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

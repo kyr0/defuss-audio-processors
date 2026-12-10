@@ -6,6 +6,7 @@
 #define DAP_PARAMS DAP_SIDECHAIN_PARAMS
 #define DAP_INPUTS(channels) 4u
 #define DAP_OUTPUTS(channels) 2u
+#define DAP_TELEMETRY 1u /* gainReduction (dB): the detector's, before makeup and mix */
 #include "../abi.h"
 
 static dap_sidechain_compressor comp;
@@ -22,4 +23,5 @@ static void module_reset(void) { dap_sidechain_compressor_reset(&comp); }
 static void module_process(uint32_t offset, uint32_t frames) {
   dap_sidechain_compressor_process(&comp, dap_in[0] + offset, dap_in[1] + offset, dap_in[2] + offset,
                                    dap_in[3] + offset, dap_out[0] + offset, dap_out[1] + offset, frames);
+  dap_tele[0] = fmaxf(dap_tele[0], comp.most);
 }

@@ -164,6 +164,7 @@ typedef struct {
   dap_smooth2 makeup, mix; /* dB, 0..1: each glides to its target */
   float ic[2][2];        /* highpass state per detector channel */
   dap_dyn_follower reduction; /* the followed gain reduction y_L, dB */
+  float most;               /* telemetry: the largest y_L of the last process call, dB */
   float *ring;           /* the audio, left and right interleaved, mask + 1 frames */
   uint32_t mask, pos;    /* pos: the frame written next */
   uint32_t delay, target, next; /* the lookahead in samples now, asked for, and fading in */
@@ -283,6 +284,7 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
   float *ring = s->ring;
   const uint32_t mask = s->mask, target = s->target, length = s->fade_length;
   uint32_t pos = s->pos, delay = s->delay, next = s->next, fade = s->fade;
+  float most = 0.0f;
   for (uint32_t i = 0; i < frames; i++) {
     if (general && gliding) { /* the curve at the glides' values; at their targets, the targets' own curve */
       float knee = dap_smooth2_next(&glide[2]);
@@ -298,6 +300,7 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
     float hr = fabsf(dap_sidechain_highpass(&hp, ic1, dap_dyn_sane(det_r[i])));
     float level = hr > hl ? hr : hl;
     float y = dap_dyn_follow(&follower, dap_dyn_reduction(&curve, dap_dyn_db(level)), attack, release);
+    most = y > most ? y : most;
     float m = general ? dap_smooth2_next(&mix) : mix.value, up = general ? dap_smooth2_next(&makeup) : makeup.value;
     float w = m * (dap_dyn_gain(up - y) - 1.0f) + 0.0f; /* + 0: mix 0 gives +0, so -0 inputs stay -0 */
     /* The audio enters the ring and leaves it `delay` frames later; at delay 0 the same bits come back. */
@@ -325,6 +328,7 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
   s->glide[0] = glide[0], s->glide[1] = glide[1], s->glide[2] = glide[2];
   s->makeup = makeup, s->mix = mix, s->glide_attack = ga, s->glide_release = gr;
   s->pos = pos, s->delay = delay, s->next = next, s->fade = fade;
+  s->most = most;
 }
 
 /* in_l, in_r: audio; key_l, key_r: key; out may alias the audio. */

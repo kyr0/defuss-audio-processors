@@ -286,3 +286,7 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T15:28:10Z s=7c46fd42 FINDING src/spec.ts TelemetrySpec.fold learn=none: YAGNI removal; nothing to guard
 2026-12-10T15:28:10Z s=7c46fd42 FINDING src/rack.ts PreparedRack.telemetry learn=none: documented behavior
 2026-12-10T15:39:34Z s=a6e635fa FINDING review scope: Makefile, c/effects/ARCH.md, c/effects/gate.h, c/effects/limiter.h, e2e/consumer/page.mjs, src/effects/gate.ts, src/effects/limiter.ts, src/engine.ts, src/live.ts, src/protocol.ts, src/rack.ts, src/spec.ts, src/worklet.ts, tests/runtime.test.ts, tests/telemetry.test.ts, wasm/abi.h, wasm/effects/gate.c, wasm/effects/limiter.c, docs/* (regenerated) learn=none: shared working tree, not a code defect
+2026-12-10T15:42:30Z s=7c46fd42 FINDING tests/telemetry.test.ts sidechain case learn=none: test setup, the reading's contract (largest since the last read) is documented
+2026-12-10T15:42:30Z s=7c46fd42 FINDING tests/stamps.test.ts high-band measure learn=none: the measure's comment records why four stages
+2026-12-10T15:42:30Z s=7c46fd42 FINDING c/effects/ARCH.md sidechain paragraph learn=none: a tooling slip, checked by reading the result
+2026-12-10T17:20:38Z s=7c46fd42 FINDING src/files.ts, src/recorders/wav.ts, examples/drum-enhance.mjs, e2e/consumer/files.mjs, site/audio.ts (6d66673) learn=none: scope statement: who reviewed which part

@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { gate } from '../src/effects/gate.ts';
 import { limiter, limiterLatency } from '../src/effects/limiter.ts';
+import { sidechainCompressor } from '../src/effects/sidechain_compressor.ts';
 import { PreparedRack, type RackDoc } from '../src/rack.ts';
 
 const SR = 48000, BLOCK = 128;
@@ -66,5 +67,20 @@ describe('telemetry: gate gain reduction (plan 01 A5)', () => {
     expect(Math.abs((await settled(-52, { mode: 1, ratio: 2 })) - 12)).toBeLessThan(0.05);
     expect(await settled(-20, {})).toBe(0);
     expect(await settled(-60, { range: -30 })).toBeCloseTo(30, 3);
+  });
+});
+
+describe('telemetry: sidechain compressor gain reduction (plan 01 A5)', () => {
+  test('a tone 18 dB over the threshold at 4:1 reads 13.5 dB, the detector\'s reduction, whatever the makeup', async () => {
+    const read = async (makeup: number) => {
+      const doc: RackDoc = { nodes: [{ id: 'p', kind: 'processor', processor: 'effects/sidechain_compressor', params: { source: 1, threshold: -24, ratio: 4, knee: 0, attack: 0, makeup } }], audio: [{ from: 'input', to: 'p' }, { from: 'p', to: 'output' }] };
+      const rack = await PreparedRack.prepare(doc, { sampleRate: SR, processors: { 'effects/sidechain_compressor': sidechainCompressor }, maxBlockFrames: BLOCK });
+      play(rack, sine(24000, 100, 10 ** (-6 / 20)));
+      rack.telemetry(); // the onset, where the detector's highpass overshoots
+      play(rack, sine(24000, 100, 10 ** (-6 / 20), 24000));
+      return rack.telemetry().p!.gainReduction!;
+    };
+    expect(Math.abs((await read(0)) - 13.5)).toBeLessThan(0.01);
+    expect(await read(6)).toBe(await read(0));
   });
 });

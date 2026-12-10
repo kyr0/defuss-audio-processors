@@ -22,7 +22,10 @@ const sidechainCompressor = defineProcessor({
     { name: "makeup", default: 0, min: 0, max: 24, unit: "dB" },
     { name: "mix", default: 1, min: 0, max: 1 },
     { name: "lookahead", default: 0, min: 0, max: 0.01, unit: "s" }
-  ]
+  ],
+  /** gainReduction: the largest reduction the detector asked for since the last read (dB, positive = attenuation), before
+   * makeup and mix, after attack and release. */
+  telemetry: [{ name: "gainReduction", unit: "dB" }]
 });
 const { spec, load, render, live } = sidechainCompressor;
 function sidechainLatency(sampleRate, lookahead) {
