@@ -182,6 +182,51 @@ export function evaluateCurve(curve: Curve, phase: number): number {
   return segmentValue(points, i, x1 > x0 ? (p - x0) / (x1 - x0) : 0);
 }
 
+/** `curve` (unipolar) as the custom shape volume_shaper and synth_lfo play (their `customShape`: up to 100 points, a
+ * power bend each and one smooth flag for all), for an editor that draws a Curve and drives the shipped modules
+ * (plans/01 A2: "legacy assets retain their evaluator"; here the other way round). A power segment maps exactly when its
+ * smooth flag is the one chosen for all (on only when every line or power segment is smooth), a line is a power of 0, a
+ * hold becomes a step at its end; any other segment (a cubic, a power whose smoothing differs) is cut into straight
+ * pieces, a piece halved until it is within `maxError` of the curve at nine points along it, so the pieces gather where
+ * the segment bends.
+ * Throws for a bipolar curve, or when the pieces would pass 100 points. */
+export function curveShape(curve: Curve, maxError = 1e-3): { points: { x: number; y: number; power: number }[]; smooth: boolean } {
+  if (curve.domain !== 'unipolar') throw new RangeError('curveShape: the modules play unipolar curves');
+  const { points } = curve, n = points.length;
+  const smooth = points.some((p) => p.segment === 'power' && p.smooth) && points.every((p) => p.segment === 'hold' || p.segment === 'cubic' || (p.segment === 'power' && p.smooth));
+  const ease = (t: number) => (smooth ? (1 - Math.cos(Math.PI * t)) / 2 : t);
+  const main: { x: number; y: number; power: number }[] = [], wrap: typeof main = [];
+  const put = (x: number, y: number, power: number) => (x >= 1 && n > 0 ? wrap : main).push({ x: x >= 1 ? x - 1 : x, y, power });
+  for (let i = 0; i < n; i++) {
+    const a = points[i]!, x0 = a.x, x1 = endX(points, i), b = endPoint(points, i);
+    if (x1 === x0 || a.segment === 'line' || (a.segment === 'power' && !!a.smooth === smooth)) {
+      put(x0, a.y, a.segment === 'power' ? a.power ?? 0 : 0);
+      continue;
+    }
+    if (a.segment === 'hold') {
+      put(x0, a.y, 0);
+      if (b.y !== a.y) put(x1, a.y, 0); // the step at the segment's end, before the next point's own value
+      continue;
+    }
+    // straight (or eased) pieces through the curve, each halved until it is within maxError
+    const value = (x: number) => segmentValue(points, i, (x - x0) / (x1 - x0)), starts: number[] = [];
+    const split = (xa: number, xb: number, depth: number): void => {
+      const ya = value(xa), yb = value(xb);
+      let worst = 0;
+      for (let j = 1; j < 10; j++) worst = Math.max(worst, Math.abs(ya + (yb - ya) * ease(j / 10) - value(xa + ((xb - xa) * j) / 10)));
+      if (worst <= maxError || depth >= 16) return void starts.push(xa);
+      split(xa, (xa + xb) / 2, depth + 1);
+      split((xa + xb) / 2, xb, depth + 1);
+    };
+    split(x0, x1, 0);
+    if (main.length + wrap.length + starts.length > 100) throw new RangeError('curveShape: the curve needs more than 100 points at this error');
+    for (const x of starts) put(x, value(x), 0);
+  }
+  const out = [...wrap, ...main];
+  if (out.length > 100) throw new RangeError('curveShape: the curve needs more than 100 points at this error');
+  return { points: out.map((p) => ({ x: Math.min(1, Math.max(0, p.x)), y: p.y, power: p.power })), smooth };
+}
+
 /** A curve baked for playback: pieces of phase [start, start + length), each a table of evenly spaced values. */
 export interface BakedCurve {
   readonly curve: Curve;

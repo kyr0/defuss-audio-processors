@@ -109,6 +109,41 @@ function evaluateCurve(curve, phase) {
   const x0 = points[i].x, x1 = endX(points, i);
   return segmentValue(points, i, x1 > x0 ? (p - x0) / (x1 - x0) : 0);
 }
+function curveShape(curve, maxError = 1e-3) {
+  if (curve.domain !== "unipolar") throw new RangeError("curveShape: the modules play unipolar curves");
+  const { points } = curve, n = points.length;
+  const smooth = points.some((p) => p.segment === "power" && p.smooth) && points.every((p) => p.segment === "hold" || p.segment === "cubic" || p.segment === "power" && p.smooth);
+  const ease = (t) => smooth ? (1 - Math.cos(Math.PI * t)) / 2 : t;
+  const main = [], wrap = [];
+  const put = (x, y, power) => (x >= 1 && n > 0 ? wrap : main).push({ x: x >= 1 ? x - 1 : x, y, power });
+  for (let i = 0; i < n; i++) {
+    const a = points[i], x0 = a.x, x1 = endX(points, i), b = endPoint(points, i);
+    if (x1 === x0 || a.segment === "line" || a.segment === "power" && !!a.smooth === smooth) {
+      put(x0, a.y, a.segment === "power" ? a.power ?? 0 : 0);
+      continue;
+    }
+    if (a.segment === "hold") {
+      put(x0, a.y, 0);
+      if (b.y !== a.y) put(x1, a.y, 0);
+      continue;
+    }
+    const value = (x) => segmentValue(points, i, (x - x0) / (x1 - x0)), starts = [];
+    const split = (xa, xb, depth) => {
+      const ya = value(xa), yb = value(xb);
+      let worst = 0;
+      for (let j = 1; j < 10; j++) worst = Math.max(worst, Math.abs(ya + (yb - ya) * ease(j / 10) - value(xa + (xb - xa) * j / 10)));
+      if (worst <= maxError || depth >= 16) return void starts.push(xa);
+      split(xa, (xa + xb) / 2, depth + 1);
+      split((xa + xb) / 2, xb, depth + 1);
+    };
+    split(x0, x1, 0);
+    if (main.length + wrap.length + starts.length > 100) throw new RangeError("curveShape: the curve needs more than 100 points at this error");
+    for (const x of starts) put(x, value(x), 0);
+  }
+  const out = [...wrap, ...main];
+  if (out.length > 100) throw new RangeError("curveShape: the curve needs more than 100 points at this error");
+  return { points: out.map((p) => ({ x: Math.min(1, Math.max(0, p.x)), y: p.y, power: p.power })), smooth };
+}
 function bakeCurve(input, maxError = 1e-3, budget = 1 << 16) {
   const curve = checkCurve(input), { points } = curve, n = points.length;
   const pieces = [];
@@ -181,4 +216,4 @@ function curveSignal(baked, spans, out, offset, right = false) {
   }
 }
 
-export { curveSignal as a, bakeCurve as b, checkCurve as c, evaluateCurve as e, lookupCurve as l };
+export { curveShape as a, bakeCurve as b, checkCurve as c, curveSignal as d, evaluateCurve as e, lookupCurve as l };

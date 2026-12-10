@@ -1,4 +1,4 @@
-import { b as bakeCurve, l as lookupCurve } from './curve-CknVdQtG.js';
+import { b as bakeCurve, l as lookupCurve } from './curve-a6ipfXb0.js';
 import { E as Engine, M as MOD_STEP, m as modulated, c as capacitySeconds, l as load, s as sampleCapacity } from './offline-aYTj2ogD.js';
 import { R as RESET, p as paramId } from './spec-Bbndk8nJ.js';
 import { B as BEND_RANGE } from './voice-BN2GhCh6.js';

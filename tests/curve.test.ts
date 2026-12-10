@@ -3,7 +3,7 @@
  * and its playback on the musical clock across a seek, a tempo change and a loop. */
 import { describe, expect, test } from 'bun:test';
 import { MusicalClock, TempoMap } from '../src/clock.ts';
-import { bakeCurve, checkCurve, curveSignal, evaluateCurve, lookupCurve, type Curve, type CurvePoint } from '../src/curve.ts';
+import { bakeCurve, checkCurve, curveShape, curveSignal, evaluateCurve, lookupCurve, type Curve, type CurvePoint } from '../src/curve.ts';
 import { customShape, volumeShaper } from '../src/effects/volume_shaper.ts';
 
 const SR = 48000;
@@ -123,5 +123,36 @@ describe('curveSignal', () => {
     expect(worst).toBeLessThanOrEqual(1e-4 + 1e-7);
     // the seek lands on its frame: beat 7.3 is phase 0.75 of the 2-beat cycle, plus 0.1
     expect(signal[20000]).toBeCloseTo(evaluateCurve(c, 0.75), 4);
+  });
+});
+
+describe('curveShape: a curve as the modules\' custom shape (plans/01 A2)', () => {
+  /** A hold with a step after it, a line, a cubic with handles and a power bend; the wrap segment is a line. */
+  const mixed = checkCurve(curve([
+    pt('a', 0.05, 0.3, { segment: 'hold' }),
+    pt('b', 0.2, 0.8, { segment: 'line' }),
+    pt('c', 0.4, 0.2, { segment: 'cubic', out: { x: 0.1, y: 0.9 } }),
+    pt('d', 0.7, 0.6, { segment: 'power', power: -5, in: { x: -0.05, y: -0.4 } }),
+    pt('e', 0.9, 1, { segment: 'line' }),
+  ]));
+  test('volume_shaper plays the converted curve within maxError of it, away from its step', async () => {
+    const { points, smooth } = curveShape(mixed, 1e-3);
+    expect(smooth).toBe(false);
+    expect(points.length).toBeLessThanOrEqual(100);
+    // 120 BPM, division 1/16: a cycle of 6,000 samples; depth 1 plays the level itself on a DC input; the shortest edge
+    const [out] = await volumeShaper.render({ sampleRate: SR, input: [new Float32Array(12000).fill(1)], params: { bpm: 120, division: 0, depth: 1, edge: 0.0005 }, events: customShape(points, 0, smooth) });
+    let worst = 0;
+    for (let n = 0; n < 12000; n++) {
+      const phase = (n % 6000) / 6000;
+      if (Math.abs(phase - 0.2) < 0.01) continue; // the hold's step, which edge softens over 24 samples
+      worst = Math.max(worst, Math.abs(out![n]! - evaluateCurve(mixed, phase)));
+    }
+    expect(worst).toBeLessThan(1e-3 + 2e-6);
+  });
+  test('power segments that share their smoothing map exactly, one point each; a bipolar curve and one past 100 points are refused', () => {
+    const p = checkCurve(curve([pt('a', 0, 0.2, { segment: 'power', power: 3, smooth: true }), pt('b', 0.5, 0.9, { segment: 'power', power: -2, smooth: true })]));
+    expect(curveShape(p)).toEqual({ points: [{ x: 0, y: 0.2, power: 3 }, { x: 0.5, y: 0.9, power: -2 }], smooth: true });
+    expect(() => curveShape(checkCurve(curve([pt('a', 0, -0.5)], { domain: 'bipolar' })))).toThrow('unipolar');
+    expect(() => curveShape(mixed, 1e-9)).toThrow('more than 100 points');
   });
 });
