@@ -35,3 +35,7 @@ export function fromTurn(r: ParamRange, turn: number): number {
 
 /** `base` moved by `amount` of the knob's turn: 1 is the whole turn up, -1 down; the result stays in the range. */
 export const modulated = (r: ParamRange, base: number, amount: number): number => fromTurn(r, toTurn(r, base) + amount);
+
+/** Frames between two readings of a modulation signal: a live node reads a cable's ring at most this far apart and
+ * offline rendering steps the same way, so both apply the same amounts (1.3 ms at 48 kHz). */
+export const MOD_STEP = 64;

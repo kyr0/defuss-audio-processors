@@ -66,7 +66,8 @@ export interface Live {
    * moves it) plus the newest value of `ring`, a one-channel ring (`audioRings(1)`, filled by `graphInput` or another
    * processor), as a part of its knob's turn in `range` (default: linear over the parameter's range). The ring is read
    * at most 64 frames apart and never waited for: while it is empty the last value holds, a backlog beyond 256 frames
-   * is dropped. A null ring ends the modulation and leaves the parameter at its set value.
+   * is dropped. A null ring ends the modulation and leaves the parameter at the value set by then. A `control.set` on a
+   * modulated parameter moves its set value on the record's frame, as it would without the cable.
    * HYPOTHESIS: 64-frame steps (1.3 ms at 48 kHz) do not click, since the modules smooth their parameters
    * (c/lib/smooth.h); e2e checks a filter's output against modulation, not its clicks. */
   modulate(name: string, ring: SharedArrayBuffer | null, range?: ParamRange): void;
@@ -115,7 +116,9 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
   const controls = new Control(spec, control, status, options.params);
   const modulate = (name: string, ring: SharedArrayBuffer | null, range?: ParamRange) => {
     const id = paramId(spec, name, 0), p = spec.params.find((q) => q.name === name)!;
-    const message: ModulateMessage = { modulate: { id, ring, base: controls.value(name), range: range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } } } };
+    // The creation value, not controls.value(name): that may be a set still due, which must land on its own frame.
+    const base = options.params?.[name] ?? p.default;
+    const message: ModulateMessage = { modulate: { id, ring, base, range: range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } } } };
     node.port.postMessage(message);
   };
   const counters = new Float64Array(status);

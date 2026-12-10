@@ -2,6 +2,8 @@
  * touch DOM or Node APIs: AudioWorkletGlobalScope has neither. VERIFIED: tests/runtime.test.ts gets the same samples
  * from random splits of process() calls as from one render. */
 
+import { modulated, type ParamRange } from './modulation.ts';
+
 interface Exports {
   memory: WebAssembly.Memory;
   dap_init(sampleRate: number, channels: number, capacity: number): number;
@@ -52,6 +54,10 @@ export class Engine {
   private readonly qValue = new Float64Array(QUEUE);
   private head = 0;
   private tail = 0;
+  /** Each parameter's set value (its base), NaN until a set or a record reaches it. */
+  private readonly bases: Float64Array;
+  /** The modulated parameters: the knob range a modulation amount turns in, and the latest amount. */
+  private readonly mods = new Map<number, { range: ParamRange; amount: number }>();
 
   constructor(module: WebAssembly.Module, sampleRate: number, channels: number, capacity = 0) {
     this.ex = new WebAssembly.Instance(module, {}).exports as unknown as Exports;
@@ -59,6 +65,7 @@ export class Engine {
     if (status !== 0) throw new RangeError(`processor init failed: ${ERRORS[status] ?? status}`);
     this.block = this.ex.dap_block();
     this.paramCount = this.ex.dap_param_count();
+    this.bases = new Float64Array(this.paramCount).fill(NaN);
     // Memory grows only inside dap_init, so these views stay valid for the instance's life.
     const view = (ptr: number) => new Float32Array(this.ex.memory.buffer, ptr, this.block);
     this.inputs = Array.from({ length: this.ex.dap_input_channels() }, (_, c) => view(this.ex.dap_input(c)));
@@ -75,9 +82,33 @@ export class Engine {
     return QUEUE - (this.tail - this.head);
   }
 
-  /** Applies a parameter now, between samples. */
+  /** Sets a parameter now, between samples: its value, or under modulation its base, which the amount then moves. */
   set(param: number, value: number): void {
-    this.ex.dap_set(param, value);
+    if (param >= 0 && param < this.paramCount) this.bases[param] = value;
+    const mod = this.mods.get(param);
+    this.ex.dap_set(param, mod ? modulated(mod.range, value, mod.amount) : value);
+  }
+
+  /** Starts (`range`) or ends (null) the modulation of `param`, now. The base is the value the parameter was last set
+   * to; `initial` stands in for it if none was set (the spec's default or the creation value). Ending it sets the base,
+   * the value set by now: a record due later still lands on its own frame, because records set bases in `process`.
+   * Why the engine holds the base rather than its caller: only the engine knows which records are due, so a caller's
+   * copy of the base moved early (plans/01-existing-processors-20261210-bfd26955.md A1). */
+  modulate(param: number, range: ParamRange | null, initial: number): void {
+    if (!(param >= 0 && param < this.paramCount)) throw new RangeError(`parameter ${param} outside [0, ${this.paramCount})`);
+    const base = Number.isNaN(this.bases[param]!) ? initial : this.bases[param]!;
+    if (range) this.mods.set(param, { range, amount: 0 });
+    else this.mods.delete(param);
+    this.set(param, base);
+  }
+
+  /** Moves a modulated parameter `amount` of its knob's turn from its base, from the next processed sample (a
+   * non-finite amount counts as 0). Ignored for a parameter that is not modulated. */
+  modulation(param: number, amount: number): void {
+    const mod = this.mods.get(param);
+    if (!mod) return;
+    mod.amount = Number.isFinite(amount) ? amount : 0;
+    this.ex.dap_set(param, modulated(mod.range, this.bases[param]!, mod.amount));
   }
 
   /** Copies a recording into a module that plays one (sample_source), replacing the one it holds; between `process`
@@ -137,7 +168,7 @@ export class Engine {
       while (this.head < this.tail && this.qFrame[this.head]! <= this.position) {
         const code = this.qCode[this.head]!;
         if (code < 0) this.ex.dap_reset();
-        else this.ex.dap_set(code, this.qValue[this.head]!);
+        else this.set(code, this.qValue[this.head]!);
         this.head++;
       }
       if (this.head === this.tail) this.head = this.tail = 0;

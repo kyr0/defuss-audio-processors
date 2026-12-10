@@ -1,4 +1,4 @@
-import { E as Engine } from './engine-CPoA2AI7.js';
+import { M as MOD_STEP, E as Engine } from './engine-DzR_yWgX.js';
 import { p as paramId, R as RESET } from './spec-Bbndk8nJ.js';
 
 const modules = /* @__PURE__ */ new Map();
@@ -57,12 +57,19 @@ async function render(spec, options) {
   const channels = generator ? spec.outputs : input.length;
   const engine = createEngine(spec, await load(spec), sampleRate, channels, options.params, options.capacity);
   if (options.sample) engine.loadSample(options.sample);
+  const mods = Object.entries(options.modulation ?? {}).map(([name, m]) => {
+    const id = paramId(spec, name, 0), p = spec.params[id];
+    engine.modulate(id, m.range ?? { min: p.min, max: p.max, scale: { kind: "linear" } }, options.params?.[name] ?? p.default);
+    return { id, signal: m.signal };
+  });
   const events = (options.events ?? []).map((e) => record(spec, e)).sort((a, b) => a.frame - b.frame);
   const total = length + Math.round(Math.max(0, options.tail ?? 0) * sampleRate);
   const output = engine.outputs.map(() => new Float32Array(total));
   let next = 0;
-  for (let at = 0; at < total; at += engine.block) {
-    const n = Math.min(engine.block, total - at);
+  const step = mods.length ? MOD_STEP : engine.block;
+  for (let at = 0; at < total; at += step) {
+    const n = Math.min(step, total - at);
+    for (const { id, signal } of mods) if (signal.length) engine.modulation(id, signal[Math.min(at + n, signal.length) - 1]);
     while (next < events.length && events[next].frame < at + n) {
       const e = events[next++];
       if (!engine.schedule(e.frame, e.code, e.value)) throw new RangeError(`${spec.name}: too many events in one block`);

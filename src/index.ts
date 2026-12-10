@@ -4,8 +4,8 @@
 
 export { Engine, type Recording } from './engine.ts';
 export { graphInput, graphOutput, install, type Bridge, type Live, type LiveOptions } from './live.ts';
-export { createEngine, load, render, type RenderOptions } from './offline.ts';
-export { fromTurn, modulated, toTurn, type ParamRange, type Scale } from './modulation.ts';
+export { createEngine, load, render, type Modulation, type RenderOptions } from './offline.ts';
+export { fromTurn, MOD_STEP, modulated, toTurn, type ParamRange, type Scale } from './modulation.ts';
 export { defineProcessor, type Processor } from './processor.ts';
 export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */

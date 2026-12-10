@@ -1,3 +1,19 @@
+const clamp01 = (x) => x < 0 ? 0 : x > 1 ? 1 : x;
+function toTurn(r, value) {
+  const { min, max, scale } = r;
+  if (!(max > min)) return 0;
+  if (scale.kind === "exponential" && min > 0) return clamp01(Math.log(Math.max(min, value) / min) / Math.log(max / min));
+  const linear = clamp01((value - min) / (max - min));
+  return scale.kind === "power" ? linear ** (1 / scale.exponent) : linear;
+}
+function fromTurn(r, turn) {
+  const { min, max, scale } = r, t = clamp01(turn);
+  if (scale.kind === "exponential" && min > 0) return min * (max / min) ** t;
+  return min + (max - min) * (scale.kind === "power" ? t ** scale.exponent : t);
+}
+const modulated = (r, base, amount) => fromTurn(r, toTurn(r, base) + amount);
+const MOD_STEP = 64;
+
 const ERRORS = {
   [-1]: "already initialized",
   [-2]: "sample rate or channel count out of range",
@@ -20,12 +36,17 @@ class Engine {
   qValue = new Float64Array(QUEUE);
   head = 0;
   tail = 0;
+  /** Each parameter's set value (its base), NaN until a set or a record reaches it. */
+  bases;
+  /** The modulated parameters: the knob range a modulation amount turns in, and the latest amount. */
+  mods = /* @__PURE__ */ new Map();
   constructor(module, sampleRate, channels, capacity = 0) {
     this.ex = new WebAssembly.Instance(module, {}).exports;
     const status = this.ex.dap_init(sampleRate, channels, capacity);
     if (status !== 0) throw new RangeError(`processor init failed: ${ERRORS[status] ?? status}`);
     this.block = this.ex.dap_block();
     this.paramCount = this.ex.dap_param_count();
+    this.bases = new Float64Array(this.paramCount).fill(NaN);
     const view = (ptr) => new Float32Array(this.ex.memory.buffer, ptr, this.block);
     this.inputs = Array.from({ length: this.ex.dap_input_channels() }, (_, c) => view(this.ex.dap_input(c)));
     this.outputs = Array.from({ length: this.ex.dap_output_channels() }, (_, c) => view(this.ex.dap_output(c)));
@@ -38,9 +59,31 @@ class Engine {
   get free() {
     return QUEUE - (this.tail - this.head);
   }
-  /** Applies a parameter now, between samples. */
+  /** Sets a parameter now, between samples: its value, or under modulation its base, which the amount then moves. */
   set(param, value) {
-    this.ex.dap_set(param, value);
+    if (param >= 0 && param < this.paramCount) this.bases[param] = value;
+    const mod = this.mods.get(param);
+    this.ex.dap_set(param, mod ? modulated(mod.range, value, mod.amount) : value);
+  }
+  /** Starts (`range`) or ends (null) the modulation of `param`, now. The base is the value the parameter was last set
+   * to; `initial` stands in for it if none was set (the spec's default or the creation value). Ending it sets the base,
+   * the value set by now: a record due later still lands on its own frame, because records set bases in `process`.
+   * Why the engine holds the base rather than its caller: only the engine knows which records are due, so a caller's
+   * copy of the base moved early (plans/01-existing-processors-20261210-bfd26955.md A1). */
+  modulate(param, range, initial) {
+    if (!(param >= 0 && param < this.paramCount)) throw new RangeError(`parameter ${param} outside [0, ${this.paramCount})`);
+    const base = Number.isNaN(this.bases[param]) ? initial : this.bases[param];
+    if (range) this.mods.set(param, { range, amount: 0 });
+    else this.mods.delete(param);
+    this.set(param, base);
+  }
+  /** Moves a modulated parameter `amount` of its knob's turn from its base, from the next processed sample (a
+   * non-finite amount counts as 0). Ignored for a parameter that is not modulated. */
+  modulation(param, amount) {
+    const mod = this.mods.get(param);
+    if (!mod) return;
+    mod.amount = Number.isFinite(amount) ? amount : 0;
+    this.ex.dap_set(param, modulated(mod.range, this.bases[param], mod.amount));
   }
   /** Copies a recording into a module that plays one (sample_source), replacing the one it holds; between `process`
    * calls it takes effect from the next frame. Its memory was reserved at init (the capacity), so the views stay
@@ -94,7 +137,7 @@ class Engine {
       while (this.head < this.tail && this.qFrame[this.head] <= this.position) {
         const code = this.qCode[this.head];
         if (code < 0) this.ex.dap_reset();
-        else this.ex.dap_set(code, this.qValue[this.head]);
+        else this.set(code, this.qValue[this.head]);
         this.head++;
       }
       if (this.head === this.tail) this.head = this.tail = 0;
@@ -107,4 +150,4 @@ class Engine {
   }
 }
 
-export { Engine as E };
+export { Engine as E, MOD_STEP as M, fromTurn as f, modulated as m, toTurn as t };

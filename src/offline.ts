@@ -3,6 +3,7 @@
  * in Chromium 151. */
 
 import { Engine, type Recording } from './engine.ts';
+import { MOD_STEP, type ParamRange } from './modulation.ts';
 import { paramId, RESET, type ParamEvent, type ProcessorSpec, type ResetEvent } from './spec.ts';
 
 const modules = new Map<string, Promise<WebAssembly.Module>>();
@@ -47,6 +48,17 @@ export interface RenderOptions {
   capacity?: number;
   /** The recording a processor plays (sample_source), copied in before the first sample. */
   sample?: Recording;
+  /** Control signals by parameter name, each moving its parameter as a parameter cable does live (Live.modulate):
+   * read every MOD_STEP frames, each step taking the signal's value at its last frame. */
+  modulation?: Readonly<Record<string, Modulation>>;
+}
+
+/** A control signal for one parameter (RenderOptions.modulation). */
+export interface Modulation {
+  /** One amount per frame, a share of the knob's turn (1 the whole turn up); past its end the last value holds. */
+  signal: Float32Array;
+  /** The knob range the amount turns in; default linear over the parameter's range, as Live.modulate. */
+  range?: ParamRange;
 }
 
 /** Validated instance setup shared by offline and live use: the engine with its initial parameters applied. */
@@ -100,13 +112,20 @@ export async function render(spec: ProcessorSpec, options: RenderOptions): Promi
   const channels = generator ? spec.outputs! : input.length;
   const engine = createEngine(spec, await load(spec), sampleRate, channels, options.params, options.capacity);
   if (options.sample) engine.loadSample(options.sample);
+  const mods = Object.entries(options.modulation ?? {}).map(([name, m]) => {
+    const id = paramId(spec, name, 0), p = spec.params[id]!;
+    engine.modulate(id, m.range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } }, options.params?.[name] ?? p.default);
+    return { id, signal: m.signal };
+  });
   // A stable sort, so events on one frame keep their array order; the engine's queue keeps it too.
   const events = (options.events ?? []).map((e) => record(spec, e)).sort((a, b) => a.frame - b.frame);
   const total = length + Math.round(Math.max(0, options.tail ?? 0) * sampleRate);
   const output = engine.outputs.map(() => new Float32Array(total));
   let next = 0;
-  for (let at = 0; at < total; at += engine.block) {
-    const n = Math.min(engine.block, total - at);
+  const step = mods.length ? MOD_STEP : engine.block;
+  for (let at = 0; at < total; at += step) {
+    const n = Math.min(step, total - at);
+    for (const { id, signal } of mods) if (signal.length) engine.modulation(id, signal[Math.min(at + n, signal.length) - 1]!);
     // Queue only this block's events, so a long automation never overfills the engine's queue.
     while (next < events.length && events[next]!.frame < at + n) {
       const e = events[next++]!;

@@ -3,7 +3,7 @@
 // of the example take, the notes of a sung phrase, the chord and the key of a guitar take and the tempo of a click
 // track, each whole and streamed in render quanta.
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
-import { createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
+import { audioRings, createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
 import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
@@ -178,6 +178,28 @@ async function modulation(context, svf) {
   return { closed, open, after };
 }
 
+// A set due at frame 192 lands on frame 192 with a cable carrying zeros on its parameter, as without one
+// (plans/01-existing-processors-20261210-bfd26955.md A1: before the fix the cable moved it to frame 0).
+async function cabledSet(context, interpolator) {
+  const firstOne = async (cabled) => {
+    const input = audioRings(1, 4096);
+    const node = await interpolator.live(context, { input, params: { value: 0, time: 0 } });
+    if (cabled) {
+      const [ring] = audioRings(1, 4096);
+      new RingBuffer(ring, Float32Array).push(new Float32Array(1024));
+      node.modulate('value', ring, { min: 0, max: 1, scale: { kind: 'linear' } });
+    }
+    node.control.set('value', 1, 192);
+    await sleep(100); // the modulate message reaches the audio thread before any input does
+    new RingBuffer(input[0], Float32Array).push(new Float32Array(1024));
+    await sleep(200);
+    const out = new Float32Array(1024), got = new RingBuffer(node.output[0], Float32Array).pop(out);
+    node.close();
+    return got === 1024 ? out.findIndex((v) => v === 1) : `only ${got} frames`;
+  };
+  return { uncabled: await firstOne(false), cabled: await firstOne(true) };
+}
+
 try {
   if (!crossOriginIsolated) throw new Error('page is not cross-origin isolated');
   const context = new AudioContext({ sampleRate: SR });
@@ -219,6 +241,7 @@ try {
   const roundTrip = Math.max(...fft.inverse().map((v, i) => Math.abs(v / 512 - original[i])));
   const chain = await graphChain(context, byName.adaa_saturate, byName.trapezoidal_svf);
   const modulated = await modulation(context, byName.trapezoidal_svf);
+  const cabled = await cabledSet(context, byName.interpolator);
   await context.close();
   // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
   const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
@@ -252,7 +275,7 @@ try {
   for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
   const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
   const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

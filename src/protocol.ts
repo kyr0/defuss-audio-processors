@@ -28,8 +28,9 @@ export interface SampleMessage {
   sample: Recording;
 }
 
-/** Live.modulate → DSP processor port: from the next quantum, parameter `id` follows `base` moved by the latest value of
- * `ring` (one Float32 channel) in the parameter's scale; a null ring ends that and sets the base. No reply. */
+/** Live.modulate → DSP processor port: from the next quantum, parameter `id` follows its set value moved by the latest
+ * value of `ring` (one Float32 channel) in the parameter's scale; a null ring ends that and restores the set value.
+ * `base` is the parameter's value at creation, which the engine uses only while no set has reached it. No reply. */
 export interface ModulateMessage {
   modulate: { id: number; ring: SharedArrayBuffer | null; base: number; range: ParamRange };
 }

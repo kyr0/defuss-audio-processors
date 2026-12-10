@@ -1,4 +1,4 @@
-import { l as load, a as capacitySeconds, r as render } from './offline-DEPWny7A.js';
+import { l as load, a as capacitySeconds, r as render } from './offline-Cso5SrRk.js';
 import { D as DSP, G as GRAPH_INPUT, a as GRAPH_OUTPUT } from './protocol-96zQJdNa.js';
 import { c as audioRings, d as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
@@ -54,7 +54,8 @@ async function live(spec, context, options = {}) {
   const controls = new Control(spec, control, status, options.params);
   const modulate = (name, ring, range) => {
     const id = paramId(spec, name, 0), p = spec.params.find((q) => q.name === name);
-    const message = { modulate: { id, ring, base: controls.value(name), range: range ?? { min: p.min, max: p.max, scale: { kind: "linear" } } } };
+    const base = options.params?.[name] ?? p.default;
+    const message = { modulate: { id, ring, base, range: range ?? { min: p.min, max: p.max, scale: { kind: "linear" } } } };
     node.port.postMessage(message);
   };
   const counters = new Float64Array(status);

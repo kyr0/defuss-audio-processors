@@ -257,3 +257,11 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-09T15:17:03Z s=4f09d0b7 FINDING src/ui/patch/editor.ts:canvas pointerup (pulled cable) learn=none: found by reading the workflow up() path; the e2e covers the drag that begins on the input, and a two-step-then-pan sequence is a gesture order no test drives ye
 2026-12-09T16:27:03Z s=4f09d0b7 FINDING src/ui/patch/editor.ts:canvas keydown (input and output stay) learn=none: found by reading the listener scope; a key test on the panel would pin which element hosts the listener rather than a requirement
 2026-12-09T23:45:17Z s=4f09d0b7 FINDING e2e/docs.ts:midi section learn=none: a defect of the new test itself, fixed in it; the product's output was right (the bend 6144, 15 note-ons for 5)
+2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/01-existing-processors-20261210-bfd26955.md:9,41,159,277 + plans/02-missing-devices-20261210-bfd26955.md:5 T04 learn=none: one handoff bundle; nothing recurring to encode
+2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/01-existing-processors-20261210-bfd26955.md, plans/02-missing-devices-20261210-bfd26955.md T06 learn=none: already a MEMORY line
+2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/02-missing-devices-20261210-bfd26955.md:83 T06 learn=none: encoding defect of this handoff
+2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/02-missing-devices-20261210-bfd26955.md:348 T04 learn=none: path differs per layout; stated in the page
+2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/01-existing-processors-20261210-bfd26955.md:62 R03 learn=none: plan content, reported to the user
+2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/01-existing-processors-20261210-bfd26955.md:9 B09 learn=none: evidence pinned in the page
+2026-12-10T01:30:24Z s=7c46fd42 FINDING plans/audit/reference_checks.py, plans/audit/reference-results.json B01 learn=none: no defect
+2026-12-10T02:34:47Z s=7c46fd42 FINDING ARCH.md:29-30 learn=none: one-off stale doc

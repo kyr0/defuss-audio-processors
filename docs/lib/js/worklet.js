@@ -1,13 +1,11 @@
 import { R as RECORD, a as RingBuffer, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
-import { E as Engine } from './engine-CPoA2AI7.js';
-import { m as modulated } from './modulation-Ekg8DyOe.js';
+import { E as Engine, M as MOD_STEP } from './engine-DzR_yWgX.js';
 import { D as DSP, G as GRAPH_INPUT, a as GRAPH_OUTPUT } from './protocol-96zQJdNa.js';
 import './spec-Bbndk8nJ.js';
 
 const f32 = (sab) => new RingBuffer(sab, Float32Array);
 const MAX_FRAMES = 8192;
 const QUANTUM = 128;
-const MOD_CHUNK = 64;
 const MOD_BACKLOG = 256;
 class DspProcessor extends AudioWorkletProcessor {
   engine;
@@ -34,15 +32,11 @@ class DspProcessor extends AudioWorkletProcessor {
   }
   /** Starts, changes or ends the modulation of a parameter (Live.modulate). */
   modulate({ id, ring, base, range }) {
-    const mod = this.mods.get(id);
-    if (!ring) {
-      this.mods.delete(id);
-      this.engine.set(id, mod?.base ?? base);
-      return;
-    }
-    this.mods.set(id, { ring: f32(ring), base: mod?.base ?? base, range, value: 0 });
+    this.engine.modulate(id, ring ? range : null, base);
+    if (ring) this.mods.set(id, { ring: f32(ring), value: 0 });
+    else this.mods.delete(id);
   }
-  /** Reads each modulation ring for the next `n` frames and sets its parameter: the newest value it holds, keeping
+  /** Reads each modulation ring for the next `n` frames and moves its parameter: the newest value it holds, keeping
    * pace with the audio, or the last one while it is empty (a cable plugged late or a source that stalled). */
   applyMods(n) {
     for (const [id, mod] of this.mods) {
@@ -56,7 +50,7 @@ class DspProcessor extends AudioWorkletProcessor {
           take -= got;
         }
       }
-      this.engine.set(id, modulated(mod.range, mod.base, Number.isFinite(mod.value) ? mod.value : 0));
+      this.engine.modulation(id, mod.value);
     }
   }
   /** Engine.loadSample with its outcome as the reply Live.loadSample waits for. */
@@ -71,7 +65,7 @@ class DspProcessor extends AudioWorkletProcessor {
   process() {
     const { engine } = this, started = Date.now();
     for (let budget = this.input.length ? MAX_FRAMES : QUANTUM; budget > 0; ) {
-      let n = Math.min(engine.block, budget, this.mods.size ? MOD_CHUNK : Infinity);
+      let n = Math.min(engine.block, budget, this.mods.size ? MOD_STEP : Infinity);
       for (const r of this.input) n = Math.min(n, r.available_read());
       for (const r of this.output) n = Math.min(n, r.available_write());
       if (n === 0) break;
@@ -93,11 +87,7 @@ class DspProcessor extends AudioWorkletProcessor {
     const { engine, records } = this;
     for (let n; (n = Math.min(this.control.available_read(), engine.free * RECORD)) >= RECORD; ) {
       const got = this.control.pop(records, Math.min(n - n % RECORD, records.length));
-      for (let i = 0; i < got; i += RECORD) {
-        const mod = this.mods.get(records[i + 1]);
-        if (mod) mod.base = records[i + 2];
-        else engine.schedule(records[i], records[i + 1], records[i + 2]);
-      }
+      for (let i = 0; i < got; i += RECORD) engine.schedule(records[i], records[i + 1], records[i + 2]);
     }
     return this.control.available_read() >= RECORD;
   }
