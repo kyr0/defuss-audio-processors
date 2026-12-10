@@ -1,6 +1,6 @@
-import { R as RECORD, d as RingBuffer, F as FIRST_FRAME, b as CLOSED } from './rings-DeOlI-Em.js';
-import { E as Engine, M as MOD_STEP } from './engine-DzR_yWgX.js';
-import { D as DSP, G as GRAPH_INPUT, a as GRAPH_OUTPUT } from './protocol-96zQJdNa.js';
+import { R as RECORD, a as RingBuffer, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
+import { E as Engine, M as MOD_STEP } from './offline-Xc1DnsRj.js';
+import { P as PreparedRack, D as DSP, k as RACK, G as GRAPH_INPUT, m as GRAPH_OUTPUT } from './rack-BgE3H0rk.js';
 import './spec-Bbndk8nJ.js';
 
 const f32 = (sab) => new RingBuffer(sab, Float32Array);
@@ -149,6 +149,32 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
     return this.status[CLOSED] === 0;
   }
 }
+class RackProcessor extends AudioWorkletProcessor {
+  rack;
+  status;
+  constructor({ processorOptions: o }) {
+    super();
+    this.rack = PreparedRack.fromPlan(o.plan);
+    this.status = new Float64Array(o.status);
+    if (!this.rack.enqueue(o.events)) throw new RangeError("rack: too many events for one node queue");
+    this.port.onmessage = ({ data }) => {
+      let reply;
+      try {
+        reply = { id: data.id, ok: this.rack.enqueue(data.events) };
+      } catch (e) {
+        reply = { id: data.id, ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+      this.port.postMessage(reply);
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0], n = out[0].length;
+    this.rack.processInto(inputs[0] ?? [], out, n);
+    this.status[0] += n;
+    return this.status[CLOSED] === 0;
+  }
+}
 registerProcessor(DSP, DspProcessor);
+registerProcessor(RACK, RackProcessor);
 registerProcessor(GRAPH_INPUT, GraphInputProcessor);
 registerProcessor(GRAPH_OUTPUT, GraphOutputProcessor);

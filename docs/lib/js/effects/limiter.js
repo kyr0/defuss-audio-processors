@@ -1,9 +1,8 @@
-import { d as defineProcessor } from '../processor-YJFbiifq.js';
-import '../offline-D-rvm5NB.js';
-import '../engine-DzR_yWgX.js';
+import { d as defineProcessor } from '../processor-DOQQCLBP.js';
+import '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
-import '../protocol-96zQJdNa.js';
-import '../rings-DeOlI-Em.js';
+import '../rack-BgE3H0rk.js';
+import '../rings-Beh1ngaQ.js';
 
 const limiter = defineProcessor({
   name: "limiter",
@@ -15,8 +14,13 @@ const limiter = defineProcessor({
     { name: "release", default: 0.1, min: 1e-3, max: 10, unit: "s" },
     { name: "gain", default: 0, min: -12, max: 24, unit: "dB" }
   ],
-  capacity: { name: "lookahead", default: 5e-3, max: 0.5 }
+  capacity: { name: "lookahead", default: 5e-3, max: 0.5 },
+  latency: (sampleRate, _params, lookahead) => limiterLatency(sampleRate, lookahead)
 });
 const { spec, load, render, live } = limiter;
+function limiterLatency(sampleRate, lookahead) {
+  const f = Math.fround, frames = Math.floor(f(f(Math.min(0.5, Math.max(0, f(lookahead))) * f(sampleRate)) + 0.5));
+  return Math.max(frames, f(sampleRate) >= 176400 ? 0 : 11);
+}
 
-export { limiter, live, load, render, spec };
+export { limiter, limiterLatency, live, load, render, spec };

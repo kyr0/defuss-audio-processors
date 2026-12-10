@@ -5,9 +5,10 @@
 import { RingBuffer } from 'ringbuf.js';
 import { Engine } from './engine.ts';
 import { MOD_STEP } from './modulation.ts';
+import { PreparedRack } from './rack.ts';
 import {
-  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
-  type SampleMessage, type SampleReply,
+  DSP, GRAPH_INPUT, GRAPH_OUTPUT, RACK, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
+  type RackMessage, type RackProcessorOptions, type RackReply, type SampleMessage, type SampleReply,
 } from './protocol.ts';
 import { CLOSED, FIRST_FRAME, RECORD } from './rings.ts';
 
@@ -197,6 +198,37 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
   }
 }
 
+/** A whole rack (src/rack.ts) on the audio thread: the node's input in, its output out, one render quantum per call,
+ * the same PreparedRack that renderRack drives offline, so the two give the same samples. */
+class RackProcessor extends AudioWorkletProcessor {
+  private readonly rack: PreparedRack;
+  private readonly status: Float64Array;
+
+  constructor({ processorOptions: o }: { processorOptions: RackProcessorOptions }) {
+    super();
+    this.rack = PreparedRack.fromPlan(o.plan);
+    this.status = new Float64Array(o.status);
+    if (!this.rack.enqueue(o.events)) throw new RangeError('rack: too many events for one node queue');
+    this.port.onmessage = ({ data }: MessageEvent<RackMessage>) => {
+      let reply: RackReply;
+      try {
+        reply = { id: data.id, ok: this.rack.enqueue(data.events) };
+      } catch (e) {
+        reply = { id: data.id, ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+      this.port.postMessage(reply);
+    };
+  }
+
+  process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    const out = outputs[0]!, n = out[0]!.length;
+    this.rack.processInto(inputs[0] ?? [], out, n);
+    this.status[0]! += n;
+    return this.status[CLOSED] === 0;
+  }
+}
+
 registerProcessor(DSP, DspProcessor as never);
+registerProcessor(RACK, RackProcessor as never);
 registerProcessor(GRAPH_INPUT, GraphInputProcessor as never);
 registerProcessor(GRAPH_OUTPUT, GraphOutputProcessor as never);

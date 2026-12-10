@@ -1,5 +1,4 @@
-import { l as load$1 } from '../offline-D-rvm5NB.js';
-import '../engine-DzR_yWgX.js';
+import { l as load$1 } from '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
 
 const wasm = new URL("../../wasm/analysis/tempo_detect.wasm", import.meta.url);

@@ -11,6 +11,7 @@ import { defineProcessor } from '../processor.ts';
  * crossfades over 10 ms. */
 export const sidechainCompressor = defineProcessor({
   name: 'sidechain_compressor',
+  latency: (sampleRate, params) => sidechainLatency(sampleRate, params.lookahead ?? 0),
   wasm: new URL('../../wasm/effects/sidechain_compressor.wasm', import.meta.url),
   inputs: 4,
   outputs: 2,
@@ -28,3 +29,10 @@ export const sidechainCompressor = defineProcessor({
   ],
 });
 export const { spec, load, render, live } = sidechainCompressor;
+
+/** The compressor's latency in samples for `lookahead` seconds: round(lookahead x sampleRate) in float, the lookahead
+ * clamped to [0, 0.01], as c/effects/sidechain_compressor.h computes its delay. */
+export function sidechainLatency(sampleRate: number, lookahead: number): number {
+  const f = Math.fround;
+  return Math.floor(f(f(Math.min(0.01, Math.max(0, f(lookahead))) * f(sampleRate)) + 0.5));
+}

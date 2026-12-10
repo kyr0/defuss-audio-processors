@@ -3,10 +3,12 @@
 
 import type { Recording } from './engine.ts';
 import type { ParamRange } from './modulation.ts';
+import type { RackEvent, RackPlan } from './rack.ts';
 
 export const DSP = 'dap-processor';
 export const GRAPH_INPUT = 'dap-graph-input';
 export const GRAPH_OUTPUT = 'dap-graph-output';
+export const RACK = 'dap-rack';
 
 export interface DspOptions {
   module: WebAssembly.Module;
@@ -38,6 +40,25 @@ export interface ModulateMessage {
 /** DSP processor port → Live.loadSample, one per SampleMessage and in their order: the frame (engine position) from
  * which the new recording plays, or why the engine rejected it. */
 export type SampleReply = { frame: number; error?: undefined } | { error: string };
+
+/** liveRack → rack processor: the compiled plan (src/rack.ts), events queued before the first quantum, the status. */
+export interface RackProcessorOptions {
+  plan: RackPlan;
+  events: RackEvent[];
+  status: SharedArrayBuffer;
+}
+
+/** liveRack → rack processor port: events to queue (RackEvent frames are program frames); the reply says if they were
+ * taken, all or none. */
+export interface RackMessage {
+  id: number;
+  events: RackEvent[];
+}
+export interface RackReply {
+  id: number;
+  ok: boolean;
+  error?: string;
+}
 
 export interface GraphInputOptions {
   rings: SharedArrayBuffer[];

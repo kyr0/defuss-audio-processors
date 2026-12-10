@@ -18,6 +18,8 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
+import { renderRack } from 'defuss-audio-processors';
+import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
 import { clickTrack, processors, sungPhrase } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
@@ -257,6 +259,18 @@ const [moved] = await interpolator.render({ sampleRate: 48000, input: [new Float
 const stepped = moved.every((v, n) => v === curveOut[Math.min(curveOut.length, (Math.floor(n / 64) + 1) * 64) - 1]);
 if (!(curveError <= 1e-4 + 1e-7) || !stepped) throw new Error(`curve on the clock: error ${curveError}, render follows the signal: ${stepped}`);
 report.curve = { maxError: curveError, atSeek: curveOut[30000], renderFollowsSignal: stepped };
+
+// A rack (plans/01-existing-processors-20261210-bfd26955.md A3, scene 2): the e2e file through a dry branch and an
+// inverted pitch_shifter branch at 0 st; the rack delays the dry branch by the shifter's 2047 frames, so they cancel.
+const rackOut = await renderRack({
+  nodes: [{ id: 'pitch', kind: 'processor', processor: 'effects/pitch_shifter' }, { id: 'invert', kind: 'gain', gain: -1 }],
+  audio: [{ from: 'input', to: 'output' }, { from: 'input', to: 'pitch' }, { from: 'pitch', to: 'invert' }, { from: 'invert', to: 'output' }],
+}, { sampleRate, processors: { 'effects/pitch_shifter': pitchShifter }, input: channels, tail: 0.1 });
+const rackPeak = Math.max(...rackOut.map((c) => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+const inputPeak = Math.max(...channels.map((c) => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+if (!(rackPeak < 1e-4 * inputPeak) || rackOut[0].length !== channels[0].length + Math.round(0.1 * sampleRate))
+  throw new Error(`rack: the compensated null left a peak of ${rackPeak} (input peak ${inputPeak})`);
+report.rack = { nullPeak: rackPeak, inputPeak };
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

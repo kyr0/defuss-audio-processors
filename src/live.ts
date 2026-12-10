@@ -6,10 +6,11 @@ import type { Recording } from './engine.ts';
 import type { ParamRange } from './modulation.ts';
 import { capacitySeconds, load } from './offline.ts';
 import {
-  DSP, GRAPH_INPUT, GRAPH_OUTPUT, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
-  type SampleMessage, type SampleReply,
+  DSP, GRAPH_INPUT, GRAPH_OUTPUT, RACK, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
+  type RackMessage, type RackProcessorOptions, type RackReply, type SampleMessage, type SampleReply,
 } from './protocol.ts';
 import { audioRings, CLOSED, Control, controlRing, FIRST_FRAME, statusBuffer } from './rings.ts';
+import { compileRack, type RackDoc, type RackEvent, type RackOptions } from './rack.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
 const installed = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -188,4 +189,48 @@ export async function graphOutput(
     numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [options.rings.length], processorOptions,
   });
   return bridge(node, options.rings, status);
+}
+
+/** A rack playing in one AudioWorklet node: connect sources to `node` (stereo) and `node` to a destination. */
+export interface LiveRack {
+  node: AudioWorkletNode;
+  /** Frames from the node's input to its output: the rack's compensated latency. */
+  readonly latency: number;
+  /** Frames the rack has played: the program clock that event frames refer to. */
+  readonly position: number;
+  /** Queues events, all or none; resolves false when a node's queue lacks room, rejects on an invalid event. */
+  enqueue(events: readonly RackEvent[]): Promise<boolean>;
+  /** Stops the node for good, as Live.close. */
+  close(): void;
+}
+
+/** Compiles `doc` on this thread (src/rack.ts compileRack) and plays it in one AudioWorklet node of `context`, the
+ * same rack renderRack renders offline. `events` are queued before the first quantum, so they land on their frames
+ * even in an OfflineAudioContext. Why one node for the whole rack rather than a node per module: the modules then run
+ * in one order on one clock, sample-aligned with the offline render, without a ring hop between them. */
+export async function liveRack(context: BaseAudioContext, doc: RackDoc, options: Omit<RackOptions, 'sampleRate' | 'maxBlockFrames'> & { events?: readonly RackEvent[] }): Promise<LiveRack> {
+  const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
+  const status = statusBuffer();
+  const processorOptions: RackProcessorOptions = { plan, events: [...(options.events ?? [])], status };
+  const node = new AudioWorkletNode(context, RACK, {
+    numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete', processorOptions,
+  });
+  const waiting = new Map<number, { resolve: (ok: boolean) => void; reject: (e: Error) => void }>();
+  let next = 0;
+  node.port.onmessage = ({ data }: MessageEvent<RackReply>) => {
+    const call = waiting.get(data.id);
+    waiting.delete(data.id);
+    if (data.error === undefined) call?.resolve(data.ok);
+    else call?.reject(new RangeError(data.error));
+  };
+  const counters = new Float64Array(status);
+  return {
+    node, latency: plan.outputLatencyFrames, close: closer(node, status),
+    get position() { return counters[0]!; },
+    enqueue: (events) => new Promise((resolve, reject) => {
+      const message: RackMessage = { id: next++, events: [...events] };
+      waiting.set(message.id, { resolve, reject });
+      node.port.postMessage(message);
+    }),
+  };
 }

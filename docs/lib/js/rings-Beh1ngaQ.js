@@ -402,4 +402,4 @@ class RingReader {
   }
 }
 
-export { Control as C, FIRST_FRAME as F, RECORD as R, audioRings as a, CLOSED as b, controlRing as c, RingBuffer as d, RingReader as e, statusBuffer as s };
+export { Control as C, FIRST_FRAME as F, RECORD as R, RingBuffer as a, RingReader as b, audioRings as c, controlRing as d, CLOSED as e, statusBuffer as s };

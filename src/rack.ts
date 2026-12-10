@@ -1,0 +1,485 @@
+/** A headless rack (plans/01-existing-processors-20261210-bfd26955.md A3): processors, audio-rate gains, drawn curves
+ * and step patterns on a musical clock, joined by audio cables (summed at an input) and modulation cables (summed per
+ * parameter), compiled once into one order with plugin delay compensation, then run block by block.
+ * Two steps: `compileRack` checks the document, sorts it and compiles the Wasm modules on the main thread, giving a
+ * plan of plain data (structured-cloneable, so an AudioWorklet can receive it); `PreparedRack.fromPlan` instantiates
+ * it anywhere and runs it with `enqueue` and `processInto`. `renderRack` does both and renders offline.
+ * Compensation: each node's input arrives `arrival` frames after the program, the largest of its sources' arrival
+ * plus latency (ProcessorSpec.latency), and every cable into it is delayed by the difference, so the audio, the key
+ * and the modulation of a node meet on the same program frame; the output's arrival is the rack's latency.
+ * Why delays on cables rather than on nodes: a source feeding two targets of different arrival needs two delays.
+ * Why a gain node of the rack's own: its loop multiplies by a gain per sample, so a curve or an oscillator moves it at
+ * audio rate (amplitude modulation without the images of a 64-frame hold); a Wasm parameter takes the engine's
+ * 64-frame modulation steps (MOD_STEP).
+ * Events: a base change, a reset or a bypass at program frame f reaches its node at f plus its arrival, with the
+ * audio it belongs to; clock commands apply at their program frame. A batch is taken whole or refused.
+ * VERIFIED: tests/rack.test.ts. */
+
+import { MusicalClock, TempoMap, type ClockCommand, type TempoSegment } from './clock.ts';
+import { bakeCurve, curveSignal, type BakedCurve, type Curve } from './curve.ts';
+import { Engine } from './engine.ts';
+import { modulated, MOD_STEP, type ParamRange } from './modulation.ts';
+import { capacitySeconds, load } from './offline.ts';
+import { paramId, RESET, type ProcessorSpec } from './spec.ts';
+import { checkSteps, stepSignal, type StepPattern } from './steps.ts';
+
+/** The rack's stereo input and output, as cable ends. */
+export const RACK_INPUT = 'input', RACK_OUTPUT = 'output';
+/** A gain node's range. */
+const GAIN_RANGE: ParamRange = { min: -4, max: 4, scale: { kind: 'linear' } };
+/** Bypass crossfade, seconds. */
+const BYPASS_FADE = 0.005;
+
+export type RackNode =
+  /** A processor by its export path ("effects/pitch_shifter"), found in `RackOptions.processors`. */
+  | { id: string; kind: 'processor'; processor: string; params?: Readonly<Record<string, number>>; capacity?: number; bypass?: boolean }
+  /** Stereo audio times `gain` (linear, -4 to 4, default 1), per sample. */
+  | { id: string; kind: 'gain'; gain?: number }
+  /** A drawn curve played on the rack's clock: a control signal, left (channel 0) and right (channel 1). */
+  | { id: string; kind: 'curve'; curve: Curve }
+  /** A step pattern played on the rack's clock: a gate level as a control signal (channel 0). */
+  | { id: string; kind: 'steps'; pattern: StepPattern };
+
+/** Audio from a node's output (or the rack's input) into a node's `in` or `key` input (or the rack's output). */
+export interface AudioCable {
+  from: string;
+  to: string;
+  port?: 'in' | 'key';
+}
+
+/** A control signal from a node's output channel (or the rack's input channel) moving a parameter by `amount` of
+ * its knob's turn in `range` (default the parameter's range, linear). */
+export interface ModCable {
+  from: string;
+  channel?: number;
+  to: string;
+  param: string;
+  amount: number;
+  range?: ParamRange;
+}
+
+export interface RackDoc {
+  nodes: readonly RackNode[];
+  audio: readonly AudioCable[];
+  mod?: readonly ModCable[];
+  /** The clock's tempo map (default 120 BPM). */
+  tempo?: readonly TempoSegment[];
+}
+
+/** What a rack does at a program frame; events on one frame apply in their order. */
+export type RackEvent =
+  | { frame: number; kind: 'base'; node: string; param: string; value: number }
+  | { frame: number; kind: 'reset'; node: string }
+  /** Bypass on or off: a 5 ms crossfade between the processed audio and the input delayed by the node's latency. */
+  | { frame: number; kind: 'bypass'; node: string; on: boolean }
+  | ClockCommand;
+
+export interface RackOptions {
+  sampleRate: number;
+  /** The processors a document may name, by export path: `{ 'effects/pitch_shifter': pitchShifter }`. */
+  processors: Readonly<Record<string, { readonly spec: ProcessorSpec }>>;
+  /** The longest block `processInto` takes (default 256). */
+  maxBlockFrames?: number;
+  /** false leaves out the delay compensation (for comparisons): every cable then delays by 0. */
+  compensate?: boolean;
+}
+
+/** A node of a plan: its index is its place in the order. */
+export interface PlanNode {
+  id: string;
+  kind: 'input' | 'output' | 'processor' | 'gain' | 'curve' | 'steps';
+  /** Output channels. */
+  outs: number;
+  /** Audio input channels: 0, 1, 2 or 4. */
+  ins: number;
+  latency: number;
+  arrival: number;
+  processor?: {
+    module: WebAssembly.Module;
+    /** Channels the engine is created with, as render does. */
+    channels: number;
+    /** Capacity in seconds. */
+    capacity: number;
+    /** Initial values by parameter id. */
+    params: [number, number][];
+    names: string[];
+    defaults: number[];
+    bypass: boolean;
+  };
+  gain?: number;
+  curve?: BakedCurve;
+  pattern?: StepPattern;
+}
+
+/** A cable of a plan between node indices: source channels added into target channels, delayed and scaled. */
+export interface PlanCable {
+  from: number;
+  to: number;
+  delay: number;
+  channels: number[];
+  into: number[];
+  gain: number;
+  /** A modulation cable's parameter (a gain node's is 0) and range; absent for audio. */
+  param?: number;
+  range?: ParamRange;
+}
+
+/** A compiled rack: plain data, so it can be posted to an AudioWorklet. */
+export interface RackPlan {
+  sampleRate: number;
+  maxBlockFrames: number;
+  outputLatencyFrames: number;
+  tempo: TempoSegment[];
+  nodes: PlanNode[];
+  audio: PlanCable[];
+  mod: PlanCable[];
+}
+
+const fail = (why: string): never => {
+  throw new RangeError(`rack: ${why}`);
+};
+
+/** Checks `doc`, sorts it, computes each node's latency and arrival, and compiles its Wasm modules. */
+export async function compileRack(doc: RackDoc, options: RackOptions): Promise<RackPlan> {
+  const { sampleRate } = options, block = options.maxBlockFrames ?? 256, compensate = options.compensate ?? true;
+  if (!(sampleRate > 0)) fail(`sample rate ${sampleRate}`);
+  if (!(Number.isInteger(block) && block >= 1 && block <= 8192)) fail(`maxBlockFrames ${block} outside 1 to 8192`);
+  interface Draft extends PlanNode { spec?: ProcessorSpec; source: RackNode | null }
+  const drafts = new Map<string, Draft>();
+  const add = (d: Draft) => {
+    if (drafts.has(d.id)) fail(`two nodes are called ${d.id}`);
+    drafts.set(d.id, d);
+  };
+  add({ id: RACK_INPUT, kind: 'input', outs: 2, ins: 0, latency: 0, arrival: 0, source: null });
+  add({ id: RACK_OUTPUT, kind: 'output', outs: 0, ins: 2, latency: 0, arrival: 0, source: null });
+  for (const node of doc.nodes) {
+    if (typeof node.id !== 'string' || !node.id) fail('a node needs an id');
+    if (node.kind === 'processor') {
+      const spec = options.processors[node.processor]?.spec ?? fail(`node ${node.id}: unknown processor ${node.processor}`);
+      const ins = spec.inputs ?? 2;
+      if (![0, 1, 2, 4].includes(ins)) fail(`node ${node.id}: ${spec.name} takes ${ins} input channels; a rack joins 0, 1, 2 or 4`);
+      for (const [name, value] of Object.entries(node.params ?? {})) paramId(spec, name, value);
+      const capacity = capacitySeconds(spec, node.capacity);
+      const latency = spec.latency?.(sampleRate, node.params ?? {}, capacity) ?? 0;
+      add({ id: node.id, kind: 'processor', outs: spec.outputs ?? 2, ins, latency, arrival: 0, spec, source: node });
+    } else if (node.kind === 'gain') {
+      if (!(node.gain === undefined || (Number.isFinite(node.gain) && Math.abs(node.gain) <= 4))) fail(`node ${node.id}: gain outside [-4, 4]`);
+      add({ id: node.id, kind: 'gain', outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.gain ?? 1, source: node });
+    } else if (node.kind === 'curve') add({ id: node.id, kind: 'curve', outs: 2, ins: 0, latency: 0, arrival: 0, curve: bakeCurve(node.curve, 1e-5), source: node });
+    else if (node.kind === 'steps') add({ id: node.id, kind: 'steps', outs: 1, ins: 0, latency: 0, arrival: 0, pattern: checkSteps(node.pattern), source: node });
+    else fail(`node ${(node as RackNode).id}: unknown kind`);
+  }
+  const after = new Map<Draft, Set<Draft>>([...drafts.values()].map((d) => [d, new Set<Draft>()]));
+  const ends = (from: string, to: string, what: string) => {
+    const a = drafts.get(from) ?? fail(`${what}: no node ${from}`), b = drafts.get(to) ?? fail(`${what}: no node ${to}`);
+    if (a.kind === 'output' || b.kind === 'input') fail(`${what} runs backwards`);
+    after.get(a)!.add(b);
+    return [a, b] as const;
+  };
+  const audio = doc.audio.map((c, k) => {
+    const [a, b] = ends(c.from, c.to, `audio cable ${k} (${c.from} to ${c.to})`);
+    if (a.kind === 'curve' || a.kind === 'steps') fail(`audio cable ${k}: ${a.id} gives a control signal`);
+    const port = c.port ?? 'in';
+    if (b.ins === 0) fail(`audio cable ${k}: ${b.id} takes no audio`);
+    if (port === 'key' && b.ins !== 4) fail(`audio cable ${k}: ${b.id} has no key input`);
+    return { a, b, key: port === 'key' };
+  });
+  const mods = (doc.mod ?? []).map((c, k) => {
+    const [a, b] = ends(c.from, c.to, `modulation cable ${k} (${c.from} to ${c.to}.${c.param})`);
+    if (!(Number.isFinite(c.amount) && Math.abs(c.amount) <= 1)) fail(`modulation cable ${k}: amount outside [-1, 1]`);
+    const channel = c.channel ?? 0;
+    if (!(Number.isInteger(channel) && channel >= 0 && channel < a.outs)) fail(`modulation cable ${k}: ${a.id} has no channel ${channel}`);
+    let param = 0, range: ParamRange;
+    if (b.kind === 'gain') {
+      if (c.param !== 'gain') fail(`modulation cable ${k}: a gain node's parameter is gain`);
+      range = c.range ?? GAIN_RANGE;
+    } else if (b.spec) {
+      param = paramId(b.spec, c.param, 0);
+      const p = b.spec.params[param]!;
+      range = c.range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } };
+    } else return fail(`modulation cable ${k}: ${b.id} has no parameters`);
+    return { a, b, channel, param, range, amount: c.amount };
+  });
+  // Kahn's order; what is left after it lies on a cycle
+  const degree = new Map<Draft, number>([...drafts.values()].map((d) => [d, 0]));
+  for (const targets of after.values()) for (const t of targets) degree.set(t, degree.get(t)! + 1);
+  const order: Draft[] = [], ready = [...drafts.values()].filter((d) => degree.get(d) === 0);
+  while (ready.length) {
+    const d = ready.shift()!;
+    order.push(d);
+    for (const t of after.get(d)!) if (degree.set(t, degree.get(t)! - 1).get(t) === 0) ready.push(t);
+  }
+  if (order.length !== drafts.size) {
+    const stuck = new Set([...drafts.values()].filter((d) => !order.includes(d)));
+    const on = (c: { from: string; to: string }) => stuck.has(drafts.get(c.from)!) && stuck.has(drafts.get(c.to)!);
+    const cable = doc.audio.find(on) ?? doc.mod?.find(on);
+    fail(`the cable from ${cable?.from} to ${cable?.to} closes a cycle without delay`);
+  }
+  for (const d of order) {
+    let arrival = 0;
+    for (const c of [...audio, ...mods]) if (c.b === d) arrival = Math.max(arrival, c.a.arrival + c.a.latency);
+    d.arrival = compensate ? arrival : 0;
+  }
+  const index = new Map(order.map((d, i) => [d, i]));
+  const delay = (a: Draft, b: Draft) => (compensate ? b.arrival - (a.arrival + a.latency) : 0);
+  const nodes: PlanNode[] = [];
+  for (const d of order) {
+    const { spec, source, ...node } = d;
+    if (spec && source?.kind === 'processor') {
+      node.processor = {
+        module: await load(spec), channels: spec.inputs === 0 ? spec.outputs! : spec.inputs ?? 2,
+        capacity: capacitySeconds(spec, source.capacity),
+        params: Object.entries(source.params ?? {}).map(([name, value]): [number, number] => [paramId(spec, name, value), value]),
+        names: spec.params.map((p) => p.name), defaults: spec.params.map((p) => p.default), bypass: !!source.bypass,
+      };
+    }
+    nodes.push(node);
+  }
+  return {
+    sampleRate, maxBlockFrames: block, outputLatencyFrames: compensate ? drafts.get(RACK_OUTPUT)!.arrival : 0,
+    tempo: [...(doc.tempo ?? [{ beat: 0, bpm: 120 }])], nodes,
+    audio: audio.map(({ a, b, key }) => {
+      // a mono output feeds both channels; a mono input takes the average of left and right
+      const stereo = a.outs >= 2, mono = b.ins === 1;
+      const channels = mono ? (stereo ? [0, 1] : [0]) : stereo ? [0, 1] : [0, 0];
+      const into = mono ? channels.map(() => 0) : key ? [2, 3] : [0, 1];
+      return { from: index.get(a)!, to: index.get(b)!, delay: delay(a, b), channels, into, gain: mono && stereo ? 0.5 : 1 };
+    }),
+    mod: mods.map((c) => ({ from: index.get(c.a)!, to: index.get(c.b)!, delay: delay(c.a, c.b), channels: [c.channel], into: [0], gain: c.amount, param: c.param, range: c.range })),
+  };
+}
+
+/** A cable's delay line: each channel written at the source's frames, read `delay` frames later. */
+class Delay {
+  private readonly lines: Float32Array[];
+  private readonly mask: number;
+  private at = 0;
+  constructor(channels: number, private readonly delay: number, block: number) {
+    let size = 1;
+    while (size < delay + block) size *= 2;
+    this.lines = Array.from({ length: channels }, () => new Float32Array(size));
+    this.mask = size - 1;
+  }
+  /** Writes `frames` of `source`'s `channels`, then adds (times `gain`) the delayed frames into `into`'s `to`. */
+  pass(source: readonly Float32Array[], into: readonly Float32Array[], channels: readonly number[], to: readonly number[], frames: number, gain: number): void {
+    const { mask, at, delay } = this;
+    for (let k = 0; k < channels.length; k++) {
+      const line = this.lines[k]!, src = source[channels[k]!]!, dst = into[to[k]!]!;
+      for (let i = 0; i < frames; i++) line[(at + i) & mask] = src[i]!;
+      for (let i = 0; i < frames; i++) dst[i]! += gain * line[(at + i - delay) & mask]!;
+    }
+  }
+  advance(frames: number): void {
+    this.at = (this.at + frames) & this.mask;
+  }
+}
+
+interface Running {
+  node: PlanNode;
+  out: Float32Array[];
+  audio: { cable: PlanCable; delay: Delay }[];
+  mods: Map<number, { cables: { cable: PlanCable; delay: Delay }[]; range: ParamRange; sum: Float32Array }>;
+  engine?: Engine;
+  base: number;
+  queue: { frame: number; value: number }[];
+  bypass?: { dry: Delay; share: number; target: number; queue: { frame: number; on: boolean }[] };
+}
+
+export class PreparedRack {
+  /** Frames from the rack's input (and its program clock) to its output. */
+  readonly outputLatencyFrames: number;
+  readonly maxBlockFrames: number;
+  readonly sampleRate: number;
+  readonly clock: MusicalClock;
+  private position = 0;
+  private readonly running: Running[];
+  private readonly byId: Map<string, Running>;
+  private readonly staging: Float32Array[];
+  private readonly dry: Float32Array[];
+
+  private constructor(plan: RackPlan) {
+    const block = plan.maxBlockFrames;
+    this.sampleRate = plan.sampleRate;
+    this.maxBlockFrames = block;
+    this.outputLatencyFrames = plan.outputLatencyFrames;
+    this.clock = new MusicalClock(plan.sampleRate, new TempoMap(plan.tempo));
+    this.staging = Array.from({ length: 4 }, () => new Float32Array(block));
+    this.dry = [new Float32Array(block), new Float32Array(block)];
+    this.running = plan.nodes.map((node) => ({
+      node, out: Array.from({ length: node.outs }, () => new Float32Array(block)), audio: [], mods: new Map(), base: node.gain ?? 1, queue: [],
+    }));
+    this.byId = new Map(this.running.map((r) => [r.node.id, r]));
+    for (const cable of plan.audio) this.running[cable.to]!.audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
+    for (const cable of plan.mod) {
+      const target = this.running[cable.to]!, entry = target.mods.get(cable.param!) ?? { cables: [], range: cable.range!, sum: new Float32Array(block) };
+      if (JSON.stringify(entry.range) !== JSON.stringify(cable.range)) fail(`node ${target.node.id}: modulation cables on one parameter need one range`);
+      entry.cables.push({ cable, delay: new Delay(1, cable.delay, block) });
+      target.mods.set(cable.param!, entry);
+    }
+    for (const r of this.running) {
+      const p = r.node.processor;
+      if (!p) continue;
+      const engine = new Engine(p.module, plan.sampleRate, p.channels, p.capacity);
+      for (const [id, value] of p.params) engine.set(id, value);
+      for (const [param, m] of r.mods) engine.modulate(param, m.range, p.defaults[param]!);
+      r.engine = engine;
+      const on = p.bypass ? 1 : 0;
+      r.bypass = { dry: new Delay(2, r.node.latency, block), share: on, target: on, queue: [] };
+    }
+  }
+
+  /** A prepared rack from a compiled plan: engines instantiated, delay lines allocated. Synchronous, so an
+   * AudioWorklet can call it on a plan posted to it. */
+  static fromPlan(plan: RackPlan): PreparedRack {
+    return new PreparedRack(plan);
+  }
+
+  /** compileRack, then fromPlan. */
+  static async prepare(doc: RackDoc, options: RackOptions): Promise<PreparedRack> {
+    return new PreparedRack(await compileRack(doc, options));
+  }
+
+  /** Queues events, all or none: false (nothing queued) when a node's queue lacks room for its share. */
+  enqueue(events: readonly RackEvent[]): boolean {
+    const share = new Map<Engine, number>();
+    for (const e of events) {
+      if (!Number.isFinite(e.frame)) fail(`event frame ${e.frame} is not finite`);
+      if (e.kind !== 'base' && e.kind !== 'reset' && e.kind !== 'bypass') continue;
+      const r = this.byId.get(e.node) ?? fail(`event for no node ${e.node}`);
+      if (e.kind === 'bypass') {
+        if (!r.bypass || typeof e.on !== 'boolean') fail('event: bypass takes a processor and on: true or false');
+        continue;
+      }
+      if (r.node.kind === 'gain') {
+        if (e.kind === 'reset' || !(e.param === 'gain' && Number.isFinite(e.value) && Math.abs(e.value) <= 4)) fail(`event: gain node ${r.node.id} takes gain in [-4, 4]`);
+        continue;
+      }
+      const engine = r.engine ?? fail(`event: node ${r.node.id} has no parameters`);
+      if (e.kind === 'base' && (!r.node.processor!.names.includes(e.param) || !Number.isFinite(e.value))) fail(`event: ${r.node.id} has no parameter ${e.param}, or its value is not finite`);
+      share.set(engine, (share.get(engine) ?? 0) + 1);
+    }
+    for (const [engine, n] of share) if (engine.free < n) return false;
+    for (const e of events) {
+      if (e.kind !== 'base' && e.kind !== 'reset' && e.kind !== 'bypass') {
+        this.clock.schedule(e);
+        continue;
+      }
+      const r = this.byId.get(e.node)!, frame = Math.max(this.position, Math.round(e.frame)) + r.node.arrival;
+      const insert = <T extends { frame: number }>(queue: T[], item: T) => {
+        let i = queue.length;
+        while (i > 0 && queue[i - 1]!.frame > frame) i--;
+        queue.splice(i, 0, item);
+      };
+      if (e.kind === 'bypass') insert(r.bypass!.queue, { frame, on: e.on });
+      else if (e.kind === 'base' && r.node.kind === 'gain') insert(r.queue, { frame, value: e.value });
+      else if (e.kind === 'base') r.engine!.schedule(frame, r.node.processor!.names.indexOf(e.param), e.value);
+      else r.engine!.schedule(frame, RESET, 0);
+    }
+    return true;
+  }
+
+  /** Runs `frames` (1 to maxBlockFrames) frames: `input` (two channels) in, the rack's output into `output`. */
+  processInto(input: readonly Float32Array[], output: readonly Float32Array[], frames: number): void {
+    if (!(Number.isInteger(frames) && frames >= 1 && frames <= this.maxBlockFrames)) fail(`frames ${frames} outside 1 to ${this.maxBlockFrames}`);
+    const spans = this.clock.advance(frames), staging = this.staging;
+    for (const r of this.running) {
+      const { node } = r;
+      if (node.kind === 'input') {
+        for (let c = 0; c < 2; c++) {
+          if (input[c]) r.out[c]!.set(input[c]!.subarray(0, frames));
+          else r.out[c]!.fill(0, 0, frames);
+        }
+        continue;
+      }
+      for (const x of staging) x.fill(0, 0, frames);
+      for (const { cable, delay } of r.audio) delay.pass(this.running[cable.from]!.out, staging, cable.channels, cable.into, frames, cable.gain);
+      for (const m of r.mods.values()) {
+        m.sum.fill(0, 0, frames);
+        for (const { cable, delay } of m.cables) delay.pass(this.running[cable.from]!.out, [m.sum], cable.channels, cable.into, frames, cable.gain);
+      }
+      if (node.kind === 'output') for (let c = 0; c < 2; c++) output[c]!.set(staging[c]!.subarray(0, frames));
+      else if (node.kind === 'processor') {
+        this.runEngine(r, frames);
+        this.mixBypass(r, frames);
+      } else if (node.kind === 'gain') this.runGain(r, frames);
+      else if (node.kind === 'curve') {
+        curveSignal(node.curve!, spans, r.out[0]!, this.position);
+        curveSignal(node.curve!, spans, r.out[1]!, this.position, true);
+      } else if (node.kind === 'steps') stepSignal(node.pattern!, spans, r.out[0]!, this.position);
+    }
+    for (const r of this.running) {
+      for (const { delay } of r.audio) delay.advance(frames);
+      for (const m of r.mods.values()) for (const { delay } of m.cables) delay.advance(frames);
+      r.bypass?.dry.advance(frames);
+    }
+    this.position += frames;
+  }
+
+  private runEngine(r: Running, frames: number): void {
+    const engine = r.engine!, step = r.mods.size ? MOD_STEP : engine.block, ins = engine.inputs.length;
+    for (let at = 0; at < frames; at += step) {
+      const n = Math.min(step, frames - at, engine.block);
+      for (let c = 0; c < ins; c++) engine.inputs[c]!.set(this.staging[c]!.subarray(at, at + n));
+      for (const [param, m] of r.mods) engine.modulation(param, m.sum[at + n - 1]!);
+      engine.process(n);
+      for (let c = 0; c < r.node.outs; c++) r.out[c]!.set(engine.outputs[c]!.subarray(0, n), at);
+    }
+  }
+
+  /** Crossfades a processor's output with its input delayed by its latency, so bypass keeps the timeline. */
+  private mixBypass(r: Running, frames: number): void {
+    const b = r.bypass!, dry = this.dry, step = 1 / (BYPASS_FADE * this.sampleRate);
+    for (const x of dry) x.fill(0, 0, frames);
+    if (r.node.ins > 0) b.dry.pass(this.staging, dry, r.node.ins === 1 ? [0, 0] : [0, 1], [0, 1], frames, 1);
+    if (b.share === 0 && b.target === 0 && !b.queue.length) return;
+    for (let i = 0; i < frames; i++) {
+      while (b.queue.length && b.queue[0]!.frame <= this.position + i) b.target = b.queue.shift()!.on ? 1 : 0;
+      if (b.share !== b.target) b.share = b.target > b.share ? Math.min(b.target, b.share + step) : Math.max(b.target, b.share - step);
+      const share = b.share;
+      for (let c = 0; c < r.node.outs; c++) r.out[c]![i] = share === 1 ? dry[c]![i]! : (1 - share) * r.out[c]![i]! + share * dry[c]![i]!;
+    }
+  }
+
+  private runGain(r: Running, frames: number): void {
+    const [left, right] = this.staging, m = r.mods.get(0);
+    for (let i = 0; i < frames; i++) {
+      while (r.queue.length && r.queue[0]!.frame <= this.position + i) r.base = r.queue.shift()!.value;
+      const g = m ? modulated(m.range, r.base, m.sum[i]!) : r.base;
+      r.out[0]![i] = left![i]! * g;
+      r.out[1]![i] = right![i]! * g;
+    }
+  }
+}
+
+export interface RenderRackOptions extends RackOptions {
+  /** The rack's input, two channels of equal length (default silence of `frames`). */
+  input?: readonly Float32Array[];
+  /** Frames to render without an input. */
+  frames?: number;
+  /** Seconds rendered after the input ends. */
+  tail?: number;
+  events?: readonly RackEvent[];
+}
+
+/** Renders a rack offline: the input plus `tail`, with the rack's latency flushed at the end and trimmed from the
+ * start, so the output lines up with the input. */
+export async function renderRack(doc: RackDoc, options: RenderRackOptions): Promise<Float32Array[]> {
+  const rack = await PreparedRack.prepare(doc, options);
+  const input = options.input ?? [];
+  const length = input[0]?.length ?? options.frames ?? 0;
+  if (input.length && (input.length !== 2 || input[1]!.length !== length)) fail('input needs two channels of equal length');
+  const latency = rack.outputLatencyFrames, total = length + Math.round(Math.max(0, options.tail ?? 0) * options.sampleRate);
+  if (options.events && !rack.enqueue(options.events)) fail('too many events for one node queue');
+  const out = [new Float32Array(total + latency), new Float32Array(total + latency)];
+  const block = rack.maxBlockFrames, inBlock = [new Float32Array(block), new Float32Array(block)], outBlock = [new Float32Array(block), new Float32Array(block)];
+  for (let at = 0; at < total + latency; at += block) {
+    const n = Math.min(block, total + latency - at);
+    for (let c = 0; c < 2; c++) {
+      inBlock[c]!.fill(0);
+      if (input[c] && at < length) inBlock[c]!.set(input[c]!.subarray(at, Math.min(length, at + n)));
+    }
+    rack.processInto(inBlock, outBlock, n);
+    for (let c = 0; c < 2; c++) out[c]!.set(outBlock[c]!.subarray(0, n), at);
+  }
+  return out.map((x) => x.slice(latency));
+}

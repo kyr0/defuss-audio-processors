@@ -3,7 +3,7 @@
 // of the example take, the notes of a sung phrase, the chord and the key of a guitar take and the tempo of a click
 // track, each whole and streamed in render quanta.
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
-import { audioRings, createEngine, graphInput, graphOutput, ramp, RingBuffer } from 'defuss-audio-processors';
+import { audioRings, createEngine, graphInput, graphOutput, liveRack, ramp, renderRack, RingBuffer } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
 import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
@@ -178,6 +178,41 @@ async function modulation(context, svf) {
   return { closed, open, after };
 }
 
+// A rack played live in an OfflineAudioContext equals its offline render, sample for sample after its latency
+// (plans/01-existing-processors-20261210-bfd26955.md A3): a pitch shift up a fifth ducked by a drawn curve on the
+// clock and gated by steps, over the dry input, with a bypass switched and a gain changed during the run.
+async function rackPlayback(pitchShifter) {
+  const frames = 30000, input = [noise(frames, 11), noise(frames, 12)];
+  const doc = {
+    nodes: [
+      { id: 'up', kind: 'processor', processor: 'effects/pitch_shifter', params: { semitones: 7 } },
+      { id: 'duck', kind: 'curve', curve: { format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 1 }, points: [{ id: 'a', x: 0, y: 0, segment: 'power', power: -3 }, { id: 'b', x: 0.75, y: 1, segment: 'hold' }] } },
+      { id: 'gate', kind: 'steps', pattern: { format: 'defuss-steps', version: 1, division: 0.25, steps: [{ level: 1 }, { level: 0.5, ratchet: 2 }, { level: 1, probability: 0.5 }], seed: 3 } },
+      { id: 'wet', kind: 'gain', gain: 0.2 }, { id: 'dry', kind: 'gain', gain: 0.5 },
+    ],
+    audio: [{ from: 'input', to: 'up' }, { from: 'up', to: 'wet' }, { from: 'wet', to: 'output' }, { from: 'input', to: 'dry' }, { from: 'dry', to: 'output' }],
+    mod: [{ from: 'duck', to: 'wet', param: 'gain', amount: 0.8, range: { min: 0, max: 1, scale: { kind: 'linear' } } }, { from: 'gate', to: 'dry', param: 'gain', amount: 0.5, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+    tempo: [{ beat: 0, bpm: 140 }],
+  };
+  const events = [{ frame: 0, kind: 'play' }, { frame: 9000, kind: 'bypass', node: 'up', on: true }, { frame: 17000, kind: 'bypass', node: 'up', on: false }, { frame: 21000, kind: 'base', node: 'dry', param: 'gain', value: 0.25 }];
+  const processors = { 'effects/pitch_shifter': pitchShifter };
+  const offline = await renderRack(doc, { sampleRate: SR, processors, input, events });
+  const context = new OfflineAudioContext({ numberOfChannels: 2, length: frames + 2048, sampleRate: SR });
+  const buffer = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate: SR });
+  input.forEach((x, c) => buffer.getChannelData(c).set(x));
+  const source = new AudioBufferSourceNode(context, { buffer });
+  const rack = await liveRack(context, doc, { processors, events });
+  source.connect(rack.node).connect(context.destination);
+  source.start(0);
+  const played = await context.startRendering();
+  let differing = 0;
+  for (let c = 0; c < 2; c++) {
+    const live = played.getChannelData(c);
+    for (let n = 0; n < frames; n++) if (live[n + rack.latency] !== offline[c][n]) differing++;
+  }
+  return { latency: rack.latency, differing, rms: Math.sqrt(offline[0].reduce((e, v) => e + v * v, 0) / frames) };
+}
+
 // A set due at frame 192 lands on frame 192 with a cable carrying zeros on its parameter, as without one
 // (plans/01-existing-processors-20261210-bfd26955.md A1: before the fix the cable moved it to frame 0).
 async function cabledSet(context, interpolator) {
@@ -242,6 +277,7 @@ try {
   const chain = await graphChain(context, byName.adaa_saturate, byName.trapezoidal_svf);
   const modulated = await modulation(context, byName.trapezoidal_svf);
   const cabled = await cabledSet(context, byName.interpolator);
+  const rack = await rackPlayback(byName.pitch_shifter);
   await context.close();
   // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
   const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
@@ -275,7 +311,7 @@ try {
   for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
   const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
   const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

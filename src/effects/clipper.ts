@@ -14,6 +14,7 @@ import { defineProcessor } from '../processor.ts';
  * `output` and `mix` glide over about 10 ms, `delta` and `safety` crossfade. */
 export const clipper = defineProcessor({
   name: 'clipper',
+  latency: (sampleRate, params) => clipperLatency(sampleRate, params),
   wasm: new URL('../../wasm/effects/clipper.wasm', import.meta.url),
   params: [
     { name: 'drive', default: 0, min: 0, max: 24, unit: 'dB' },

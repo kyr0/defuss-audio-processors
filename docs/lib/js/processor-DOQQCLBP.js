@@ -1,6 +1,6 @@
-import { l as load, c as capacitySeconds, r as render } from './offline-D-rvm5NB.js';
-import { D as DSP, G as GRAPH_INPUT, a as GRAPH_OUTPUT } from './protocol-96zQJdNa.js';
-import { a as audioRings, c as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, b as CLOSED } from './rings-DeOlI-Em.js';
+import { l as load, a as capacitySeconds, r as render } from './offline-Xc1DnsRj.js';
+import { D as DSP, G as GRAPH_INPUT, m as GRAPH_OUTPUT, f as compileRack, k as RACK } from './rack-BgE3H0rk.js';
+import { c as audioRings, d as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
 
 const installed = /* @__PURE__ */ new WeakMap();
@@ -119,6 +119,42 @@ async function graphOutput(context, options) {
   });
   return bridge(node, options.rings, status);
 }
+async function liveRack(context, doc, options) {
+  const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
+  const status = statusBuffer();
+  const processorOptions = { plan, events: [...options.events ?? []], status };
+  const node = new AudioWorkletNode(context, RACK, {
+    numberOfInputs: 1,
+    numberOfOutputs: 1,
+    outputChannelCount: [2],
+    channelCount: 2,
+    channelCountMode: "explicit",
+    channelInterpretation: "discrete",
+    processorOptions
+  });
+  const waiting = /* @__PURE__ */ new Map();
+  let next = 0;
+  node.port.onmessage = ({ data }) => {
+    const call = waiting.get(data.id);
+    waiting.delete(data.id);
+    if (data.error === void 0) call?.resolve(data.ok);
+    else call?.reject(new RangeError(data.error));
+  };
+  const counters = new Float64Array(status);
+  return {
+    node,
+    latency: plan.outputLatencyFrames,
+    close: closer(node, status),
+    get position() {
+      return counters[0];
+    },
+    enqueue: (events) => new Promise((resolve, reject) => {
+      const message = { id: next++, events: [...events] };
+      waiting.set(message.id, { resolve, reject });
+      node.port.postMessage(message);
+    })
+  };
+}
 
 function defineProcessor(spec) {
   return {
@@ -129,4 +165,4 @@ function defineProcessor(spec) {
   };
 }
 
-export { graphOutput as a, defineProcessor as d, graphInput as g, install as i };
+export { graphOutput as a, defineProcessor as d, graphInput as g, install as i, liveRack as l };

@@ -9,6 +9,7 @@ import { defineProcessor } from '../processor.ts';
  * 2,047 samples at 44.1 and 48 kHz (`pitchShifterLatency`). */
 export const pitchShifter = defineProcessor({
   name: 'pitch_shifter',
+  latency: (sampleRate) => pitchShifterLatency(sampleRate),
   wasm: new URL('../../wasm/effects/pitch_shifter.wasm', import.meta.url),
   params: [
     { name: 'semitones', default: 0, min: -24, max: 24, unit: 'st' },

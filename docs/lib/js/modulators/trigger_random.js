@@ -1,9 +1,8 @@
-import { d as defineProcessor } from '../processor-YJFbiifq.js';
-import '../offline-D-rvm5NB.js';
-import '../engine-DzR_yWgX.js';
+import { d as defineProcessor } from '../processor-DOQQCLBP.js';
+import '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
-import '../protocol-96zQJdNa.js';
-import '../rings-DeOlI-Em.js';
+import '../rack-BgE3H0rk.js';
+import '../rings-Beh1ngaQ.js';
 
 const triggerRandom = defineProcessor({
   name: "trigger_random",

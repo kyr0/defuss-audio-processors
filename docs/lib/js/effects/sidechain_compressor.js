@@ -1,12 +1,12 @@
-import { d as defineProcessor } from '../processor-YJFbiifq.js';
-import '../offline-D-rvm5NB.js';
-import '../engine-DzR_yWgX.js';
+import { d as defineProcessor } from '../processor-DOQQCLBP.js';
+import '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
-import '../protocol-96zQJdNa.js';
-import '../rings-DeOlI-Em.js';
+import '../rack-BgE3H0rk.js';
+import '../rings-Beh1ngaQ.js';
 
 const sidechainCompressor = defineProcessor({
   name: "sidechain_compressor",
+  latency: (sampleRate, params) => sidechainLatency(sampleRate, params.lookahead ?? 0),
   wasm: new URL("../../wasm/effects/sidechain_compressor.wasm", import.meta.url),
   inputs: 4,
   outputs: 2,
@@ -24,5 +24,9 @@ const sidechainCompressor = defineProcessor({
   ]
 });
 const { spec, load, render, live } = sidechainCompressor;
+function sidechainLatency(sampleRate, lookahead) {
+  const f = Math.fround;
+  return Math.floor(f(f(Math.min(0.01, Math.max(0, f(lookahead))) * f(sampleRate)) + 0.5));
+}
 
-export { live, load, render, sidechainCompressor, spec };
+export { live, load, render, sidechainCompressor, sidechainLatency, spec };

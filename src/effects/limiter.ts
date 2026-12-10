@@ -19,5 +19,14 @@ export const limiter = defineProcessor({
     { name: 'gain', default: 0, min: -12, max: 24, unit: 'dB' },
   ],
   capacity: { name: 'lookahead', default: 0.005, max: 0.5 },
+  latency: (sampleRate, _params, lookahead) => limiterLatency(sampleRate, lookahead),
 });
 export const { spec, load, render, live } = limiter;
+
+/** The limiter's latency in samples for `lookahead` seconds (its capacity, clamped to [0, 0.5]): round(lookahead x
+ * sampleRate) in float as dap_limiter_latency (c/effects/limiter.h) computes it, at least the true-peak detector's span
+ * less one, 11 below 176.4 kHz. */
+export function limiterLatency(sampleRate: number, lookahead: number): number {
+  const f = Math.fround, frames = Math.floor(f(f(Math.min(0.5, Math.max(0, f(lookahead))) * f(sampleRate)) + 0.5));
+  return Math.max(frames, f(sampleRate) >= 176400 ? 0 : 11);
+}

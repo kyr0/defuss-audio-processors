@@ -369,6 +369,26 @@ const signal = new Float32Array(48000);
 for (let at = 0; at < signal.length; at += 128) curveSignal(baked, clock.advance(128), signal.subarray(at), at);
 ```
 
+### Racks: graphs with delay compensation
+
+`liveRack(context, doc, { processors, events })` plays the same rack in one AudioWorklet node: connect a stereo source to `node` and `node` to a destination; `enqueue(events)` queues more events against `position`, and `latency` is the delay from input to output. VERIFIED (`make e2e`, Chromium): a rack with a pitch shift ducked by a curve, steps gating the dry path, a bypass switched and a gain changed during the run plays in an OfflineAudioContext the samples `renderRack` renders, every one, 2047 frames later.
+
+`renderRack(doc, options)` renders a graph of processors, gains and drawn curves offline, and `PreparedRack.prepare` gives the same graph for a host's own loop (`enqueue(events)`, `processInto(input, output, frames)`). A document lists `nodes` (`{ kind: 'processor', processor: 'effects/pitch_shifter', params }`, `{ kind: 'gain', gain }`, `{ kind: 'curve', curve }`), `audio` cables between node ids and `input` and `output` (into a node's `in` or `key`), and `mod` cables that move a parameter by an amount of its knob's turn. Cables into one input sum. The rack sorts the graph once and refuses a cycle. Each path is delayed so every node's inputs meet on the same program frame (the processors' `spec.latency`: 2047 frames for pitch_shifter at 48 kHz, the limiter's lookahead), and `renderRack` flushes and trims the rack's latency, so its output lines up with its input. A gain node multiplies per sample, so a curve or an oscillator on its `gain` moves it at audio rate; a processor's parameter moves in 64-frame steps. Events (`base`, `reset`, `bypass`, and the clock's `play`, `seek`, `loop`, `tempo`) apply at their program frame, so automation lands with the audio it belongs to; bypass crossfades over 5 ms to the input delayed by the node's latency. VERIFIED (`tests/rack.test.ts`): a dry branch and an inverted pitch_shifter branch at 0 st cancel within 2e-6, also across a bypass switched during playback, and show both impulses 2047 frames apart without compensation; a gain moved by a 1 kHz sine equals the analytic product within 1e-6; a bass ducked by a curve on the clock matches the curve computed in double within 2e-5 across a loop, a seek and a same-frame base change.
+
+```ts
+import { renderRack } from 'defuss-audio-processors';
+import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
+
+const [left, right] = await renderRack({
+  nodes: [{ id: 'up', kind: 'processor', processor: 'effects/pitch_shifter', params: { semitones: 12 } }],
+  audio: [{ from: 'input', to: 'output' }, { from: 'input', to: 'up' }, { from: 'up', to: 'output' }],
+}, { sampleRate: 48000, processors: { 'effects/pitch_shifter': pitchShifter }, input: [dryLeft, dryRight], tail: 0.1 });
+```
+
+### Step patterns
+
+A `StepPattern` is step_gate's grid as data, with what the module lacks: per step a `probability`, a `ratchet` (1 to 8 hits inside the step, after the swing), a `tie` into the next step and a `slew` up to each hit's level. `stepSignal` writes its gate level for the clock's spans, and a rack plays it as a `steps` node whose output moves a gain or a parameter. Whether a hit plays is a hash of the seed, the stream, the pass, the step and the hit, so a seek or a loop replays the same hits; `mode: 'repeat'` draws the same variation every pass and `'evolve'` a new one. VERIFIED (`tests/steps.test.ts`): the same hits for any block split, probability 0 and 1 play none and all, ratchets stay inside their swung step, and a one-bar loop replays its first pass exactly.
+
 ### Comparing processed and dry signals
 
 An A/B comparison of a dry and a processed signal should judge the processing, not a difference in level. `loudnessMatch` takes the dry signal as its reference and the processed one as its signal, and outputs the processed signal at the dry one's loudness (ITU-R BS.1770-4, over the last `window` seconds), so switching between the two compares the processing, not the level:

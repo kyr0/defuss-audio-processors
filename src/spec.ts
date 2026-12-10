@@ -30,6 +30,10 @@ export interface ProcessorSpec {
   readonly outputs?: number;
   /** Buffer the instance allocates once, in seconds (the longest delay or predelay). Fixed for the instance's life. */
   readonly capacity?: { readonly name: string; readonly default: number; readonly max: number };
+  /** Frames the output lags the input (its lookahead or FFT frame) for a rate, initial parameters and capacity
+   * (seconds); omitted = 0. A rack delays the other paths by it (src/rack.ts). A latency a parameter sets is the
+   * one at the parameters given. */
+  readonly latency?: (sampleRate: number, params: Readonly<Record<string, number>>, capacity: number) => number;
 }
 
 /** A parameter change at an absolute frame of the processor's input stream. */

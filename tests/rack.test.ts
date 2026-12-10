@@ -1,0 +1,191 @@
+/** The headless rack (plans/01-existing-processors-20261210-bfd26955.md A3 and its first two scene fixtures): order,
+ * delay compensation, bypass, audio-rate gain, events and the clocked kick and bass duck, rendered offline. */
+import { describe, expect, test } from 'bun:test';
+import { TempoMap } from '../src/clock.ts';
+import { evaluateCurve, type Curve } from '../src/curve.ts';
+import { pitchShifter, pitchShifterLatency } from '../src/effects/pitch_shifter.ts';
+import { limiter, limiterLatency } from '../src/effects/limiter.ts';
+import { sidechainCompressor, sidechainLatency } from '../src/effects/sidechain_compressor.ts';
+import { sine } from '../src/producers/sine.ts';
+import { stepLevel, type StepPattern } from '../src/steps.ts';
+import { PreparedRack, renderRack, type RackDoc } from '../src/rack.ts';
+
+const SR = 48000;
+const processors = { 'effects/pitch_shifter': pitchShifter, 'effects/limiter': limiter, 'effects/sidechain_compressor': sidechainCompressor, 'producers/sine': sine };
+const peakOf = (x: Float32Array) => x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+
+/** Scene 2 of plan 01: impulses through a dry branch and an inverted pitch_shifter branch at 0 st. */
+function parallel(bypass = false): RackDoc {
+  return {
+    nodes: [{ id: 'pitch', kind: 'processor', processor: 'effects/pitch_shifter', bypass }, { id: 'invert', kind: 'gain', gain: -1 }],
+    audio: [{ from: 'input', to: 'output' }, { from: 'input', to: 'pitch' }, { from: 'pitch', to: 'invert' }, { from: 'invert', to: 'output' }],
+  };
+}
+const impulses = () => {
+  const x = new Float32Array(24000);
+  x[211] = 0.25;
+  x[12030] = 0.25;
+  return [x, x.slice()];
+};
+
+describe('rack: delay compensation (scene 2)', () => {
+  test('the pitch shifter reports 2047 frames at 48 kHz, and the rack the same', async () => {
+    expect(pitchShifterLatency(SR)).toBe(2047);
+    const rack = await PreparedRack.prepare(parallel(), { sampleRate: SR, processors });
+    expect(rack.outputLatencyFrames).toBe(2047);
+  });
+
+  test('a dry branch and an inverted pitch branch at 0 st cancel, tail flushed', async () => {
+    const [left] = await renderRack(parallel(), { sampleRate: SR, processors, input: impulses(), tail: 0.1 });
+    expect(left!.length).toBe(24000 + 4800);
+    expect(peakOf(left!)).toBeLessThan(2e-6);
+  });
+
+  test('without compensation the residual shows both impulses twice, 2047 frames apart', async () => {
+    const [left] = await renderRack(parallel(), { sampleRate: SR, processors, input: impulses(), tail: 0.1, compensate: false });
+    const loud = [...left!.keys()].filter((i) => Math.abs(left![i]!) > 0.1);
+    expect(loud).toEqual([211, 211 + 2047, 12030, 12030 + 2047]);
+  });
+
+  test('a bypassed branch keeps its latency: the null holds exactly', async () => {
+    const [left] = await renderRack(parallel(true), { sampleRate: SR, processors, input: impulses(), tail: 0.1 });
+    expect(peakOf(left!)).toBe(0);
+  });
+
+  test('bypass switched during playback keeps the timeline: the null holds across the switch', async () => {
+    const [left] = await renderRack(parallel(), {
+      sampleRate: SR, processors, input: impulses(), tail: 0.1,
+      events: [{ frame: 6000, kind: 'bypass', node: 'pitch', on: true }, { frame: 18000, kind: 'bypass', node: 'pitch', on: false }],
+    });
+    expect(peakOf(left!)).toBeLessThan(2e-6);
+  });
+});
+
+describe('declared latencies', () => {
+  // an impulse well below every threshold passes the limiter and the compressor unchanged, only delayed
+  const delayed = (x: Float32Array) => x.findIndex((v) => v !== 0);
+  const impulse = () => { const x = new Float32Array(4096); x[100] = 0.1; return x; };
+  for (const [rate, lookahead] of [[44100, 0.005], [48000, 0.0123], [96000, 0.001], [192000, 0.00001]] as const)
+    test(`limiter at ${rate} Hz with ${lookahead} s: the declared latency is the measured delay`, async () => {
+      const [out] = await limiter.render({ sampleRate: rate, input: [impulse(), impulse()], capacity: lookahead, tail: 0.05 });
+      expect(delayed(out!) - 100).toBe(limiterLatency(rate, lookahead));
+      expect(limiter.spec.latency!(rate, {}, lookahead)).toBe(limiterLatency(rate, lookahead));
+    });
+  for (const lookahead of [0, 0.0005, 0.005, 0.01])
+    test(`sidechain_compressor with lookahead ${lookahead} s: the declared latency is the measured delay`, async () => {
+      const silence = new Float32Array(4096);
+      const [out] = await sidechainCompressor.render({ sampleRate: SR, input: [impulse(), impulse(), silence, silence], params: { lookahead }, tail: 0.05 });
+      expect(delayed(out!) - 100).toBe(sidechainLatency(SR, lookahead));
+    });
+});
+
+describe('rack: compile', () => {
+  const bad: [string, RackDoc][] = [
+    ['a cycle', { nodes: [{ id: 'a', kind: 'gain' }, { id: 'b', kind: 'gain' }], audio: [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }] }],
+    ['an unknown processor', { nodes: [{ id: 'a', kind: 'processor', processor: 'effects/nope' }], audio: [] }],
+    ['a key into a node without one', { nodes: [{ id: 'a', kind: 'gain' }], audio: [{ from: 'input', to: 'a', port: 'key' }] }],
+    ['an unknown parameter', { nodes: [{ id: 'a', kind: 'processor', processor: 'effects/limiter' }], audio: [], mod: [{ from: 'input', to: 'a', param: 'nope', amount: 1 }] }],
+    ['two nodes of one id', { nodes: [{ id: 'a', kind: 'gain' }, { id: 'a', kind: 'gain' }], audio: [] }],
+    ['a cable into the input', { nodes: [{ id: 'a', kind: 'gain' }], audio: [{ from: 'a', to: 'input' }] }],
+  ];
+  for (const [name, doc] of bad) test(`refuses ${name}`, async () => {
+    await expect(PreparedRack.prepare(doc, { sampleRate: SR, processors })).rejects.toThrow(RangeError);
+  });
+
+  test('a key arrives with the program: the compressor sees its key on the program frame', async () => {
+    // the program passes the limiter (latency L); the key comes straight from the input and is delayed by L to meet it
+    const rack = await PreparedRack.prepare({
+      nodes: [{ id: 'lim', kind: 'processor', processor: 'effects/limiter' }, { id: 'sc', kind: 'processor', processor: 'effects/sidechain_compressor' }],
+      audio: [{ from: 'input', to: 'lim' }, { from: 'lim', to: 'sc' }, { from: 'input', to: 'sc', port: 'key' }, { from: 'sc', to: 'output' }],
+    }, { sampleRate: SR, processors });
+    expect(rack.outputLatencyFrames).toBe(limiter.spec.latency!(SR, {}, limiter.spec.capacity!.default));
+  });
+});
+
+describe('rack: audio-rate gain', () => {
+  test('an oscillator moves a gain per sample: the output is the product, with no 64-frame steps', async () => {
+    const n = 8192, carrier = Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * 6000 * i) / SR));
+    const mod = Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * 1000 * i) / SR));
+    const [left] = await renderRack({
+      nodes: [{ id: 'g', kind: 'gain', gain: 0.5 }],
+      audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }],
+      mod: [{ from: 'input', channel: 1, to: 'g', param: 'gain', amount: 0.5, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+    }, { sampleRate: SR, processors, input: [carrier, mod] });
+    let worst = 0;
+    for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(left![i]! - carrier[i]! * (0.5 + 0.5 * mod[i]!)));
+    expect(worst).toBeLessThan(1e-6);
+  });
+
+  test('a base change after a latency lands with its audio', async () => {
+    const x = new Float32Array(12000).fill(0.5);
+    const [left] = await renderRack({
+      nodes: [{ id: 'pitch', kind: 'processor', processor: 'effects/pitch_shifter', bypass: true }, { id: 'g', kind: 'gain' }],
+      audio: [{ from: 'input', to: 'pitch' }, { from: 'pitch', to: 'g' }, { from: 'g', to: 'output' }],
+    }, { sampleRate: SR, processors, input: [x, x], events: [{ frame: 5000, kind: 'base', node: 'g', param: 'gain', value: 0 }] });
+    expect([left![4999], left![5000]]).toEqual([0.5, 0]);
+  });
+
+  test('a batch a node queue cannot take is refused whole', async () => {
+    const rack = await PreparedRack.prepare({ nodes: [{ id: 'lim', kind: 'processor', processor: 'effects/limiter' }], audio: [] }, { sampleRate: SR, processors });
+    const many = Array.from({ length: 1025 }, (_, i) => ({ frame: i, kind: 'base' as const, node: 'lim', param: 'gain', value: 0 }));
+    expect(rack.enqueue(many)).toBe(false);
+    expect(rack.enqueue(many.slice(0, 1024))).toBe(true);
+  });
+});
+
+describe('rack: kick and bass duck on the clock (scene 1)', () => {
+  const duck: Curve = {
+    format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 1 },
+    points: [{ id: 'a', x: 0, y: 0, segment: 'power', power: -3 }, { id: 'b', x: 0.75, y: 1, segment: 'hold' }],
+  };
+  const doc: RackDoc = {
+    nodes: [{ id: 'bass', kind: 'processor', processor: 'producers/sine', params: { note: 45, level: -6 } }, { id: 'duck', kind: 'curve', curve: duck }, { id: 'g', kind: 'gain', gain: 0.2 }],
+    audio: [{ from: 'input', to: 'output' }, { from: 'bass', to: 'g' }, { from: 'g', to: 'output' }],
+    mod: [{ from: 'duck', to: 'g', param: 'gain', amount: 0.8, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+  };
+  const kick = () => {
+    const x = new Float32Array(96000);
+    for (const f of [0, 24000, 48000, 72000]) x[f] = 1;
+    return [x, x.slice()];
+  };
+
+  const check = async (events: Parameters<typeof renderRack>[1]['events'], beatAt: (n: number) => number, baseAt: (n: number) => number) => {
+    const [left] = await renderRack(doc, { sampleRate: SR, processors, input: kick(), events });
+    const [bass] = await sine.render({ sampleRate: SR, frames: 96000, params: { note: 45, level: -6 } });
+    const gain = (n: number) => Math.min(1, Math.max(0, baseAt(n) + 0.8 * evaluateCurve(duck, beatAt(n))));
+    let worst = 0;
+    for (let n = 0; n < 96000; n++) worst = Math.max(worst, Math.abs(left![n]! - ((n % 24000 === 0 ? 1 : 0) + bass![n]! * gain(n))));
+    expect(worst).toBeLessThan(2e-5);
+    return gain;
+  };
+
+  test('the duck sits on every kick and recovers before the next', async () => {
+    const gain = await check([{ frame: 0, kind: 'play' }], (n) => n / 24000, () => 0.2);
+    for (const f of [0, 24000, 48000, 72000]) expect(gain(f)).toBeCloseTo(0.2, 12);
+    for (const f of [23999, 47999, 71999]) expect(gain(f)).toBe(1);
+  });
+
+  test('a loop from beat 2 and a same-frame base change and seek', async () => {
+    await check([
+      { frame: 0, kind: 'seek', beat: 2 }, { frame: 0, kind: 'play' }, { frame: 0, kind: 'loop', loop: { start: 2, end: 4 } },
+      { frame: 60000, kind: 'base', node: 'g', param: 'gain', value: 0.5 }, { frame: 60000, kind: 'seek', beat: 0 },
+    ], (n) => (n < 60000 ? 2 + (n % 48000) / 24000 : (n - 60000) / 24000), (n) => (n < 60000 ? 0.2 : 0.5));
+  });
+});
+
+describe('rack: a step pattern gates a pad (trance gate)', () => {
+  test('the gain follows the pattern on the clock, frame for frame', async () => {
+    const pattern: StepPattern = { format: 'defuss-steps', version: 1, division: 0.25, length: 0.5, seed: 1,
+      steps: [{ level: 1 }, { level: 0.5, ratchet: 2 }, { level: 1, probability: 0.5 }, { level: 0.8, slew: 0.3 }] };
+    const pad = new Float32Array(48000).fill(0.5);
+    const [left] = await renderRack({
+      nodes: [{ id: 'steps', kind: 'steps', pattern }, { id: 'g', kind: 'gain', gain: 0 }],
+      audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }],
+      mod: [{ from: 'steps', to: 'g', param: 'gain', amount: 1, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+    }, { sampleRate: SR, processors, input: [pad, pad], events: [{ frame: 0, kind: 'play' }] });
+    let worst = 0;
+    const map = new TempoMap([{ beat: 0, bpm: 120 }]); // the clock's own beat, so edges fall on the same frames
+    for (let n = 0; n < 48000; n++) worst = Math.max(worst, Math.abs(left![n]! - 0.5 * Math.fround(stepLevel(pattern, map.beatAt(n / SR) / 0.25))));
+    expect(worst).toBeLessThan(1e-7);
+  });
+});
