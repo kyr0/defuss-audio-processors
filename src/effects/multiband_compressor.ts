@@ -34,5 +34,9 @@ export const multibandCompressor = defineProcessor({
     { name: 'lowCrossover', default: 120, min: 40, max: 1000, unit: 'Hz' },
     { name: 'highCrossover', default: 2500, min: 1000, max: 16000, unit: 'Hz' },
   ],
+  telemetry: [
+    { name: 'lowGainReduction', unit: 'dB' }, { name: 'bandGainReduction', unit: 'dB' }, { name: 'highGainReduction', unit: 'dB' },
+    { name: 'lowGainBoost', unit: 'dB' }, { name: 'bandGainBoost', unit: 'dB' }, { name: 'highGainBoost', unit: 'dB' },
+  ],
 });
 export const { spec, load, render, live } = multibandCompressor;

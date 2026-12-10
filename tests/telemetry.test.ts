@@ -1,8 +1,9 @@
 /** Telemetry (plans/01-existing-processors-20261210-bfd26955.md A3: "true DSP meters", A5: "actual GR traces"): a
- * limiter's and a gate's own gain reduction, read through a rack, against the gain they applied to the audio. */
+ * limiter's, a gate's, a sidechain compressor's and a multiband compressor's own gain reduction, read through a rack. */
 import { describe, expect, test } from 'bun:test';
 import { gate } from '../src/effects/gate.ts';
 import { limiter, limiterLatency } from '../src/effects/limiter.ts';
+import { multibandCompressor } from '../src/effects/multiband_compressor.ts';
 import { sidechainCompressor } from '../src/effects/sidechain_compressor.ts';
 import { PreparedRack, type RackDoc } from '../src/rack.ts';
 
@@ -82,5 +83,53 @@ describe('telemetry: sidechain compressor gain reduction (plan 01 A5)', () => {
     };
     expect(Math.abs((await read(0)) - 13.5)).toBeLessThan(0.01);
     expect(await read(6)).toBe(await read(0));
+  });
+});
+
+describe('telemetry: multiband compressor band gains (plan 01 A5)', () => {
+  const rackOf = (params: Record<string, number>) => PreparedRack.prepare(one('effects/multiband_compressor', params), { sampleRate: SR, processors: { 'effects/multiband_compressor': multibandCompressor }, maxBlockFrames: BLOCK });
+  /** One band over the whole signal (enabledBands singleBand), no output gain, fully wet: the output is the detector
+   * gain times the input, so the gain can be read back from the audio. Returns the readings of the second half second
+   * and that half's smallest and largest output over input. */
+  const single = async (amplitude: number, params: Record<string, number>) => {
+    const rack = await rackOf({ enabledBands: 3, bandGain: 0, mix: 1, ...params });
+    play(rack, sine(24000, 997, amplitude));
+    rack.telemetry(); // the onset, while the envelopes settle and the mix ramps in
+    const x = sine(24000, 997, amplitude, 24000), y = play(rack, x);
+    let least = Infinity, most = 0;
+    for (let i = 0; i < x.length; i++) {
+      if (Math.abs(x[i]!) <= amplitude * 1e-3) continue;
+      least = Math.min(least, y[i]! / x[i]!);
+      most = Math.max(most, y[i]! / x[i]!);
+    }
+    return { read: rack.telemetry().p!, least, most };
+  };
+  test('compression above the upper threshold: bandGainReduction is the largest cut of the gain applied to the audio', async () => {
+    const { read, least } = await single(1, { bandUpperThreshold: -24, bandUpperRatio: 0.5, bandLowerRatio: 0 });
+    expect(Math.abs(read.bandGainReduction! - -20 * Math.log10(least))).toBeLessThan(0.01);
+    expect(read.bandGainReduction).toBeGreaterThan(9); // about half of the 21 dB over the threshold
+    expect(read.bandGainBoost).toBe(0);
+  });
+  test('upward compression below the lower threshold: bandGainBoost is the largest lift of the gain applied to the audio', async () => {
+    const { read, most } = await single(10 ** (-60 / 20), { bandLowerThreshold: -36, bandLowerRatio: 0.5, bandUpperRatio: 0 });
+    expect(Math.abs(read.bandGainBoost! - 20 * Math.log10(most))).toBeLessThan(0.01);
+    expect(read.bandGainBoost).toBeGreaterThan(9);
+    expect(read.bandGainReduction).toBe(0);
+  });
+  test('each band reads its own: a loud 40 Hz tone cuts the low band, a loud 8 kHz tone the high band, not the others', async () => {
+    const read = async (hz: number) => {
+      const rack = await rackOf({ lowLowerRatio: 0, bandLowerRatio: 0, highLowerRatio: 0 });
+      play(rack, sine(24000, hz, 0.5));
+      rack.telemetry();
+      play(rack, sine(24000, hz, 0.5, 24000));
+      return rack.telemetry().p!;
+    };
+    const low = await read(40), high = await read(8000);
+    expect(low.lowGainReduction).toBeGreaterThan(6);
+    expect(low.bandGainReduction).toBeLessThan(0.001);
+    expect(low.highGainReduction).toBeLessThan(0.001);
+    expect(high.highGainReduction).toBeGreaterThan(6);
+    expect(high.lowGainReduction).toBeLessThan(0.001);
+    expect(high.bandGainReduction).toBeLessThan(0.001);
   });
 });

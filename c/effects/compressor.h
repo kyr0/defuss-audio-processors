@@ -130,6 +130,11 @@
    Bun, identical output): 31.27 -> 31.52 and 24.27 -> 24.94 / 31.73 -> 31.79 and 26.75 -> 26.91 (x1.01 and x1.03 /
    x1.00 and x1.01).
 
+   Readings: dap_compressor_process leaves each band's smallest and largest detector gain clamp(upper_mult
+   lower_mult, 0, 32) of the call's samples in least and most (1 for a band the layout leaves out), which the module
+   reports as each band's largest cut and lift in dB (c/effects/ARCH.md, Gain reduction readings). Tracking them changes
+   no output sample.
+
    A stream starts dry and ramps in over the first block, as Vital's does (its gain and mix ramps start at 0), and so
    does the block after a change of enabledBands. A reset clears the filters and envelopes, keeps the crossovers'
    coefficients, and makes the output dry until the next boundary, from which it ramps in again. Vital's meter outputs
@@ -220,6 +225,7 @@ typedef struct {
   /* while a threshold or ratio glides: this block's targets and the per-sample steps toward them */
   float end_upper_threshold, end_lower_threshold, end_upper_ratio, end_lower_ratio;
   float delta_upper_threshold, delta_lower_threshold, delta_upper_ratio, delta_lower_ratio;
+  float least, most; /* the smallest and largest detector gain since dap_compressor_process began (1 before a sample) */
 } dap_compressor_band;
 
 /* A crossover's coefficients while its cutoff glides: this block's targets and the per-sample steps toward them, in
@@ -249,6 +255,7 @@ DAP_INLINE void dap_compressor_band_reset(dap_compressor_band *b) {
   b->high_env = b->low_env = 0.0f;
   b->output_mult = b->mix = 0.0f;
   b->current_output_mult = b->delta_output_mult = b->current_mix = b->delta_mix = 0.0f;
+  b->least = b->most = 1.0f;
 }
 
 /* The start of Compressor::processRms and Compressor::scaleOutput for one 64-sample block. */
@@ -329,7 +336,10 @@ DAP_INLINE float dap_compressor_band_tick(dap_compressor_band *b, float sample) 
 
   b->high_env = dap_flush(high_env);
   b->low_env = dap_flush(low_env);
-  float compressed = dap_lib_clamp(upper_mult * lower_mult, 0.0f, 32.0f) * sample;
+  float gain = dap_lib_clamp(upper_mult * lower_mult, 0.0f, 32.0f);
+  b->least = dap_lib_min(b->least, gain);
+  b->most = dap_lib_max(b->most, gain);
+  float compressed = gain * sample;
 
   b->current_output_mult += b->delta_output_mult;
   b->current_mix += b->delta_mix;
@@ -564,6 +574,7 @@ typedef struct {
   dap_f32x4 high_env, low_env, current_output_mult, delta_output_mult, current_mix, delta_mix;
   dap_f32x4 attack_samples, release_samples, attack_scale, release_scale;
   dap_f32x4 upper_threshold, lower_threshold, upper_ratio, lower_ratio;
+  dap_f32x4 least, most; /* dap_compressor_band's least and most */
 } dap_compressor_bands4;
 
 /* A ramping block's steps of the thresholds and ratios, apart from dap_compressor_bands4 so that the loops without
@@ -592,6 +603,7 @@ DAP_INLINE void dap_compressor_bands4_load(dap_compressor_bands4 *v, const dap_c
     DAP_COMPRESSOR_LANES(attack_scale),    DAP_COMPRESSOR_LANES(release_scale),
     DAP_COMPRESSOR_LANES(upper_threshold), DAP_COMPRESSOR_LANES(lower_threshold),
     DAP_COMPRESSOR_LANES(upper_ratio),     DAP_COMPRESSOR_LANES(lower_ratio),
+    DAP_COMPRESSOR_LANES(least),           DAP_COMPRESSOR_LANES(most),
   };
 #undef DAP_COMPRESSOR_LANES
 }
@@ -610,7 +622,7 @@ DAP_INLINE void dap_compressor_steps4_load(dap_compressor_steps4 *v, const dap_c
 
 /* The state that the ticks change, back into the bands the layout uses; the ramped thresholds and ratios too. */
 DAP_INLINE void dap_compressor_bands4_store(const dap_compressor_bands4 *v, dap_compressor *c, int ramp) {
-  float high_env[4], low_env[4], output_mult[4], mix[4], ut[4], lt[4], ur[4], lr[4];
+  float high_env[4], low_env[4], output_mult[4], mix[4], ut[4], lt[4], ur[4], lr[4], least[4], most[4];
   dap_lib4_store(high_env, v->high_env);
   dap_lib4_store(low_env, v->low_env);
   dap_lib4_store(output_mult, v->current_output_mult);
@@ -619,6 +631,8 @@ DAP_INLINE void dap_compressor_bands4_store(const dap_compressor_bands4 *v, dap_
   dap_lib4_store(lt, v->lower_threshold);
   dap_lib4_store(ur, v->upper_ratio);
   dap_lib4_store(lr, v->lower_ratio);
+  dap_lib4_store(least, v->least);
+  dap_lib4_store(most, v->most);
   for (int k = 0; k < 3; k++) {
     if ((k == DAP_COMPRESSOR_LOW && !dap_compressor_low_enabled(c->enabled_bands)) ||
         (k == DAP_COMPRESSOR_HIGH && !dap_compressor_high_enabled(c->enabled_bands)))
@@ -628,6 +642,7 @@ DAP_INLINE void dap_compressor_bands4_store(const dap_compressor_bands4 *v, dap_
     b->low_env = low_env[k];
     b->current_output_mult = output_mult[k];
     b->current_mix = mix[k];
+    b->least = least[k], b->most = most[k];
     if (ramp) b->upper_threshold = ut[k], b->lower_threshold = lt[k], b->upper_ratio = ur[k], b->lower_ratio = lr[k];
   }
 }
@@ -660,8 +675,10 @@ DAP_INLINE dap_f32x4 dap_compressor_bands4_tick(dap_compressor_bands4 *b, dap_f3
 
   b->high_env = dap_lib4_flush(high_env);
   b->low_env = dap_lib4_flush(low_env);
-  dap_f32x4 compressed =
-      dap_lib4_clamp(upper_mult * lower_mult, dap_lib4_splat(0.0f), dap_lib4_splat(32.0f)) * sample;
+  dap_f32x4 gain = dap_lib4_clamp(upper_mult * lower_mult, dap_lib4_splat(0.0f), dap_lib4_splat(32.0f));
+  b->least = dap_lib4_min(b->least, gain);
+  b->most = dap_lib4_max(b->most, gain);
+  dap_f32x4 compressed = gain * sample;
 
   b->current_output_mult += b->delta_output_mult;
   b->current_mix += b->delta_mix;
@@ -776,8 +793,11 @@ DAP_INLINE void dap_compressor4_run(dap_compressor *c, const float *in, float *o
 }
 #endif
 
+/* After it, each band's least and most hold the smallest and largest detector gain of this call's samples (1 for a band
+   the layout leaves out): the gain clamp(upper_mult lower_mult, 0, 32), before the output gain and the mix. */
 DAP_INLINE void dap_compressor_process(dap_compressor *c, const float *in, float *out, uint32_t frames) {
   dap_compressor s = *c;
+  for (int k = 0; k < 3; k++) s.bands[k].least = s.bands[k].most = 1.0f;
 #ifdef __wasm_simd128__
   for (uint32_t i = 0; i < frames;) {
     if (s.phase == 0) dap_compressor_block(&s);
