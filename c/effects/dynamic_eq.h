@@ -24,6 +24,17 @@
    for a positive one (a boost above the threshold), and G = gain + dynamic gain. `listen` outputs the detector's
    bandpass instead, to tune detectorFrequency and detectorQ by ear.
 
+   Mode (plans/01-existing-processors-20261210-bfd26955.md A5): split (0) moves the band by the dynamic gain, as above;
+   wideband (1) keeps the band at the static gain and multiplies the whole output by 10^(dynamic gain / 20), so a
+   de-esser turns the whole voice down during an "s" instead of only its top. A dynamic gain of exactly 0 multiplies
+   by exactly 1, so between bursts the output is the band's, bit for bit. Wideband blocks run in a function of their
+   own, out of line, so split mode's loops stay as they were. VERIFIED (2026-12-10): split mode renders bit for bit what
+   the build without `mode` rendered (50 renders of dynamic_eq on 1, 2, 4 and 6 channels and of sidechain_eq, with
+   glides, a range change and listen) at the same speed (scripts/ab.mjs: 8.08 against 8.0 to 8.8 ns per channel sample
+   under Node 26, 6.6 to 6.7 under Bun); tests/effects/dynamic_eq.test.ts: with a 7 kHz burst over a 200 Hz tone,
+   wideband passes the tone bit for bit before the burst and cuts it by the 12 dB range during it, where split mode
+   keeps it within 0.1 dB. sidechain_eq takes the mode as its parameter 13, after its `source`, so saved indices hold.
+
    Why this design: a dynamic bell changes only the region it detects, where a split-band de-esser, which compresses
    everything above a crossover, dulls the whole top end on every "s". The detector band is separate from the band
    it moves, so a narrow detector can catch a sibilant peak while a wider bell or a shelf cuts. Following the
@@ -36,7 +47,8 @@
    0.49 fs), q (0.1 to 10, default 1), gain (dB, -24 to 24, default 0: the static band gain), threshold (dB, -60 to 0,
    default -30), ratio (1 to 20, default 4), range (dB, -24 to 24, default -12), attack (s, 0 to 0.5, default 0.002),
    release (s, 0 to 2, default 0.08), detectorFrequency (Hz, 0 to 20000, default 0; below 20 Hz the band's
-   frequency), detectorQ (0.1 to 10, default 2), listen (0 off, 1 on; default 0). Changes apply from the next sample
+   frequency), detectorQ (0.1 to 10, default 2), listen (0 off, 1 on; default 0), mode (0 split, 1 wideband; default
+   0; below). Changes apply from the next sample
    and keep the filter states, so a type change clicks; every other continuous parameter glides (below). Those set
    before the first sample or right after a reset apply at once. A reset clears both filters and the follower and ends
    every glide at its target.
@@ -172,7 +184,10 @@ enum {
   DAP_DYNAMIC_EQ_DETECTOR_FREQUENCY = 9,
   DAP_DYNAMIC_EQ_DETECTOR_Q = 10,
   DAP_DYNAMIC_EQ_LISTEN = 11,
-  DAP_DYNAMIC_EQ_PARAMS = 12
+  /* The parameters sidechain_eq shares; it puts its own `source` at this index and maps its `mode` onto MODE. */
+  DAP_DYNAMIC_EQ_SHARED = 12,
+  DAP_DYNAMIC_EQ_MODE = 12,
+  DAP_DYNAMIC_EQ_PARAMS = 13
 };
 enum { DAP_DYNAMIC_EQ_BELL = 0, DAP_DYNAMIC_EQ_LOW_SHELF = 1, DAP_DYNAMIC_EQ_HIGH_SHELF = 2 };
 
@@ -195,6 +210,7 @@ enum {
 typedef struct {
   float sample_rate;
   uint32_t type, listen;
+  uint32_t wide;            /* mode 1: the dynamic gain multiplies the whole program; the band keeps the static gain */
   float frequency, q, gain, threshold, ratio, range, detector_frequency, detector_q;
   dap_dyn_curve curve;
   float attack, release;    /* follower coefficients */
@@ -248,6 +264,7 @@ DAP_INLINE void dap_dynamic_eq_set(dap_dynamic_eq *e, uint32_t param, float valu
     case DAP_DYNAMIC_EQ_DETECTOR_FREQUENCY: e->detector_frequency = dap_clamp(value, 0.0f, 20000.0f); break;
     case DAP_DYNAMIC_EQ_DETECTOR_Q: e->detector_q = dap_clamp(value, 0.1f, 10.0f); break;
     case DAP_DYNAMIC_EQ_LISTEN: e->listen = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f); return;
+    case DAP_DYNAMIC_EQ_MODE: e->wide = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f); return;
     default: return;
   }
   dap_dynamic_eq_update(e);
@@ -269,6 +286,7 @@ DAP_INLINE void dap_dynamic_eq_init(dap_dynamic_eq *e, float sample_rate) {
   e->sample_rate = sample_rate;
   e->type = DAP_DYNAMIC_EQ_BELL;
   e->listen = 0;
+  e->wide = 0;
   e->frequency = 7000.0f;
   e->q = 1.0f;
   e->gain = 0.0f;
@@ -357,7 +375,7 @@ DAP_INLINE int dap_dynamic_eq_gliding(dap_smooth2 *glide, uint32_t frames) {
 
 /* `type` is a constant at each call site, so each type compiles to its own loop. */
 DAP_INLINE void dap_dynamic_eq_run(dap_dynamic_eq *e, const float *const *in, float *const *out, uint32_t channels,
-                                   uint32_t frames, uint32_t type, int glides) {
+                                   uint32_t frames, uint32_t type, int glides, int wide) {
   dap_dynamic_eq_now now = dap_dynamic_eq_targets(e);
   dap_smooth2 glide[DAP_DYNAMIC_EQ_GLIDES];
   for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) glide[k] = e->glide[k];
@@ -386,6 +404,13 @@ DAP_INLINE void dap_dynamic_eq_run(dap_dynamic_eq *e, const float *const *in, fl
     if (glides && ranged) now.offset += dap_dynamic_eq_range_change(e, glide, y), ranged = 0, gliding = 1;
     float db = gain + sign * (y < depth ? y : depth);
     if (glides) db += now.offset; /* 0 at rest */
+    float wg = 1.0f; /* wideband: the program's gain */
+    if (wide) {
+      float dyn = sign * (y < depth ? y : depth);
+      if (glides) dyn += now.offset;
+      wg = dyn != 0.0f ? dap_dyn_gain(dyn) : 1.0f;
+      db = gain;
+    }
     float a = dap_dyn_gain(0.5f * db), a2 = a * a; /* A = 10^(db / 40) */
     dap_dyn_svf band;
     float m0 = 1.0f, m1, m2 = 0.0f, g = g0, k = k0;
@@ -409,6 +434,7 @@ DAP_INLINE void dap_dynamic_eq_run(dap_dynamic_eq *e, const float *const *in, fl
     for (uint32_t c = 0; c < channels; c++) {
       float x = in[c][i], v2, v1 = dap_dyn_svf_tick(&band, e->band[c], x, &v2);
       float eq = db != 0.0f ? m0 * x + m1 * v1 + m2 * v2 : x;
+      if (wide) eq *= wg;
       out[c][i] = listen ? bp[c] : eq;
     }
   }
@@ -450,7 +476,7 @@ DAP_INLINE dap_v4 dap_dynamic_eq_tick4(const dap_dyn_svf *f, dap_v4 *ic1, dap_v4
    constants at each call site, so the loop of a block without a glide carries no glide code. */
 DAP_INLINE void dap_dynamic_eq_run4(dap_dynamic_eq *e, const float *const *in, const float *const *key,
                                     float *const *out, uint32_t channels, uint32_t frames, uint32_t type, int keyed,
-                                    int glides) {
+                                    int glides, int wide) {
   dap_dynamic_eq_now now = dap_dynamic_eq_targets(e);
   dap_smooth2 glide[DAP_DYNAMIC_EQ_GLIDES];
   for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) glide[k] = e->glide[k];
@@ -491,6 +517,13 @@ DAP_INLINE void dap_dynamic_eq_run4(dap_dynamic_eq *e, const float *const *in, c
     if (glides && ranged) now.offset += dap_dynamic_eq_range_change(e, glide, y), ranged = 0, gliding = moved = 1;
     float db = gain + sign * (y < depth ? y : depth);
     if (glides) db += now.offset; /* 0 at rest */
+    float wg = 1.0f; /* wideband: the program's gain */
+    if (wide) {
+      float dyn = sign * (y < depth ? y : depth);
+      if (glides) dyn += now.offset;
+      wg = dyn != 0.0f ? dap_dyn_gain(dyn) : 1.0f;
+      db = gain;
+    }
     if (fresh || db != last || moved) { /* the same gain gives the same coefficients: skip the divisions and the exp2 */
       fresh = 0;
       last = db;
@@ -517,6 +550,7 @@ DAP_INLINE void dap_dynamic_eq_run4(dap_dynamic_eq *e, const float *const *in, c
     }
     dap_v4 v2, v1 = dap_dynamic_eq_tick4(&band, &b1, &b2, x, &v2);
     dap_v4 y4 = listen ? bp : db != 0.0f ? m0 * x + m1 * v1 + m2 * v2 : x;
+    if (wide && !listen) y4 = y4 * wg;
     for (uint32_t c = 0; c < channels; c++) out[c][i] = y4[c];
   }
   for (uint32_t k = 0; k < DAP_DYNAMIC_EQ_GLIDES; k++) e->glide[k] = glide[k];
@@ -540,12 +574,22 @@ DAP_INLINE int dap_dynamic_eq_moving(const dap_dynamic_eq *e) {
 static __attribute__((noinline)) void dap_dynamic_eq_run4_gliding(dap_dynamic_eq *e, const float *const *in,
                                                                   const float *const *key, float *const *out,
                                                                   uint32_t channels, uint32_t frames, int keyed) {
-  dap_dynamic_eq_run4(e, in, key, out, channels, frames, e->type, keyed, 1);
+  dap_dynamic_eq_run4(e, in, key, out, channels, frames, e->type, keyed, 1, e->wide);
+}
+/* Wideband blocks, out of line with the band type read at run time, so split mode's loops stay as they were. */
+static __attribute__((noinline)) void dap_dynamic_eq_run4_wide(dap_dynamic_eq *e, const float *const *in,
+                                                               const float *const *key, float *const *out,
+                                                               uint32_t channels, uint32_t frames, int keyed) {
+  dap_dynamic_eq_run4(e, in, key, out, channels, frames, e->type, keyed, 0, 1);
 }
 static __attribute__((noinline)) void dap_dynamic_eq_run_gliding(dap_dynamic_eq *e, const float *const *in,
                                                                  float *const *out, uint32_t channels,
                                                                  uint32_t frames) {
-  dap_dynamic_eq_run(e, in, out, channels, frames, e->type, 1);
+  dap_dynamic_eq_run(e, in, out, channels, frames, e->type, 1, e->wide);
+}
+static __attribute__((noinline)) void dap_dynamic_eq_run_wide(dap_dynamic_eq *e, const float *const *in,
+                                                              float *const *out, uint32_t channels, uint32_t frames) {
+  dap_dynamic_eq_run(e, in, out, channels, frames, e->type, 0, 1);
 }
 
 /* dap_dynamic_eq_run4 for the band type, with the glides only in a block that starts with one moving. */
@@ -555,14 +599,18 @@ DAP_INLINE void dap_dynamic_eq_lanes(dap_dynamic_eq *e, const float *const *in, 
     dap_dynamic_eq_run4_gliding(e, in, key, out, channels, frames, keyed);
     return;
   }
+  if (e->wide) {
+    dap_dynamic_eq_run4_wide(e, in, key, out, channels, frames, keyed);
+    return;
+  }
   switch (e->type) {
     case DAP_DYNAMIC_EQ_BELL:
-      dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_BELL, keyed, 0);
+      dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_BELL, keyed, 0, 0);
       break;
     case DAP_DYNAMIC_EQ_LOW_SHELF:
-      dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, keyed, 0);
+      dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, keyed, 0, 0);
       break;
-    default: dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, keyed, 0); break;
+    default: dap_dynamic_eq_run4(e, in, key, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, keyed, 0, 0); break;
   }
 }
 
@@ -579,10 +627,14 @@ DAP_INLINE void dap_dynamic_eq_process(dap_dynamic_eq *e, const float *const *in
     dap_dynamic_eq_run_gliding(e, in, out, channels, frames);
     return;
   }
+  if (e->wide) {
+    dap_dynamic_eq_run_wide(e, in, out, channels, frames);
+    return;
+  }
   switch (e->type) {
-    case DAP_DYNAMIC_EQ_BELL: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_BELL, 0); break;
-    case DAP_DYNAMIC_EQ_LOW_SHELF: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, 0); break;
-    default: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, 0); break;
+    case DAP_DYNAMIC_EQ_BELL: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_BELL, 0, 0); break;
+    case DAP_DYNAMIC_EQ_LOW_SHELF: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_LOW_SHELF, 0, 0); break;
+    default: dap_dynamic_eq_run(e, in, out, channels, frames, DAP_DYNAMIC_EQ_HIGH_SHELF, 0, 0); break;
   }
 }
 

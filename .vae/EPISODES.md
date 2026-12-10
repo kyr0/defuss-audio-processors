@@ -290,3 +290,4 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T15:42:30Z s=7c46fd42 FINDING tests/stamps.test.ts high-band measure learn=none: the measure's comment records why four stages
 2026-12-10T15:42:30Z s=7c46fd42 FINDING c/effects/ARCH.md sidechain paragraph learn=none: a tooling slip, checked by reading the result
 2026-12-10T17:20:38Z s=7c46fd42 FINDING src/files.ts, src/recorders/wav.ts, examples/drum-enhance.mjs, e2e/consumer/files.mjs, site/audio.ts (6d66673) learn=none: scope statement: who reviewed which part
+2026-12-10T17:35:47Z s=7c46fd42 FINDING tests/effects/dynamic_eq.test.ts wideband unity check learn=none: test setup

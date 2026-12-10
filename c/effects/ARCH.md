@@ -234,6 +234,8 @@ The sidechain compressor reports its detector's reduction (`gainReduction`): the
 
 The three share `c/lib/dynamics.h`: levels in dB with a −120 dB floor, the soft-knee gain computer and the smooth branching follower of Giannoulis, Massberg and Reiss (JAES 60(6), 2012), and a TPT state-variable filter for the detectors ([c/lib/](../lib/ARCH.md#dynamics-toolkit)).
 
+**Dynamic EQ modes.** `mode` split moves the band; wideband keeps the band static and applies the dynamic gain to the whole program (plan 01 A5's wideband de-essing). Why both: a split de-esser leaves the voice's body alone and only dulls the "s", while a wideband one ducks the whole voice and keeps its tone color, which suits sources whose sibilance sits across a wide band. Why a function of its own for wideband blocks: split mode's loops then compile as before, and stay bit for bit and as fast as the build before. VERIFIED: c/effects/dynamic_eq.h (Mode) and tests/effects/dynamic_eq.test.ts.
+
 **Sidechain compressor.** The gain reduction of the paper's soft-knee gain computer is followed in dB after the gain computer, the placement Giannoulis, Massberg and Reiss recommend, so attack and release act on the gain itself. The detector reads the sample peak of the key after a Butterworth highpass that only the detector hears, linked by the maximum over the two key channels, so a duck starts on a kick's first loud sample. Ratio 1, mix 0 and a silent key pass the audio bit for bit. `source` internal makes the audio its own key. VERIFIED (`tests/effects/sidechain_compressor.test.ts`):
 
 - The static gain matches the paper's curve within 0.01 dB from −60 to 0 dB for three (threshold, ratio, knee) settings, and with makeup and mix.

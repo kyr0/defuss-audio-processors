@@ -154,3 +154,34 @@ describe('dynamic_eq', () => {
       }
   });
 });
+describe('dynamic_eq: mode wideband (plan 01 A5, wideband de-essing)', () => {
+  /** A voice stand-in: a 200 Hz tone at -12 dBFS, with 7 kHz bursts at -6 dBFS (the "s") from 0.5 to 0.7 s and 1.2 to
+   * 1.4 s. 7 kHz is the 35th harmonic of 200 Hz, so over whole 200 Hz cycles the burst is orthogonal to the tone. */
+  const S = 0.25, BURSTS = [[24000, 33600], [57600, 67200]] as const;
+  const voice = () => Float32Array.from({ length: 72000 }, (_, i) => S * Math.sin((2 * Math.PI * 200 * i) / SR)
+    + (BURSTS.some(([a, b]) => i >= a && i < b) ? 0.5 * Math.sin((2 * Math.PI * 7000 * i) / SR) : 0));
+  /** The 200 Hz tone's amplitude in [a, a + 4800) (20 whole cycles). */
+  const tone = (y: Float32Array, a: number) => {
+    let c = 0, s = 0;
+    for (let i = a; i < a + 4800; i++) {
+      c += y[i]! * Math.cos((2 * Math.PI * 200 * i) / SR);
+      s += y[i]! * Math.sin((2 * Math.PI * 200 * i) / SR);
+    }
+    return (2 * Math.hypot(c, s)) / 4800;
+  };
+  const de = async (mode: number) => (await dynamicEq.render({ sampleRate: SR, input: [voice()], params: { mode, range: -12, threshold: -30, ratio: 4, release: 0.02 } }))[0]!;
+
+  test('the tone passes bit for bit before the first burst, and its level is unity again after the release', async () => {
+    const x = voice(), y = await de(1);
+    expect(same(y.subarray(0, 24000), x.subarray(0, 24000))).toBe(true);
+    expect(Math.abs(toDb(tone(y, 48000) / S))).toBeLessThan(0.05); // 0.3 s after the first burst
+  });
+  test('during a burst the whole program is cut by the range: the 200 Hz tone falls by 12 dB, as the burst does', async () => {
+    const y = await de(1);
+    for (const [a] of BURSTS) expect(Math.abs(toDb(tone(y, a + 2400) / S) + 12)).toBeLessThan(0.1);
+  });
+  test('split mode cuts the band only: the 200 Hz tone stays within 0.1 dB during a burst', async () => {
+    const y = await de(0);
+    for (const [a] of BURSTS) expect(Math.abs(toDb(tone(y, a + 2400) / S))).toBeLessThan(0.1);
+  });
+});

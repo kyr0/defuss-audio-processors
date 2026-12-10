@@ -23,7 +23,8 @@ const sidechainEq = defineProcessor({
     { name: "detectorFrequency", default: 0, min: 0, max: 2e4, unit: "Hz" },
     { name: "detectorQ", default: 2, min: 0.1, max: 10 },
     { name: "listen", default: 0, min: 0, max: 1, values: ["off", "on"] },
-    { name: "source", default: 0, min: 0, max: 1, values: ["external", "internal"] }
+    { name: "source", default: 0, min: 0, max: 1, values: ["external", "internal"] },
+    { name: "mode", default: 0, min: 0, max: 1, values: ["split", "wideband"] }
   ]
 });
 const { spec, load, render, live } = sidechainEq;

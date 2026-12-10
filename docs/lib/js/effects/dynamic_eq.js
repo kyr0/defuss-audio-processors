@@ -20,7 +20,8 @@ const dynamicEq = defineProcessor({
     { name: "release", default: 0.08, min: 0, max: 2, unit: "s" },
     { name: "detectorFrequency", default: 0, min: 0, max: 2e4, unit: "Hz" },
     { name: "detectorQ", default: 2, min: 0.1, max: 10 },
-    { name: "listen", default: 0, min: 0, max: 1, values: ["off", "on"] }
+    { name: "listen", default: 0, min: 0, max: 1, values: ["off", "on"] },
+    { name: "mode", default: 0, min: 0, max: 1, values: ["split", "wideband"] }
   ]
 });
 const { spec, load, render, live } = dynamicEq;

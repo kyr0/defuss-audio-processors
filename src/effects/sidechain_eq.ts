@@ -7,7 +7,10 @@ import { defineProcessor } from '../processor.ts';
  * `threshold` (dB), by the gain reduction a compressor with `ratio` would apply, with the time constants `attack` and
  * `release` (s). `source` picks what the detector hears: the key (external) or the audio itself (internal, which is
  * the dynamic EQ). Carving a bass's low band only while the kick plays: a bell at the bass's fundamentals with a
- * negative range and the kick on the key. `listen` outputs the detector band. No latency. */
+ * negative range and the kick on the key. `listen` outputs the detector band. No latency. `mode` split (0, the default) moves the band; wideband (1) keeps the band at its static gain and multiplies the whole
+ * program by the dynamic gain instead (plans/01-existing-processors-20261210-bfd26955.md A5: wideband de-essing, which
+ * turns the whole voice down during an "s" rather than only its top). A mode change applies from the next sample
+ * and clicks while a cut is held, as a type change does. */
 export const sidechainEq = defineProcessor({
   name: 'sidechain_eq',
   wasm: new URL('../../wasm/effects/sidechain_eq.wasm', import.meta.url),
@@ -27,6 +30,7 @@ export const sidechainEq = defineProcessor({
     { name: 'detectorQ', default: 2, min: 0.1, max: 10 },
     { name: 'listen', default: 0, min: 0, max: 1, values: ['off', 'on'] },
     { name: 'source', default: 0, min: 0, max: 1, values: ['external', 'internal'] },
+    { name: 'mode', default: 0, min: 0, max: 1, values: ['split', 'wideband'] },
   ],
 });
 export const { spec, load, render, live } = sidechainEq;

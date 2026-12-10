@@ -49,7 +49,8 @@
 
 #include "dynamic_eq.h"
 
-enum { DAP_SIDECHAIN_EQ_SOURCE = DAP_DYNAMIC_EQ_PARAMS, DAP_SIDECHAIN_EQ_PARAMS };
+/* source keeps index 12 from before dynamic_eq had `mode`; this module's mode comes after it. */
+enum { DAP_SIDECHAIN_EQ_SOURCE = DAP_DYNAMIC_EQ_SHARED, DAP_SIDECHAIN_EQ_MODE, DAP_SIDECHAIN_EQ_PARAMS };
 
 #define DAP_SIDECHAIN_EQ_FREQUENCY 100.0f /* Hz: the default band, a kick's and a bass's fundamentals */
 
@@ -60,6 +61,7 @@ typedef struct {
 
 DAP_INLINE void dap_sidechain_eq_set(dap_sidechain_eq *s, uint32_t param, float value) {
   if (param == DAP_SIDECHAIN_EQ_SOURCE) s->source = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f);
+  else if (param == DAP_SIDECHAIN_EQ_MODE) dap_dynamic_eq_set(&s->eq, DAP_DYNAMIC_EQ_MODE, value);
   else dap_dynamic_eq_set(&s->eq, param, value);
 }
 
