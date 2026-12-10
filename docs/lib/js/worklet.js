@@ -1,6 +1,6 @@
 import { R as RECORD, a as RingBuffer, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { E as Engine, M as MOD_STEP } from './offline-Xc1DnsRj.js';
-import { P as PreparedRack, D as DSP, n as RACK, G as GRAPH_INPUT, o as GRAPH_OUTPUT } from './rack-DOkOQsNz.js';
+import { P as PreparedRack, D as DSP, o as RACK, G as GRAPH_INPUT, p as GRAPH_OUTPUT } from './rack-BsKZudeN.js';
 import './spec-Bbndk8nJ.js';
 import './voice-BN2GhCh6.js';
 
@@ -153,10 +153,12 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
 class RackProcessor extends AudioWorkletProcessor {
   rack;
   status;
+  meters;
   constructor({ processorOptions: o }) {
     super();
     this.rack = PreparedRack.fromPlan(o.plan);
     this.status = new Float64Array(o.status);
+    this.meters = new Float32Array(o.meters);
     if (!this.rack.enqueue(o.events)) throw new RangeError("rack: too many events for one node queue");
     this.port.onmessage = ({ data }) => {
       let reply;
@@ -171,6 +173,7 @@ class RackProcessor extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const out = outputs[0], n = out[0].length;
     this.rack.processInto(inputs[0] ?? [], out, n);
+    this.rack.drainPeaks(this.meters);
     this.status[0] += n;
     return this.status[CLOSED] === 0;
   }

@@ -156,6 +156,9 @@ const fail = (why: string): never => {
   throw new RangeError(`rack: ${why}`);
 };
 
+/** Channels a node's meter reads: its outputs, two for the rack's output. */
+export const meterChannels = (node: PlanNode): number => (node.kind === 'output' ? 2 : node.outs);
+
 /** Checks `doc`, sorts it, computes each node's latency and arrival, and compiles its Wasm modules. */
 export async function compileRack(doc: RackDoc, options: RackOptions): Promise<RackPlan> {
   const { sampleRate } = options, block = options.maxBlockFrames ?? 256, compensate = options.compensate ?? true;
@@ -311,6 +314,8 @@ interface Running {
   queue: { frame: number; value: number }[];
   /** The last value set per synced parameter. */
   synced: Float64Array;
+  /** The largest |sample| of each output channel since the last read (the output node: the rack's output). */
+  peaks: Float32Array;
   /** A midi node's state and its messages by frame (null: release every note). */
   midi?: MidiControl;
   messages: { frame: number; data: readonly number[] | null }[];
@@ -341,6 +346,7 @@ export class PreparedRack {
       node, out: Array.from({ length: node.outs }, () => new Float32Array(block)), audio: [], mods: new Map(), base: node.gain ?? 1, queue: [],
       synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN),
       ...(node.kind === 'midi' ? { midi: new MidiControl(node.filter) } : {}), messages: [],
+      peaks: new Float32Array(node.kind === 'output' ? 2 : node.outs),
     }));
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to]!.audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
@@ -451,11 +457,42 @@ export class PreparedRack {
       else if (r.midi) this.runMidi(r, frames);
     }
     for (const r of this.running) {
+      const outs = r.node.kind === 'output' ? output : r.out;
+      for (let c = 0; c < r.peaks.length; c++) {
+        const x = outs[c]!;
+        let peak = r.peaks[c]!;
+        for (let i = 0; i < frames; i++) peak = Math.max(peak, Math.abs(x[i]!));
+        r.peaks[c] = peak;
+      }
       for (const { delay } of r.audio) delay.advance(frames);
       for (const m of r.mods.values()) for (const { delay } of m.cables) delay.advance(frames);
       r.bypass?.dry.advance(frames);
     }
     this.position += frames;
+  }
+
+  /** Telemetry (plans/01-existing-processors-20261210-bfd26955.md A3): the largest |sample| of each output channel of
+   * every node since the last call, by node id; the rack's own output under `output`, its input under `input`. Each
+   * call starts the next reading at 0. A NaN sample does not count. */
+  meters(): Record<string, number[]> {
+    const out: Record<string, number[]> = {};
+    for (const r of this.running) {
+      out[r.node.id] = Array.from(r.peaks);
+      r.peaks.fill(0);
+    }
+    return out;
+  }
+
+  /** As meters, into `into`: each node's channels in plan order, the larger of what `into` holds and the reading. */
+  drainPeaks(into: Float32Array): void {
+    let k = 0;
+    for (const r of this.running) {
+      for (const p of r.peaks) {
+        into[k] = Math.max(into[k]!, p);
+        k++;
+      }
+      r.peaks.fill(0);
+    }
   }
 
   private runEngine(r: Running, frames: number, spans: readonly Span[]): void {

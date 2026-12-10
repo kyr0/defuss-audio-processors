@@ -46,6 +46,9 @@ export interface RackProcessorOptions {
   plan: RackPlan;
   events: RackEvent[];
   status: SharedArrayBuffer;
+  /** Float32 peaks, each node's meter channels in plan order (meterChannels): the worklet raises them every quantum,
+   * the main thread reads and zeroes them. */
+  meters: SharedArrayBuffer;
 }
 
 /** liveRack → rack processor port: events to queue (RackEvent frames are program frames); the reply says if they were

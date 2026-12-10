@@ -212,7 +212,10 @@ async function rackPlayback(pitchShifter) {
     const live = played.getChannelData(c);
     for (let n = 0; n < frames; n++) if (live[n + rack.latency] !== offline[c][n]) differing++;
   }
-  return { latency: rack.latency, differing, rms: Math.sqrt(offline[0].reduce((e, v) => e + v * v, 0) / frames) };
+  // the meters (plans/01 A3 telemetry): the output's peak is the played buffer's, the input's the source's
+  const meters = rack.meters(), peakOf = (x) => x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const metered = [0, 1].every((c) => meters.output[c] === peakOf(played.getChannelData(c)) && meters.input[c] === peakOf(input[c]));
+  return { latency: rack.latency, differing, metered, rms: Math.sqrt(offline[0].reduce((e, v) => e + v * v, 0) / frames) };
 }
 
 // A set due at frame 192 lands on frame 192 with a cable carrying zeros on its parameter, as without one

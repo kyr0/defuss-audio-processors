@@ -5,6 +5,7 @@ import { TempoMap } from '../src/clock.ts';
 import { evaluateCurve, type Curve } from '../src/curve.ts';
 import { pitchShifter, pitchShifterLatency } from '../src/effects/pitch_shifter.ts';
 import { limiter, limiterLatency } from '../src/effects/limiter.ts';
+import { clipperLatency } from '../src/effects/clipper.ts';
 import { sidechainCompressor, sidechainLatency } from '../src/effects/sidechain_compressor.ts';
 import { sine } from '../src/producers/sine.ts';
 import { delayLine } from '../src/effects/delay_line.ts';
@@ -67,6 +68,12 @@ describe('declared latencies', () => {
   // an impulse well below every threshold passes the limiter and the compressor unchanged, only delayed
   const delayed = (x: Float32Array) => x.findIndex((v) => v !== 0);
   const impulse = () => { const x = new Float32Array(4096); x[100] = 0.1; return x; };
+  test('the plan\'s ground truth at 48 kHz: limiter 240 frames with 5 ms of capacity and 11 at the least, pitch shifter 2047, clipper 48', () => {
+    expect(limiterLatency(48000, 0.005)).toBe(240);
+    expect(limiterLatency(48000, 0)).toBe(11);
+    expect(pitchShifterLatency(48000)).toBe(2047);
+    expect(clipperLatency(48000, { safety: 1, oversampling: 2 })).toBe(48);
+  });
   for (const [rate, lookahead] of [[44100, 0.005], [48000, 0.0123], [96000, 0.001], [192000, 0.00001]] as const)
     test(`limiter at ${rate} Hz with ${lookahead} s: the declared latency is the measured delay`, async () => {
       const [out] = await limiter.render({ sampleRate: rate, input: [impulse(), impulse()], capacity: lookahead, tail: 0.05 });
@@ -267,5 +274,18 @@ describe('rack: a midi node (plan 01 A8)', () => {
     expect(() => rack.enqueue([{ frame: 0, kind: 'midi', node: 'g', data: [0x90, 60, 1] }])).toThrow('midi only a midi node');
     expect(() => rack.enqueue([{ frame: 0, kind: 'midi', node: 'keys', data: [0x90, 300, 1] }])).toThrow('bytes 0 to 255');
     expect(() => rack.enqueue([{ frame: 0, kind: 'bypass', node: 'keys', on: true }])).toThrow('a midi node takes midi and reset');
+  });
+});
+
+describe('rack: meters (plan 01 A3 telemetry)', () => {
+  test('each node\'s output peaks since the last read, the rack\'s input and output included; a read starts the next', async () => {
+    const rack = await PreparedRack.prepare({ nodes: [{ id: 'g', kind: 'gain', gain: -0.5 }], audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }] }, { sampleRate: SR, processors });
+    const left = Float32Array.from({ length: 256 }, (_, i) => (i === 100 ? -0.8 : 0.1)), right = new Float32Array(256).fill(0.25);
+    const out = [new Float32Array(256), new Float32Array(256)];
+    rack.processInto([left, right], out, 256);
+    expect(rack.meters()).toEqual({ input: [Math.fround(0.8), 0.25], g: [Math.fround(0.4), 0.125], output: [Math.fround(0.4), 0.125] });
+    rack.processInto([right, right], out, 128);
+    expect(rack.meters()).toEqual({ input: [0.25, 0.25], g: [0.125, 0.125], output: [0.125, 0.125] });
+    expect(rack.meters()).toEqual({ input: [0, 0], g: [0, 0], output: [0, 0] });
   });
 });

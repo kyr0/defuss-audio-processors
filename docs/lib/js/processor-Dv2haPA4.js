@@ -1,5 +1,5 @@
 import { l as load, a as capacitySeconds, r as render } from './offline-Xc1DnsRj.js';
-import { D as DSP, G as GRAPH_INPUT, o as GRAPH_OUTPUT, h as compileRack, n as RACK } from './rack-DOkOQsNz.js';
+import { D as DSP, G as GRAPH_INPUT, p as GRAPH_OUTPUT, h as compileRack, m as meterChannels, o as RACK } from './rack-BsKZudeN.js';
 import { c as audioRings, d as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
 
@@ -121,8 +121,9 @@ async function graphOutput(context, options) {
 }
 async function liveRack(context, doc, options) {
   const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
-  const status = statusBuffer();
-  const processorOptions = { plan, events: [...options.events ?? []], status };
+  const status = statusBuffer(), layout = plan.nodes.map((n) => [n.id, meterChannels(n)]);
+  const meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0)), peaks = new Float32Array(meters);
+  const processorOptions = { plan, events: [...options.events ?? []], status, meters };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1,
     numberOfOutputs: 1,
@@ -147,6 +148,16 @@ async function liveRack(context, doc, options) {
     close: closer(node, status),
     get position() {
       return counters[0];
+    },
+    meters: () => {
+      const out = {};
+      let k = 0;
+      for (const [id, n] of layout) {
+        out[id] = Array.from(peaks.subarray(k, k + n));
+        k += n;
+      }
+      peaks.fill(0);
+      return out;
     },
     enqueue: (events) => new Promise((resolve, reject) => {
       const message = { id: next++, events: [...events] };

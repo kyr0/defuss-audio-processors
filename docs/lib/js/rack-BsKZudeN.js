@@ -560,6 +560,7 @@ const BYPASS_FADE = 5e-3;
 const fail = (why) => {
   throw new RangeError(`rack: ${why}`);
 };
+const meterChannels = (node) => node.kind === "output" ? 2 : node.outs;
 async function compileRack(doc, options) {
   const { sampleRate } = options, block = options.maxBlockFrames ?? 256, compensate = options.compensate ?? true;
   if (!(sampleRate > 0)) fail(`sample rate ${sampleRate}`);
@@ -733,7 +734,8 @@ class PreparedRack {
       queue: [],
       synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN),
       ...node.kind === "midi" ? { midi: new MidiControl(node.filter) } : {},
-      messages: []
+      messages: [],
+      peaks: new Float32Array(node.kind === "output" ? 2 : node.outs)
     }));
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to].audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
@@ -840,11 +842,40 @@ class PreparedRack {
       else if (r.midi) this.runMidi(r, frames);
     }
     for (const r of this.running) {
+      const outs = r.node.kind === "output" ? output : r.out;
+      for (let c = 0; c < r.peaks.length; c++) {
+        const x = outs[c];
+        let peak = r.peaks[c];
+        for (let i = 0; i < frames; i++) peak = Math.max(peak, Math.abs(x[i]));
+        r.peaks[c] = peak;
+      }
       for (const { delay } of r.audio) delay.advance(frames);
       for (const m of r.mods.values()) for (const { delay } of m.cables) delay.advance(frames);
       r.bypass?.dry.advance(frames);
     }
     this.position += frames;
+  }
+  /** Telemetry (plans/01-existing-processors-20261210-bfd26955.md A3): the largest |sample| of each output channel of
+   * every node since the last call, by node id; the rack's own output under `output`, its input under `input`. Each
+   * call starts the next reading at 0. A NaN sample does not count. */
+  meters() {
+    const out = {};
+    for (const r of this.running) {
+      out[r.node.id] = Array.from(r.peaks);
+      r.peaks.fill(0);
+    }
+    return out;
+  }
+  /** As meters, into `into`: each node's channels in plan order, the larger of what `into` holds and the reading. */
+  drainPeaks(into) {
+    let k = 0;
+    for (const r of this.running) {
+      for (const p of r.peaks) {
+        into[k] = Math.max(into[k], p);
+        k++;
+      }
+      r.peaks.fill(0);
+    }
   }
   runEngine(r, frames, spans) {
     const engine = r.engine, sync = r.node.processor.sync, step = r.mods.size || sync.length ? MOD_STEP : engine.block, ins = engine.inputs.length;
@@ -923,4 +954,4 @@ async function renderRack(doc, options) {
   return out.map((x) => x.slice(latency));
 }
 
-export { DSP as D, GRAPH_INPUT as G, MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, MusicalClock as c, RACK_OUTPUT as d, bakeCurve as e, checkCurve as f, checkSteps as g, compileRack as h, curveSignal as i, draw as j, evaluateCurve as k, lookupCurve as l, stepSignal as m, RACK as n, GRAPH_OUTPUT as o, renderRack as r, stepLevel as s };
+export { DSP as D, GRAPH_INPUT as G, MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, MusicalClock as c, RACK_OUTPUT as d, bakeCurve as e, checkCurve as f, checkSteps as g, compileRack as h, curveSignal as i, draw as j, evaluateCurve as k, lookupCurve as l, meterChannels as m, stepSignal as n, RACK as o, GRAPH_OUTPUT as p, renderRack as r, stepLevel as s };

@@ -371,6 +371,8 @@ for (let at = 0; at < signal.length; at += 128) curveSignal(baked, clock.advance
 
 ### Racks: graphs with delay compensation
 
+`meters()` on a prepared rack (and on `liveRack`'s result) returns the largest |sample| of each output channel of every node since the last call, the rack's input and output included, for a view's meters. VERIFIED: `tests/rack.test.ts`, and in Chromium the live rack's output meter equals the peak of the buffer it played, its input meter the source's.
+
 A `midi` node turns MIDI into control signals: `midi` events (`{ frame, kind: 'midi', node, data: [0x90, 60, 100] }`) on their frames, filtered by channel, note range and velocity range, give four outputs in [0, 1]: the gate, the note with its bend (/ 127), the velocity and one controller. The newest held note wins; a `reset` of the node, CC 120 or CC 123 ends every held note. VERIFIED (`tests/midi/control.test.ts`, `tests/rack.test.ts`): a note's gate opens a gain on the note-on frame and closes it on the note-off frame in blocks of 256 and of 37, a reset ends a held note on its frame, and a cable over the range 0 to 127 sets a sine to the key played.
 
 A processor node's `sync` sets parameters from the rack's tempo: `sync: { time: { beats: 0.75 } }` gives delay_line a dotted eighth, `{ frequency: { beats: 1, unit: 'Hz' } }` an LFO one cycle per beat. The value follows the tempo map every 64 frames while the transport plays, and holds the playhead's tempo while it is stopped. VERIFIED (`tests/rack.test.ts`): an echo comes 375 ms after an impulse at 120 BPM and 750 ms after one past a step to 60 BPM; an LFO synced to one beat at 120 BPM renders sample for sample as one set to 2 Hz; a parameter that is set as well as synced, or a base event on it, is refused.

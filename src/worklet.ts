@@ -203,11 +203,13 @@ class GraphOutputProcessor extends AudioWorkletProcessor {
 class RackProcessor extends AudioWorkletProcessor {
   private readonly rack: PreparedRack;
   private readonly status: Float64Array;
+  private readonly meters: Float32Array;
 
   constructor({ processorOptions: o }: { processorOptions: RackProcessorOptions }) {
     super();
     this.rack = PreparedRack.fromPlan(o.plan);
     this.status = new Float64Array(o.status);
+    this.meters = new Float32Array(o.meters);
     if (!this.rack.enqueue(o.events)) throw new RangeError('rack: too many events for one node queue');
     this.port.onmessage = ({ data }: MessageEvent<RackMessage>) => {
       let reply: RackReply;
@@ -223,6 +225,7 @@ class RackProcessor extends AudioWorkletProcessor {
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const out = outputs[0]!, n = out[0]!.length;
     this.rack.processInto(inputs[0] ?? [], out, n);
+    this.rack.drainPeaks(this.meters);
     this.status[0]! += n;
     return this.status[CLOSED] === 0;
   }

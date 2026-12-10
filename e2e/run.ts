@@ -94,7 +94,7 @@ try {
   const runs = (result.runs ?? []) as { name: string; differing: number; position: number; frames: number; generator: boolean; drift?: number }[];
   const chain = result.chain as { rms: number; saturated: number; filtered: number; played: number; closed: boolean } | undefined;
   const modulated = result.modulated as { closed: number; open: number; after: number } | undefined;
-  const rack = result.rack as { latency: number; differing: number; rms: number } | undefined;
+  const rack = result.rack as { latency: number; differing: number; metered: boolean; rms: number } | undefined;
   const cabled = result.cabled as { uncabled: number | string; cabled: number | string } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
   // The page's taps, whole and streamed, must be the Node consumer's, frame for frame.
@@ -129,7 +129,7 @@ try {
     // a modulation of 1 opens the lowpass to the top of its turn; ending it closes the filter again
     ...(modulated && modulated.closed > 0.005 && modulated.open > 2 * modulated.closed && modulated.after < 1.5 * modulated.closed ? [] : [`modulation did not move the cutoff: ${JSON.stringify(modulated)}`]),
     // a rack played live in an OfflineAudioContext equals its offline render after its latency (plans/01 A3)
-    ...(rack && rack.latency === 2047 && rack.differing === 0 && rack.rms > 0.01 ? [] : [`live rack differs from its offline render: ${JSON.stringify(rack)}`]),
+    ...(rack && rack.latency === 2047 && rack.differing === 0 && rack.metered && rack.rms > 0.01 ? [] : [`live rack differs from its offline render: ${JSON.stringify(rack)}`]),
     // a set due at frame 192 lands there with and without a cable on its parameter (plans/01 A1)
     ...(cabled?.uncabled === 192 && cabled.cabled === 192 ? [] : [`a set due at frame 192 landed elsewhere: ${JSON.stringify(cabled)}`]),
     ...(key && JSON.stringify(key.best) === JSON.stringify(offline.key.best) && key.streamed === offline.key.streamed ? [] : [`key in Chromium ${JSON.stringify(key)}, in Node ${JSON.stringify(offline.key.best)}`]),

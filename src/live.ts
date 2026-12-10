@@ -10,7 +10,7 @@ import {
   type RackMessage, type RackProcessorOptions, type RackReply, type SampleMessage, type SampleReply,
 } from './protocol.ts';
 import { audioRings, CLOSED, Control, controlRing, FIRST_FRAME, statusBuffer } from './rings.ts';
-import { compileRack, type RackDoc, type RackEvent, type RackOptions } from './rack.ts';
+import { compileRack, meterChannels, type RackDoc, type RackEvent, type RackOptions } from './rack.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
 const installed = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -200,6 +200,10 @@ export interface LiveRack {
   readonly position: number;
   /** Queues events, all or none; resolves false when a node's queue lacks room, rejects on an invalid event. */
   enqueue(events: readonly RackEvent[]): Promise<boolean>;
+  /** The largest |sample| of each output channel of every node since the last call (PreparedRack.meters), read from
+   * memory the worklet raises every quantum; this call zeroes it. A quantum's peak written between the read and the
+   * zeroing is lost, which a view's meter does not notice. */
+  meters(): Record<string, number[]>;
   /** Stops the node for good, as Live.close. */
   close(): void;
 }
@@ -210,8 +214,9 @@ export interface LiveRack {
  * in one order on one clock, sample-aligned with the offline render, without a ring hop between them. */
 export async function liveRack(context: BaseAudioContext, doc: RackDoc, options: Omit<RackOptions, 'sampleRate' | 'maxBlockFrames'> & { events?: readonly RackEvent[] }): Promise<LiveRack> {
   const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
-  const status = statusBuffer();
-  const processorOptions: RackProcessorOptions = { plan, events: [...(options.events ?? [])], status };
+  const status = statusBuffer(), layout = plan.nodes.map((n) => [n.id, meterChannels(n)] as const);
+  const meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0)), peaks = new Float32Array(meters);
+  const processorOptions: RackProcessorOptions = { plan, events: [...(options.events ?? [])], status, meters };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete', processorOptions,
   });
@@ -227,6 +232,16 @@ export async function liveRack(context: BaseAudioContext, doc: RackDoc, options:
   return {
     node, latency: plan.outputLatencyFrames, close: closer(node, status),
     get position() { return counters[0]!; },
+    meters: () => {
+      const out: Record<string, number[]> = {};
+      let k = 0;
+      for (const [id, n] of layout) {
+        out[id] = Array.from(peaks.subarray(k, k + n));
+        k += n;
+      }
+      peaks.fill(0);
+      return out;
+    },
     enqueue: (events) => new Promise((resolve, reject) => {
       const message: RackMessage = { id: next++, events: [...events] };
       waiting.set(message.id, { resolve, reject });
