@@ -271,3 +271,5 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T03:32:10Z s=7c46fd42 FINDING ARCH.md:72 B01 learn=none: prose rule
 2026-12-10T03:53:45Z s=7c46fd42 FINDING c/effects/gate.h gate mode learn=none: one-off comparison against the previous build, recorded in c/effects/ARCH.md
 2026-12-10T03:53:45Z s=7c46fd42 FINDING scripts/ab.mjs:29 learn=none: a developer script outside the gate; the next run of it shows the failure at once
+2026-12-10T04:07:16Z s=7c46fd42 FINDING src/rack.ts:runEngine sync learn=none: documented limit
+2026-12-10T04:07:16Z s=7c46fd42 FINDING tests/producers/noise.test.ts:pearson learn=none: lint caught it

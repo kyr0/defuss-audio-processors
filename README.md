@@ -99,7 +99,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | `defuss-audio-processors/producers/sample_source` | `sampleSource` | Plays a recording, transposed, once, looped or bouncing | generator, 2 out | Vital |
 | `defuss-audio-processors/producers/arp` | `arp` | Arpeggiator for parameters: one value of a range (from, to, step) per step of a tempo division in 15 patterns (up, down, up down, converge, diverge, pinky, thumb, random, random walk, ...), seeded, on a grid that does not drift | generator, 1 out | this library |
 | `defuss-audio-processors/producers/parameter_producer` | `parameterProducer`, `envelopePoints` | Animates a parameter in steps or curves: the arp's patterns, or a looping curve of up to 16 points in beats, snapped to the range's values while quantize is on; it contains no interpolator, so it feeds one one way | generator, 1 out | this library |
-| `defuss-audio-processors/producers/noise` | `noise` | White, pink, brown, blue, violet or velvet noise at a set RMS level, seeded | generator, 2 out | this library |
+| `defuss-audio-processors/producers/noise` | `noise` | White, pink, brown, blue, violet or velvet noise at a set RMS level, seeded, with a set correlation of its two channels | generator, 2 out | this library |
 | `defuss-audio-processors/producers/sine` | `sine` | Sine test tone or modulation source at a MIDI note and cents, spurs below -140 dBc | generator, 1 out | this library |
 | `defuss-audio-processors/producers/saw` | `saw` | Band-limited sawtooth, rising or falling, aliases more than 100 dB down | generator, 1 out | this library, windowed-sinc BLEP |
 | `defuss-audio-processors/producers/triangle` | `triangle` | Band-limited triangle with symmetry (toward a saw), aliases more than 100 dB down | generator, 1 out | this library, windowed-sinc BLAMP |
@@ -370,6 +370,8 @@ for (let at = 0; at < signal.length; at += 128) curveSignal(baked, clock.advance
 ```
 
 ### Racks: graphs with delay compensation
+
+A processor node's `sync` sets parameters from the rack's tempo: `sync: { time: { beats: 0.75 } }` gives delay_line a dotted eighth, `{ frequency: { beats: 1, unit: 'Hz' } }` an LFO one cycle per beat. The value follows the tempo map every 64 frames while the transport plays, and holds the playhead's tempo while it is stopped. VERIFIED (`tests/rack.test.ts`): an echo comes 375 ms after an impulse at 120 BPM and 750 ms after one past a step to 60 BPM; an LFO synced to one beat at 120 BPM renders sample for sample as one set to 2 Hz; a parameter that is set as well as synced, or a base event on it, is refused.
 
 `patchToRack(doc, modules, processors)` from `defuss-audio-processors/ui/patch/to-rack` turns a saved v1 patch into a rack, so a patch made in the editor renders offline or plays in one node: the modules with their saved parameters (off modules bypassed), parameter cables in the knob's scale, the mixer as a unity sum, meters and analyzers passing their input on, a muted output as silence. It refuses recorders, MIDI cables and the mixer in mono or switched off, naming the node or cable, and lists the MIDI input and output nodes it leaves out. VERIFIED (`tests/ui/patch-rack.test.ts`): the default rig renders bit for bit the sum of its two effects' renders, and an LFO cabled to a cutoff renders bit for bit what `render` gives with the same modulation.
 

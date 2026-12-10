@@ -78,7 +78,7 @@
 
 #include "../dap.h"
 
-enum { DAP_NOISE_COLOR = 0, DAP_NOISE_LEVEL = 1, DAP_NOISE_SEED = 2, DAP_NOISE_DENSITY = 3, DAP_NOISE_PARAMS = 4 };
+enum { DAP_NOISE_COLOR = 0, DAP_NOISE_LEVEL = 1, DAP_NOISE_SEED = 2, DAP_NOISE_DENSITY = 3, DAP_NOISE_CORRELATION = 4, DAP_NOISE_PARAMS = 5 };
 enum { DAP_NOISE_WHITE, DAP_NOISE_PINK, DAP_NOISE_BROWN, DAP_NOISE_BLUE, DAP_NOISE_VIOLET, DAP_NOISE_VELVET, DAP_NOISE_COLORS };
 #define DAP_NOISE_MAX_SEED 16777215.0f
 #define DAP_NOISE_BROWN_CORNER 5.0     /* Hz, the leak of the integrator */
@@ -273,6 +273,45 @@ DAP_INLINE void dap_noise_process(dap_noise *s, float *out, uint32_t frames) {
       for (uint32_t i = 0; i < frames; i++) out[i] = st.gain * dap_noise_white(&st);
   }
   *s = st;
+}
+
+/* Two channels with a set correlation (plans/01-existing-processors-20261210-bfd26955.md A7): two independent streams
+   L and R, and the right channel rho L + sqrt(1 - rho^2) R, so its variance stays the level's (rho^2 + 1 - rho^2 = 1)
+   and the correlation of the channels is rho for every color: both streams pass the same filter, which commutes with
+   the sum. Why mix the right channel into the left's rather than a shared stream into both: rho 0 then leaves the
+   two streams as they were, bit for bit, and rho 1 gives the left channel on both. Velvet's right channel holds the
+   impulses of both streams, at the same RMS. Parameter correlation, -1 to 1 (default 0), from its sample. */
+typedef struct {
+  dap_noise ch[2];
+  float a, b; /* rho and sqrt(1 - rho^2) */
+} dap_noise_pair;
+
+DAP_INLINE void dap_noise_pair_set(dap_noise_pair *p, uint32_t param, float value) {
+  if (param == DAP_NOISE_CORRELATION) {
+    double rho = (double)dap_clamp(value, -1.0f, 1.0f);
+    p->a = (float)rho;
+    p->b = (float)sqrt(1.0 - rho * rho);
+    return;
+  }
+  for (uint32_t c = 0; c < 2; c++) dap_noise_set(&p->ch[c], param, value);
+}
+
+DAP_INLINE void dap_noise_pair_init(dap_noise_pair *p, float sample_rate) {
+  for (uint32_t c = 0; c < 2; c++) dap_noise_init(&p->ch[c], sample_rate, c);
+  dap_noise_pair_set(p, DAP_NOISE_CORRELATION, 0.0f);
+}
+
+DAP_INLINE void dap_noise_pair_reset(dap_noise_pair *p) {
+  for (uint32_t c = 0; c < 2; c++) dap_noise_reset(&p->ch[c]);
+}
+
+DAP_INLINE void dap_noise_pair_process(dap_noise_pair *p, float *left, float *right, uint32_t frames) {
+  dap_noise_process(&p->ch[0], left, frames);
+  dap_noise_process(&p->ch[1], right, frames);
+  if (p->a != 0.0f) {
+    const float a = p->a, b = p->b;
+    for (uint32_t i = 0; i < frames; i++) right[i] = a * left[i] + b * right[i];
+  }
 }
 
 #endif

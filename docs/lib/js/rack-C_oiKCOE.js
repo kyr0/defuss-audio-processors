@@ -521,6 +521,11 @@ async function compileRack(doc, options) {
       const ins = spec.inputs ?? 2;
       if (![0, 1, 2, 4].includes(ins)) fail(`node ${node.id}: ${spec.name} takes ${ins} input channels; a rack joins 0, 1, 2 or 4`);
       for (const [name, value] of Object.entries(node.params ?? {})) paramId(spec, name, value);
+      for (const [name, s] of Object.entries(node.sync ?? {})) {
+        paramId(spec, name, 0);
+        if (!(Number.isFinite(s.beats) && s.beats > 0) || !(s.unit === void 0 || s.unit === "s" || s.unit === "Hz")) fail(`node ${node.id}: sync of ${name} needs beats above 0 and unit s or Hz`);
+        if (node.params?.[name] !== void 0) fail(`node ${node.id}: ${name} is both set and synced to the tempo`);
+      }
       const capacity = capacitySeconds(spec, node.capacity);
       const latency = spec.latency?.(sampleRate, node.params ?? {}, capacity) ?? 0;
       add({ id: node.id, kind: "processor", outs: spec.outputs ?? 2, ins, latency, arrival: 0, spec, source: node });
@@ -594,7 +599,8 @@ async function compileRack(doc, options) {
         params: Object.entries(source.params ?? {}).map(([name, value]) => [paramId(spec, name, value), value]),
         names: spec.params.map((p) => p.name),
         defaults: spec.params.map((p) => p.default),
-        bypass: !!source.bypass
+        bypass: !!source.bypass,
+        sync: Object.entries(source.sync ?? {}).map(([name, s]) => [paramId(spec, name, 0), s.beats, s.unit === "Hz"])
       };
     }
     nodes.push(node);
@@ -664,7 +670,8 @@ class PreparedRack {
       audio: [],
       mods: /* @__PURE__ */ new Map(),
       base: node.gain ?? 1,
-      queue: []
+      queue: [],
+      synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN)
     }));
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to].audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
@@ -711,6 +718,7 @@ class PreparedRack {
       }
       const engine = r.engine ?? fail(`event: node ${r.node.id} has no parameters`);
       if (e.kind === "base" && (!r.node.processor.names.includes(e.param) || !Number.isFinite(e.value))) fail(`event: ${r.node.id} has no parameter ${e.param}, or its value is not finite`);
+      if (e.kind === "base" && r.node.processor.sync.some(([id]) => r.node.processor.names[id] === e.param)) fail(`event: ${r.node.id}.${e.param} follows the tempo`);
       share.set(engine, (share.get(engine) ?? 0) + 1);
     }
     for (const [engine, n] of share) if (engine.free < n) return false;
@@ -753,7 +761,7 @@ class PreparedRack {
       }
       if (node.kind === "output") for (let c = 0; c < 2; c++) output[c].set(staging[c].subarray(0, frames));
       else if (node.kind === "processor") {
-        this.runEngine(r, frames);
+        this.runEngine(r, frames, spans);
         this.mixBypass(r, frames);
       } else if (node.kind === "gain") this.runGain(r, frames);
       else if (node.kind === "curve") {
@@ -768,10 +776,18 @@ class PreparedRack {
     }
     this.position += frames;
   }
-  runEngine(r, frames) {
-    const engine = r.engine, step = r.mods.size ? MOD_STEP : engine.block, ins = engine.inputs.length;
+  runEngine(r, frames, spans) {
+    const engine = r.engine, sync = r.node.processor.sync, step = r.mods.size || sync.length ? MOD_STEP : engine.block, ins = engine.inputs.length;
     for (let at = 0; at < frames; at += step) {
       const n = Math.min(step, frames - at, engine.block);
+      if (sync.length) {
+        const frame = this.position + at, span = spans.find((s) => frame < s.frame + s.frames) ?? spans[spans.length - 1];
+        const bpm = span.tempo.bpmAt(this.clock.beatAt(span, frame));
+        sync.forEach(([id, beats, hz], k) => {
+          const value = hz ? bpm / (60 * beats) : 60 * beats / bpm;
+          if (value !== r.synced[k]) engine.set(id, r.synced[k] = value);
+        });
+      }
       for (let c = 0; c < ins; c++) engine.inputs[c].set(this.staging[c].subarray(at, at + n));
       for (const [param, m] of r.mods) engine.modulation(param, m.sum[at + n - 1]);
       engine.process(n);

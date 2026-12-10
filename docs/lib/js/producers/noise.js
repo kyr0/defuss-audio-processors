@@ -1,7 +1,7 @@
-import { d as defineProcessor } from '../processor-DOQQCLBP.js';
+import { d as defineProcessor } from '../processor-T7yCnQJT.js';
 import '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-BgE3H0rk.js';
+import '../rack-C_oiKCOE.js';
 import '../rings-Beh1ngaQ.js';
 
 const noise = defineProcessor({
@@ -13,7 +13,8 @@ const noise = defineProcessor({
     { name: "color", default: 0, min: 0, max: 5, values: ["white", "pink", "brown", "blue", "violet", "velvet"] },
     { name: "level", default: -20, min: -120, max: 0, unit: "dB" },
     { name: "seed", default: 0, min: 0, max: 16777215 },
-    { name: "density", default: 2e3, min: 1, max: 96e3, unit: "Hz" }
+    { name: "density", default: 2e3, min: 1, max: 96e3, unit: "Hz" },
+    { name: "correlation", default: 0, min: -1, max: 1 }
   ]
 });
 const { spec, load, render, live } = noise;

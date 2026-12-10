@@ -253,3 +253,53 @@ describe('noise', () => {
     for (let i = 0; i < 1000; i++) expect(Math.abs(quiet![i]! - loud![i]! * 1e-6)).toBeLessThanOrEqual(1e-6 * Math.abs(loud![i]!) * 2 ** -21);
   });
 });
+
+describe('noise: correlation of the two channels (plan 01 A7)', () => {
+  const frames = 2 * SR;
+  const pearson = (x: Float32Array, y: Float32Array) => {
+    let xy = 0, xx = 0, yy = 0;
+    for (let i = 0; i < x.length; i++) {
+      xy += x[i]! * y[i]!;
+      xx += x[i]! ** 2;
+      yy += y[i]! ** 2;
+    }
+    return xy / Math.sqrt(xx * yy);
+  };
+  const rms = (x: Float32Array) => Math.sqrt(x.reduce((e, v) => e + v * v, 0) / x.length);
+
+  test('the right channel is correlation x left + sqrt(1 - correlation^2) x its own stream, in float, for every color', async () => {
+    for (let color = 0; color <= 5; color++) {
+      const [left, own] = await noise.render({ sampleRate: SR, frames: SR / 4, params: { color, seed: 9 } });
+      for (const rho of [-1, -0.5, 0.3, 0.8, 1]) {
+        const [l, r] = await noise.render({ sampleRate: SR, frames: SR / 4, params: { color, seed: 9, correlation: rho } });
+        const a = f(rho), b = f(Math.sqrt(1 - a * a));
+        expect(same(l!, left!)).toBe(true);
+        expect(same(r!, Float32Array.from(own!, (v, i) => f(f(a * left![i]!) + f(b * v))))).toBe(true);
+      }
+    }
+  });
+
+  test('white noise: measured correlation within 0.01 of the setting, the right channel still at the level', async () => {
+    for (const rho of [-0.7, 0, 0.5, 0.9]) {
+      const [l, r] = await noise.render({ sampleRate: SR, frames, params: { level: -12, seed: 4, correlation: rho } });
+      expect(Math.abs(pearson(l!, r!) - rho)).toBeLessThan(0.01);
+      expect(Math.abs(20 * Math.log10(rms(r!)) + 12)).toBeLessThan(0.05);
+    }
+  });
+
+  test('1 plays the left channel on both, -1 its inverse; correlation 0 and the default render the same samples', async () => {
+    const [l1, r1] = await noise.render({ sampleRate: SR, frames: SR / 4, params: { color: 1, correlation: 1 } });
+    expect(r1!.every((v, i) => v === l1![i])).toBe(true);
+    const [lm, rm] = await noise.render({ sampleRate: SR, frames: SR / 4, params: { color: 2, correlation: -1 } });
+    expect(rm!.every((v, i) => v === -lm![i]!)).toBe(true);
+    const [, r0] = await noise.render({ sampleRate: SR, frames: SR / 4, params: { correlation: 0 } });
+    const [, rd] = await noise.render({ sampleRate: SR, frames: SR / 4 });
+    expect(same(r0!, rd!)).toBe(true);
+  });
+
+  test('a correlation event applies from its sample', async () => {
+    const [l, r] = await noise.render({ sampleRate: SR, frames: 4096, events: [{ frame: 1000, param: 'correlation', value: 1 }] });
+    expect(r![999]).not.toBe(l![999]!);
+    expect(r!.subarray(1000).every((v, i) => v === l![1000 + i])).toBe(true);
+  });
+});

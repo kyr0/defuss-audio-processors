@@ -1,7 +1,7 @@
-import { d as defineProcessor } from '../processor-DOQQCLBP.js';
+import { d as defineProcessor } from '../processor-T7yCnQJT.js';
 import '../offline-Xc1DnsRj.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-BgE3H0rk.js';
+import '../rack-C_oiKCOE.js';
 import '../rings-Beh1ngaQ.js';
 
 const FREQUENCIES = [50, 120, 300, 700, 1600, 3600, 8e3, 15e3];

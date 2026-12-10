@@ -7,6 +7,8 @@ import { pitchShifter, pitchShifterLatency } from '../src/effects/pitch_shifter.
 import { limiter, limiterLatency } from '../src/effects/limiter.ts';
 import { sidechainCompressor, sidechainLatency } from '../src/effects/sidechain_compressor.ts';
 import { sine } from '../src/producers/sine.ts';
+import { delayLine } from '../src/effects/delay_line.ts';
+import { synthLfo } from '../src/modulators/synth_lfo.ts';
 import { stepLevel, type StepPattern } from '../src/steps.ts';
 import { PreparedRack, renderRack, type RackDoc } from '../src/rack.ts';
 
@@ -187,5 +189,47 @@ describe('rack: a step pattern gates a pad (trance gate)', () => {
     const map = new TempoMap([{ beat: 0, bpm: 120 }]); // the clock's own beat, so edges fall on the same frames
     for (let n = 0; n < 48000; n++) worst = Math.max(worst, Math.abs(left![n]! - 0.5 * Math.fround(stepLevel(pattern, map.beatAt(n / SR) / 0.25))));
     expect(worst).toBeLessThan(1e-7);
+  });
+});
+
+describe('rack: parameters synced to the tempo (plan 01 A6)', () => {
+  const synced = { 'effects/delay_line': delayLine, 'modulators/synth_lfo': synthLfo };
+  const impulseAt = (...frames: number[]) => { const x = new Float32Array(200000); for (const f of frames) x[f] = 1; return [x, x.slice()]; };
+  const echo = (doc: RackDoc, input: Float32Array[]) => renderRack(doc, { sampleRate: SR, processors: synced, input, events: [{ frame: 0, kind: 'play' }] });
+  const peaks = (x: Float32Array) => [...x.keys()].filter((i) => Math.abs(x[i]!) > 0.5);
+
+  test('stopped, the tempo is the playhead\'s: the step to 60 BPM at beat 4 never comes', async () => {
+    const doc: RackDoc = {
+      nodes: [{ id: 'd', kind: 'processor', processor: 'effects/delay_line', sync: { time: { beats: 0.75 } } }],
+      audio: [{ from: 'input', to: 'd' }, { from: 'd', to: 'output' }],
+      tempo: [{ beat: 0, bpm: 120 }, { beat: 4, bpm: 60 }],
+    };
+    const [left] = await renderRack(doc, { sampleRate: SR, processors: synced, input: impulseAt(120000) });
+    expect(peaks(left!)).toEqual([120000 + 0.375 * SR]);
+  });
+
+  test('at 120 BPM a dotted eighth is 375 ms; after a step to 60 BPM it is 750 ms', async () => {
+    const doc: RackDoc = {
+      nodes: [{ id: 'd', kind: 'processor', processor: 'effects/delay_line', sync: { time: { beats: 0.75 } } }],
+      audio: [{ from: 'input', to: 'd' }, { from: 'd', to: 'output' }],
+      tempo: [{ beat: 0, bpm: 120 }, { beat: 4, bpm: 60 }], // beat 4 is 2 s in, frame 96000
+    };
+    const [left] = await echo(doc, impulseAt(1000, 120000));
+    expect(peaks(left!)).toEqual([1000 + 0.375 * SR, 120000 + 0.75 * SR]);
+  });
+
+  test('in Hz: an LFO synced to one beat at 120 BPM runs at 2 Hz, sample for sample as one set to 2 Hz', async () => {
+    const lfo = (node: object): RackDoc => ({ nodes: [{ id: 'l', kind: 'processor', processor: 'modulators/synth_lfo', ...node }], audio: [{ from: 'l', to: 'output' }] });
+    const [a] = await renderRack(lfo({ params: { sync: 0 }, sync: { frequency: { beats: 1, unit: 'Hz' } } }), { sampleRate: SR, processors: synced, frames: SR });
+    const [b] = await renderRack(lfo({ params: { sync: 0, frequency: 2 } }), { sampleRate: SR, processors: synced, frames: SR });
+    expect(a!.every((v, i) => v === b![i])).toBe(true);
+  });
+
+  test('a synced parameter is not also set, nor moved by a base event; beats must be positive', async () => {
+    const node = (extra: object) => ({ nodes: [{ id: 'd', kind: 'processor' as const, processor: 'effects/delay_line', ...extra }], audio: [] });
+    expect(PreparedRack.prepare(node({ params: { time: 1 }, sync: { time: { beats: 1 } } }), { sampleRate: SR, processors: synced })).rejects.toThrow('both set and synced');
+    expect(PreparedRack.prepare(node({ sync: { time: { beats: 0 } } }), { sampleRate: SR, processors: synced })).rejects.toThrow('beats above 0');
+    const rack = await PreparedRack.prepare(node({ sync: { time: { beats: 1 } } }), { sampleRate: SR, processors: synced });
+    expect(() => rack.enqueue([{ frame: 0, kind: 'base', node: 'd', param: 'time', value: 1 }])).toThrow('follows the tempo');
   });
 });

@@ -87,6 +87,10 @@ Velvet noise has a flat spectrum, because signs of different periods are indepen
 
 A seed change restarts the sequence on its sample and keeps the filter state; a color change starts the new color's filter from rest; a reset restarts the sequence and clears the filters.
 
+### Correlation
+
+`correlation` (-1 to 1, default 0) sets how alike the two channels are at the same level: the right channel becomes `rho L + sqrt(1 - rho^2) R` of the two independent streams, whose variances add to the level's, and both streams pass the same color filter, which commutes with the sum, so the correlation is rho for every color. Why mix into the right channel rather than mix a shared stream into both: correlation 0 then leaves both streams as they were, and 1 plays the left channel on both. Velvet's right channel then holds the impulses of both streams, at the same RMS. VERIFIED (`tests/producers/noise.test.ts`): for every color the right channel equals that sum in float; white noise measures within 0.01 of the setting with its right channel within 0.05 dB of the level; 1 and -1 give the left channel and its inverse; an event applies from its sample. VERIFIED (2026-12-10, against the build before the parameter, Object.is): the default renders the same samples for every color at 44.1, 48 and 96 kHz with a seed and a level event, at the same speed (`scripts/ab.mjs`, 12 rounds: 1.09 and 1.11 ns per sample).
+
 ### Verification
 
 VERIFIED (`tests/producers/noise.test.ts`; the measured values are the ones noise.h records):
