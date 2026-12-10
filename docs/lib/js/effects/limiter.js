@@ -1,7 +1,7 @@
-import { d as defineProcessor } from '../processor-B-zAeVuM.js';
-import '../offline-Xc1DnsRj.js';
+import { d as defineProcessor } from '../processor-DjTa4kUr.js';
+import '../offline-BMOTut6P.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-C2go4xUQ.js';
+import '../rack-n46v95C5.js';
 import '../voice-BN2GhCh6.js';
 import '../rings-Beh1ngaQ.js';
 
@@ -16,7 +16,9 @@ const limiter = defineProcessor({
     { name: "gain", default: 0, min: -12, max: 24, unit: "dB" }
   ],
   capacity: { name: "lookahead", default: 5e-3, max: 0.5 },
-  latency: (sampleRate, _params, lookahead) => limiterLatency(sampleRate, lookahead)
+  latency: (sampleRate, _params, lookahead) => limiterLatency(sampleRate, lookahead),
+  /** gainReduction: the largest reduction of the gain it applied to the output since the last read (dB, positive = attenuation). */
+  telemetry: [{ name: "gainReduction", unit: "dB" }]
 });
 const { spec, load, render, live } = limiter;
 function limiterLatency(sampleRate, lookahead) {

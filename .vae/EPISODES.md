@@ -280,3 +280,8 @@ Wrap: EVERY lead becomes a test | .vae/VERIFY.py rule | one MEMORY line with BC,
 2026-12-10T05:51:31Z s=7c46fd42 FINDING branch-wide observability and pages learn=none: grep and vae.py prose
 2026-12-10T13:30:43Z s=7c46fd42 FINDING src/live.ts liveRack playing() learn=none: the interleaving depends on main-thread scheduling; no deterministic browser test can force the reply to lag the swap
 2026-12-10T13:30:43Z s=7c46fd42 FINDING e2e/run.ts browser wait learn=none: the runner itself now reports it; no further check needed
+2026-12-10T15:03:44Z s=a6e635fa FINDING examples/drum-enhance.mjs:from|to defaults learn=none: a usability default of one example script; e2e passes explicit paths, and a test that pins a default path would pin config, not behavior
+2026-12-10T15:03:44Z s=a6e635fa FINDING review scope: Makefile, src/effects/gate.ts, src/effects/limiter.ts, src/live.ts, src/protocol.ts, src/rack.ts, src/spec.ts, wasm/abi.h, docs/* (regenerated) learn=none: shared working tree, not a code defect
+2026-12-10T15:28:10Z s=7c46fd42 FINDING c/effects/gate.h, c/effects/limiter.h (fminf) learn=none: a disproved hypothesis; the measurement is in c/effects/ARCH.md
+2026-12-10T15:28:10Z s=7c46fd42 FINDING src/spec.ts TelemetrySpec.fold learn=none: YAGNI removal; nothing to guard
+2026-12-10T15:28:10Z s=7c46fd42 FINDING src/rack.ts PreparedRack.telemetry learn=none: documented behavior

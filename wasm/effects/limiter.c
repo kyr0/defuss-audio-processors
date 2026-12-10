@@ -6,6 +6,7 @@
 #define DAP_PARAMS DAP_LIMITER_PARAMS
 #define DAP_INPUTS(channels) 2u
 #define DAP_OUTPUTS(channels) 2u
+#define DAP_TELEMETRY 1u /* gainReduction (dB) */
 #include "../abi.h"
 
 static dap_limiter limiter;
@@ -22,4 +23,5 @@ static void module_set(uint32_t param, float value) { dap_limiter_set(&limiter, 
 static void module_reset(void) { dap_limiter_reset(&limiter); }
 static void module_process(uint32_t offset, uint32_t frames) {
   dap_limiter_process(&limiter, dap_in[0] + offset, dap_in[1] + offset, dap_out[0] + offset, dap_out[1] + offset, frames);
+  dap_tele[0] = fmaxf(dap_tele[0], dap_reduction_db(limiter.min_gain));
 }

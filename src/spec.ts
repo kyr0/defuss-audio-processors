@@ -18,6 +18,14 @@ export interface ParamSpec {
  * runs on the main thread, such as a recorder). */
 export type ControlSpec = Pick<ProcessorSpec, 'name' | 'params'> & Partial<Pick<ProcessorSpec, 'capacity'>>;
 
+/** A reading a processor keeps about its own work (plans/01-existing-processors-20261210-bfd26955.md A3 telemetry):
+ * the largest value since it was last read, kept by the core itself (wasm/abi.h dap_telemetry), never estimated from
+ * the output; it starts at 0 after each read. */
+export interface TelemetrySpec {
+  readonly name: string;
+  readonly unit: string;
+}
+
 /** Static description of a processor module. */
 export interface ProcessorSpec {
   readonly name: string;
@@ -34,6 +42,8 @@ export interface ProcessorSpec {
    * (seconds); omitted = 0. A rack delays the other paths by it (src/rack.ts). A latency a parameter sets is the
    * one at the parameters given. */
   readonly latency?: (sampleRate: number, params: Readonly<Record<string, number>>, capacity: number) => number;
+  /** The readings the module keeps, in its order; omitted = none. */
+  readonly telemetry?: readonly TelemetrySpec[];
 }
 
 /** A parameter change at an absolute frame of the processor's input stream. */

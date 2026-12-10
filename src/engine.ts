@@ -20,6 +20,10 @@ interface Exports {
   dap_sample_buffer?(channel: number, frames: number): number;
   /** Takes the recording written at dap_sample_buffer; 0 on success. */
   dap_sample_load?(channels: number, frames: number, sampleRate: number): number;
+  /** Only in modules with telemetry (wasm/abi.h): where its readings are, how many, and a call that zeroes them. */
+  dap_telemetry?(): number;
+  dap_telemetry_count?(): number;
+  dap_telemetry_clear?(): void;
 }
 
 /** A recording as Web Audio delivers it (AudioBuffer.getChannelData, an AudioWorklet input): planar float32 PCM, one
@@ -43,6 +47,8 @@ export class Engine {
   readonly inputs: Float32Array[];
   /** Output buffers inside Wasm memory; `process(n)` writes frames [0, n). */
   readonly outputs: Float32Array[];
+  /** The module's readings (ProcessorSpec.telemetry), folded by the core since `clearTelemetry`; empty without any. */
+  readonly telemetry: Float32Array;
   /** Largest `frames` one `process` call takes. */
   readonly block: number;
   readonly paramCount: number;
@@ -70,6 +76,13 @@ export class Engine {
     const view = (ptr: number) => new Float32Array(this.ex.memory.buffer, ptr, this.block);
     this.inputs = Array.from({ length: this.ex.dap_input_channels() }, (_, c) => view(this.ex.dap_input(c)));
     this.outputs = Array.from({ length: this.ex.dap_output_channels() }, (_, c) => view(this.ex.dap_output(c)));
+    const ex = this.ex;
+    this.telemetry = ex.dap_telemetry ? new Float32Array(ex.memory.buffer, ex.dap_telemetry(), ex.dap_telemetry_count!()) : new Float32Array(0);
+  }
+
+  /** Starts every reading of `telemetry` again from 0. */
+  clearTelemetry(): void {
+    this.ex.dap_telemetry_clear?.();
   }
 
   /** Frame of the latest queued record, or -Infinity when none is queued. */

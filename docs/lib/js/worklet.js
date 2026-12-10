@@ -1,6 +1,6 @@
 import { R as RECORD, a as RingBuffer, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
-import { E as Engine, M as MOD_STEP } from './offline-Xc1DnsRj.js';
-import { P as PreparedRack, e as RackSlot, p as RACK_PLAYING, D as DSP, q as RACK, t as RACK_COURIER, G as GRAPH_INPUT, u as GRAPH_OUTPUT } from './rack-C2go4xUQ.js';
+import { E as Engine, M as MOD_STEP } from './offline-BMOTut6P.js';
+import { P as PreparedRack, e as RackSlot, p as RACK_PLAYING, D as DSP, q as RACK, u as RACK_COURIER, G as GRAPH_INPUT, v as GRAPH_OUTPUT } from './rack-n46v95C5.js';
 import './spec-Bbndk8nJ.js';
 import './voice-BN2GhCh6.js';
 
@@ -155,7 +155,7 @@ class RackProcessor extends AudioWorkletProcessor {
   key;
   slot;
   status;
-  /** Meter memory by revision; the playing revision's is written, older ones are dropped once it plays. */
+  /** Meter and telemetry memory by revision; the playing revision's is written, older ones are dropped once it plays. */
   meters = /* @__PURE__ */ new Map();
   constructor({ processorOptions: o }) {
     super();
@@ -164,7 +164,7 @@ class RackProcessor extends AudioWorkletProcessor {
     this.key = o.key;
     this.slot = new RackSlot(rack);
     this.status = new Float64Array(o.status);
-    this.meters.set(0, new Float32Array(o.meters));
+    this.meters.set(0, { peaks: new Float32Array(o.meters), telemetry: new Float32Array(o.telemetry) });
     this.port.onmessage = ({ data }) => {
       let reply;
       try {
@@ -182,7 +182,7 @@ class RackProcessor extends AudioWorkletProcessor {
   replace(c) {
     try {
       this.slot.replace(c.plan, c.options, (result) => {
-        if (result.ok) this.meters.set(result.revision, new Float32Array(c.meters));
+        if (result.ok) this.meters.set(result.revision, { peaks: new Float32Array(c.meters), telemetry: new Float32Array(c.telemetry) });
         this.port.postMessage({ id: c.id, ...result });
       });
     } catch (e) {
@@ -195,7 +195,9 @@ class RackProcessor extends AudioWorkletProcessor {
     if (slot.playing !== this.status[RACK_PLAYING]) {
       for (const k of this.meters.keys()) if (k < slot.playing) this.meters.delete(k);
     }
-    slot.drainPeaks(this.meters.get(slot.playing));
+    const memory = this.meters.get(slot.playing);
+    slot.drainPeaks(memory.peaks);
+    slot.drainTelemetry(memory.telemetry);
     this.status[0] += n;
     this.status[RACK_PLAYING] = slot.playing;
     if (this.status[CLOSED] === 0) return true;

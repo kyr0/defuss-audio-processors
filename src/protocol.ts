@@ -54,6 +54,9 @@ export interface RackProcessorOptions {
   /** Float32 peaks, each node's meter channels in plan order (meterChannels): the worklet raises them every quantum,
    * the main thread reads and zeroes them. */
   meters: SharedArrayBuffer;
+  /** Float32 readings, each node's telemetry in plan order (telemetryOf), raised by the worklet every quantum to the
+   * largest reading, read and zeroed by the main thread. */
+  telemetry: SharedArrayBuffer;
 }
 
 /** LiveRack.replace → a courier node's processor, which hands it to rack `rack` (RackSlot.replace); the rack replies
@@ -65,8 +68,9 @@ export interface RackCourierOptions {
   id: number;
   plan: RackPlan;
   options: ReplaceOptions;
-  /** The new rack's meter memory (as RackProcessorOptions.meters), written once it plays. */
+  /** The new rack's meter and telemetry memory (as RackProcessorOptions'), written once it plays. */
   meters: SharedArrayBuffer;
+  telemetry: SharedArrayBuffer;
 }
 
 /** liveRack → rack processor port: events to queue (RackEvent frames are program frames). */

@@ -24,5 +24,7 @@ export const gate = defineProcessor({
     { name: 'mode', default: 0, min: 0, max: 1, values: ['gate', 'expander'] },
     { name: 'ratio', default: 2, min: 1, max: 10 },
   ],
+  /** gainReduction: the largest reduction of the gain it applied since the last read (dB, positive = attenuation; the range when closed). */
+  telemetry: [{ name: 'gainReduction', unit: 'dB' }],
 });
 export const { spec, load, render, live } = gate;

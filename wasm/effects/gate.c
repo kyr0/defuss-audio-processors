@@ -6,6 +6,7 @@
 #define DAP_PARAMS DAP_GATE_PARAMS
 #define DAP_INPUTS(channels) (channels)
 #define DAP_OUTPUTS(channels) (channels)
+#define DAP_TELEMETRY 1u /* gainReduction (dB) */
 #include "../abi.h"
 
 static dap_gate st;
@@ -26,4 +27,5 @@ static void module_process(uint32_t offset, uint32_t frames) {
   float *out[DAP_MAX_CHANNELS];
   for (uint32_t c = 0; c < chs; c++) in[c] = dap_in[c] + offset, out[c] = dap_out[c] + offset;
   dap_gate_process(&st, in, out, chs, frames);
+  dap_tele[0] = fmaxf(dap_tele[0], dap_reduction_db(st.min_gain));
 }

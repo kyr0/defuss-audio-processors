@@ -1,5 +1,5 @@
-import { l as load, a as capacitySeconds, r as render } from './offline-Xc1DnsRj.js';
-import { D as DSP, G as GRAPH_INPUT, u as GRAPH_OUTPUT, q as RACK, t as RACK_COURIER, p as RACK_PLAYING, i as compileRack, n as meterChannels, f as bakeCurve } from './rack-C2go4xUQ.js';
+import { l as load, a as capacitySeconds, r as render } from './offline-BMOTut6P.js';
+import { D as DSP, G as GRAPH_INPUT, v as GRAPH_OUTPUT, q as RACK, u as RACK_COURIER, p as RACK_PLAYING, i as compileRack, n as meterChannels, t as telemetryOf, f as bakeCurve } from './rack-n46v95C5.js';
 import { c as audioRings, d as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
 
@@ -129,10 +129,12 @@ async function liveRack(context, doc, options) {
   const [plan] = await Promise.all([compile(doc), install(context)]);
   const entry = (p) => {
     const layout = p.nodes.map((n) => [n.id, meterChannels(n)]), meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0));
-    return { latency: p.outputLatencyFrames, layout, peaks: new Float32Array(meters), meters };
+    const readings = p.nodes.filter((n) => telemetryOf(n).length).map((n) => [n.id, telemetryOf(n).map((t) => t.name)]);
+    const telemetry = new SharedArrayBuffer(4 * readings.reduce((s, [, names]) => s + names.length, 0));
+    return { latency: p.outputLatencyFrames, layout, peaks: new Float32Array(meters), meters, readings, values: new Float32Array(telemetry), telemetry };
   };
   const revisions = /* @__PURE__ */ new Map([[0, entry(plan)]]);
-  const key = racks++, status = statusBuffer(), processorOptions = { key, plan, events: baked(options.events ?? []), status, meters: revisions.get(0).meters };
+  const key = racks++, status = statusBuffer(), processorOptions = { key, plan, events: baked(options.events ?? []), status, meters: revisions.get(0).meters, telemetry: revisions.get(0).telemetry };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1,
     numberOfOutputs: 1,
@@ -186,6 +188,13 @@ async function liveRack(context, doc, options) {
       peaks.fill(0);
       return out;
     },
+    telemetry: () => {
+      const { readings, values } = playing(), out = {};
+      let k = 0;
+      for (const [id, names] of readings) out[id] = Object.fromEntries(names.map((name) => [name, values[k++]]));
+      values.fill(0);
+      return out;
+    },
     enqueue: (events) => new Promise((resolve, reject) => {
       const message = { id: ask((r) => r.error === void 0 ? resolve(r.ok) : reject(new RangeError(r.error))), events: baked(events) };
       node.port.postMessage(message);
@@ -203,7 +212,7 @@ async function liveRack(context, doc, options) {
           revision = Math.max(revision, r.revision);
           resolve({ ok: true, revision: r.revision, frame: r.frame });
         });
-        const processorOptions2 = { rack: key, id, plan: p, options: replace, meters: e.meters };
+        const processorOptions2 = { rack: key, id, plan: p, options: replace, meters: e.meters, telemetry: e.telemetry };
         new AudioWorkletNode(context, RACK_COURIER, { numberOfInputs: 0, numberOfOutputs: 1, processorOptions: processorOptions2 });
       });
     }

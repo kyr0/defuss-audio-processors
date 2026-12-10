@@ -21,7 +21,7 @@ import { bakeCurve, lookupCurve, type BakedCurve, type Curve } from './curve.ts'
 import { Engine } from './engine.ts';
 import { modulated, MOD_STEP, type ParamRange } from './modulation.ts';
 import { capacitySeconds, load } from './offline.ts';
-import { paramId, RESET, type ProcessorSpec } from './spec.ts';
+import { paramId, RESET, type ProcessorSpec, type TelemetrySpec } from './spec.ts';
 import { MidiControl, type MidiFilter } from './midi/control.ts';
 import { checkSteps, stepSignal, type StepPattern } from './steps.ts';
 
@@ -138,6 +138,8 @@ export interface PlanNode {
     bypass: boolean;
     /** Tempo-synced parameters: id, beats, and whether in Hz. */
     sync: [number, number, boolean][];
+    /** The readings its core keeps (ProcessorSpec.telemetry). */
+    telemetry: TelemetrySpec[];
   };
   gain?: number;
   /** A gain node's glide, frames. */
@@ -178,6 +180,8 @@ const fail = (why: string): never => {
 
 /** Channels a node's meter reads: its outputs, two for the rack's output. */
 export const meterChannels = (node: PlanNode): number => (node.kind === 'output' ? 2 : node.outs);
+/** The readings a node reports (PreparedRack.telemetry): its processor's, none for other nodes. */
+export const telemetryOf = (node: PlanNode): readonly TelemetrySpec[] => node.processor?.telemetry ?? [];
 
 /** Checks `doc`, sorts it, computes each node's latency and arrival, and compiles its Wasm modules. */
 export async function compileRack(doc: RackDoc, options: RackOptions): Promise<RackPlan> {
@@ -296,6 +300,7 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
         params: Object.entries(source.params ?? {}).map(([name, value]): [number, number] => [paramId(spec, name, value), value]),
         names: spec.params.map((p) => p.name), defaults: spec.params.map((p) => p.default), bypass: !!source.bypass,
         sync: Object.entries(source.sync ?? {}).map(([name, s]): [number, number, boolean] => [paramId(spec, name, 0), s.beats, s.unit === 'Hz']),
+        telemetry: (spec.telemetry ?? []).map((t) => ({ ...t })),
       };
     }
     nodes.push(node);
@@ -584,6 +589,35 @@ export class PreparedRack {
     return out;
   }
 
+  /** Telemetry (plans/01-existing-processors-20261210-bfd26955.md A3): each processor's own readings since the last
+   * call (ProcessorSpec.telemetry: a limiter's or a gate's gain reduction), by node id and reading name; nodes without
+   * readings are left out, and a bypassed processor, which still runs, still reports. Each call starts the readings
+   * again from 0. Why readings from the cores rather than from the
+   * audio: a reduction estimated from output over input also counts the input gain and the delay, and cannot see a
+   * detector's decision; the core reports the gain it applied. */
+  telemetry(): Record<string, Record<string, number>> {
+    const out: Record<string, Record<string, number>> = {};
+    for (const r of this.running) {
+      const specs = telemetryOf(r.node);
+      if (!specs.length || !r.engine) continue;
+      out[r.node.id] = Object.fromEntries(specs.map((t, k) => [t.name, r.engine!.telemetry[k]!]));
+      r.engine.clearTelemetry();
+    }
+    return out;
+  }
+
+  /** As telemetry, into `into`: each node's readings in plan order (telemetryOf), the larger of what `into` holds and
+   * the reading. */
+  drainTelemetry(into: Float32Array): void {
+    let k = 0;
+    for (const r of this.running) {
+      const n = telemetryOf(r.node).length;
+      if (!n) continue;
+      for (let t = 0; t < n; t++, k++) into[k] = Math.max(into[k]!, r.engine!.telemetry[t]!);
+      r.engine!.clearTelemetry();
+    }
+  }
+
   /** As meters, into `into`: each node's channels in plan order, the larger of what `into` holds and the reading. */
   drainPeaks(into: Float32Array): void {
     let k = 0;
@@ -854,6 +888,16 @@ export class RackSlot {
   /** PreparedRack.drainPeaks of the rack playing. */
   drainPeaks(into: Float32Array): void {
     this.current.drainPeaks(into);
+  }
+
+  /** PreparedRack.telemetry of the rack playing. */
+  telemetry(): Record<string, Record<string, number>> {
+    return this.current.telemetry();
+  }
+
+  /** PreparedRack.drainTelemetry of the rack playing. */
+  drainTelemetry(into: Float32Array): void {
+    this.current.drainTelemetry(into);
   }
 
   /** One engine of the replacement being built; when it is complete, its frame is fixed and its events queued. */

@@ -52,6 +52,23 @@ DAP_EXPORT(dap_reset) void dap_reset(void) {
   if (dap_ready) module_reset();
 }
 
+/* Telemetry (plans/01-existing-processors-20261210-bfd26955.md A3): a module that defines DAP_TELEMETRY (a count)
+   before including this file keeps that many readings in dap_tele, each the largest since the last
+   dap_telemetry_clear, updated by its module_process. Only such modules
+   export dap_telemetry, so every other module's binary stays as it was. */
+#ifdef DAP_TELEMETRY
+#include <math.h>
+static float dap_tele[DAP_TELEMETRY];
+/* A gain's reduction in dB, positive for attenuation: 0 for a gain of 1 or more, 200 for one below 1e-10 (or NaN). */
+static inline float dap_reduction_db(float gain) {
+  return gain >= 1.0f ? 0.0f : gain > 1e-10f ? -20.0f * log10f(gain) : 200.0f;
+}
+DAP_EXPORT(dap_telemetry) float *dap_telemetry(void) { return dap_tele; }
+DAP_EXPORT(dap_telemetry_count) uint32_t dap_telemetry_count(void) { return DAP_TELEMETRY; }
+DAP_EXPORT(dap_telemetry_clear) void dap_telemetry_clear(void) {
+  for (uint32_t k = 0; k < DAP_TELEMETRY; k++) dap_tele[k] = 0.0f;
+}
+#endif
 /* Processes frames [offset, offset + frames) of the I/O buffers. */
 DAP_EXPORT(dap_process) void dap_process(uint32_t offset, uint32_t frames) {
   if (dap_ready && offset <= DAP_BLOCK && frames <= DAP_BLOCK - offset) module_process(offset, frames);

@@ -114,6 +114,7 @@ typedef struct {
   float dist, ceiling, release, sample_rate; /* dist: 1 - the released gain, kept as a distance so it cannot stall */
   float gain;               /* input gain, linear */
   dap_smooth2 glide_ceiling, glide_gain; /* ceiling and gain in dB while they glide toward their targets */
+  float min_gain;           /* telemetry: the smallest gain the last process call applied to the output */
 } dap_limiter;
 
 #define DAP_LIMITER_SNAP_DB 1e-4f /* the glides take their targets this close, in dB */
@@ -238,6 +239,7 @@ DAP_INLINE void dap_limiter_run(dap_limiter *l, const float *in_l, const float *
   float *dl = l->delay[0], *dr = l->delay[1], k = l->gain, ceiling = l->ceiling;
   uint32_t mask = l->dmask;
   dap_smooth2 gc = l->glide_ceiling, gg = l->glide_gain;
+  float least = 1.0f;
   for (uint32_t i = 0; i < frames; i++) {
     if (glides) { /* while a glide moves, 10^(dB / 20) of its value; at its target the target's own gain */
       float c = dap_smooth2_next(&gc), d = dap_smooth2_next(&gg);
@@ -251,8 +253,10 @@ DAP_INLINE void dap_limiter_run(dap_limiter *l, const float *in_l, const float *
     dr[w] = xr;
     out_l[i] = dl[r] * g;
     out_r[i] = dr[r] * g;
+    least = g < least ? g : least;
   }
   l->glide_ceiling = gc, l->glide_gain = gg;
+  l->min_gain = least;
 }
 
 DAP_INLINE void dap_limiter_process(dap_limiter *l, const float *in_l, const float *in_r, float *out_l, float *out_r,

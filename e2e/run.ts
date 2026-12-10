@@ -98,6 +98,7 @@ try {
   const modulated = result.modulated as { closed: number; open: number; after: number } | undefined;
   const rack = result.rack as { latency: number; differing: number; metered: boolean; rms: number } | undefined;
   const replaced = result.replaced as { differing: number; reply: unknown; offlineReply: unknown; stale: unknown; revision: number; playing: number; latency: number; swapped: boolean; afterClose: string } | undefined;
+  const telemetry = result.telemetry as { live: Record<string, Record<string, number>>; offline: Record<string, Record<string, number>> } | undefined;
   const cabled = result.cabled as { uncabled: number | string; cabled: number | string } | undefined;
   const fft = result.fft as { roundTrip: number } | undefined;
   // The page's taps, whole and streamed, must be the Node consumer's, frame for frame.
@@ -133,6 +134,8 @@ try {
     ...(modulated && modulated.closed > 0.005 && modulated.open > 2 * modulated.closed && modulated.after < 1.5 * modulated.closed ? [] : [`modulation did not move the cutoff: ${JSON.stringify(modulated)}`]),
     // a rack played live in an OfflineAudioContext equals its offline render after its latency (plans/01 A3)
     ...(rack && rack.latency === 2047 && rack.differing === 0 && rack.metered && rack.rms > 0.01 ? [] : [`live rack differs from its offline render: ${JSON.stringify(rack)}`]),
+    // a live limiter's gain reduction equals the offline reading over the same frames (plans/01 A3 telemetry)
+    ...(telemetry && JSON.stringify(telemetry.live) === JSON.stringify(telemetry.offline) && (telemetry.live.lim?.gainReduction ?? 0) > 0.9 ? [] : [`live telemetry differs: ${JSON.stringify(telemetry)}`]),
     // a live rack replaced while it plays equals RackSlot offline, the swap on its frame, a stale revision refused (plans/01 A3)
     ...(replaced && replaced.differing === 0 && replaced.swapped && JSON.stringify(replaced.reply) === JSON.stringify({ ok: true, revision: 1, frame: 12000 }) &&
       JSON.stringify(replaced.offlineReply) === JSON.stringify(replaced.reply) && JSON.stringify(replaced.stale) === JSON.stringify({ ok: false, revision: 0 }) &&

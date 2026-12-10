@@ -27,6 +27,8 @@ class Engine {
   inputs;
   /** Output buffers inside Wasm memory; `process(n)` writes frames [0, n). */
   outputs;
+  /** The module's readings (ProcessorSpec.telemetry), folded by the core since `clearTelemetry`; empty without any. */
+  telemetry;
   /** Largest `frames` one `process` call takes. */
   block;
   paramCount;
@@ -52,6 +54,12 @@ class Engine {
     const view = (ptr) => new Float32Array(this.ex.memory.buffer, ptr, this.block);
     this.inputs = Array.from({ length: this.ex.dap_input_channels() }, (_, c) => view(this.ex.dap_input(c)));
     this.outputs = Array.from({ length: this.ex.dap_output_channels() }, (_, c) => view(this.ex.dap_output(c)));
+    const ex = this.ex;
+    this.telemetry = ex.dap_telemetry ? new Float32Array(ex.memory.buffer, ex.dap_telemetry(), ex.dap_telemetry_count()) : new Float32Array(0);
+  }
+  /** Starts every reading of `telemetry` again from 0. */
+  clearTelemetry() {
+    this.ex.dap_telemetry_clear?.();
   }
   /** Frame of the latest queued record, or -Infinity when none is queued. */
   get lastFrame() {

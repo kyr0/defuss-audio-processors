@@ -11,7 +11,7 @@ import {
 } from './protocol.ts';
 import { audioRings, CLOSED, Control, controlRing, FIRST_FRAME, statusBuffer } from './rings.ts';
 import { bakeCurve } from './curve.ts';
-import { compileRack, meterChannels, type RackDoc, type RackEvent, type RackOptions, type RackPlan, type ReplaceOptions, type ReplaceResult } from './rack.ts';
+import { compileRack, meterChannels, telemetryOf, type RackDoc, type RackEvent, type RackOptions, type RackPlan, type ReplaceOptions, type ReplaceResult } from './rack.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
 const installed = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -220,6 +220,9 @@ export interface LiveRack {
    * (PreparedRack.meters), read from memory the worklet raises every quantum; this call zeroes it. A quantum's peak
    * written between the read and the zeroing is lost, which a view's meter does not notice. */
   meters(): Record<string, number[]>;
+  /** Each processor's own readings since the last call (PreparedRack.telemetry: a limiter's or a gate's gain
+   * reduction), by node id and reading name, the largest over the quanta since; this call zeroes them. */
+  telemetry(): Record<string, Record<string, number>>;
   /** Stops the node for good, as Live.close. */
   close(): void;
 }
@@ -238,14 +241,16 @@ export async function liveRack(context: BaseAudioContext, doc: RackDoc, options:
     return compileRack(d, { processors: o.processors ?? options.processors, ...(compensate === undefined ? {} : { compensate }), sampleRate: context.sampleRate, maxBlockFrames: 128 });
   };
   const [plan] = await Promise.all([compile(doc), install(context)]);
-  /** A revision's latency and meter memory, laid out by node (meterChannels). */
+  /** A revision's latency and meter and telemetry memory, laid out by node (meterChannels, telemetryOf). */
   const entry = (p: RackPlan) => {
     const layout = p.nodes.map((n) => [n.id, meterChannels(n)] as const), meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0));
-    return { latency: p.outputLatencyFrames, layout, peaks: new Float32Array(meters), meters };
+    const readings = p.nodes.filter((n) => telemetryOf(n).length).map((n) => [n.id, telemetryOf(n).map((t) => t.name)] as const);
+    const telemetry = new SharedArrayBuffer(4 * readings.reduce((s, [, names]) => s + names.length, 0));
+    return { latency: p.outputLatencyFrames, layout, peaks: new Float32Array(meters), meters, readings, values: new Float32Array(telemetry), telemetry };
   };
   /** The entries of the revisions scheduled. */
   const revisions = new Map([[0, entry(plan)]]);
-  const key = racks++, status = statusBuffer(), processorOptions: RackProcessorOptions = { key, plan, events: baked(options.events ?? []), status, meters: revisions.get(0)!.meters };
+  const key = racks++, status = statusBuffer(), processorOptions: RackProcessorOptions = { key, plan, events: baked(options.events ?? []), status, meters: revisions.get(0)!.meters, telemetry: revisions.get(0)!.telemetry };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete', processorOptions,
   });
@@ -286,6 +291,13 @@ export async function liveRack(context: BaseAudioContext, doc: RackDoc, options:
       peaks.fill(0);
       return out;
     },
+    telemetry: () => {
+      const { readings, values } = playing(), out: Record<string, Record<string, number>> = {};
+      let k = 0;
+      for (const [id, names] of readings) out[id] = Object.fromEntries(names.map((name) => [name, values[k++]!]));
+      values.fill(0);
+      return out;
+    },
     enqueue: (events) => new Promise((resolve, reject) => {
       const message: RackMessage = { id: ask((r) => (r.error === undefined ? resolve(r.ok) : reject(new RangeError(r.error)))), events: baked(events) };
       node.port.postMessage(message);
@@ -304,7 +316,7 @@ export async function liveRack(context: BaseAudioContext, doc: RackDoc, options:
           resolve({ ok: true, revision: r.revision!, frame: r.frame! });
         });
         // the plan's WebAssembly.Modules travel in processorOptions (RackCourierOptions); the courier ends at once
-        const processorOptions: RackCourierOptions = { rack: key, id, plan: p, options: replace, meters: e.meters };
+        const processorOptions: RackCourierOptions = { rack: key, id, plan: p, options: replace, meters: e.meters, telemetry: e.telemetry };
         new AudioWorkletNode(context, RACK_COURIER, { numberOfInputs: 0, numberOfOutputs: 1, processorOptions });
       });
     },

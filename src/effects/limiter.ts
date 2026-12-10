@@ -20,6 +20,8 @@ export const limiter = defineProcessor({
   ],
   capacity: { name: 'lookahead', default: 0.005, max: 0.5 },
   latency: (sampleRate, _params, lookahead) => limiterLatency(sampleRate, lookahead),
+  /** gainReduction: the largest reduction of the gain it applied to the output since the last read (dB, positive = attenuation). */
+  telemetry: [{ name: 'gainReduction', unit: 'dB' }],
 });
 export const { spec, load, render, live } = limiter;
 

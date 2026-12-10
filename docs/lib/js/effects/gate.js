@@ -1,7 +1,7 @@
-import { d as defineProcessor } from '../processor-B-zAeVuM.js';
-import '../offline-Xc1DnsRj.js';
+import { d as defineProcessor } from '../processor-DjTa4kUr.js';
+import '../offline-BMOTut6P.js';
 import '../spec-Bbndk8nJ.js';
-import '../rack-C2go4xUQ.js';
+import '../rack-n46v95C5.js';
 import '../voice-BN2GhCh6.js';
 import '../rings-Beh1ngaQ.js';
 
@@ -18,7 +18,9 @@ const gate = defineProcessor({
     { name: "keyHighpass", default: 0, min: 0, max: 2e3, unit: "Hz" },
     { name: "mode", default: 0, min: 0, max: 1, values: ["gate", "expander"] },
     { name: "ratio", default: 2, min: 1, max: 10 }
-  ]
+  ],
+  /** gainReduction: the largest reduction of the gain it applied since the last read (dB, positive = attenuation; the range when closed). */
+  telemetry: [{ name: "gainReduction", unit: "dB" }]
 });
 const { spec, load, render, live } = gate;
 

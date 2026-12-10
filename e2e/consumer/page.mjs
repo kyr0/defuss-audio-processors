@@ -266,6 +266,24 @@ async function rackReplace(pitchShifter) {
   return { ...result, afterClose: await rack.replace(first).then(() => 'taken', (e) => e.message) };
 }
 
+// Telemetry (plans/01-existing-processors-20261210-bfd26955.md A3): a live limiter's gain reduction on a 0 dBFS tone,
+// folded by the worklet every quantum, equals PreparedRack's offline reading over the same frames.
+async function rackTelemetry(limiter) {
+  const frames = 94 * 128, x = Float32Array.from({ length: frames }, (_, i) => Math.sin((2 * Math.PI * 997 * i) / SR));
+  const doc = { nodes: [{ id: 'lim', kind: 'processor', processor: 'effects/limiter' }], audio: [{ from: 'input', to: 'lim' }, { from: 'lim', to: 'output' }] };
+  const processors = { 'effects/limiter': limiter };
+  const offline = await PreparedRack.prepare(doc, { sampleRate: SR, processors, maxBlockFrames: 128 }), block = [new Float32Array(128), new Float32Array(128)];
+  for (let f = 0; f < frames; f += 128) offline.processInto([x.subarray(f, f + 128), x.subarray(f, f + 128)], block, 128);
+  const context = new OfflineAudioContext({ numberOfChannels: 2, length: frames, sampleRate: SR });
+  const buffer = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate: SR });
+  for (let c = 0; c < 2; c++) buffer.getChannelData(c).set(x);
+  const source = new AudioBufferSourceNode(context, { buffer }), rack = await liveRack(context, doc, { processors });
+  source.connect(rack.node).connect(context.destination);
+  source.start(0);
+  await context.startRendering();
+  return { live: rack.telemetry(), offline: offline.telemetry() };
+}
+
 // A set due at frame 192 lands on frame 192 with a cable carrying zeros on its parameter, as without one
 // (plans/01-existing-processors-20261210-bfd26955.md A1: before the fix the cable moved it to frame 0).
 async function cabledSet(context, interpolator) {
@@ -332,6 +350,7 @@ try {
   const cabled = await cabledSet(context, byName.interpolator);
   const rack = await rackPlayback(byName.pitch_shifter);
   const replaced = await rackReplace(byName.pitch_shifter);
+  const telemetry = await rackTelemetry(byName.limiter);
   await context.close();
   // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
   const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
@@ -365,7 +384,7 @@ try {
   for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
   const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
   const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, replaced, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, replaced, telemetry, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

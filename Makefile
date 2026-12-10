@@ -122,7 +122,7 @@ oracle: tmp/vital-oracle/oracle wasm/analysis/fft.wasm ## record Vital's referen
 
 build: ## compile Wasm and bundle dist/ with pkgroll
 	bun run build
-docs: ## build the docs site into docs/ (GitHub Pages serves docs/index.html): every module live and offline
+docs: build ## build the package, then the docs site into docs/ (GitHub Pages serves docs/index.html): every module live and offline
 	bun scripts/build-docs.ts
 metrics: wasm ## print each module's Wasm size and per-instance memory
 	@bun scripts/metrics.ts

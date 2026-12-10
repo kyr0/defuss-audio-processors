@@ -207,8 +207,8 @@ class RackProcessor extends AudioWorkletProcessor {
   private readonly key: number;
   private readonly slot: RackSlot;
   private readonly status: Float64Array;
-  /** Meter memory by revision; the playing revision's is written, older ones are dropped once it plays. */
-  private readonly meters = new Map<number, Float32Array>();
+  /** Meter and telemetry memory by revision; the playing revision's is written, older ones are dropped once it plays. */
+  private readonly meters = new Map<number, { peaks: Float32Array; telemetry: Float32Array }>();
 
   constructor({ processorOptions: o }: { processorOptions: RackProcessorOptions }) {
     super();
@@ -217,7 +217,7 @@ class RackProcessor extends AudioWorkletProcessor {
     this.key = o.key;
     this.slot = new RackSlot(rack);
     this.status = new Float64Array(o.status);
-    this.meters.set(0, new Float32Array(o.meters));
+    this.meters.set(0, { peaks: new Float32Array(o.meters), telemetry: new Float32Array(o.telemetry) });
     this.port.onmessage = ({ data }: MessageEvent<RackMessage>) => {
       let reply: RackReply;
       try {
@@ -236,7 +236,7 @@ class RackProcessor extends AudioWorkletProcessor {
   replace(c: RackCourierOptions): void {
     try {
       this.slot.replace(c.plan, c.options, (result) => {
-        if (result.ok) this.meters.set(result.revision, new Float32Array(c.meters));
+        if (result.ok) this.meters.set(result.revision, { peaks: new Float32Array(c.meters), telemetry: new Float32Array(c.telemetry) });
         this.port.postMessage({ id: c.id, ...result } satisfies RackReply);
       });
     } catch (e) {
@@ -248,7 +248,9 @@ class RackProcessor extends AudioWorkletProcessor {
     const out = outputs[0]!, n = out[0]!.length, slot = this.slot;
     slot.processInto(inputs[0] ?? [], out, n);
     if (slot.playing !== this.status[RACK_PLAYING]) for (const k of this.meters.keys()) if (k < slot.playing) this.meters.delete(k);
-    slot.drainPeaks(this.meters.get(slot.playing)!);
+    const memory = this.meters.get(slot.playing)!;
+    slot.drainPeaks(memory.peaks);
+    slot.drainTelemetry(memory.telemetry);
     this.status[0]! += n;
     this.status[RACK_PLAYING] = slot.playing;
     if (this.status[CLOSED] === 0) return true;

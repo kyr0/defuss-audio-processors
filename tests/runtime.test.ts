@@ -48,6 +48,7 @@ describe('every processor', () => {
       expect(engine.paramCount).toBe(spec.params.length);
       expect(engine.inputs.length).toBe(spec.inputs ?? 2);
       expect(engine.outputs.length).toBe(spec.outputs ?? 2);
+      expect(engine.telemetry.length).toBe(spec.telemetry?.length ?? 0); // readings (plans/01 A3)
     });
 
     test(`${spec.name}: spec defaults are the module's defaults`, async () => {

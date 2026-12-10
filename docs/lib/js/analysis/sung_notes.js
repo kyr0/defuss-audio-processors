@@ -1,4 +1,4 @@
-import { l as load$1 } from '../offline-Xc1DnsRj.js';
+import { l as load$1 } from '../offline-BMOTut6P.js';
 import '../spec-Bbndk8nJ.js';
 
 const SUNG_DEFAULTS = Object.freeze({

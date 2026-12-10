@@ -155,6 +155,7 @@ typedef struct {
   uint32_t expander;             /* mode 1 */
   float ratio;
   float peak;                    /* expander: the held peak */
+  float min_gain;                /* telemetry: the smallest gain the last process call applied */
   uint32_t peak_count;           /* samples its hold has left */
   float expanded, expanded_for;  /* the expansion gain and the peak it was computed for */
 } dap_gate;
@@ -291,7 +292,7 @@ DAP_INLINE void dap_gate_run(dap_gate *g, const float *const *in, float *const *
                              uint32_t frames, int keyed, int glides) {
   dap_gate st = *g;
   const dap_dyn_svf hp = st.key;
-  float *ic = st.key_state, attack = st.attack, release = st.release;
+  float *ic = st.key_state, attack = st.attack, release = st.release, least = 1.0f;
   for (uint32_t i = 0; i < frames; i++) {
     float level = 0.0f;
     if (keyed) /* the detector hears each channel through the highpass */
@@ -304,7 +305,9 @@ DAP_INLINE void dap_gate_run(dap_gate *g, const float *const *in, float *const *
     if (glides) attack = dap_smooth2_next(&st.glide_attack), release = dap_smooth2_next(&st.glide_release);
     float gain = dap_gate_tick(&st, level, attack, release);
     for (uint32_t c = 0; c < channels; c++) out[c][i] = in[c][i] * gain;
+    least = gain < least ? gain : least; /* a compare and a select: fminf cost the gate 24% (its NaN rule) */
   }
+  st.min_gain = least;
   if (keyed)
     for (uint32_t k = 0; k < 2 * channels; k++) ic[k] = dap_dyn_flush(ic[k]);
   *g = st;

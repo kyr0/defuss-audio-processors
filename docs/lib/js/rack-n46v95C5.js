@@ -1,4 +1,4 @@
-import { E as Engine, M as MOD_STEP, m as modulated, a as capacitySeconds, l as load } from './offline-Xc1DnsRj.js';
+import { E as Engine, M as MOD_STEP, m as modulated, a as capacitySeconds, l as load } from './offline-BMOTut6P.js';
 import { R as RESET, p as paramId } from './spec-Bbndk8nJ.js';
 import { B as BEND_RANGE } from './voice-BN2GhCh6.js';
 
@@ -564,6 +564,7 @@ const fail = (why) => {
   throw new RangeError(`rack: ${why}`);
 };
 const meterChannels = (node) => node.kind === "output" ? 2 : node.outs;
+const telemetryOf = (node) => node.processor?.telemetry ?? [];
 async function compileRack(doc, options) {
   const { sampleRate } = options, block = options.maxBlockFrames ?? 256, compensate = options.compensate ?? true;
   if (!(sampleRate > 0)) fail(`sample rate ${sampleRate}`);
@@ -675,7 +676,8 @@ async function compileRack(doc, options) {
         names: spec.params.map((p) => p.name),
         defaults: spec.params.map((p) => p.default),
         bypass: !!source.bypass,
-        sync: Object.entries(source.sync ?? {}).map(([name, s]) => [paramId(spec, name, 0), s.beats, s.unit === "Hz"])
+        sync: Object.entries(source.sync ?? {}).map(([name, s]) => [paramId(spec, name, 0), s.beats, s.unit === "Hz"]),
+        telemetry: (spec.telemetry ?? []).map((t) => ({ ...t }))
       };
     }
     nodes.push(node);
@@ -930,6 +932,33 @@ class PreparedRack {
     }
     return out;
   }
+  /** Telemetry (plans/01-existing-processors-20261210-bfd26955.md A3): each processor's own readings since the last
+   * call (ProcessorSpec.telemetry: a limiter's or a gate's gain reduction), by node id and reading name; nodes without
+   * readings are left out, and a bypassed processor, which still runs, still reports. Each call starts the readings
+   * again from 0. Why readings from the cores rather than from the
+   * audio: a reduction estimated from output over input also counts the input gain and the delay, and cannot see a
+   * detector's decision; the core reports the gain it applied. */
+  telemetry() {
+    const out = {};
+    for (const r of this.running) {
+      const specs = telemetryOf(r.node);
+      if (!specs.length || !r.engine) continue;
+      out[r.node.id] = Object.fromEntries(specs.map((t, k) => [t.name, r.engine.telemetry[k]]));
+      r.engine.clearTelemetry();
+    }
+    return out;
+  }
+  /** As telemetry, into `into`: each node's readings in plan order (telemetryOf), the larger of what `into` holds and
+   * the reading. */
+  drainTelemetry(into) {
+    let k = 0;
+    for (const r of this.running) {
+      const n = telemetryOf(r.node).length;
+      if (!n) continue;
+      for (let t = 0; t < n; t++, k++) into[k] = Math.max(into[k], r.engine.telemetry[t]);
+      r.engine.clearTelemetry();
+    }
+  }
   /** As meters, into `into`: each node's channels in plan order, the larger of what `into` holds and the reading. */
   drainPeaks(into) {
     let k = 0;
@@ -1151,6 +1180,14 @@ class RackSlot {
   drainPeaks(into) {
     this.current.drainPeaks(into);
   }
+  /** PreparedRack.telemetry of the rack playing. */
+  telemetry() {
+    return this.current.telemetry();
+  }
+  /** PreparedRack.drainTelemetry of the rack playing. */
+  drainTelemetry(into) {
+    this.current.drainTelemetry(into);
+  }
   /** One engine of the replacement being built; when it is complete, its frame is fixed and its events queued. */
   prepareStep() {
     const p = this.preparing;
@@ -1191,4 +1228,4 @@ async function renderRack(doc, options) {
   return out.map((x) => x.slice(latency));
 }
 
-export { DSP as D, GRAPH_INPUT as G, MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, MusicalClock as c, RACK_OUTPUT as d, RackSlot as e, bakeCurve as f, checkCurve as g, checkSteps as h, compileRack as i, curveSignal as j, draw as k, evaluateCurve as l, lookupCurve as m, meterChannels as n, stepSignal as o, RACK_PLAYING as p, RACK as q, renderRack as r, stepLevel as s, RACK_COURIER as t, GRAPH_OUTPUT as u };
+export { DSP as D, GRAPH_INPUT as G, MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, MusicalClock as c, RACK_OUTPUT as d, RackSlot as e, bakeCurve as f, checkCurve as g, checkSteps as h, compileRack as i, curveSignal as j, draw as k, evaluateCurve as l, lookupCurve as m, meterChannels as n, stepSignal as o, RACK_PLAYING as p, RACK as q, renderRack as r, stepLevel as s, telemetryOf as t, RACK_COURIER as u, GRAPH_OUTPUT as v };

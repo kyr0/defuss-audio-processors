@@ -11,12 +11,12 @@ export { defineProcessor, type Processor } from './processor.ts';
 // devices and play drawn curves on its transport.
 export { MeterMap, MusicalClock, TempoMap, type ClockCommand, type GridPoint, type Loop, type MeterChange, type Span, type TempoSegment } from './clock.ts';
 export { checkSteps, draw, stepLevel, stepSignal, type Step, type StepPattern } from './steps.ts';
-export { compileRack, meterChannels, PreparedRack, RACK_INPUT, RACK_OUTPUT, RackSlot, renderRack, type ReplaceOptions, type ReplaceResult, type AudioCable, type ModCable, type PlanCable, type PlanNode, type RackDoc, type RackEvent, type RackNode, type RackOptions, type RackPlan, type RenderRackOptions, type TempoSync, type CurveSync } from './rack.ts';
+export { compileRack, meterChannels, PreparedRack, telemetryOf, RACK_INPUT, RACK_OUTPUT, RackSlot, renderRack, type ReplaceOptions, type ReplaceResult, type AudioCable, type ModCable, type PlanCable, type PlanNode, type RackDoc, type RackEvent, type RackNode, type RackOptions, type RackPlan, type RenderRackOptions, type TempoSync, type CurveSync } from './rack.ts';
 export { bakeCurve, checkCurve, curveSignal, evaluateCurve, lookupCurve, type BakedCurve, type Curve, type CurvePoint, type CurveSegment, type Handle } from './curve.ts';
 export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */
 export { RingBuffer } from 'ringbuf.js';
-export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec, type ResetEvent } from './spec.ts';
+export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec, type ResetEvent, type TelemetrySpec } from './spec.ts';
 // The recorders' stores, codecs and transport (plans/2026-12-09_17-05_recorders.md): pure, so an app such as a DAW can
 // keep and play takes without the recorder views.
 export { PcmStore } from './recorders/pcm.ts';
