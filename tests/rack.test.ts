@@ -333,3 +333,50 @@ describe('rack: curve sync modes (plan 01 A2)', () => {
     expect(() => rack.enqueue([{ frame: 0, kind: 'trigger', node: 'c' }])).toThrow('only a free or one-shot curve');
   });
 });
+
+describe('rack: curve edits on a frame (plan 01 A2)', () => {
+  const unit = { min: 0, max: 1, scale: { kind: 'linear' as const } };
+  /** 100 points: a staircase of 100 levels over the cycle. */
+  const stairs: Curve = { format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { hz: 7 }, points: Array.from({ length: 100 }, (_, k) => ({ id: `p${k}`, x: k / 100, y: ((k * 37) % 100) / 100, segment: 'hold' as const })) };
+  const smooth: Curve = { format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { hz: 7 }, points: [{ id: 'a', x: 0, y: 0.2, segment: 'line' }, { id: 'b', x: 0.5, y: 0.9, segment: 'line' }] };
+  const play = async (curve: Curve, sync: 'project' | 'free', events: object[] = []) => {
+    const ones = new Float32Array(12000).fill(1);
+    const [left] = await renderRack({
+      nodes: [{ id: 'c', kind: 'curve', curve, sync }, { id: 'g', kind: 'gain', gain: 0 }],
+      audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }],
+      mod: [{ from: 'c', to: 'g', param: 'gain', amount: 1, range: unit }],
+    }, { sampleRate: SR, processors, input: [ones, ones], events: [{ frame: 0, kind: 'play' }, ...events] as never });
+    return left!;
+  };
+
+  test('a 100-point edit is heard whole on its frame: before it the old curve, from it the new, sample for sample', async () => {
+    const swapped = await play(smooth, 'project', [{ frame: 5000, kind: 'curve', node: 'c', curve: stairs }]);
+    const [before, after] = [await play(smooth, 'project'), await play(stairs, 'project')];
+    expect(swapped.subarray(0, 5000).every((v, i) => v === before[i])).toBe(true);
+    expect(swapped.subarray(5000).every((v, i) => v === after[5000 + i])).toBe(true);
+  });
+
+  test('with a fade the new curve takes over linearly, then plays alone', async () => {
+    const fade = 0.002, n = Math.round(fade * SR);
+    const swapped = await play(smooth, 'project', [{ frame: 5000, kind: 'curve', node: 'c', curve: stairs, fade }]);
+    const [before, after] = [await play(smooth, 'project'), await play(stairs, 'project')];
+    for (let k = 0; k < n; k++) {
+      const share = (k + 1) / (n + 1);
+      expect(Math.abs(swapped[5000 + k]! - (share * after[5000 + k]! + (1 - share) * before[5000 + k]!))).toBeLessThan(1e-6);
+    }
+    expect(swapped.subarray(5000 + n).every((v, i) => v === after[5000 + n + i])).toBe(true);
+  });
+
+  test('a free curve keeps its phase through an edit', async () => {
+    const swapped = await play(smooth, 'free', [{ frame: 5000, kind: 'curve', node: 'c', curve: stairs }]);
+    const after = await play(stairs, 'free');
+    expect(swapped.subarray(5000).every((v, i) => v === after[5000 + i])).toBe(true);
+  });
+
+  test('an edit needs a curve node and a valid curve; a batch holding a broken one is refused', async () => {
+    const rack = await PreparedRack.prepare({ nodes: [{ id: 'c', kind: 'curve', curve: smooth }, { id: 'g', kind: 'gain' }], audio: [] }, { sampleRate: SR, processors });
+    expect(() => rack.enqueue([{ frame: 0, kind: 'curve', node: 'g', curve: smooth }])).toThrow('not a curve node');
+    const broken = { ...smooth, points: [{ id: 'a', x: 0.5, y: 0, segment: 'line' as const }, { id: 'b', x: 0.2, y: 1, segment: 'line' as const }] };
+    expect(() => rack.enqueue([{ frame: 10, kind: 'curve', node: 'c', curve: stairs }, { frame: 20, kind: 'curve', node: 'c', curve: broken }])).toThrow();
+  });
+});

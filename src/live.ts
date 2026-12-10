@@ -10,6 +10,7 @@ import {
   type RackMessage, type RackProcessorOptions, type RackReply, type SampleMessage, type SampleReply,
 } from './protocol.ts';
 import { audioRings, CLOSED, Control, controlRing, FIRST_FRAME, statusBuffer } from './rings.ts';
+import { bakeCurve } from './curve.ts';
 import { compileRack, meterChannels, type RackDoc, type RackEvent, type RackOptions } from './rack.ts';
 import { paramId, type ProcessorSpec } from './spec.ts';
 
@@ -208,6 +209,10 @@ export interface LiveRack {
   close(): void;
 }
 
+/** `events` with every curve edit's curve baked here, off the audio thread (bakeCurve allocates). */
+const baked = (events: readonly RackEvent[]): RackEvent[] =>
+  events.map((e) => (e.kind === 'curve' && !('table' in e.curve) ? { ...e, curve: bakeCurve(e.curve, 1e-5) } : e));
+
 /** Compiles `doc` on this thread (src/rack.ts compileRack) and plays it in one AudioWorklet node of `context`, the
  * same rack renderRack renders offline. `events` are queued before the first quantum, so they land on their frames
  * even in an OfflineAudioContext. Why one node for the whole rack rather than a node per module: the modules then run
@@ -216,7 +221,7 @@ export async function liveRack(context: BaseAudioContext, doc: RackDoc, options:
   const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
   const status = statusBuffer(), layout = plan.nodes.map((n) => [n.id, meterChannels(n)] as const);
   const meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0)), peaks = new Float32Array(meters);
-  const processorOptions: RackProcessorOptions = { plan, events: [...(options.events ?? [])], status, meters };
+  const processorOptions: RackProcessorOptions = { plan, events: baked(options.events ?? []), status, meters };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete', processorOptions,
   });
@@ -243,7 +248,7 @@ export async function liveRack(context: BaseAudioContext, doc: RackDoc, options:
       return out;
     },
     enqueue: (events) => new Promise((resolve, reject) => {
-      const message: RackMessage = { id: next++, events: [...events] };
+      const message: RackMessage = { id: next++, events: baked(events) };
       waiting.set(message.id, { resolve, reject });
       node.port.postMessage(message);
     }),

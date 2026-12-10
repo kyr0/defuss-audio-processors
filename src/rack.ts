@@ -16,7 +16,7 @@
  * VERIFIED: tests/rack.test.ts. */
 
 import { MusicalClock, TempoMap, type ClockCommand, type Span, type TempoSegment } from './clock.ts';
-import { bakeCurve, curveSignal, lookupCurve, type BakedCurve, type Curve } from './curve.ts';
+import { bakeCurve, lookupCurve, type BakedCurve, type Curve } from './curve.ts';
 import { Engine } from './engine.ts';
 import { modulated, MOD_STEP, type ParamRange } from './modulation.ts';
 import { capacitySeconds, load } from './offline.ts';
@@ -95,6 +95,10 @@ export type RackEvent =
   | { frame: number; kind: 'midi'; node: string; data: readonly number[] }
   /** Restarts a free or one-shot curve node from phase 0 on its frame. */
   | { frame: number; kind: 'trigger'; node: string }
+  /** Replaces a curve node's curve on its frame, every point at once (plans/01 A2): a hard step by default, or a linear
+   * crossfade over `fade` seconds (for a curve that drives an audio gain). A baked curve (bakeCurve) is taken as it
+   * is, so a host can bake off the audio thread; liveRack does. */
+  | { frame: number; kind: 'curve'; node: string; curve: Curve | BakedCurve; fade?: number }
   | ClockCommand;
 
 export interface RackOptions {
@@ -328,6 +332,13 @@ interface Running {
   queue: { frame: number; value: number }[];
   /** The last value set per synced parameter. */
   synced: Float64Array;
+  /** A curve node: the curve playing, the swaps queued by frame (fade in frames), and while one fades in, the curve
+   * it replaces and the frames left. */
+  baked?: BakedCurve;
+  swaps: { frame: number; baked: BakedCurve; fade: number }[];
+  fadeFrom: BakedCurve | null;
+  fadeLeft: number;
+  fadeTotal: number;
   /** A free or one-shot curve: its phase in cycles, whether a one-shot has been triggered, its triggers' frames. */
   phase: number;
   fired: boolean;
@@ -365,6 +376,7 @@ export class PreparedRack {
       synced: new Float64Array(node.processor?.sync.length ?? 0).fill(NaN),
       ...(node.kind === 'midi' ? { midi: new MidiControl(node.filter) } : {}), messages: [],
       peaks: new Float32Array(node.kind === 'output' ? 2 : node.outs), phase: 0, fired: false, triggers: [],
+      ...(node.curve ? { baked: node.curve } : {}), swaps: [], fadeFrom: null, fadeLeft: 0, fadeTotal: 0,
     }));
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to]!.audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
@@ -399,11 +411,17 @@ export class PreparedRack {
 
   /** Queues events, all or none: false (nothing queued) when a node's queue lacks room for its share. */
   enqueue(events: readonly RackEvent[]): boolean {
-    const share = new Map<Engine, number>();
+    const share = new Map<Engine, number>(), baked = new Map<RackEvent, BakedCurve>();
     for (const e of events) {
       if (!Number.isFinite(e.frame)) fail(`event frame ${e.frame} is not finite`);
-      if (e.kind !== 'base' && e.kind !== 'reset' && e.kind !== 'bypass' && e.kind !== 'midi' && e.kind !== 'trigger') continue;
+      if (e.kind !== 'base' && e.kind !== 'reset' && e.kind !== 'bypass' && e.kind !== 'midi' && e.kind !== 'trigger' && e.kind !== 'curve') continue;
       const r = this.byId.get(e.node) ?? fail(`event for no node ${e.node}`);
+      if (e.kind === 'curve') {
+        if (r.node.kind !== 'curve') fail(`event: curve for ${r.node.id}, which is not a curve node`);
+        if (!(e.fade === undefined || (Number.isFinite(e.fade) && e.fade >= 0 && e.fade <= 1))) fail(`event: curve fade ${e.fade} outside 0 to 1 s`);
+        baked.set(e, 'table' in e.curve ? e.curve : bakeCurve(e.curve, 1e-5));
+        continue;
+      }
       if (e.kind === 'trigger') {
         if (r.node.kind !== 'curve' || r.node.sync === 'project') fail(`event: trigger for ${r.node.id}: only a free or one-shot curve takes one`);
         continue;
@@ -428,7 +446,7 @@ export class PreparedRack {
     }
     for (const [engine, n] of share) if (engine.free < n) return false;
     for (const e of events) {
-      if (e.kind !== 'base' && e.kind !== 'reset' && e.kind !== 'bypass' && e.kind !== 'midi' && e.kind !== 'trigger') {
+      if (e.kind !== 'base' && e.kind !== 'reset' && e.kind !== 'bypass' && e.kind !== 'midi' && e.kind !== 'trigger' && e.kind !== 'curve') {
         this.clock.schedule(e);
         continue;
       }
@@ -438,7 +456,8 @@ export class PreparedRack {
         while (i > 0 && queue[i - 1]!.frame > frame) i--;
         queue.splice(i, 0, item);
       };
-      if (e.kind === 'trigger') {
+      if (e.kind === 'curve') insert(r.swaps, { frame, baked: baked.get(e)!, fade: Math.round((e.fade ?? 0) * this.sampleRate) });
+      else if (e.kind === 'trigger') {
         let i = r.triggers.length;
         while (i > 0 && r.triggers[i - 1]! > frame) i--;
         r.triggers.splice(i, 0, frame);
@@ -476,11 +495,7 @@ export class PreparedRack {
         this.runEngine(r, frames, spans);
         this.mixBypass(r, frames);
       } else if (node.kind === 'gain') this.runGain(r, frames);
-      else if (node.kind === 'curve' && node.sync !== 'project') this.runCurve(r, spans, frames);
-      else if (node.kind === 'curve') {
-        curveSignal(node.curve!, spans, r.out[0]!, this.position);
-        curveSignal(node.curve!, spans, r.out[1]!, this.position, true);
-      } else if (node.kind === 'steps') stepSignal(node.pattern!, spans, r.out[0]!, this.position);
+      else if (node.kind === 'curve') this.runCurve(r, spans, frames); else if (node.kind === 'steps') stepSignal(node.pattern!, spans, r.out[0]!, this.position);
       else if (r.midi) this.runMidi(r, frames);
     }
     for (const r of this.running) {
@@ -555,36 +570,54 @@ export class PreparedRack {
     }
   }
 
-  /** A free or one-shot curve: the phase advances by the rate per frame (a rate in beats at each frame's tempo), a
-   * trigger restarts it on its frame, and a one-shot holds the curve's end value from phase 1 on. */
+  /** A curve node, frame by frame: a swapped-in curve takes over on its frame (under a fade, the old curve's value
+   * shares the output linearly), a trigger restarts a free or one-shot phase, and the phase gives the value: in project
+   * mode from the playhead, as curveSignal computes it, otherwise from the node's own phase, which advances by the
+   * current curve's rate (a rate in beats at each frame's tempo); a one-shot holds its end value from phase 1 on. */
   private runCurve(r: Running, spans: readonly Span[], frames: number): void {
-    const baked = r.node.curve!, { rate } = baked.curve, oneshot = r.node.sync === 'oneshot';
-    const shift = oneshot ? 0 : baked.curve.phase ?? 0, stereo = oneshot ? 0 : baked.curve.stereoPhase ?? 0;
-    const last = baked.offsets.length - 2, end = baked.table[baked.offsets[last + 1]! - 1]!;
+    const oneshot = r.node.sync === 'oneshot';
     let span = 0;
     for (let i = 0; i < frames; i++) {
       const frame = this.position + i;
+      while (r.swaps.length && r.swaps[0]!.frame <= frame) {
+        const s = r.swaps.shift()!;
+        r.fadeFrom = s.fade > 0 ? r.baked! : null;
+        r.fadeLeft = r.fadeTotal = s.fade;
+        r.baked = s.baked;
+      }
       while (r.triggers.length && r.triggers[0]! <= frame) {
         r.triggers.shift();
         r.phase = 0;
         r.fired = true;
       }
-      if (oneshot && (!r.fired || r.phase >= 1)) {
-        const value = r.fired ? end : lookupCurve(baked, 0);
-        r.out[0]![i] = value;
-        r.out[1]![i] = value;
-      } else {
-        r.out[0]![i] = lookupCurve(baked, r.phase + shift);
-        r.out[1]![i] = lookupCurve(baked, r.phase + shift + stereo);
+      while (frame >= spans[span]!.frame + spans[span]!.frames) span++;
+      const s = spans[span]!;
+      let left = this.curveValue(r, r.baked!, s, frame, false), right = this.curveValue(r, r.baked!, s, frame, true);
+      if (r.fadeFrom) {
+        const share = (r.fadeTotal - r.fadeLeft + 1) / (r.fadeTotal + 1);
+        left = share * left + (1 - share) * this.curveValue(r, r.fadeFrom, s, frame, false);
+        right = share * right + (1 - share) * this.curveValue(r, r.fadeFrom, s, frame, true);
+        if (--r.fadeLeft === 0) r.fadeFrom = null;
       }
-      if ('hz' in rate) r.phase += rate.hz / this.sampleRate;
-      else {
-        while (frame >= spans[span]!.frame + spans[span]!.frames) span++;
-        const s = spans[span]!;
-        r.phase += s.tempo.bpmAt(this.clock.beatAt(s, frame)) / (60 * rate.beats * this.sampleRate);
-      }
+      r.out[0]![i] = left;
+      r.out[1]![i] = right;
+      if (r.node.sync === 'project') continue;
+      const { rate } = r.baked!.curve;
+      r.phase += 'hz' in rate ? rate.hz / this.sampleRate : s.tempo.bpmAt(this.clock.beatAt(s, frame)) / (60 * rate.beats * this.sampleRate);
       if (!oneshot) r.phase -= Math.floor(r.phase);
     }
+  }
+
+  /** Curve `b`'s value at `frame` for this node's sync mode; `right` adds the stereo phase (not in one-shot mode). */
+  private curveValue(r: Running, b: BakedCurve, s: Span, frame: number, right: boolean): number {
+    const c = b.curve, shift = (c.phase ?? 0) + (right ? c.stereoPhase ?? 0 : 0);
+    if (r.node.sync === 'project') {
+      const seconds = s.playing ? s.seconds + (frame - s.anchor) / s.sampleRate : s.tempo.secondsAt(s.from);
+      const cycles = 'beats' in c.rate ? (s.playing ? s.tempo.beatAt(seconds) : s.from) / c.rate.beats : seconds * c.rate.hz;
+      return lookupCurve(b, cycles + shift);
+    }
+    if (r.node.sync === 'oneshot') return !r.fired ? lookupCurve(b, 0) : r.phase >= 1 ? b.table[b.table.length - 1]! : lookupCurve(b, r.phase);
+    return lookupCurve(b, r.phase + shift);
   }
 
   /** A midi node: its messages applied on their frames, its four values held between them. */

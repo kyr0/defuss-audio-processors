@@ -1,5 +1,5 @@
 import { l as load, a as capacitySeconds, r as render } from './offline-Xc1DnsRj.js';
-import { D as DSP, G as GRAPH_INPUT, p as GRAPH_OUTPUT, h as compileRack, m as meterChannels, o as RACK } from './rack-D2TzYkmb.js';
+import { D as DSP, G as GRAPH_INPUT, p as GRAPH_OUTPUT, h as compileRack, m as meterChannels, o as RACK, e as bakeCurve } from './rack-P_rRZOCe.js';
 import { c as audioRings, d as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, e as CLOSED } from './rings-Beh1ngaQ.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
 
@@ -119,11 +119,12 @@ async function graphOutput(context, options) {
   });
   return bridge(node, options.rings, status);
 }
+const baked = (events) => events.map((e) => e.kind === "curve" && !("table" in e.curve) ? { ...e, curve: bakeCurve(e.curve, 1e-5) } : e);
 async function liveRack(context, doc, options) {
   const [plan] = await Promise.all([compileRack(doc, { ...options, sampleRate: context.sampleRate, maxBlockFrames: 128 }), install(context)]);
   const status = statusBuffer(), layout = plan.nodes.map((n) => [n.id, meterChannels(n)]);
   const meters = new SharedArrayBuffer(4 * layout.reduce((s, [, n]) => s + n, 0)), peaks = new Float32Array(meters);
-  const processorOptions = { plan, events: [...options.events ?? []], status, meters };
+  const processorOptions = { plan, events: baked(options.events ?? []), status, meters };
   const node = new AudioWorkletNode(context, RACK, {
     numberOfInputs: 1,
     numberOfOutputs: 1,
@@ -160,7 +161,7 @@ async function liveRack(context, doc, options) {
       return out;
     },
     enqueue: (events) => new Promise((resolve, reject) => {
-      const message = { id: next++, events: [...events] };
+      const message = { id: next++, events: baked(events) };
       waiting.set(message.id, { resolve, reject });
       node.port.postMessage(message);
     })

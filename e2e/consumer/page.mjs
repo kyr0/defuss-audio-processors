@@ -181,7 +181,7 @@ async function modulation(context, svf) {
 // A rack played live in an OfflineAudioContext equals its offline render, sample for sample after its latency
 // (plans/01-existing-processors-20261210-bfd26955.md A3): a pitch shift up a fifth ducked by a drawn curve on the
 // clock and gated by steps, over the dry input, with a bypass switched, a gain changed and a MIDI note held during the
-// run (plans/01 A8: the note's gate opens the wet gain further from frame 4000 to 25000).
+// run (plans/01 A8: the note's gate opens the wet gain further from frame 4000 to 25000), and the duck curve edited.
 async function rackPlayback(pitchShifter) {
   const frames = 30000, input = [noise(frames, 11), noise(frames, 12)];
   const doc = {
@@ -196,7 +196,9 @@ async function rackPlayback(pitchShifter) {
     tempo: [{ beat: 0, bpm: 140 }],
   };
   const events = [{ frame: 0, kind: 'play' }, { frame: 9000, kind: 'bypass', node: 'up', on: true }, { frame: 17000, kind: 'bypass', node: 'up', on: false }, { frame: 21000, kind: 'base', node: 'dry', param: 'gain', value: 0.25 },
-    { frame: 4000, kind: 'midi', node: 'keys', data: [0x90, 60, 100] }, { frame: 25000, kind: 'midi', node: 'keys', data: [0x80, 60, 0] }];
+    { frame: 4000, kind: 'midi', node: 'keys', data: [0x90, 60, 100] }, { frame: 25000, kind: 'midi', node: 'keys', data: [0x80, 60, 0] },
+    // a curve edit with a 2 ms fade (plans/01 A2), baked by liveRack before it reaches the worklet
+    { frame: 15000, kind: 'curve', node: 'duck', fade: 0.002, curve: { format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 0.5 }, points: [{ id: 'a', x: 0, y: 1, segment: 'line' }, { id: 'b', x: 0.6, y: 0.1, segment: 'hold' }] } }];
   const processors = { 'effects/pitch_shifter': pitchShifter };
   const offline = await renderRack(doc, { sampleRate: SR, processors, input, events });
   const context = new OfflineAudioContext({ numberOfChannels: 2, length: frames + 2048, sampleRate: SR });
