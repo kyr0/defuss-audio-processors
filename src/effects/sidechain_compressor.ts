@@ -8,7 +8,9 @@ import { defineProcessor } from '../processor.ts';
  * constants `attack` and `release` (s). `makeup` (dB) lifts the compressed part, `mix` blends it with the dry audio.
  * `lookahead` (s, 0 to 0.01) delays the audio but not the detector, so the duck is in place before a kick's first
  * cycle: it is the latency, round(lookahead x sample rate) samples, which a render needs as its `tail`; a change
- * crossfades over 10 ms. */
+ * crossfades over 10 ms. `detector` rms reads the root of each channel's 10 ms mean square instead of its peak (a
+ * steady sine 3.01 dB under its peak); `listen` on puts the detector's highpassed signal on the outputs, to set
+ * keyHighpass by ear. */
 export const sidechainCompressor = defineProcessor({
   name: 'sidechain_compressor',
   latency: (sampleRate, params) => sidechainLatency(sampleRate, params.lookahead ?? 0),
@@ -26,6 +28,8 @@ export const sidechainCompressor = defineProcessor({
     { name: 'makeup', default: 0, min: 0, max: 24, unit: 'dB' },
     { name: 'mix', default: 1, min: 0, max: 1 },
     { name: 'lookahead', default: 0, min: 0, max: 0.01, unit: 's' },
+    { name: 'detector', default: 0, min: 0, max: 1, values: ['peak', 'rms'] },
+    { name: 'listen', default: 0, min: 0, max: 1, values: ['off', 'on'] },
   ],
   /** gainReduction: the largest reduction the detector asked for since the last read (dB, positive = attenuation), before
    * makeup and mix, after attack and release. */

@@ -1,6 +1,7 @@
 export { E as Engine, M as MOD_STEP, a as createEngine, f as fromTurn, l as load, m as modulated, r as render, t as toTurn } from './offline-aYTj2ogD.js';
 export { d as defineProcessor, g as graphInput, a as graphOutput, i as install, l as liveRack } from './processor-CBgdGR8w.js';
 export { M as MIDI_CONTROL_OUTPUTS, a as MeterMap, b as MidiControl, d as MusicalClock, P as PreparedRack, R as RACK_INPUT, e as RACK_OUTPUT, f as RackSlot, T as TempoMap, g as checkSteps, c as compileRack, h as draw, m as meterChannels, r as renderRack, s as stepLevel, i as stepSignal, t as telemetryOf } from './rack-C3ZuSYDl.js';
+export { d as dftAt, m as measureResponse } from './response-Bv78Szsk.js';
 export { b as bakeCurve, c as checkCurve, a as curveShape, d as curveSignal, e as envelopeCurve, f as envelopeOf, g as evaluateCurve, l as lookupCurve } from './curve-Dg1i1S5q.js';
 export { C as Control, R as RECORD, d as RingBuffer, e as RingReader, a as audioRings, c as controlRing } from './rings-DeOlI-Em.js';
 export { R as RESET, p as paramId, r as ramp } from './spec-Bbndk8nJ.js';
@@ -64,7 +65,23 @@ const acidMovement = {
     ]
   }
 };
-const stamps = { [trancePump.id]: trancePump, [acidMovement.id]: acidMovement };
+const randomFilter = (id, name, style) => ({
+  id,
+  version: 1,
+  name,
+  processors: ["modulators/random_lfo", "filters/trapezoidal_svf"],
+  rack: {
+    nodes: [
+      { id: "random", kind: "processor", processor: "modulators/random_lfo", params: { sync: 0, style, seed: 1 }, sync: { frequency: { beats: 0.5, unit: "Hz" } } },
+      { id: "filter", kind: "processor", processor: "filters/trapezoidal_svf", params: { mode: 0, cutoff: 1200, q: 1.2 } }
+    ],
+    audio: [{ from: "input", to: "filter" }, { from: "filter", to: "output" }],
+    mod: [{ from: "random", to: "filter", param: "cutoff", amount: 1 / Math.log2(4800 / 300), range: { min: 300, max: 4800, scale: { kind: "exponential" } }, map: "signed" }]
+  }
+});
+const randomHold = randomFilter("random-hold", "Random Hold", 1);
+const smoothRandom = randomFilter("smooth-random", "Smooth Random", 0);
+const stamps = { [trancePump.id]: trancePump, [acidMovement.id]: acidMovement, [randomHold.id]: randomHold, [smoothRandom.id]: smoothRandom };
 
 const CROSSOVER = "filters/linkwitz_riley_filter";
 function splitBands(id, from, [low, high], into) {
@@ -206,4 +223,4 @@ async function writeWav(path, sampleRate, channels) {
   await fs("writeWav").writeFile(path, encodeWav(sampleRate, channels));
 }
 
-export { CROSSOVER, SHAPER_PROCESSORS, acidMovement, decodeWav, encodeWav, filterMovementRack, readWav, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };
+export { CROSSOVER, SHAPER_PROCESSORS, acidMovement, decodeWav, encodeWav, filterMovementRack, randomHold, readWav, smoothRandom, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };

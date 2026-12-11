@@ -18,7 +18,8 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { rackOf, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { measureResponse, rackOf, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { parametricEq } from 'defuss-audio-processors/effects/parametric_eq';
 import { linkwitzRileyFilter } from 'defuss-audio-processors/filters/linkwitz_riley_filter';
 import { envelopeFollower } from 'defuss-audio-processors/modulators/envelope_follower';
 import { ladderFilter } from 'defuss-audio-processors/filters/ladder_filter';
@@ -319,6 +320,11 @@ const sideRms = async (hz) => {
 const shapers = { onNote: ducked[beat / 2], halfBeatLater: ducked[beat], low: await sideRms(40), high: await sideRms(6000) };
 if (!(shapers.onNote === 0 && shapers.halfBeatLater > 0.999 && shapers.low < -40 && shapers.high > -0.05)) throw new Error(`shapers: ${JSON.stringify(shapers)}`);
 report.shapers = shapers;
+
+// A measured response (plans/01 A5): the package's parametric EQ bell of +6 dB at 1 kHz reads 6 dB at its center.
+const bell = await measureResponse(parametricEq, { b1Type: 1, b1Frequency: 1000, b1Gain: 6, b1Q: 1 }, { sampleRate, frequencies: [1000, 50] });
+if (!(Math.abs(bell.gainDb[0] - 6) < 0.05 && Math.abs(bell.gainDb[1]) < 0.05)) throw new Error(`measureResponse: ${[...bell.gainDb]}`);
+report.response = { centerDb: bell.gainDb[0], farDb: bell.gainDb[1] };
 
 // A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
 // it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.

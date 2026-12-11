@@ -11,9 +11,10 @@ export { defineProcessor, type Processor } from './processor.ts';
 // devices and play drawn curves on its transport.
 export { MeterMap, MusicalClock, TempoMap, type ClockCommand, type GridPoint, type Loop, type MeterChange, type Span, type TempoSegment } from './clock.ts';
 export { checkSteps, draw, stepLevel, stepSignal, type Step, type StepPattern } from './steps.ts';
-export { acidMovement, stamps, trancePump, type Stamp } from './stamps.ts';
+export { acidMovement, randomHold, smoothRandom, stamps, trancePump, type Stamp } from './stamps.ts';
 export { compileRack, meterChannels, PreparedRack, telemetryOf, RACK_INPUT, RACK_OUTPUT, RackSlot, renderRack, type ReplaceOptions, type ReplaceResult, type AudioCable, type ModCable, type PlanCable, type PlanNode, type RackDoc, type RackEvent, type RackNode, type RackOptions, type RackPlan, type RenderRackOptions, type TempoSync, type CurveSync, type TriggerCable } from './rack.ts';
 export { CROSSOVER, splitBands, type BandSplit } from './bands.ts';
+export { dftAt, measureResponse, type ResponseOptions } from './response.ts';
 export { filterMovementRack, SHAPER_PROCESSORS, volumeShaperRack, widthShaperRack, type FilterMovement, type Retrigger, type VolumeShaper, type WidthShaper } from './shapers.ts';
 export { bakeCurve, checkCurve, curveShape, curveSignal, envelopeCurve, envelopeOf, evaluateCurve, lookupCurve, type BakedCurve, type Curve, type CurvePoint, type CurveSegment, type Envelope, type Handle } from './curve.ts';
 export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';

@@ -9,6 +9,8 @@
  *   which no event rewrites. The ladder smooths its cutoff as Vital does (5 Hz in MIDI notes), so the filter is
  *   brightest 20 to 30 ms after the hit; the envelope decays gently (power -2 over 90% of the step) for that lag: a
  *   power -4 decay over 80% moved the sound above 1 kHz by 13 dB, this one by 14 to 15 dB.
+ * - Random Hold and Smooth Random: random_lfo moving a lowpass an octave either way from 1.2 kHz, a new value held on
+ *   every eighth, or drifting between values along Perlin noise.
  * VERIFIED: tests/stamps.test.ts. */
 import type { RackDoc } from './rack.ts';
 
@@ -69,5 +71,25 @@ export const acidMovement: Stamp = {
   },
 };
 
+/** A random source moving a lowpass's cutoff an octave either way from 1.2 kHz (plans/01 A4: "use random_lfo.style =
+ * sampleAndHold for internal random hold and Perlin interpolation for smooth random"): random_lfo at one value per
+ * eighth on the rack's tempo (its rate synced in Hz per half beat), seeded, its [0, 1] read signed. */
+const randomFilter = (id: string, name: string, style: number): Stamp => ({
+  id, version: 1, name, processors: ['modulators/random_lfo', 'filters/trapezoidal_svf'],
+  rack: {
+    nodes: [
+      { id: 'random', kind: 'processor', processor: 'modulators/random_lfo', params: { sync: 0, style, seed: 1 }, sync: { frequency: { beats: 0.5, unit: 'Hz' } } },
+      { id: 'filter', kind: 'processor', processor: 'filters/trapezoidal_svf', params: { mode: 0, cutoff: 1200, q: 1.2 } },
+    ],
+    audio: [{ from: 'input', to: 'filter' }, { from: 'filter', to: 'output' }],
+    mod: [{ from: 'random', to: 'filter', param: 'cutoff', amount: 1 / Math.log2(4800 / 300), range: { min: 300, max: 4800, scale: { kind: 'exponential' } }, map: 'signed' }],
+  },
+});
+
+/** Random Hold: a new cutoff on every eighth, held until the next. */
+export const randomHold = randomFilter('random-hold', 'Random Hold', 1);
+/** Smooth Random: the cutoff drifts between random values along Perlin noise. */
+export const smoothRandom = randomFilter('smooth-random', 'Smooth Random', 0);
+
 /** Every stamp, by id. */
-export const stamps: Readonly<Record<string, Stamp>> = { [trancePump.id]: trancePump, [acidMovement.id]: acidMovement };
+export const stamps: Readonly<Record<string, Stamp>> = { [trancePump.id]: trancePump, [acidMovement.id]: acidMovement, [randomHold.id]: randomHold, [smoothRandom.id]: smoothRandom };

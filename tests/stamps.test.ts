@@ -3,14 +3,17 @@
 import { describe, expect, test } from 'bun:test';
 import { ladderFilter } from '../src/filters/ladder_filter.ts';
 import { renderRack, type RackEvent } from '../src/rack.ts';
-import { acidMovement, stamps, trancePump } from '../src/stamps.ts';
+import { acidMovement, randomHold, smoothRandom, stamps, trancePump } from '../src/stamps.ts';
+import { randomLfo } from '../src/modulators/random_lfo.ts';
+import { trapezoidalSvf } from '../src/filters/trapezoidal_svf.ts';
+import type { RackDoc } from '../src/rack.ts';
 
 const SR = 48000, BEAT = SR / 2; // 120 BPM, the rack's default tempo
 const db = (x: number) => 20 * Math.log10(x);
 
 describe('stamps', () => {
   test('each has a stable id, a version and the processors it names', () => {
-    expect(Object.keys(stamps)).toEqual(['trance-pump', 'acid-movement']);
+    expect(Object.keys(stamps)).toEqual(['trance-pump', 'acid-movement', 'random-hold', 'smooth-random']);
     for (const s of Object.values(stamps)) {
       expect(s.version).toBe(1);
       const named = s.rack.nodes.flatMap((n) => (n.kind === 'processor' ? [n.processor] : []));
@@ -77,3 +80,38 @@ describe('stamp: Acid Movement (plan 01 A4)', () => {
     }
   });
 });
+
+describe('stamps: Random Hold and Smooth Random (plan 01 A4)', () => {
+  const processors = { 'modulators/random_lfo': randomLfo, 'filters/trapezoidal_svf': trapezoidalSvf };
+  /** The stamp's random source on a gain over a constant 1 instead of the cutoff, its value in [0, 1] read as it is. */
+  const source = (doc: RackDoc): RackDoc => ({
+    nodes: [...doc.nodes.filter((n) => n.id === 'random'), { id: 'g', kind: 'gain', gain: 0, glide: 0 }],
+    audio: [{ from: 'input', to: 'g' }, { from: 'g', to: 'output' }],
+    mod: [{ from: 'random', to: 'g', param: 'gain', amount: 1, range: { min: 0, max: 1, scale: { kind: 'linear' } } }],
+  });
+  const one = new Float32Array(4 * BEAT).fill(1);
+  test('Random Hold changes its value only on eighths (every half beat), and changes it on most of them', async () => {
+    const [v] = await renderRack(source(randomHold.rack), { sampleRate: SR, processors, input: [one, one] });
+    const changes = [...v!.keys()].filter((i) => i > 0 && v![i] !== v![i - 1]);
+    const eighth = BEAT / 2;
+    // its rate is synced every 64 frames from frame 0, so each value lands within a step of its eighth
+    expect(changes.every((i) => Math.min(i % eighth, eighth - (i % eighth)) <= 64)).toBe(true);
+    expect(changes.length).toBeGreaterThanOrEqual(6);
+  });
+  test('Smooth Random drifts: after its first 128 samples (the source ramps in from 0) no step between two samples above 0.001, while it covers more than 0.1', async () => {
+    const [v] = await renderRack(source(smoothRandom.rack), { sampleRate: SR, processors, input: [one, one] });
+    let step = 0, lo = 1, hi = 0;
+    for (let i = 129; i < v!.length; i++) step = Math.max(step, Math.abs(v![i]! - v![i - 1]!));
+    for (const x of v!) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+    expect([step < 1e-3, hi - lo > 0.1]).toEqual([true, true]);
+  });
+  test('both render the same samples twice (seeded), and finite through the filter', async () => {
+    const noise = Float32Array.from({ length: 2 * BEAT }, (_, i) => Math.sin(i * 12.9898) * 0.3);
+    for (const stamp of [randomHold, smoothRandom]) {
+      const [a] = await renderRack(stamp.rack, { sampleRate: SR, processors, input: [noise, noise] });
+      const [b] = await renderRack(stamp.rack, { sampleRate: SR, processors, input: [noise, noise] });
+      expect([a!.every((x, i) => x === b![i]), a!.every(Number.isFinite)]).toEqual([true, true]);
+    }
+  });
+});
+

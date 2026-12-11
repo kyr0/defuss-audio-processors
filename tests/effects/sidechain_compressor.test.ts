@@ -322,3 +322,39 @@ describe('sidechain_compressor: plan 01 A5 acceptance', () => {
     }
   });
 });
+
+// plans/01 A5: "expose detector listen and peak/RMS modes as explicit additions"
+describe('sidechain_compressor detector modes', () => {
+  const n = SR / 2, dc = new Float32Array(n).fill(0.5);
+  /** The gain on a DC program over the last 0.1 s, in dB, with `key` on both key channels. */
+  const steadyDb = async (key: Float32Array, params: Record<string, number>, keyRight = key) => {
+    const [l, r] = await sidechainCompressor.render({ sampleRate: SR, input: [dc, dc, key, keyRight], params });
+    const mean = (x: Float32Array) => x.subarray(n - SR / 10).reduce((a, v) => a + v, 0) / (SR / 10);
+    return [toDb(mean(l!) / 0.5), toDb(mean(r!) / 0.5)];
+  };
+  test('rms: a steady 1 kHz sine reads 3.01 dB under its peak, so the reduction is the ratio\'s share of the rms level over the threshold', async () => {
+    const tone = sine(n, 1000, 0.5), level = toDb(0.5) - 10 * Math.log10(2);
+    for (const ratio of [2, 4, 10]) {
+      const [gain] = await steadyDb(tone, { detector: 1, ratio, knee: 0, threshold: -30, attack: 0, release: 0 });
+      expect(Math.abs(-gain! - (1 - 1 / ratio) * (level + 30))).toBeLessThan(0.05);
+    }
+    // the peak detector with release 0 follows each sample's |x|: at the crest it reads the peak, 3.01 dB above the rms
+    const [l] = await sidechainCompressor.render({ sampleRate: SR, input: [dc, dc, tone, tone], params: { ratio: 10, knee: 0, threshold: -30, attack: 0, release: 0 } });
+    const crest = toDb(l!.subarray(n - SR / 10).reduce((m, v) => Math.min(m, v), 1) / 0.5);
+    expect(Math.abs(-crest - 0.9 * (toDb(0.5) + 30))).toBeLessThan(0.05);
+  });
+  test('rms: a left-only key ducks both channels alike (linked)', async () => {
+    const [l, r] = await steadyDb(sine(n, 1000, 0.5), { detector: 1 }, new Float32Array(n));
+    expect([l! < -3, l]).toEqual([true, r]);
+  });
+  test('listen: the outputs carry the highpassed key, not the program', async () => {
+    const key = sine(n, 1000, 0.5), program = noise(n, 3);
+    const [l] = await sidechainCompressor.render({ sampleRate: SR, input: [program, program, key, key], params: { listen: 1 } });
+    // a 1 kHz key passes the 20 Hz highpass: within 0.01 dB of its level after the filter settles
+    expect(Math.abs(toDb(rms(l!.subarray(SR / 10)) / rms(key.subarray(SR / 10))))).toBeLessThan(0.01);
+    const low = sine(n, 100, 0.5), [m] = await sidechainCompressor.render({ sampleRate: SR, input: [program, program, low, low], params: { listen: 1, keyHighpass: 1000 } });
+    expect(toDb(rms(m!.subarray(SR / 10)) / rms(low.subarray(SR / 10)))).toBeLessThan(-35);
+    const [silent] = await sidechainCompressor.render({ sampleRate: SR, input: [program, program, new Float32Array(n), new Float32Array(n)], params: { listen: 1 } });
+    expect(silent!.every((v) => v === 0)).toBe(true);
+  });
+});

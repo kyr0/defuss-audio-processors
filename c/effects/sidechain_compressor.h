@@ -8,6 +8,14 @@
    it is 3 dB down at 20 Hz and removes DC from the key; raised to 100-200 Hz it keeps a bass line on the key from
    ducking.
 
+   Detector modes (plans/01-existing-processors-20261210-bfd26955.md A5: "expose detector listen and peak/RMS modes as
+   explicit additions"): `detector` rms replaces each channel's |x| by the root of its mean square, a one-pole of
+   x^2 with a 10 ms time constant (DAP_SIDECHAIN_RMS_SECONDS), linked by the larger mean square, so a steady sine reads
+   3.01 dB under its peak and a dense mix ducks by its body rather than its peaks. `listen` puts the detector's signal
+   on the outputs, highpassed, as the gain computer hears it (the key, or the audio with source internal), without the
+   lookahead's delay: to set keyHighpass by ear. Both run in the loop that runs the glides, so with both off the
+   loops are those of the build before.
+
    Gain: the gain computer of Giannoulis, Massberg and Reiss ("Digital Dynamic Range Compressor Design - A Tutorial
    and Analysis", JAES 60(6), 2012; c/lib/dynamics.h) with a quadratic soft knee gives the gain reduction in dB, x_L =
    x_G - y_G >= 0; their smooth branching peak detector follows it, y_L' = a y_L + (1 - a) x_L with a = exp(-1 /
@@ -75,7 +83,8 @@
    Parameters: threshold (dB, -60 to 0, default -24), ratio (1 to 100, default 4), knee (dB, 0 to 24, default 6),
    attack (s, 0 to 0.5, default 0.002), release (s, 0 to 2, default 0.15), keyHighpass (Hz, 20 to 2000, default 20),
    source (0 external key, 1 internal: the audio itself; default 0), makeup (dB, 0 to 24, default 0), mix (0 to 1,
-   default 1), lookahead (s, 0 to 0.01, default 0). Parameters set before the first sample, or right after a reset,
+   default 1), lookahead (s, 0 to 0.01, default 0), detector (0 peak, 1 rms; default 0), listen (0 off, 1 on;
+   default 0). Parameters set before the first sample, or right after a reset,
    apply at once; later changes glide or fade as above, attack and release too, from the next sample, and the follower
    keeps its state through them. A source change lets the highpass continue on the other signal, a click only the
    detector hears. A reset clears the highpass, the follower and the delay, and ends every glide and crossfade at its
@@ -143,7 +152,9 @@ enum {
   DAP_SIDECHAIN_MAKEUP = 7,
   DAP_SIDECHAIN_MIX = 8,
   DAP_SIDECHAIN_LOOKAHEAD = 9,
-  DAP_SIDECHAIN_PARAMS = 10
+  DAP_SIDECHAIN_DETECTOR = 10, /* 0 peak, 1 rms */
+  DAP_SIDECHAIN_LISTEN = 11,   /* 0 off, 1 on: the outputs carry the detector's signal */
+  DAP_SIDECHAIN_PARAMS = 12
 };
 
 #define DAP_SIDECHAIN_LOOKAHEAD_MAX 0.01f /* s */
@@ -151,6 +162,7 @@ enum {
 #define DAP_SIDECHAIN_SNAP_DB 1e-4f       /* the glides of threshold, knee and makeup take their target this close, dB */
 #define DAP_SIDECHAIN_SNAP_SLOPE 1e-6f    /* the slope's (1 - 1/ratio) */
 #define DAP_SIDECHAIN_SNAP_MIX 1e-5f      /* and mix's */
+#define DAP_SIDECHAIN_RMS_SECONDS 0.01    /* the rms detector's mean-square time constant */
 
 typedef struct {
   float sample_rate;
@@ -170,6 +182,9 @@ typedef struct {
   uint32_t delay, target, next; /* the lookahead in samples now, asked for, and fading in */
   uint32_t fade, fade_length;   /* samples into the crossfade (0: none runs) and its length */
   int fresh;             /* no sample since init or reset: a lookahead change applies at once */
+  uint32_t detector, listen; /* 0 peak, 1 rms; 0 off, 1 the detector's signal on the outputs */
+  float rms_a;           /* the mean square's one-pole coefficient, exp(-1 / (DAP_SIDECHAIN_RMS_SECONDS fs)) */
+  float ms[2];           /* the mean square per detector channel */
 } dap_sidechain_compressor;
 
 /* round(seconds x sample_rate) for a lookahead in [0, DAP_SIDECHAIN_LOOKAHEAD_MAX] s: the latency in samples. */
@@ -210,6 +225,8 @@ DAP_INLINE void dap_sidechain_compressor_set(dap_sidechain_compressor *s, uint32
       s->target = dap_sidechain_lookahead(value, s->sample_rate);
       if (s->fresh) s->delay = s->target, s->fade = 0;
       return;
+    case DAP_SIDECHAIN_DETECTOR: s->detector = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f); return;
+    case DAP_SIDECHAIN_LISTEN: s->listen = (uint32_t)dap_clamp(value + 0.5f, 0.0f, 1.0f); return;
     default: return;
   }
   dap_dyn_curve_set(&s->curve, s->threshold, s->ratio, s->knee);
@@ -220,6 +237,7 @@ DAP_INLINE void dap_sidechain_compressor_set(dap_sidechain_compressor *s, uint32
 
 DAP_INLINE void dap_sidechain_compressor_reset(dap_sidechain_compressor *s) {
   s->ic[0][0] = s->ic[0][1] = s->ic[1][0] = s->ic[1][1] = 0.0f;
+  s->ms[0] = s->ms[1] = 0.0f;
   s->reduction.input = s->reduction.distance = 0.0f;
   for (uint32_t k = 0; k < 3u; k++) dap_smooth2_reset(&s->glide[k]);
   dap_smooth2_reset(&s->makeup);
@@ -241,6 +259,8 @@ DAP_INLINE void dap_sidechain_compressor_init(dap_sidechain_compressor *s, float
   uint32_t fade = (uint32_t)(DAP_SIDECHAIN_FADE * (double)sample_rate + 0.5);
   s->fade_length = fade > 2u ? fade : 2u;
   s->target = 0;
+  s->detector = s->listen = 0;
+  s->rms_a = (float)exp(-1.0 / (DAP_SIDECHAIN_RMS_SECONDS * (double)sample_rate));
   float a = dap_smooth_coefficient2(DAP_SMOOTH_SECONDS, sample_rate);
   dap_smooth2_init(&s->glide[0], 0.0f, a, DAP_SIDECHAIN_SNAP_DB);
   dap_smooth2_init(&s->glide[1], 0.0f, a, DAP_SIDECHAIN_SNAP_SLOPE);
@@ -285,6 +305,11 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
   const uint32_t mask = s->mask, target = s->target, length = s->fade_length;
   uint32_t pos = s->pos, delay = s->delay, next = s->next, fade = s->fade;
   float most = 0.0f;
+  /* the rms detector and listen run in the general loop only (dap_sidechain_compressor_process sends them there), so
+     the loops of the defaults stay those of the build before */
+  const int rms = general && s->detector, listen = general && s->listen;
+  const float ra = s->rms_a;
+  float ms0 = s->ms[0], ms1 = s->ms[1];
   for (uint32_t i = 0; i < frames; i++) {
     if (general && gliding) { /* the curve at the glides' values; at their targets, the targets' own curve */
       float knee = dap_smooth2_next(&glide[2]);
@@ -296,9 +321,14 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
       if (!gliding) curve = s->curve;
     }
     if (general) attack = dap_smooth2_next(&ga), release = dap_smooth2_next(&gr); /* at rest: the targets */
-    float hl = fabsf(dap_sidechain_highpass(&hp, ic0, dap_dyn_sane(det_l[i])));
-    float hr = fabsf(dap_sidechain_highpass(&hp, ic1, dap_dyn_sane(det_r[i])));
-    float level = hr > hl ? hr : hl;
+    float xl = dap_sidechain_highpass(&hp, ic0, dap_dyn_sane(det_l[i]));
+    float xr = dap_sidechain_highpass(&hp, ic1, dap_dyn_sane(det_r[i]));
+    float hl = fabsf(xl), hr = fabsf(xr), level;
+    if (rms) { /* the larger mean square of the two channels, its root as the level */
+      ms0 = ra * ms0 + (1.0f - ra) * xl * xl;
+      ms1 = ra * ms1 + (1.0f - ra) * xr * xr;
+      level = sqrtf(ms1 > ms0 ? ms1 : ms0);
+    } else level = hr > hl ? hr : hl;
     float y = dap_dyn_follow(&follower, dap_dyn_reduction(&curve, dap_dyn_db(level)), attack, release);
     most = y > most ? y : most;
     float m = general ? dap_smooth2_next(&mix) : mix.value, up = general ? dap_smooth2_next(&makeup) : makeup.value;
@@ -319,9 +349,15 @@ DAP_INLINE void dap_sidechain_compressor_run(dap_sidechain_compressor *s, const 
       }
     }
     pos = (pos + 1u) & mask;
+    if (listen) { /* the detector's signal as the gain computer hears it, highpassed */
+      out_l[i] = xl;
+      out_r[i] = xr;
+      continue;
+    }
     out_l[i] = l + w * l;
     out_r[i] = r + w * r;
   }
+  s->ms[0] = dap_dyn_flush(ms0), s->ms[1] = dap_dyn_flush(ms1);
   s->ic[0][0] = dap_dyn_flush(ic0[0]), s->ic[0][1] = dap_dyn_flush(ic0[1]);
   s->ic[1][0] = dap_dyn_flush(ic1[0]), s->ic[1][1] = dap_dyn_flush(ic1[1]);
   s->reduction = follower;
@@ -338,7 +374,7 @@ DAP_INLINE void dap_sidechain_compressor_process(dap_sidechain_compressor *s, co
   if (!frames) return;
   dap_smooth2 *all[7] = {&s->glide[0], &s->glide[1], &s->glide[2], &s->makeup, &s->mix, &s->glide_attack,
                          &s->glide_release};
-  int general = s->fade || s->delay != s->target;
+  int general = s->fade || s->delay != s->target || s->detector || s->listen;
   /* Only dap_smooth_next ends a smoother's freshness (a set while fresh jumps); on one at rest it returns the value
      unchanged, so calling it once per block makes every later set glide. A lookahead change fades from now on too. */
   for (uint32_t k = 0; k < 7u; k++)

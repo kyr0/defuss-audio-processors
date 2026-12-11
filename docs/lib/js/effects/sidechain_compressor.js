@@ -23,7 +23,9 @@ const sidechainCompressor = defineProcessor({
     { name: "source", default: 0, min: 0, max: 1, values: ["external", "internal"] },
     { name: "makeup", default: 0, min: 0, max: 24, unit: "dB" },
     { name: "mix", default: 1, min: 0, max: 1 },
-    { name: "lookahead", default: 0, min: 0, max: 0.01, unit: "s" }
+    { name: "lookahead", default: 0, min: 0, max: 0.01, unit: "s" },
+    { name: "detector", default: 0, min: 0, max: 1, values: ["peak", "rms"] },
+    { name: "listen", default: 0, min: 0, max: 1, values: ["off", "on"] }
   ],
   /** gainReduction: the largest reduction the detector asked for since the last read (dB, positive = attenuation), before
    * makeup and mix, after attack and release. */

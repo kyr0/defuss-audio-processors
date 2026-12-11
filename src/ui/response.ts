@@ -5,6 +5,7 @@
  * VERIFIED: tests/site/response.test.ts measures trapezoidal_svf's bell, whose design is the cookbook's, within
  * 0.01 dB of the cookbook formula. */
 import type { Processor } from '../processor.ts';
+import { dftAt } from '../response.ts';
 
 /** The view's frequencies: the envelope component's 256 log-spaced points from 20 Hz to 20 kHz. */
 export const FREQUENCIES = Float64Array.from({ length: 256 }, (_, i) => 20 * 1000 ** (i / 255));
@@ -17,24 +18,10 @@ const HEIGHT = 0.1;
  * 0.3 s), so an impulse at the start measures neither the settings nor the steady filter. */
 const WARM = 0.5;
 
-/** The magnitude in dB of `x` at each frequency: a direct DFT at those frequencies only. */
+/** The magnitude in dB of `x` at each frequency: a direct DFT at those frequencies only (response.ts dftAt). */
 export function magnitudeDb(x: Float32Array, rate: number, frequencies: ArrayLike<number> = FREQUENCIES): Float64Array {
-  const out = new Float64Array(frequencies.length);
-  for (let k = 0; k < frequencies.length; k++) {
-    const w = (2 * Math.PI * frequencies[k]!) / rate, c = Math.cos(w), s = Math.sin(w);
-    // the phasor e^(-i w n) by rotation, renormalized every 1024 samples against drift
-    let re = 0, im = 0, pr = 1, pi = 0;
-    for (let n = 0; n < x.length; n++) {
-      re += x[n]! * pr;
-      im += x[n]! * pi;
-      const nr = pr * c + pi * s;
-      pi = pi * c - pr * s;
-      pr = nr;
-      if ((n & 1023) === 1023) { const m = Math.hypot(pr, pi); pr /= m; pi /= m; }
-    }
-    out[k] = 10 * Math.log10(Math.max(1e-24, re * re + im * im));
-  }
-  return out;
+  const { re, im } = dftAt(x, rate, frequencies);
+  return re.map((r, k) => 10 * Math.log10(Math.max(1e-24, r * r + im[k]! * im[k]!)));
 }
 
 /** The module's response at `params`, in dB at FREQUENCIES. */

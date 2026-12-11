@@ -37,7 +37,7 @@ const LAYOUTS: Record<string, [string, readonly string[]][]> = {
   equalizer: [eqBand('high', 'High'), eqBand('band', 'Mid'), eqBand('low', 'Low')],
   parametric_eq: Array.from({ length: 8 }, (_, k): [string, readonly string[]] =>
     [`Band ${k + 1}`, ['Type', 'Frequency', 'Gain', 'Q', 'Slope', 'Channel'].map((p) => `b${k + 1}${p}`)]),
-  sidechain_compressor: [['Detector', ['source', 'keyHighpass']], ['Curve', ['threshold', 'ratio', 'knee', 'makeup']],
+  sidechain_compressor: [['Detector', ['source', 'keyHighpass', 'detector', 'listen']], ['Curve', ['threshold', 'ratio', 'knee', 'makeup']],
     ['Timing', ['attack', 'release', 'lookahead']], ['Output', ['mix']]],
   sidechain_eq: [['Band', ['type', 'frequency', 'q', 'gain']], ['Dynamics', ['mode', 'threshold', 'ratio', 'range', 'attack', 'release']],
     ['Detector', ['source', 'detectorFrequency', 'detectorQ', 'listen']]],
