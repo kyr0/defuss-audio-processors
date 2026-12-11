@@ -65,7 +65,7 @@ const TOOLS: Record<string, { kind: Kind; symbol: string }> = {
  * whose output is the gain of the card's input. */
 const KINDS: Record<string, Kind> = {
   envelope: 'modulator', synth_lfo: 'modulator', random_lfo: 'modulator', trigger_random: 'modulator', step_gate: 'modulator',
-  envelope_follower: 'follower', sidechain_compressor: 'keyed', sidechain_eq: 'keyed', vocoder: 'keyed',
+  envelope_follower: 'follower', sidechain_compressor: 'keyed', sidechain_gate: 'keyed', sidechain_eq: 'keyed', vocoder: 'keyed',
   portamento_slope: 'pitch', legato_filter: 'events', interpolator: 'value',
   // values for a parameter, heard as notes like the interpolator's (requested 2026-12-07)
   arp: 'steps', parameter_producer: 'steps',
@@ -82,7 +82,7 @@ const KINDS: Record<string, Kind> = {
 const CARD_INPUTS: Record<string, string> = {
   'effects/delay': 'plucks', 'effects/delay_line': 'plucks', 'effects/gate': 'plucks', 'effects/reverb': 'plucks', 'effects/plate': 'plucks',
   'effects/transient_shaper': 'groove', 'effects/clipper': 'groove', 'effects/dynamic_eq': 'groove', 'effects/tape_stop': 'groove', 'effects/stutter': 'groove',
-  'effects/sidechain_compressor': 'keys', 'effects/vocoder': 'keys', 'modulators/envelope_follower': 'keys', 'effects/pitch_shifter': 'voice', 'effects/exciter': 'voice',
+  'effects/sidechain_compressor': 'keys', 'effects/sidechain_gate': 'keys', 'effects/vocoder': 'keys', 'modulators/envelope_follower': 'keys', 'effects/pitch_shifter': 'voice', 'effects/exciter': 'voice',
   'analysis/key_detect': 'keys', 'analysis/tempo_detect': 'groove',
   // its mid (the voice) and side (the keys' width) differ, so its mid and side outputs sound different
   'effects/stereo_imager': 'song',
@@ -91,6 +91,8 @@ const CARD_INPUTS: Record<string, string> = {
  * follower duck the keys on the groove's hits, the vocoder makes the keys speak with the voice. */
 const KEY_INPUTS: Record<string, { label: string; recording: string }> = {
   'effects/sidechain_compressor': { label: 'Key', recording: 'groove' },
+  // the groove's hits open the keys: a trance gate
+  'effects/sidechain_gate': { label: 'Key', recording: 'groove' },
   // the kick of the groove carves the keys' low band (detector at 130 Hz, the start of the kick's pitch sweep)
   'effects/sidechain_eq': { label: 'Key', recording: 'groove' },
   'effects/vocoder': { label: 'Modulator', recording: 'voice' },

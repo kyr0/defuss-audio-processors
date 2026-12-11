@@ -60,6 +60,7 @@ export const MODULE_ICONS: Record<string, string> = {
   'effects/flanger': a('M6 20c4 0 6 22 10 22s6-22 10-22 6 22 10 22 6-22 10-22 6 22 10 22') + b('M10 54h40m-6-5 6 5-6 5'),
   'effects/frequency_shifter': AXES + bar('M14 56V30M22 56V20') + b('M28 34h14m-6-6 6 6-6 6') + bar('M48 56V30M56 56V20', 'b'),
   'effects/gate': b('M6 56h4V14h22v42h26') + a('M10 34c3-12 6-12 9 0s6 12 9 0 2-6 4-4') + x('M36 34h20'),
+  'effects/sidechain_gate': b('M6 56h4V14h10v42h6V14h10v42h22') + b('M12 8v-2M30 8v-2'),
   'effects/limiter': dash('M6 16h52') + a('M6 50c4-20 8-34 12-34h6c4 0 6 26 10 26s6-26 10-26h6c4 0 6 26 8 34'),
   'effects/multiband_compressor': AXES + a('M8 50c6-28 10-28 14 0') + b('M22 50c6-28 10-28 14 0') + a('M36 50c6-28 10-28 14 0') + x('M8 18h44'),
   'effects/parametric_eq': AXES + a('M8 36h8c6 0 8-18 12-18s6 18 12 18 6 12 12 12h6') + dot(28, 18) + dot(52, 48),

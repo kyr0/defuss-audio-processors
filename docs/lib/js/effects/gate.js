@@ -21,8 +21,10 @@ const gate = defineProcessor({
     { name: "mode", default: 0, min: 0, max: 1, values: ["gate", "expander"] },
     { name: "ratio", default: 2, min: 1, max: 10 }
   ],
-  /** gainReduction: the largest reduction of the gain it applied since the last read (dB, positive = attenuation; the range when closed). */
-  telemetry: [{ name: "gainReduction", unit: "dB" }]
+  /** gainReduction: the largest reduction of the gain it applied since the last read (dB, positive = attenuation; the
+   * range when closed); open and holding: 1 when the gate was open, or holding open past the close level, at the end
+   * of a process call since the last read (wasm/effects/gate.c). */
+  telemetry: [{ name: "gainReduction", unit: "dB" }, { name: "open", unit: "" }, { name: "holding", unit: "" }]
 });
 const { spec, load, render, live } = gate;
 

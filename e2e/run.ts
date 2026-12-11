@@ -67,7 +67,7 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
 log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
-if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 77 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 78 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
 // MIDI into a producer and the MIDI transformer in the consumer
 if (!(ui.midi.moved && ui.midi.repeated && ui.midi.voice && ui.midi.view)) throw new Error(`midi: ${JSON.stringify(ui.midi)}`);
 // the recorders' view and stores in the consumer

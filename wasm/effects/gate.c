@@ -6,7 +6,7 @@
 #define DAP_PARAMS DAP_GATE_PARAMS
 #define DAP_INPUTS(channels) (channels)
 #define DAP_OUTPUTS(channels) (channels)
-#define DAP_TELEMETRY 1u /* gainReduction (dB) */
+#define DAP_TELEMETRY 3u /* gainReduction (dB); open and holding at the end of a process call (plans/01 A5 state trace) */
 #include "../abi.h"
 
 static dap_gate st;
@@ -28,4 +28,7 @@ static void module_process(uint32_t offset, uint32_t frames) {
   for (uint32_t c = 0; c < chs; c++) in[c] = dap_in[c] + offset, out[c] = dap_out[c] + offset;
   dap_gate_process(&st, in, out, chs, frames);
   dap_tele[0] = fmaxf(dap_tele[0], dap_reduction_db(st.min_gain));
+  /* the state at the block's last sample, outside the core's loop: open, and holding open past the close level */
+  if (st.open) dap_tele[1] = 1.0f;
+  if (st.open && st.count < st.hold) dap_tele[2] = 1.0f;
 }

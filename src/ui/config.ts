@@ -51,6 +51,8 @@ export const PRESETS: Record<string, Record<string, number>> = {
   // the song in stereo and the voice in mono over it; the groove and the phase trap wait
   mixer: { in1: 2, in3: 1 },
   adaa_saturate: { drive: 6 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -24, hysteresis: 3, hold: 0.01, release: 0.05 },
+  // the groove's kicks open the keys, which fall 30 dB between them
+  sidechain_gate: { threshold: -18, hysteresis: 6, hold: 0.03, release: 0.06, range: -30 },
   reverb: { wet: 0.35, decay: 2.5 }, plate: { decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
   svf_filter: { cutoff: 800, resonance: 0.6 }, ladder_filter: { cutoff: 800, resonance: 0.6 }, sallen_key_filter: { cutoff: 800, resonance: 0.6 },
   dirty_filter: { cutoff: 800, resonance: 0.6 }, diode_filter: { cutoff: 800, resonance: 0.6 }, onepole_filter: { cutoff: 500 },

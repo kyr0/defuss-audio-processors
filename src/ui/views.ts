@@ -52,6 +52,7 @@ export const VIEWS: Readonly<Record<string, () => Promise<ViewFile>>> = {
   'effects/plate': () => import('./effects/plate.tsx'),
   'effects/reverb': () => import('./effects/reverb.tsx'),
   'effects/sidechain_compressor': () => import('./effects/sidechain_compressor.tsx'),
+  'effects/sidechain_gate': () => import('./effects/sidechain_gate.tsx'),
   'effects/sidechain_eq': () => import('./effects/sidechain_eq.tsx'),
   'effects/stereo_imager': () => import('./effects/stereo_imager.tsx'),
   'effects/stutter': () => import('./effects/stutter.tsx'),

@@ -82,7 +82,8 @@ const chosen = {
 };
 // The package does not export its package.json, so read it next to the resolved entry point (dist/index.js).
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('defuss-audio-processors')), 'utf8'));
-const inputFor = (spec) => (spec.inputs === 0 ? [] : spec.inputs === 1 ? mono : channels);
+// a keyed module (four inputs: audio, then key) hears the file as both
+const inputFor = (spec) => (spec.inputs === 0 ? [] : spec.inputs === 1 ? mono : spec.inputs === 4 ? [...channels, ...channels] : channels);
 const jobs = (await processors(pkg, (s) => import(s))).map((p) => [p, {
   input: inputFor(p.spec), frames: p.spec.inputs === 0 ? sampleRate : undefined, tail: 0.5, ...chosen[p.spec.name],
 }]);

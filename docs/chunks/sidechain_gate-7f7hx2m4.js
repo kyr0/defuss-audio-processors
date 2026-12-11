@@ -1,0 +1,1 @@
+import{t}from"./app-zptfrnpf.js";import{S}from"./app-bwwfwmw8.js";import{sidechainGate as o}from"defuss-audio-processors/effects/sidechain_gate";var p=o,c=()=>t(S,{},void 0,!1,void 0,this);export{c as Figures,p as processor};

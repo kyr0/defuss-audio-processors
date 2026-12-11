@@ -160,6 +160,10 @@
       "types": "./dist/effects/sidechain_compressor.d.ts",
       "import": "./dist/effects/sidechain_compressor.js"
     },
+    "./effects/sidechain_gate": {
+      "types": "./dist/effects/sidechain_gate.d.ts",
+      "import": "./dist/effects/sidechain_gate.js"
+    },
     "./effects/sidechain_eq": {
       "types": "./dist/effects/sidechain_eq.d.ts",
       "import": "./dist/effects/sidechain_eq.js"

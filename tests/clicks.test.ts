@@ -25,6 +25,8 @@ const BOUNDS: Record<string, [number, number]> = {
   // the gate opens on the tone where the threshold passes its crest level: the attack's corner, as with a held
   // threshold (c/effects/gate.h)
   'gate.threshold': [1.11, 22.32],
+  // the keyed gate's own key is the probe's tone: the same corner
+  'sidechain_gate.threshold': [1.11, 22.32],
   // 0 is an instant attack: the turn reaches 0 at its last step and steps to 1, as the jump does (c/modulators/envelope.h)
   'envelope.attack': [1.02, 1123.64],
   // 0 ends the delay at once and starts the attack, the default 0.5 ms (with a 50 ms attack: 1.00 / 1.00)
