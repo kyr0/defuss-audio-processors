@@ -1,4 +1,4 @@
-import { c as compileRack } from './rack-Mi_CPAe0.js';
+import { c as compileRack } from './rack-C3ZuSYDl.js';
 
 const RACK_FORMAT = "defuss-rack";
 const RACK_VERSION = 1;

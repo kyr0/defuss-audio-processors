@@ -1,6 +1,6 @@
 export { E as Engine, M as MOD_STEP, a as createEngine, f as fromTurn, l as load, m as modulated, r as render, t as toTurn } from './offline-aYTj2ogD.js';
-export { d as defineProcessor, g as graphInput, a as graphOutput, i as install, l as liveRack } from './processor-BYDhju-G.js';
-export { M as MIDI_CONTROL_OUTPUTS, a as MeterMap, b as MidiControl, d as MusicalClock, P as PreparedRack, R as RACK_INPUT, e as RACK_OUTPUT, f as RackSlot, T as TempoMap, g as checkSteps, c as compileRack, h as draw, m as meterChannels, r as renderRack, s as stepLevel, i as stepSignal, t as telemetryOf } from './rack-Mi_CPAe0.js';
+export { d as defineProcessor, g as graphInput, a as graphOutput, i as install, l as liveRack } from './processor-CBgdGR8w.js';
+export { M as MIDI_CONTROL_OUTPUTS, a as MeterMap, b as MidiControl, d as MusicalClock, P as PreparedRack, R as RACK_INPUT, e as RACK_OUTPUT, f as RackSlot, T as TempoMap, g as checkSteps, c as compileRack, h as draw, m as meterChannels, r as renderRack, s as stepLevel, i as stepSignal, t as telemetryOf } from './rack-C3ZuSYDl.js';
 export { b as bakeCurve, c as checkCurve, a as curveShape, d as curveSignal, e as envelopeCurve, f as envelopeOf, g as evaluateCurve, l as lookupCurve } from './curve-Dg1i1S5q.js';
 export { C as Control, R as RECORD, d as RingBuffer, e as RingReader, a as audioRings, c as controlRing } from './rings-DeOlI-Em.js';
 export { R as RESET, p as paramId, r as ramp } from './spec-Bbndk8nJ.js';
@@ -8,7 +8,7 @@ import { d as decodeWav, e as encodeWav } from './wav-Dc3-hq9n.js';
 export { P as PcmStore } from './wav-Dc3-hq9n.js';
 export { M as MidiStore } from './midi-DGqWhhPE.js';
 export { P as PPQ, T as TICKS_PER_SECOND, r as readSmf, w as writeSmf } from './smf-VyLQKsY_.js';
-export { R as RACK_EXTENSION, a as RACK_FORMAT, b as RACK_VERSION, c as assetHash, r as rackOf, d as readRackFile, w as writeRackFile } from './rack-file-DK1azzs7.js';
+export { R as RACK_EXTENSION, a as RACK_FORMAT, b as RACK_VERSION, c as assetHash, r as rackOf, d as readRackFile, w as writeRackFile } from './rack-file-CVLD0Nhs.js';
 export { T as Transport, n as nextPass, p as passFrom, a as positionIn, s as span, b as startAt } from './transport-5-UTybTM.js';
 export { B as BEND_RANGE, M as MidiVoice, V as VOICES, v as voiceFrame } from './voice-BN2GhCh6.js';
 export { A as ALGORITHMS, K as KEYS, M as MidiTransformer, S as SCALES, T as TUNING, q as quantize } from './transform-DBLdYLBj.js';
@@ -66,6 +66,134 @@ const acidMovement = {
 };
 const stamps = { [trancePump.id]: trancePump, [acidMovement.id]: acidMovement };
 
+const CROSSOVER = "filters/linkwitz_riley_filter";
+function splitBands(id, from, [low, high], into) {
+  if (!(low >= 20 && high > low && high <= 2e4)) throw new RangeError(`splitBands: crossovers ${low} and ${high} Hz need 20 <= low < high <= 20000`);
+  const split1 = `${id}.split1`, allpass = `${id}.lowAllpass`, split2 = `${id}.split2`;
+  const crossover = (node, cutoff) => ({ id: node, kind: "processor", processor: CROSSOVER, params: { cutoff } });
+  return {
+    nodes: [crossover(split1, low), crossover(allpass, high), crossover(split2, high)],
+    audio: [
+      { from, to: split1 },
+      { from: split1, to: allpass },
+      { from: split1, channel: 2, to: split2 },
+      { from: allpass, to: into[0] },
+      { from: allpass, channel: 2, to: into[0] },
+      { from: split2, to: into[1] },
+      { from: split2, channel: 2, to: into[2] }
+    ]
+  };
+}
+
+const SHAPER_PROCESSORS = [CROSSOVER, "modulators/envelope_follower"];
+const unit = { min: 0, max: 1, scale: { kind: "linear" } };
+const fail = (why) => {
+  throw new RangeError(`shapers: ${why}`);
+};
+function clocked(id, curve, o) {
+  const sync = o.sync ?? (o.retrigger ? "oneshot" : "project");
+  if (o.retrigger && sync === "project") fail("a retriggered curve runs free or one-shot");
+  const nodes = [{ id, kind: "curve", curve, sync }], audio = [], triggers = [];
+  if (o.retrigger?.from === "midi") {
+    nodes.push({ id: "keys", kind: "midi" });
+    triggers.push({ from: "keys", to: id });
+  } else if (o.retrigger?.from === "input") {
+    const db = o.retrigger.thresholdDb ?? -24;
+    if (!(db >= -50 && db <= -1)) fail("a retrigger threshold from -50 to -1 dB");
+    nodes.push({ id: "detector", kind: "processor", processor: "modulators/envelope_follower", params: { attack: 1e-3, release: 0.05, detector: 0, low: 2 * db, high: 0 } });
+    audio.push({ from: "input", to: "detector" });
+    triggers.push({ from: "detector", to: id });
+  }
+  return { nodes, audio, triggers };
+}
+const depthOf = (o) => {
+  if (o.depth !== void 0 && o.floorDb !== void 0) fail("depth or floorDb, not both");
+  const depth = o.floorDb !== void 0 ? o.floorDb >= -120 && o.floorDb <= 0 ? 1 - 10 ** (o.floorDb / 20) : fail("floorDb from -120 to 0") : o.depth ?? 1;
+  if (!(depth >= 0 && depth <= 1)) fail("depth from 0 to 1");
+  return depth;
+};
+const checkCurveFor = (curve, what) => {
+  if (curve.domain !== "unipolar") fail(`${what}: a unipolar curve`);
+  if (curve.stereoPhase) fail(`${what}: one curve for both channels (no stereo phase)`);
+};
+function volumeShaperRack(o) {
+  checkCurveFor(o.curve, "volumeShaperRack");
+  const clock = clocked("shape", o.curve, o);
+  if (!o.bands) {
+    const depth2 = depthOf(o);
+    return {
+      nodes: [...clock.nodes, { id: "gain", kind: "gain", gain: 1 - depth2 }],
+      audio: [...clock.audio, { from: "input", to: "gain" }, { from: "gain", to: "output" }],
+      mod: [{ from: "shape", to: "gain", param: "gain", amount: depth2, range: unit }],
+      triggers: clock.triggers
+    };
+  }
+  const { crossovers, depth, curves } = o.bands, ids = ["low", "mid", "high"], shapes = ["shape", "shapeMid", "shapeHigh"];
+  depth.forEach((d) => depthOf({ depth: d }));
+  const nodes = [...clock.nodes], triggers = [...clock.triggers];
+  if (curves) {
+    curves.forEach((c) => checkCurveFor(c, "volumeShaperRack"));
+    nodes[0] = { id: "shape", kind: "curve", curve: curves[0], sync: nodes[0].sync };
+    for (const k of [1, 2]) {
+      nodes.push({ id: shapes[k], kind: "curve", curve: curves[k], sync: nodes[0].sync });
+      for (const t of clock.triggers) triggers.push({ ...t, to: shapes[k] });
+    }
+  }
+  const split = splitBands("bands", "input", crossovers, ids);
+  return {
+    nodes: [...nodes, ...split.nodes, ...ids.map((id, k) => ({ id, kind: "gain", gain: 1 - depth[k] }))],
+    audio: [...clock.audio, ...split.audio, ...ids.map((id) => ({ from: id, to: "output" }))],
+    mod: ids.map((id, k) => ({ from: curves ? shapes[k] : "shape", to: id, param: "gain", amount: depth[k], range: unit })),
+    triggers
+  };
+}
+function widthShaperRack(o) {
+  checkCurveFor(o.curve, "widthShaperRack");
+  const clock = clocked("shape", o.curve, o), range = { min: 0, max: 4, scale: { kind: "linear" } };
+  const check = ([a, b]) => a >= 0 && a <= 4 && b >= 0 && b <= 4 ? [a, b] : fail("widths from 0 to 4");
+  const node = (id, r) => {
+    const [from, to] = check(r);
+    return { node: { id, kind: "width", width: from }, mod: { from: "shape", to: id, param: "width", amount: (to - from) / 4, range } };
+  };
+  if (!o.bands) {
+    const w = node("width", o.range ?? [0, 2]);
+    return { nodes: [...clock.nodes, w.node], audio: [...clock.audio, { from: "input", to: "width" }, { from: "width", to: "output" }], mod: [w.mod], triggers: clock.triggers };
+  }
+  const ids = ["low", "mid", "high"], split = splitBands("bands", "input", o.bands.crossovers, ids), bands = ids.map((id, k) => node(id, o.bands.ranges[k]));
+  return {
+    nodes: [...clock.nodes, ...split.nodes, ...bands.map((b) => b.node)],
+    audio: [...clock.audio, ...split.audio, ...ids.map((id) => ({ from: id, to: "output" }))],
+    mod: bands.map((b) => b.mod),
+    triggers: clock.triggers
+  };
+}
+function filterMovementRack(o) {
+  const [low, high] = o.limits ?? [20, 2e4], processor = o.processor ?? "filters/trapezoidal_svf";
+  if (!(low > 0 && high > low && o.cutoff >= low && o.cutoff <= high)) fail("limits 0 < low < high around the cutoff");
+  if (!Number.isFinite(o.octaves)) fail("octaves");
+  if (!!o.curve === !!o.follower) fail("a curve or a follower");
+  const range = { min: low, max: high, scale: { kind: "exponential" } }, amount = o.octaves / Math.log2(high / low);
+  if (Math.abs(amount) > 1) fail(`at most ${Math.log2(high / low).toFixed(2)} octaves within the limits`);
+  const filter = { id: "filter", kind: "processor", processor, params: { ...o.params, cutoff: o.cutoff } };
+  if (o.curve) {
+    const clock = clocked("shape", o.curve, o), map = o.signed && o.curve.domain === "unipolar" ? { map: "signed" } : {};
+    return {
+      nodes: [...clock.nodes, filter],
+      audio: [...clock.audio, { from: "input", to: "filter" }, { from: "filter", to: "output" }],
+      mod: [{ from: "shape", to: "filter", param: "cutoff", amount, range, ...map }],
+      triggers: clock.triggers
+    };
+  }
+  const f = o.follower, keyed = f.keyHighpass !== void 0;
+  const nodes = [filter, { id: "follower", kind: "processor", processor: "modulators/envelope_follower", params: { attack: f.attack ?? 5e-3, release: f.release ?? 0.1, detector: 0, low: f.lowDb ?? -48, high: 0 } }];
+  if (keyed) nodes.push({ id: "key", kind: "processor", processor: "filters/trapezoidal_svf", params: { mode: 1, cutoff: f.keyHighpass } });
+  return {
+    nodes,
+    audio: [{ from: "input", to: "filter" }, { from: "filter", to: "output" }, ...keyed ? [{ from: "input", to: "key" }, { from: "key", to: "follower" }] : [{ from: "input", to: "follower" }]],
+    mod: [{ from: "follower", to: "filter", param: "cutoff", amount, range }]
+  };
+}
+
 function fs(caller) {
   const fs2 = globalThis.process?.getBuiltinModule?.("node:fs/promises");
   if (!fs2) throw new Error(`${caller}: files on disk need Node >= 22.3 or Bun`);
@@ -78,4 +206,4 @@ async function writeWav(path, sampleRate, channels) {
   await fs("writeWav").writeFile(path, encodeWav(sampleRate, channels));
 }
 
-export { acidMovement, decodeWav, encodeWav, readWav, stamps, trancePump, writeWav };
+export { CROSSOVER, SHAPER_PROCESSORS, acidMovement, decodeWav, encodeWav, filterMovementRack, readWav, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };

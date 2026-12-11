@@ -18,7 +18,9 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { rackOf, readRackFile, renderRack, stamps, writeRackFile } from 'defuss-audio-processors';
+import { rackOf, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { linkwitzRileyFilter } from 'defuss-audio-processors/filters/linkwitz_riley_filter';
+import { envelopeFollower } from 'defuss-audio-processors/modulators/envelope_follower';
 import { ladderFilter } from 'defuss-audio-processors/filters/ladder_filter';
 import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
 import { patchToRack } from 'defuss-audio-processors/ui/patch/to-rack';
@@ -300,6 +302,23 @@ const acidRms = Math.sqrt(acid.reduce((e, v) => e + v * v, 0) / acid.length);
 if (!(Math.abs(pumpDb + 15) < 0.01 && pumpBack === 1 && acid.every(Number.isFinite) && acidRms > 1e-3))
   throw new Error(`stamps: pump ${pumpDb} dB on the beat, ${pumpBack} at 70%; acid rms ${acidRms}`);
 report.stamps = { pumpDb, pumpAt70: pumpBack, acidRms };
+
+// Shaper facades (plans/01 A4): a volume shaper that a MIDI note restarts, ducking a DC input to 0 on the note and back
+// to 1 half a beat later, and a width shaper whose low band is mono, which removes a 40 Hz side signal and keeps the
+// input's 6 kHz one, both from the package's exports.
+const shaperProcessors = { 'filters/linkwitz_riley_filter': linkwitzRileyFilter, 'modulators/envelope_follower': envelopeFollower };
+const duckCurve = { format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 1 }, points: [{ id: 'a', x: 0, y: 0, segment: 'line' }, { id: 'b', x: 0.5, y: 1, segment: 'hold' }] };
+const long = new Float32Array(2 * beat).fill(1);
+const [ducked] = await renderRack(volumeShaperRack({ curve: duckCurve, retrigger: { from: 'midi' } }), { sampleRate, processors: shaperProcessors, input: [long, long], events: [{ frame: beat / 2, kind: 'midi', node: 'keys', data: [0x90, 36, 100] }] });
+const side = (hz) => Float32Array.from({ length: beat }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / sampleRate));
+const sideRms = async (hz) => {
+  const x = side(hz), [l] = await renderRack(widthShaperRack({ curve: duckCurve, bands: { crossovers: [150, 2000], ranges: [[0, 0], [1, 1], [1, 1]] } }), { sampleRate, processors: shaperProcessors, input: [x, x.map((v) => -v)] });
+  const tail = l.subarray(beat / 2);
+  return 20 * Math.log10(Math.sqrt(tail.reduce((e, v) => e + v * v, 0) / tail.length) / (0.5 / Math.SQRT2));
+};
+const shapers = { onNote: ducked[beat / 2], halfBeatLater: ducked[beat], low: await sideRms(40), high: await sideRms(6000) };
+if (!(shapers.onNote === 0 && shapers.halfBeatLater > 0.999 && shapers.low < -40 && shapers.high > -0.05)) throw new Error(`shapers: ${JSON.stringify(shapers)}`);
+report.shapers = shapers;
 
 // A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
 // it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.

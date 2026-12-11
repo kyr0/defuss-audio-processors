@@ -369,6 +369,7 @@ function stepSignal(p, spans, out, offset) {
 
 const RACK_INPUT = "input", RACK_OUTPUT = "output";
 const GAIN_RANGE = { min: -4, max: 4, scale: { kind: "linear" } };
+const WIDTH_RANGE = { min: 0, max: 4, scale: { kind: "linear" } };
 const GAIN_GLIDE = 5e-3;
 const BYPASS_FADE = 5e-3;
 const fail = (why) => {
@@ -407,6 +408,10 @@ async function compileRack(doc, options) {
       if (!(node.gain === void 0 || Number.isFinite(node.gain) && Math.abs(node.gain) <= 4)) fail(`node ${node.id}: gain outside [-4, 4]`);
       if (!(node.glide === void 0 || Number.isFinite(node.glide) && node.glide >= 0 && node.glide <= 1)) fail(`node ${node.id}: glide outside 0 to 1 s`);
       add({ id: node.id, kind: "gain", outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.gain ?? 1, glide: Math.round((node.glide ?? GAIN_GLIDE) * sampleRate), source: node });
+    } else if (node.kind === "width") {
+      if (!(node.width === void 0 || Number.isFinite(node.width) && node.width >= 0 && node.width <= 4)) fail(`node ${node.id}: width outside [0, 4]`);
+      if (!(node.glide === void 0 || Number.isFinite(node.glide) && node.glide >= 0 && node.glide <= 1)) fail(`node ${node.id}: glide outside 0 to 1 s`);
+      add({ id: node.id, kind: "width", outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.width ?? 1, glide: Math.round((node.glide ?? GAIN_GLIDE) * sampleRate), source: node });
     } else if (node.kind === "curve") {
       const sync = node.sync ?? "project";
       if (sync !== "project" && sync !== "free" && sync !== "oneshot") fail(`node ${node.id}: sync is project, free or oneshot`);
@@ -430,7 +435,9 @@ async function compileRack(doc, options) {
     const port = c.port ?? "in";
     if (b.ins === 0) fail(`audio cable ${k}: ${b.id} takes no audio`);
     if (port === "key" && b.ins !== 4) fail(`audio cable ${k}: ${b.id} has no key input`);
-    return { a, b, key: port === "key" };
+    const first = c.channel ?? 0;
+    if (!(Number.isInteger(first) && first >= 0 && first < a.outs)) fail(`audio cable ${k}: ${a.id} has no channel ${first}`);
+    return { a, b, key: port === "key", first };
   });
   const mods = (doc.mod ?? []).map((c, k) => {
     const [a, b] = ends(c.from, c.to, `modulation cable ${k} (${c.from} to ${c.to}.${c.param})`);
@@ -438,15 +445,25 @@ async function compileRack(doc, options) {
     const channel = c.channel ?? 0;
     if (!(Number.isInteger(channel) && channel >= 0 && channel < a.outs)) fail(`modulation cable ${k}: ${a.id} has no channel ${channel}`);
     let param = 0, range;
-    if (b.kind === "gain") {
-      if (c.param !== "gain") fail(`modulation cable ${k}: a gain node's parameter is gain`);
-      range = c.range ?? GAIN_RANGE;
+    if (c.map !== void 0 && c.map !== "signed" && c.map !== "unsigned") fail(`modulation cable ${k}: map is signed or unsigned`);
+    if (b.kind === "gain" || b.kind === "width") {
+      if (c.param !== b.kind) fail(`modulation cable ${k}: a ${b.kind} node's parameter is ${b.kind}`);
+      range = c.range ?? (b.kind === "gain" ? GAIN_RANGE : WIDTH_RANGE);
     } else if (b.spec) {
       param = paramId(b.spec, c.param, 0);
       const p = b.spec.params[param];
       range = c.range ?? { min: p.min, max: p.max, scale: { kind: "linear" } };
     } else return fail(`modulation cable ${k}: ${b.id} has no parameters`);
-    return { a, b, channel, param, range, amount: c.amount };
+    const scale = c.map === "signed" ? 2 : c.map === "unsigned" ? 0.5 : 1, offset = c.map === "signed" ? -1 : c.map === "unsigned" ? 0.5 : 0;
+    return { a, b, channel, param, range, amount: c.amount, scale, offset };
+  });
+  const triggers = (doc.triggers ?? []).map((c, k) => {
+    const [a, b] = ends(c.from, c.to, `trigger cable ${k} (${c.from} to ${c.to})`);
+    if (b.kind !== "curve" || b.sync === "project") fail(`trigger cable ${k}: ${b.id} is not a free or one-shot curve`);
+    const channel = c.channel ?? 0, threshold = c.threshold ?? 0.5, rearm = c.rearm ?? threshold / 2;
+    if (!(Number.isInteger(channel) && channel >= 0 && channel < a.outs)) fail(`trigger cable ${k}: ${a.id} has no channel ${channel}`);
+    if (!(Number.isFinite(threshold) && Number.isFinite(rearm) && rearm <= threshold)) fail(`trigger cable ${k}: a finite threshold and a rearm level at most the threshold`);
+    return { a, b, channel, threshold, rearm };
   });
   const degree = new Map([...drafts.values()].map((d) => [d, 0]));
   for (const targets of after.values()) for (const t of targets) degree.set(t, degree.get(t) + 1);
@@ -471,7 +488,7 @@ async function compileRack(doc, options) {
   }
   for (const d of order) {
     let arrival = 0;
-    for (const c of [...audio, ...mods]) if (c.b === d) arrival = Math.max(arrival, c.a.arrival + c.a.latency);
+    for (const c of [...audio, ...mods, ...triggers]) if (c.b === d) arrival = Math.max(arrival, c.a.arrival + c.a.latency);
     d.arrival = compensate ? arrival : 0;
   }
   const index = new Map(order.map((d, i) => [d, i]));
@@ -511,13 +528,14 @@ async function compileRack(doc, options) {
     outputLatencyFrames: compensate ? drafts.get(RACK_OUTPUT).arrival : 0,
     tempo: [...doc.tempo ?? [{ beat: 0, bpm: 120 }]],
     nodes,
-    audio: audio.map(({ a, b, key }) => {
-      const stereo = a.outs >= 2, mono = b.ins === 1;
-      const channels = mono ? stereo ? [0, 1] : [0] : stereo ? [0, 1] : [0, 0];
+    audio: audio.map(({ a, b, key, first }) => {
+      const stereo = a.outs - first >= 2, mono = b.ins === 1;
+      const channels = mono ? stereo ? [first, first + 1] : [first] : stereo ? [first, first + 1] : [first, first];
       const into = mono ? channels.map(() => 0) : key ? [2, 3] : [0, 1];
       return { from: index.get(a), to: index.get(b), delay: delay(a, b), channels, into, gain: mono && stereo ? 0.5 : 1 };
     }),
-    mod: mods.map((c) => ({ from: index.get(c.a), to: index.get(c.b), delay: delay(c.a, c.b), channels: [c.channel], into: [0], gain: c.amount, param: c.param, range: c.range }))
+    mod: mods.map((c) => ({ from: index.get(c.a), to: index.get(c.b), delay: delay(c.a, c.b), channels: [c.channel], into: [0], gain: c.amount * c.scale, param: c.param, range: c.range, ...c.offset ? { offset: c.amount * c.offset } : {} })),
+    triggers: triggers.map((c) => ({ from: index.get(c.a), to: index.get(c.b), delay: delay(c.a, c.b), channels: [c.channel], into: [0], gain: 1, threshold: c.threshold, rearm: c.rearm }))
   };
 }
 class Delay {
@@ -589,16 +607,19 @@ class PreparedRack {
       swaps: [],
       fadeFrom: null,
       fadeLeft: 0,
-      fadeTotal: 0
+      fadeTotal: 0,
+      trig: []
     }));
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to].audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
     for (const cable of plan.mod) {
-      const target = this.running[cable.to], entry = target.mods.get(cable.param) ?? { cables: [], range: cable.range, sum: new Float32Array(block), tail: 0 };
+      const target = this.running[cable.to], entry = target.mods.get(cable.param) ?? { cables: [], range: cable.range, sum: new Float32Array(block), tail: 0, offset: 0 };
+      entry.offset += cable.offset ?? 0;
       if (JSON.stringify(entry.range) !== JSON.stringify(cable.range)) fail(`node ${target.node.id}: modulation cables on one parameter need one range`);
       entry.cables.push({ cable, delay: new Delay(1, cable.delay, block) });
       target.mods.set(cable.param, entry);
     }
+    for (const cable of plan.triggers ?? []) this.running[cable.to].trig.push({ cable, delay: new Delay(1, cable.delay, block), buf: new Float32Array(block), above: false });
     this.unbuilt = this.running.filter((r) => r.node.processor);
   }
   /** Instantiates the next processor's engine, if one is left; true when none is. Why one at a time: an engine takes
@@ -668,6 +689,10 @@ class PreparedRack {
         if (e.kind === "reset" || !(e.param === "gain" && Number.isFinite(e.value) && Math.abs(e.value) <= 4)) fail(`event: gain node ${r.node.id} takes gain in [-4, 4]`);
         continue;
       }
+      if (r.node.kind === "width") {
+        if (e.kind === "reset" || !(e.param === "width" && Number.isFinite(e.value) && e.value >= 0 && e.value <= 4)) fail(`event: width node ${r.node.id} takes width in [0, 4]`);
+        continue;
+      }
       const engine = r.engine ?? fail(`event: node ${r.node.id} has no parameters`);
       if (e.kind === "base" && (!r.node.processor.names.includes(e.param) || !Number.isFinite(e.value))) fail(`event: ${r.node.id} has no parameter ${e.param}, or its value is not finite`);
       if (e.kind === "base" && r.node.processor.sync.some(([id]) => r.node.processor.names[id] === e.param)) fail(`event: ${r.node.id}.${e.param} follows the tempo`);
@@ -693,7 +718,7 @@ class PreparedRack {
       } else if (e.kind === "midi") insert(r.messages, { frame, data: [...e.data] });
       else if (r.midi) insert(r.messages, { frame, data: null });
       else if (e.kind === "bypass") insert(r.bypass.queue, { frame, on: e.on });
-      else if (e.kind === "base" && r.node.kind === "gain") insert(r.queue, { frame, value: e.value });
+      else if (e.kind === "base" && (r.node.kind === "gain" || r.node.kind === "width")) insert(r.queue, { frame, value: e.value });
       else if (e.kind === "base") r.engine.schedule(frame, r.node.processor.names.indexOf(e.param), e.value);
       else r.engine.schedule(frame, RESET, 0);
     }
@@ -721,12 +746,28 @@ class PreparedRack {
       for (const m of r.mods.values()) {
         m.sum.fill(0, 0, frames);
         for (const { cable, delay } of m.cables) delay.pass(this.running[cable.from].out, [m.sum], cable.channels, cable.into, frames, cable.gain);
+        if (m.offset) for (let i = 0; i < frames; i++) m.sum[i] = m.sum[i] + m.offset;
+      }
+      for (const t of r.trig) {
+        t.buf.fill(0, 0, frames);
+        t.delay.pass(this.running[t.cable.from].out, [t.buf], t.cable.channels, t.cable.into, frames, 1);
+        const threshold = t.cable.threshold, rearm = t.cable.rearm;
+        let added = false;
+        for (let i = 0; i < frames; i++) {
+          const v = t.buf[i];
+          if (!t.above && v >= threshold) {
+            t.above = true;
+            r.triggers.push(this.position + i);
+            added = true;
+          } else if (t.above && v < rearm) t.above = false;
+        }
+        if (added) r.triggers.sort((a, b) => a - b);
       }
       if (node.kind === "output") for (let c = 0; c < 2; c++) output[c].set(staging[c].subarray(0, frames));
       else if (node.kind === "processor") {
         this.runEngine(r, frames, spans);
         this.mixBypass(r, frames);
-      } else if (node.kind === "gain") this.runGain(r, frames);
+      } else if (node.kind === "gain" || node.kind === "width") this.runGain(r, frames);
       else if (node.kind === "curve") this.runCurve(r, spans, frames);
       else if (node.kind === "steps") stepSignal(node.pattern, spans, r.out[0], this.position);
       else if (r.midi) this.runMidi(r, frames);
@@ -741,6 +782,7 @@ class PreparedRack {
       }
       for (const { delay } of r.audio) delay.advance(frames);
       for (const m of r.mods.values()) for (const { delay } of m.cables) delay.advance(frames);
+      for (const { delay } of r.trig) delay.advance(frames);
       r.bypass?.dry.advance(frames);
     }
     this.position += frames;
@@ -896,12 +938,12 @@ class PreparedRack {
       at = next;
     }
   }
-  /** A gain node: a base event starts a smoothstep glide (3u^2 - 2u^3) from the gain it finds, its first step on the
+  /** A gain or width node (a width node's value is its width, the output M + w S and M - w S): a base event starts a smoothstep glide (3u^2 - 2u^3) from the gain it finds, its first step on the
    * event's frame and its last exactly on the target; cables add their modulation in the gain's range on top. Why a
    * smoothstep rather than a linear ramp: on tests/click.ts's measure a linear 5 ms ramp's corners score 4.2, over the
    * limit of 3, a smoothstep 1.1 (a step 966). */
   runGain(r, frames) {
-    const [left, right] = this.staging, m = r.mods.get(0), glide = r.node.glide ?? 0;
+    const [left, right] = this.staging, m = r.mods.get(0), glide = r.node.glide ?? 0, width = r.node.kind === "width";
     for (let i = 0; i < frames; i++) {
       while (r.queue.length && r.queue[0].frame <= this.position + i) {
         [r.from, r.target, r.done] = [r.base, r.queue.shift().value, 0];
@@ -912,8 +954,17 @@ class PreparedRack {
         r.base = u >= 1 ? r.target : r.from + (r.target - r.from) * u * u * (3 - 2 * u);
       }
       const g = m ? modulated(m.range, r.base, m.sum[i]) : r.base;
-      r.out[0][i] = left[i] * g;
-      r.out[1][i] = right[i] * g;
+      if (!width) {
+        r.out[0][i] = left[i] * g;
+        r.out[1][i] = right[i] * g;
+      } else if (g === 1) {
+        r.out[0][i] = left[i];
+        r.out[1][i] = right[i];
+      } else {
+        const mid = (left[i] + right[i]) * 0.5, side = (left[i] - right[i]) * 0.5 * g;
+        r.out[0][i] = mid + side;
+        r.out[1][i] = mid - side;
+      }
     }
   }
 }
