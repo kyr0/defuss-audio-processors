@@ -1,15 +1,17 @@
-import { d as defineProcessor } from '../processor-CBgdGR8w.js';
+import { d as defineProcessor } from '../processor-C2qzJE7_.js';
 import '../offline-aYTj2ogD.js';
 import '../spec-Bbndk8nJ.js';
 import '../protocol-BsO-_d7a.js';
 import '../rings-DeOlI-Em.js';
 import '../curve-Dg1i1S5q.js';
-import '../rack-C3ZuSYDl.js';
+import '../rack-oS0k60lm.js';
 import '../voice-BN2GhCh6.js';
 
 const transientShaper = defineProcessor({
   name: "transient_shaper",
   wasm: new URL("../../wasm/effects/transient_shaper.wasm", import.meta.url),
+  // wasm/effects/transient_shaper.c: E - A and R - E (dB, capped at 24), at the end of each process call
+  telemetry: [{ name: "attackDifference", unit: "dB" }, { name: "sustainDifference", unit: "dB" }],
   params: [
     { name: "attack", default: 0, min: -1, max: 1 },
     { name: "sustain", default: 0, min: -1, max: 1 },

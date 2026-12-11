@@ -702,13 +702,14 @@ export class PreparedRack {
   }
 
   /** As telemetry, into `into`: each node's readings in plan order (telemetryOf), the larger of what `into` holds and
-   * the reading. */
+   * the reading, or their sum for a count (TelemetrySpec fold sum). */
   drainTelemetry(into: Float32Array): void {
     let k = 0;
     for (const r of this.running) {
-      const n = telemetryOf(r.node).length;
+      const specs = telemetryOf(r.node), n = specs.length;
       if (!n) continue;
-      for (let t = 0; t < n; t++, k++) into[k] = Math.max(into[k]!, r.engine!.telemetry[t]!);
+      // a count adds up across drains; a reading keeps its largest
+      for (let t = 0; t < n; t++, k++) into[k] = specs[t]!.fold === 'sum' ? into[k]! + r.engine!.telemetry[t]! : Math.max(into[k]!, r.engine!.telemetry[t]!);
       r.engine!.clearTelemetry();
     }
   }

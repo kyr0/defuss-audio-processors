@@ -10,6 +10,8 @@ import { defineProcessor } from '../processor.ts';
 export const transientShaper = defineProcessor({
   name: 'transient_shaper',
   wasm: new URL('../../wasm/effects/transient_shaper.wasm', import.meta.url),
+  // wasm/effects/transient_shaper.c: E - A and R - E (dB, capped at 24), at the end of each process call
+  telemetry: [{ name: 'attackDifference', unit: 'dB' }, { name: 'sustainDifference', unit: 'dB' }],
   params: [
     { name: 'attack', default: 0, min: -1, max: 1 },
     { name: 'sustain', default: 0, min: -1, max: 1 },

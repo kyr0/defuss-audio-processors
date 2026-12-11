@@ -1,15 +1,17 @@
-import { d as defineProcessor } from '../processor-CBgdGR8w.js';
+import { d as defineProcessor } from '../processor-C2qzJE7_.js';
 import '../offline-aYTj2ogD.js';
 import '../spec-Bbndk8nJ.js';
 import '../protocol-BsO-_d7a.js';
 import '../rings-DeOlI-Em.js';
 import '../curve-Dg1i1S5q.js';
-import '../rack-C3ZuSYDl.js';
+import '../rack-oS0k60lm.js';
 import '../voice-BN2GhCh6.js';
 
 const clipper = defineProcessor({
   name: "clipper",
   latency: (sampleRate, params) => clipperLatency(sampleRate, params),
+  // wasm/effects/clipper.c: input samples whose driven value leaves the curve's line, and the sample and true peaks
+  telemetry: [{ name: "clippedSamples", unit: "samples", fold: "sum" }, { name: "inputPeak", unit: "FS" }, { name: "outputPeak", unit: "FS" }, { name: "outputTruePeak", unit: "FS" }],
   wasm: new URL("../../wasm/effects/clipper.wasm", import.meta.url),
   params: [
     { name: "drive", default: 0, min: 0, max: 24, unit: "dB" },

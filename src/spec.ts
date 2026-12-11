@@ -19,11 +19,12 @@ export interface ParamSpec {
 export type ControlSpec = Pick<ProcessorSpec, 'name' | 'params'> & Partial<Pick<ProcessorSpec, 'capacity'>>;
 
 /** A reading a processor keeps about its own work (plans/01-existing-processors-20261210-bfd26955.md A3 telemetry):
- * the largest value since it was last read, kept by the core itself (wasm/abi.h dap_telemetry), never estimated from
- * the output; it starts at 0 after each read. */
+ * the largest value since it was last read (`fold` max, the default) or the sum (`fold` sum: a count of events), kept
+ * by the module itself (wasm/abi.h dap_telemetry), never estimated by a host; it starts at 0 after each read. */
 export interface TelemetrySpec {
   readonly name: string;
   readonly unit: string;
+  readonly fold?: 'max' | 'sum';
 }
 
 /** Static description of a processor module. */

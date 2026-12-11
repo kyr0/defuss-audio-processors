@@ -15,6 +15,8 @@ import { defineProcessor } from '../processor.ts';
 export const clipper = defineProcessor({
   name: 'clipper',
   latency: (sampleRate, params) => clipperLatency(sampleRate, params),
+  // wasm/effects/clipper.c: input samples whose driven value leaves the curve's line, and the sample and true peaks
+  telemetry: [{ name: 'clippedSamples', unit: 'samples', fold: 'sum' }, { name: 'inputPeak', unit: 'FS' }, { name: 'outputPeak', unit: 'FS' }, { name: 'outputTruePeak', unit: 'FS' }],
   wasm: new URL('../../wasm/effects/clipper.wasm', import.meta.url),
   params: [
     { name: 'drive', default: 0, min: 0, max: 24, unit: 'dB' },
