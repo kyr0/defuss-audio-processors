@@ -8,6 +8,20 @@
  * bind through this. */
 import { bindSteps, type SetParam } from './pads.tsx';
 
+/** The events a view keeps for its module to hear at start, in order, after the parameters: its data-sequence element's
+ * data-events (the volume shaper's custom shape, whose points are a sequence of index, x and y). A host replays them when
+ * it starts the module, live or offline, so what the view shows is what plays from the first sample. */
+export function sequenceOf(root: ParentNode): { param: string; value: number }[] {
+  const text = root.querySelector<HTMLElement>('[data-sequence]')?.dataset.events;
+  if (!text) return [];
+  try {
+    const events = JSON.parse(text) as unknown;
+    return Array.isArray(events) ? events.filter((e): e is { param: string; value: number } => typeof e?.param === 'string' && Number.isFinite(e?.value)) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Where a view's controls go. */
 export interface ModuleHost {
   /** A parameter's control changed. */

@@ -3,9 +3,10 @@
  * A2, src/ui/curve-editor.tsx), above two cycles of its gain rendered through the module (moved from site/catalog.ts and
  * site/processor-card.ts on 2026-12-09). Every completed edit becomes the module's custom shape (curveShape, then
  * customShape's events, in order, through the hidden inputs of data-sequence) and selects it; the gain preview then
- * plays the same events. The editor starts from the factory duck.
+ * plays the same events, and so does a host that starts the module (sequenceOf). The curve is a view option (data-option
+ * curve), so a saved patch keeps it and reopens it. The editor starts from the factory duck.
  * VERIFIED: tests/site/previews.test.ts checks the rendering; e2e/docs.ts runs its card and edits the curve. */
-import { curveShape, type Curve } from '../../curve.ts';
+import { checkCurve, curveShape, type Curve } from '../../curve.ts';
 import { customShape, volumeShaper } from '../../effects/volume_shaper.ts';
 import type { ViewContext } from '../bind.ts';
 import { RATE, shape } from '../charts.ts';
@@ -23,6 +24,7 @@ export const Figures = () => (
       <CurveEditor label="Custom shape" />
       <figcaption>The custom shape over one cycle: 1 is full volume, 0 the floor 1 - depth. An edit selects it</figcaption>
       <div hidden data-sequence>{SEQUENCE.map((name) => <input type="hidden" data-param={name} value="0" />)}</div>
+      <input type="hidden" data-option="curve" value="" />
     </figure>
     <figure class="dap-curve">
       <canvas class="dap-shape" data-shape aria-hidden="true"></canvas>
@@ -47,10 +49,25 @@ export const bind = (root: HTMLElement, set: SetParam, _view?: ViewContext) => {
     input.value = String(value);
     input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input'));
   };
-  const editor = root.querySelector<HTMLElement>('[data-curve-editor]');
-  if (editor) bindCurveEditor(editor, curve, (c) => {
+  const editor = root.querySelector<HTMLElement>('[data-curve-editor]'), sequence = root.querySelector<HTMLElement>('[data-sequence]');
+  const saved = root.querySelector<HTMLInputElement>('[data-option="curve"]');
+  /** Keeps `c` for a host's start and a saved patch. */
+  const keep = (c: Curve) => {
     curve = c;
+    if (sequence) sequence.dataset.events = JSON.stringify(events(c).map(({ param, value }) => ({ param, value })));
+    if (saved) saved.value = JSON.stringify(c);
+  };
+  const binding = editor ? bindCurveEditor(editor, curve, (c) => {
+    keep(c);
     for (const e of events(c)) put(e.param, e.value);
+  }) : null;
+  // a saved patch's curve, restored into the option when its window opens
+  saved?.addEventListener('dap-restore', () => {
+    try {
+      const c = checkCurve(JSON.parse(saved.value) as Curve);
+      binding?.set(c);
+      keep(c);
+    } catch { /* not a curve: the editor keeps its own */ }
   });
   return shape(root, async (p) => ({ lines: [await shaperCurve(volumeShaper, p, RATE, 1000, p.shape === 5 ? events(curve) : [])], lo: 0, hi: 1, names: ['gain'] }));
 };

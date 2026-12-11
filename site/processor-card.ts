@@ -18,7 +18,7 @@ import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
 import { series, spectrum } from 'defuss-audio-processors/ui/draw';
 import { affectedBands, crossoverBands } from './bands.ts';
-import { bindModuleView, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
+import { bindModuleView, sequenceOf, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
 import { VIEWS, type ViewFile } from 'defuss-audio-processors/ui/views';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
 import { db, hzNote, noteHz } from 'defuss-audio-processors/ui/units';
@@ -261,6 +261,8 @@ export class ProcessorCard extends Card {
     const voice = map && midiIn !== NO_MIDI ? new MidiVoice(map, params) : null, start = { ...params };
     if (voice) for (const e of voice.silence()) start[e.param] = e.value;
     const live = await processor.live(ctx, { channels: 2, params: start, capacity: this.capacity(), input: rings ?? undefined, frames: 16384, sample });
+    // what the view keeps for the start (the volume shaper's custom shape), after the parameters
+    for (const e of sequenceOf(this.el)) live.control.set(e.param, e.value);
     const from = { get frames() { return bridge?.frames ?? 0; } };
     meter(g, live);
     this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
@@ -511,7 +513,7 @@ export class ProcessorCard extends Card {
       sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
       events: OSCILLATORS.has(spec.name) ? (this.el.querySelector<HTMLInputElement>('[data-auto]')?.checked !== false
         ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : [])
-        : kind === 'value' ? valueSteps(this.params().value!, seconds) : pattern(spec.name, seconds), sample, tail,
+        : kind === 'value' ? valueSteps(this.params().value!, seconds) : [...sequenceOf(this.el).map((e) => ({ frame: 0, ...e })), ...pattern(spec.name, seconds)], sample, tail,
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
     g.rendered = { ms, frames: out[0]!.length };

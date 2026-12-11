@@ -9,7 +9,7 @@
  * VERIFIED: e2e/docs.ts opens the hero patch's reverb window with a double click and finds its knobs and no input
  * picker, and the equalizer's with its measured response and band tabs. */
 import { df$ } from 'defuss-query';
-import { bindModuleView, type ModuleViewBinding } from '../bind.ts';
+import { bindModuleView, sequenceOf, type ModuleViewBinding } from '../bind.ts';
 import { ModuleView } from '../module-view.tsx';
 import { VIEWS, type ViewFile } from '../views.ts';
 import type { NodeView } from './engine.ts';
@@ -162,6 +162,8 @@ export class PatchWindows {
       if (input instanceof HTMLInputElement && input.type === 'checkbox') input.checked = value === '1';
       else if (knob) shadcnKnob()?.value(knob, Number(value));
       else input.value = value;
+      // a view that keeps more than a value in an option (the volume shaper's curve) reads it back now
+      input.dispatchEvent(new Event('dap-restore'));
     }
     for (const key of ['power', 'match'] as const) {
       const box = el.querySelector<HTMLInputElement>(`[data-${key}]`);
@@ -171,7 +173,7 @@ export class PatchWindows {
     if (recorder) this.o.icons?.();
     const capacity = () => { const input = el.querySelector<HTMLInputElement>('[data-capacity] input'); return input && Number(input.value) > 0 ? Number(input.value) : undefined; };
     return {
-      el, binding, window, params: () => binding.params(), capacity,
+      el, binding, window, params: () => binding.params(), capacity, sequence: () => sequenceOf(el),
       ...(file.reading ? { reading: (values: readonly number[]) => file.reading!(el, values) } : {}),
       ...(file.live ? { live: file.live } : {}),
       ...(recorder ? { recorder } : {}),

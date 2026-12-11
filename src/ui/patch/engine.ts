@@ -35,6 +35,8 @@ export interface NodeView {
   el: HTMLElement;
   params(): Record<string, number>;
   capacity(): number | undefined;
+  /** Events the module hears at start after its parameters, in order (bind.ts sequenceOf). */
+  sequence?(): readonly { param: string; value: number }[];
   /** A meter's newest readings on its figures (its view file's `reading`). */
   reading?(values: readonly number[]): void;
   /** A tool's live analysis (its view file's `live`). */
@@ -325,6 +327,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   const rings = generator ? [] : audioRings(channels, 16384);
   const sample = spec.name === 'sample_source' ? await host.sample?.() : undefined;
   const live = await processor.live(ctx, { channels: 2, params: start, capacity: view.capacity(), input: rings, frames: 16384, sample });
+  for (const e of view.sequence?.() ?? []) live.control.set(e.param, e.value);
   host.started?.(live);
   const params = paramInputs(ctx, processor, live), notes = liveVoice(ctx, live, voice, voice !== null && midi);
   let bridge: Bridge | null = null;
