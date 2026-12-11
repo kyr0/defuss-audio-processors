@@ -396,6 +396,10 @@ try {
   const drawn = (selector: string) => page.waitForFunction((s) => !!document.querySelector(s)?.getAttribute('d'), selector, { timeout: 10_000 }).then(() => true, () => false);
   const knob = (card: string, name: string) => page.inputValue(`${card} [data-param="${name}"]`).then(Number);
   await viewCheck('effects/clipper', 'the clipper draws its transfer curve', async (card) => [await drawn(`${card} .dap-transfer-curve`), 'curve']);
+  await viewCheck('effects/multiband_compressor', 'each band\'s caption gives its attack and release in ms (plans/01 A5)', async (card) => {
+    const text = await page.textContent(`${card} figure [data-times-text]`);
+    return [text === 'attack 2.8 ms, release 40 ms', String(text)];
+  });
   await viewCheck('effects/multiband_compressor', 'each compressor band draws its whole static curve', async () => {
     const all = await Promise.all(['low', 'band', 'high'].map((b) => drawn(`#env-effects-multiband_compressor-${b} .dap-response`)));
     return [all.every(Boolean), String(all)];

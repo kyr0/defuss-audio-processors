@@ -102,6 +102,40 @@ function splitBands(id, from, [low, high], into) {
   };
 }
 
+const DYNAMIC_EQ = "effects/dynamic_eq";
+const SIBILANCE = {
+  /** Lower voices: the band from 4.5 kHz. */
+  low: { type: 2, frequency: 4500, q: 0.7, threshold: -30, ratio: 6, range: -10, attack: 1e-3, release: 0.06, detectorFrequency: 5500, detectorQ: 2, mode: 0 },
+  /** Higher voices: from 6.5 kHz. */
+  high: { type: 2, frequency: 6500, q: 0.7, threshold: -30, ratio: 6, range: -10, attack: 1e-3, release: 0.06, detectorFrequency: 7500, detectorQ: 2, mode: 0 },
+  /** The whole voice down while an ess sounds (wideband), for esses that a band cut would leave lisping. */
+  wideband: { type: 0, frequency: 7e3, q: 1, threshold: -30, ratio: 4, range: -8, attack: 1e-3, release: 0.06, detectorFrequency: 7e3, detectorQ: 2, mode: 1 }
+};
+function dynamicEqRack(bands, o = {}) {
+  if (bands.length < 1 || bands.length > 4) throw new RangeError("dynamicEqRack: 1 to 4 bands");
+  const ids = bands.map((_, k) => `band${k + 1}`);
+  const nodes = bands.map((params, k) => ({ id: ids[k], kind: "processor", processor: DYNAMIC_EQ, params }));
+  const chain = ids.map((id, k) => ({ from: k ? ids[k - 1] : "input", to: id }));
+  const last = ids[ids.length - 1];
+  if (!o.delta) return { nodes, audio: [...chain, { from: last, to: "output" }] };
+  return { nodes: [...nodes, { id: "invert", kind: "gain", gain: -1, glide: 0 }], audio: [...chain, { from: last, to: "invert" }, { from: "invert", to: "output" }, { from: "input", to: "output" }] };
+}
+async function learnThreshold(dynamicEq, band, input, sampleRate, o = {}) {
+  const share = o.share ?? 0.5, margin = o.margin ?? 6;
+  if (!(share > 0 && share < 1)) throw new RangeError("learnThreshold: a share between 0 and 1");
+  const [l, r] = await dynamicEq.render({ sampleRate, input: [...input], params: { ...band, listen: 1 } });
+  const frame = Math.max(1, Math.round(0.01 * sampleRate)), levels = [];
+  for (let at = 0; at + frame <= l.length; at += frame) {
+    let peak = 0;
+    for (let i = at; i < at + frame; i++) peak = Math.max(peak, Math.abs(l[i]), Math.abs((r ?? l)[i]));
+    levels.push(20 * Math.log10(Math.max(peak, 1e-6)));
+  }
+  if (!levels.length) throw new RangeError("learnThreshold: at least 10 ms of input");
+  levels.sort((a, b) => a - b);
+  const usual = levels[Math.min(levels.length - 1, Math.floor((1 - share) * levels.length))];
+  return Math.min(0, Math.max(-60, usual + margin));
+}
+
 const SHAPER_PROCESSORS = [CROSSOVER, "modulators/envelope_follower"];
 const unit = { min: 0, max: 1, scale: { kind: "linear" } };
 const fail = (why) => {
@@ -223,4 +257,4 @@ async function writeWav(path, sampleRate, channels) {
   await fs("writeWav").writeFile(path, encodeWav(sampleRate, channels));
 }
 
-export { CROSSOVER, SHAPER_PROCESSORS, acidMovement, decodeWav, encodeWav, filterMovementRack, randomHold, readWav, smoothRandom, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };
+export { CROSSOVER, DYNAMIC_EQ, SHAPER_PROCESSORS, SIBILANCE, acidMovement, decodeWav, dynamicEqRack, encodeWav, filterMovementRack, learnThreshold, randomHold, readWav, smoothRandom, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };

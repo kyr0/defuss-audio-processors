@@ -45,5 +45,29 @@ const multibandCompressor = defineProcessor({
   ]
 });
 const { spec, load, render, live } = multibandCompressor;
+const MULTIBAND_UNITY = {
+  lowUpperRatio: 0,
+  bandUpperRatio: 0,
+  highUpperRatio: 0,
+  lowLowerRatio: 0,
+  bandLowerRatio: 0,
+  highLowerRatio: 0,
+  lowGain: 0,
+  bandGain: 0,
+  highGain: 0,
+  mix: 1,
+  enabledBands: 0,
+  lowCrossover: 120,
+  highCrossover: 2500
+};
+function multibandCrossovers(params) {
+  const low = params.lowCrossover ?? 120, high = Math.max(params.highCrossover ?? 2500, 2 * low), layout = Math.round(params.enabledBands ?? 0);
+  return { low: layout === 0 || layout === 1 ? low : null, high: layout === 0 || layout === 2 ? high : null };
+}
+function multibandTimes(params, sampleRate = 48e3) {
+  const least = 5e3 / sampleRate, time = (base, knob) => Math.max(least, base * Math.exp(8 * knob - 4));
+  const a = params.attack ?? 0.5, r = params.release ?? 0.5;
+  return { attackMs: [time(2.8, a), time(1.4, a), time(0.7, a)], releaseMs: [time(40, r), time(28, r), time(15, r)] };
+}
 
-export { live, load, multibandCompressor, render, spec };
+export { MULTIBAND_UNITY, live, load, multibandCompressor, multibandCrossovers, multibandTimes, render, spec };

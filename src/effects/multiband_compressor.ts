@@ -40,3 +40,28 @@ export const multibandCompressor = defineProcessor({
   ],
 });
 export const { spec, load, render, live } = multibandCompressor;
+
+/** A mastering starting point that leaves every band alone (plans/01 A5: "a separate unity mastering preset"): every
+ * ratio 0 (a level past a threshold stays where it is), every band gain 0 dB, mix 1, Vital's 120 and 2500 Hz
+ * crossovers. The output is then the crossovers' recombination, the two crossovers' allpasses in cascade (the low
+ * band passes the upper crossover too, c/effects/compressor.h). Raise a ratio or a gain from here. */
+export const MULTIBAND_UNITY: Readonly<Record<string, number>> = {
+  lowUpperRatio: 0, bandUpperRatio: 0, highUpperRatio: 0, lowLowerRatio: 0, bandLowerRatio: 0, highLowerRatio: 0,
+  lowGain: 0, bandGain: 0, highGain: 0, mix: 1, enabledBands: 0, lowCrossover: 120, highCrossover: 2500,
+};
+
+/** The crossovers the module applies (Hz) at `params`: the high one is max(highCrossover, 2 lowCrossover), so the
+ * band spans at least an octave; a layout without a split leaves it out (null). */
+export function multibandCrossovers(params: Readonly<Record<string, number>>): { low: number | null; high: number | null } {
+  const low = params.lowCrossover ?? 120, high = Math.max(params.highCrossover ?? 2500, 2 * low), layout = Math.round(params.enabledBands ?? 0);
+  return { low: layout === 0 || layout === 1 ? low : null, high: layout === 0 || layout === 2 ? high : null };
+}
+
+/** Each band's attack and release in milliseconds at `params` (plans/01 A5: "show time in ms alongside original
+ * dimensionless controls"): Vital's base times (attack 2.8, 1.4 and 0.7 ms, release 40, 28 and 15 ms for low, band
+ * and high) scaled by e^(8 knob - 4), at least 5 samples at `sampleRate` (c/effects/compressor.h). */
+export function multibandTimes(params: Readonly<Record<string, number>>, sampleRate = 48000): { attackMs: [number, number, number]; releaseMs: [number, number, number] } {
+  const least = 5000 / sampleRate, time = (base: number, knob: number) => Math.max(least, base * Math.exp(8 * knob - 4));
+  const a = params.attack ?? 0.5, r = params.release ?? 0.5;
+  return { attackMs: [time(2.8, a), time(1.4, a), time(0.7, a)], releaseMs: [time(40, r), time(28, r), time(15, r)] };
+}

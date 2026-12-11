@@ -1,10 +1,11 @@
 /** @jsxImportSource defuss */
 /** The multiband compressor's view (moved from site/catalog.ts and site/processor-card.ts on 2026-12-09): each band's
  * whole static curve (curves.ts, the lower threshold and ratio included) under the chart's handles for its upper
- * threshold and ratio, captions with the bands' ranges from the crossovers, and the level change the host measures.
+ * threshold and ratio, captions with the bands' ranges from the crossovers applied and their attack and release in ms
+ * (multibandCrossovers, multibandTimes), and the level change the host measures.
  * Why the band's own curve drawn under the chart: the chart's curve has one threshold and cannot show the lower one.
  * VERIFIED: tests/effects/multiband_compressor.test.ts checks curves.ts against the module within 0.002 dB. */
-import { multibandCompressor } from '../../effects/multiband_compressor.ts';
+import { multibandCompressor, multibandCrossovers, multibandTimes } from '../../effects/multiband_compressor.ts';
 import { chart, onDrag } from '../charts.ts';
 import { compressorCurve } from '../curves.ts';
 import type { SetParam } from '../pads.tsx';
@@ -23,7 +24,7 @@ export const Figures = ({ id }: { id: string }) => (
         <div class="envelope" id={`env-${id}-${b}`} data-kind="dynamics" data-size="sm" data-range="60" aria-label={`${title} band, upper threshold and ratio`}>
           <script type="application/json" class="envelope-source">{JSON.stringify(START)}</script>
         </div>
-        <figcaption><b>{title} band</b> (<span data-range-text>{range}</span>): output level against input level, the lower threshold and ratio included; drag the upper threshold and ratio, the gain lifts the curve</figcaption>
+        <figcaption><b>{title} band</b> (<span data-range-text>{range}</span>; <span data-times-text>attack and release</span>): output level against input level, the lower threshold and ratio included; drag the upper threshold and ratio, the gain lifts the curve</figcaption>
       </figure>
     ))}
     <LevelChange />
@@ -47,12 +48,14 @@ export function bind(root: HTMLElement, set: SetParam) {
       const s = { up: p[`${b}UpperThreshold`]!, rUp: r, low: p[`${b}LowerThreshold`]!, rLow: p[`${b}LowerRatio`]!, gain: p[`${b}Gain`]! };
       if (el) drawLevels(el, (L) => compressorCurve(L, s));
     }
-    // the high crossover applied is at least an octave above the low one
-    const low = p.lowCrossover ?? 120, high = Math.max(p.highCrossover ?? 2500, 2 * low);
-    const ranges: Record<string, string> = { low: `below ${hz(low)}`, band: `${hz(low)} to ${hz(high)}`, high: `above ${hz(high)}` };
-    for (const [b, text] of Object.entries(ranges)) {
-      const range = charts[b]?.closest('figure')?.querySelector('[data-range-text]');
-      if (range) range.textContent = text;
-    }
+    // the crossovers applied (the high one at least an octave above the low one) and each band's times in ms
+    const { low, high } = multibandCrossovers({ ...p, enabledBands: 0 }), times = multibandTimes(p);
+    const ranges: Record<string, string> = { low: `below ${hz(low!)}`, band: `${hz(low!)} to ${hz(high!)}`, high: `above ${hz(high!)}` };
+    const ms = (v: number) => (v >= 100 ? `${Math.round(v)}` : `${+v.toPrecision(2)}`);
+    BANDS.forEach(([b], k) => {
+      const figure = charts[b]?.closest('figure'), range = figure?.querySelector('[data-range-text]'), time = figure?.querySelector('[data-times-text]');
+      if (range) range.textContent = ranges[b]!;
+      if (time) time.textContent = `attack ${ms(times.attackMs[k]!)} ms, release ${ms(times.releaseMs[k]!)} ms`;
+    });
   };
 }

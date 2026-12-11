@@ -18,8 +18,9 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { measureResponse, rackOf, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { dynamicEqRack, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
 import { parametricEq } from 'defuss-audio-processors/effects/parametric_eq';
+import { dynamicEq } from 'defuss-audio-processors/effects/dynamic_eq';
 import { linkwitzRileyFilter } from 'defuss-audio-processors/filters/linkwitz_riley_filter';
 import { envelopeFollower } from 'defuss-audio-processors/modulators/envelope_follower';
 import { ladderFilter } from 'defuss-audio-processors/filters/ladder_filter';
@@ -326,6 +327,15 @@ report.shapers = shapers;
 const bell = await measureResponse(parametricEq, { b1Type: 1, b1Frequency: 1000, b1Gain: 6, b1Q: 1 }, { sampleRate, frequencies: [1000, 50] });
 if (!(Math.abs(bell.gainDb[0] - 6) < 0.05 && Math.abs(bell.gainDb[1]) < 0.05)) throw new Error(`measureResponse: ${[...bell.gainDb]}`);
 report.response = { centerDb: bell.gainDb[0], farDb: bell.gainDb[1] };
+
+// De-essing (plans/01 A5): a threshold learned from the e2e file through the high sibilance band's detector, and the
+// band's delta, which with the processed output adds back up to the input.
+const deessBand = { ...SIBILANCE.high, threshold: await learnThreshold(dynamicEq, SIBILANCE.high, channels, sampleRate) };
+const deessed = await renderRack(dynamicEqRack([deessBand]), { sampleRate, processors: { 'effects/dynamic_eq': dynamicEq }, input: channels });
+const removed = await renderRack(dynamicEqRack([deessBand], { delta: true }), { sampleRate, processors: { 'effects/dynamic_eq': dynamicEq }, input: channels });
+const deltaError = channels[0].reduce((m, v, i) => Math.max(m, Math.abs(deessed[0][i] + removed[0][i] - v)), 0);
+if (!(deessBand.threshold >= -60 && deessBand.threshold <= 0 && deltaError < 1e-6)) throw new Error(`de-essing: threshold ${deessBand.threshold}, delta error ${deltaError}`);
+report.deess = { threshold: deessBand.threshold, deltaError };
 
 // A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
 // it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.
