@@ -17,6 +17,7 @@ import { graphInput, graphOutput, type Bridge, type Live } from '../../live.ts';
 import { MidiTransformer } from '../../midi/transform.ts';
 import { MidiVoice, VOICES } from '../../midi/voice.ts';
 import { modulated } from '../../modulation.ts';
+import { announcePlay, announceStop } from '../bind.ts';
 import type { Recording } from '../../engine.ts';
 import type { Processor } from '../../processor.ts';
 import type { ControlSpec } from '../../spec.ts';
@@ -329,9 +330,11 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   const live = await processor.live(ctx, { channels: 2, params: start, capacity: view.capacity(), input: rings, frames: 16384, sample });
   for (const e of view.sequence?.() ?? []) live.control.set(e.param, e.value);
   host.started?.(live);
+  // the view hears that its module plays (a curve editor's cursor), from the context time of its first frame
+  announcePlay(view.el, { context: ctx, start: ctx.currentTime });
   const params = paramInputs(ctx, processor, live), notes = liveVoice(ctx, live, voice, voice !== null && midi);
   let bridge: Bridge | null = null;
-  const closeAll: (() => void)[] = [() => live.close(), () => bridge?.close()];
+  const closeAll: (() => void)[] = [() => live.close(), () => bridge?.close(), () => announceStop(view.el)];
   try {
     if (control) {
       // a control signal: the module's first output channel

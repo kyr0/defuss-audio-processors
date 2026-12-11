@@ -11,6 +11,7 @@
  * LFO's. */
 import { checkCurve, curveShape, type Curve } from '../curve.ts';
 import type { ParamEvent } from '../spec.ts';
+import type { InputDetail, PlayDetail, ViewContext } from './bind.ts';
 import { bindCurveEditor, CurveEditor } from './curve-editor.tsx';
 import type { SetParam } from './pads.tsx';
 
@@ -28,10 +29,38 @@ export const CustomShape = ({ label, caption }: { label: string; caption: string
 
 type CustomShapeEvents = (points: readonly { x: number; y: number; power?: number }[], frame?: number, smooth?: boolean) => ParamEvent[];
 
+/** Where the module is in its curve: for the playback cursor and the input's ghost. */
+export interface ShapeTiming {
+  /** The curve's phase `seconds` after the module's first frame at parameters `p`, or null where the phase does not
+   * run on its own (an envelope mode waiting for its gate). */
+  phase(seconds: number, p: Record<string, number>): number | null;
+  /** Fold the module's input over the cycle into the ghost (an effect whose input the curve shapes). */
+  ghost?: boolean;
+}
+
+/** An input's peak level by the phase the module is at on each of its first `seconds`, in `bins` bins over one cycle,
+ * scaled so the loudest is 1: where in the cycle the input's hits land (a kick on every beat under a duck). Null when
+ * the phase does not run on its own. */
+export function foldInput({ channels, sampleRate }: InputDetail, phase: (seconds: number) => number | null, bins = 128, seconds = 8): Float32Array | null {
+  const out = new Float32Array(bins), n = Math.min(channels[0]?.length ?? 0, Math.round(seconds * sampleRate));
+  let top = 0;
+  for (let i = 0; i < n; i++) {
+    const x = phase(i / sampleRate);
+    if (x === null) return null;
+    let level = 0;
+    for (const c of channels) level = Math.max(level, Math.abs(c[i]!));
+    const k = Math.min(bins - 1, Math.floor((x - Math.floor(x)) * bins));
+    if (level > out[k]!) out[k] = level;
+    if (level > top) top = level;
+  }
+  if (top > 0) for (let k = 0; k < bins; k++) out[k] = out[k]! / top;
+  return out;
+}
+
 /** Binds the `CustomShape` in `root`, starting from `start`; `customShape` is the module's own. Returns the events of
  * the curve as it is now, for a preview. */
-export function bindCustomShape(root: HTMLElement, set: SetParam, customShape: CustomShapeEvents, start: Curve): () => ParamEvent[] {
-  let curve = start;
+export function bindCustomShape(root: HTMLElement, set: SetParam, customShape: CustomShapeEvents, start: Curve, view?: ViewContext, timing?: ShapeTiming): () => ParamEvent[] {
+  let curve = start, refold = () => {};
   const events = (c: Curve) => {
     const { points, smooth } = curveShape(c);
     return customShape(points, 0, smooth);
@@ -64,5 +93,27 @@ export function bindCustomShape(root: HTMLElement, set: SetParam, customShape: C
       keep(c);
     } catch { /* not a curve: the editor keeps its own */ }
   });
-  return () => events(curve);
+  if (binding && timing && view) {
+    // the playback cursor: the phase at the context's time since the module's first frame, every animation frame
+    let playing: PlayDetail | null = null, frame = 0;
+    const tick = () => {
+      if (!playing) return;
+      binding.cursor(timing.phase(playing.context.currentTime - playing.start, view.params()));
+      frame = globalThis.requestAnimationFrame?.(tick) ?? 0;
+    };
+    root.addEventListener('dap-play', (e) => { playing = (e as CustomEvent<PlayDetail>).detail; tick(); });
+    root.addEventListener('dap-stop', () => { playing = null; globalThis.cancelAnimationFrame?.(frame); binding.cursor(null); });
+    // the ghost: the input's peak level by phase over its first seconds, folded again when the timing changes
+    let input: InputDetail | null = null, folded = '';
+    const fold = () => {
+      if (!input || !timing.ghost) return;
+      const p = view.params(), key = JSON.stringify(p);
+      if (key === folded) return;
+      folded = key;
+      binding.ghost(foldInput(input, (seconds) => timing.phase(seconds, p)));
+    };
+    root.addEventListener('dap-input', (e) => { input = (e as CustomEvent<InputDetail>).detail; folded = ''; fold(); });
+    refold = fold;
+  }
+  return () => { refold(); return events(curve); };
 }

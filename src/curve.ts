@@ -191,15 +191,22 @@ export function evaluateCurve(curve: Curve, phase: number): number {
  * the segment bends.
  * Throws for a bipolar curve, or when the pieces would pass 100 points. */
 export function curveShape(curve: Curve, maxError = 1e-3): { points: { x: number; y: number; power: number }[]; smooth: boolean } {
-  if (curve.domain !== 'unipolar') throw new RangeError('curveShape: the modules play unipolar curves');
+  return powerPoints(curve, maxError, 100, 20, true, 'curveShape');
+}
+
+/** The power points of `curve` (curveShape's rules): at most `limit` points, bends within `maxPower` (a steeper power
+ * segment is cut into pieces like a cubic), smoothing allowed only when `smoothing`. */
+function powerPoints(curve: Curve, maxError: number, limit: number, maxPower: number, smoothing: boolean, name: string): { points: { x: number; y: number; power: number }[]; smooth: boolean } {
+  if (curve.domain !== 'unipolar') throw new RangeError(`${name}: the modules play unipolar curves`);
   const { points } = curve, n = points.length;
-  const smooth = points.some((p) => p.segment === 'power' && p.smooth) && points.every((p) => p.segment === 'hold' || p.segment === 'cubic' || (p.segment === 'power' && p.smooth));
+  const smooth = smoothing && points.some((p) => p.segment === 'power' && p.smooth) && points.every((p) => p.segment === 'hold' || p.segment === 'cubic' || (p.segment === 'power' && p.smooth));
   const ease = (t: number) => (smooth ? (1 - Math.cos(Math.PI * t)) / 2 : t);
   const main: { x: number; y: number; power: number }[] = [], wrap: typeof main = [];
   const put = (x: number, y: number, power: number) => (x >= 1 && n > 0 ? wrap : main).push({ x: x >= 1 ? x - 1 : x, y, power });
+  const full = () => new RangeError(`${name}: the curve needs more than ${limit} points at this error`);
   for (let i = 0; i < n; i++) {
     const a = points[i]!, x0 = a.x, x1 = endX(points, i), b = endPoint(points, i);
-    if (x1 === x0 || a.segment === 'line' || (a.segment === 'power' && !!a.smooth === smooth)) {
+    if (x1 === x0 || a.segment === 'line' || (a.segment === 'power' && !!a.smooth === smooth && Math.abs(a.power ?? 0) <= maxPower)) {
       put(x0, a.y, a.segment === 'power' ? a.power ?? 0 : 0);
       continue;
     }
@@ -219,12 +226,53 @@ export function curveShape(curve: Curve, maxError = 1e-3): { points: { x: number
       split((xa + xb) / 2, xb, depth + 1);
     };
     split(x0, x1, 0);
-    if (main.length + wrap.length + starts.length > 100) throw new RangeError('curveShape: the curve needs more than 100 points at this error');
+    if (main.length + wrap.length + starts.length > limit) throw full();
     for (const x of starts) put(x, value(x), 0);
   }
   const out = [...wrap, ...main];
-  if (out.length > 100) throw new RangeError('curveShape: the curve needs more than 100 points at this error');
+  if (out.length > limit) throw full();
   return { points: out.map((p) => ({ x: Math.min(1, Math.max(0, p.x)), y: p.y, power: p.power })), smooth };
+}
+
+/** parameter_producer's envelope (plans/01 A2: "preserve 16-point curve/arp, migrate editor via a lossless adapter"):
+ * its points (a time in beats, a value in [0, 1], a curve in [-1, 1] for the segment that leaves it) over a loop of
+ * `loop` beats. */
+export interface Envelope {
+  loop: number;
+  points: { time: number; value: number; curve?: number }[];
+}
+
+/** The envelope as a Curve, without loss: a point at time t sits at phase t / loop (in order, as the module places a
+ * point set before its predecessor on it, and at most at the loop's end), and its segment is a power segment of bend
+ * -8 curve, since the module's segment shape (1 - e^(-8 c u)) / (1 - e^(-8 c)) is the power flavor's
+ * expm1(p u) / expm1(p) at p = -8 c; the rate is the loop in beats. envelopeOf gives the points back exactly, except
+ * a point between two others on one time, which the module never plays and the curve leaves out. Two differences in
+ * sound, both below 0.0013 of a segment's change: the curve draws a bend under 0.01 straight where the module bends
+ * from 1e-4, and it evaluates in double where the module rounds to float.
+ * VERIFIED: tests/curve.test.ts renders parameter_producer against evaluateCurve of the converted curve. */
+export function envelopeCurve({ loop, points }: Envelope): Curve {
+  if (!(loop > 0) || points.length < 1 || points.length > 16) throw new RangeError('envelopeCurve: a loop above 0 and 1 to 16 points');
+  const at: number[] = [];
+  points.forEach((p, i) => at.push(Math.min(Math.max(p.time, i ? at[i - 1]! : p.time), loop)));
+  return checkCurve({
+    format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: loop },
+    points: points.flatMap((p, i) => {
+      // a point between two others on its time is never heard (both its segments have no length): a Curve holds two
+      if (i > 0 && i + 1 < points.length && at[i - 1] === at[i] && at[i + 1] === at[i]) return [];
+      const c = p.curve ?? 0;
+      return [{ id: `p${i + 1}`, x: at[i]! / loop, y: p.value, segment: 'power' as const, power: c === 0 ? 0 : -8 * c }];
+    }),
+  });
+}
+
+/** A unipolar curve in beats as parameter_producer's envelope: envelopeCurve's mapping the other way, exact for power
+ * segments without smoothing and with bends within 8, lines and holds (a hold as a step: two points at one time);
+ * other segments are cut into straight pieces within `maxError` (curveShape's rule). Throws past 16 points, for a
+ * bipolar curve and for a rate in Hz. */
+export function envelopeOf(curve: Curve, maxError = 1e-3): Envelope {
+  if (!('beats' in curve.rate)) throw new RangeError('envelopeOf: the envelope runs in beats');
+  const loop = curve.rate.beats, { points } = powerPoints(curve, maxError, 16, 8, false, 'envelopeOf');
+  return { loop, points: points.map((p) => ({ time: p.x * loop, value: p.y, curve: p.power === 0 ? 0 : -p.power / 8 })) };
 }
 
 /** A curve baked for playback: pieces of phase [start, start + length), each a table of evenly spaced values. */

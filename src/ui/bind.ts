@@ -22,6 +22,17 @@ export function sequenceOf(root: ParentNode): { param: string; value: number }[]
   }
 }
 
+/** What a host tells a view about playback, as DOM events on the view's root (the volume shaper's and the LFO's curve
+ * editors draw a playback cursor and an input's ghost from them): `dap-play` when its module starts playing, with the
+ * audio context and the context time of the module's first frame; `dap-stop` when it stops; `dap-input` with the input
+ * the module hears from its first frame. Events rather than a ViewContext method, because the hosts (a card, a patch
+ * window) hold the view's root and not its binding's internals, and a view that ignores them costs nothing. */
+export interface PlayDetail { context: { readonly currentTime: number }; start: number }
+export interface InputDetail { channels: readonly Float32Array[]; sampleRate: number }
+export const announcePlay = (root: Element, detail: PlayDetail) => root.dispatchEvent(new CustomEvent('dap-play', { detail }));
+export const announceStop = (root: Element) => root.dispatchEvent(new CustomEvent('dap-stop'));
+export const announceInput = (root: Element, detail: InputDetail) => root.dispatchEvent(new CustomEvent('dap-input', { detail }));
+
 /** Where a view's controls go. */
 export interface ModuleHost {
   /** A parameter's control changed. */

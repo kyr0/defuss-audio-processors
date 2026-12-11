@@ -452,6 +452,19 @@ try {
     const undone = await field(2, 'y');
     return [Math.abs(raised - y1 - 0.05) < 1e-6 && custom === 5 && dragged < y2 - 0.15 && undone === y2, JSON.stringify({ y1, raised, custom, y2, dragged, undone })];
   });
+  // While the card plays live, the curve editor's cursor follows the cycle and its input's level shows behind the curve;
+  // stopping removes the cursor (plans/01 A2, Editor).
+  if (!only || only.includes('effects/volume_shaper')) {
+    await exercise('effects/volume_shaper', 'live');
+    const graph = '#effects-volume_shaper [data-curve-graph]', at = () => page.getAttribute(graph, 'data-cursor');
+    const first = await at();
+    await page.waitForTimeout(250);
+    const second = await at(), ghost = await page.getAttribute(graph, 'data-ghost');
+    await stopAll();
+    const stopped = await at();
+    checks.push(expect('the volume shaper\'s curve editor follows live playback with a cursor, shows its input\'s ghost, and drops the cursor on stop',
+      first !== null && second !== null && first !== second && ghost === '128' && stopped === null, JSON.stringify({ first, second, ghost, stopped })));
+  }
   await viewCheck('modulators/synth_lfo', 'the LFO\'s curve editor selects its custom shape on an edit', async (card) => {
     await page.focus(`${card} [data-curve-graph]`);
     await page.keyboard.press(']');

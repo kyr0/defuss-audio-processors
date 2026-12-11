@@ -8,6 +8,8 @@
  * selected point (Shift: finer), [ and ] select the previous and next point, Delete removes it, Ctrl or Cmd with Z
  * undoes and with Shift+Z or Y redoes, with C and V copies and pastes the curve as JSON. Every completed gesture is one
  * step of the history and one `onChange`, so the module hears whole curves, not the frames of a drag.
+ * A host can draw a playback cursor (`cursor`) and a dashed ghost of an input's level by phase behind the curve
+ * (`ghost`); a button hides the graph, the toolbar and the list, so the module's knobs below stay in reach.
  * Why a canvas with a list beside it rather than SVG handles alone: a curve has up to 256 points and a cubic's handles,
  * which a canvas redraws cheaply while dragging, and the list gives every value to a screen reader and a keyboard.
  * VERIFIED: e2e/docs.ts moves a point of the volume shaper's curve with the keyboard and the pointer, and undoes it. */
@@ -23,6 +25,8 @@ export function CurveEditor({ label }: { label: string }) {
   const action = (name: string, text: string) => <button class="btn" data-variant="outline" data-size="sm" type="button" data-curve-action={name}>{text}</button>;
   return (
     <div class="dap-curve-editor" data-curve-editor>
+      <button class="btn" data-variant="ghost" data-size="sm" type="button" aria-expanded="true" data-curve-collapse>Hide the graph</button>
+      <div class="dap-curve-body" data-curve-body>
       <div class="dap-curve-tools" role="toolbar" aria-label={`${label}: edits`}>
         {action('undo', 'Undo')}{action('redo', 'Redo')}{action('reverse', 'Reverse')}{action('invert', 'Invert')}
         {action('duplicate', 'Duplicate')}{action('normalize', 'Normalize')}
@@ -34,6 +38,7 @@ export function CurveEditor({ label }: { label: string }) {
         <thead><tr><th scope="col">x</th><th scope="col">y</th><th scope="col">Segment</th><th scope="col">Bend</th></tr></thead>
         <tbody></tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -43,6 +48,11 @@ export interface CurveEditorBinding {
   curve(): Curve;
   /** Replaces the curve (not a step of the history, no `onChange`): a host's own load. */
   set(curve: Curve): void;
+  /** Draws the playback cursor at phase `x` (null: none); the graph's data-cursor holds it. */
+  cursor(x: number | null): void;
+  /** Draws a ghost behind the curve, `values` in [0, 1] spread over one cycle (an input's level by phase; null: none),
+   * dashed, so it never reads as the curve; the graph's data-ghost holds its length. */
+  ghost(values: Float32Array | null): void;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -54,6 +64,7 @@ export function bindCurveEditor(root: HTMLElement, curve: Curve, onChange: (curv
   const gridSelect = root.querySelector<HTMLSelectElement>('[data-curve-grid]')!;
   let history = new CurveHistory(checkCurve(curve));
   let live = history.current, selected = live.points[0]?.id ?? '';
+  let cursorAt: number | null = null, ghostValues: Float32Array | null = null;
   const low = () => (live.domain === 'bipolar' ? -1 : 0);
   const grid = () => Number(gridSelect.value) || 0;
   const box = () => canvas.getBoundingClientRect();
@@ -70,9 +81,10 @@ export function bindCurveEditor(root: HTMLElement, curve: Curve, onChange: (curv
   };
 
   const draw = () => {
-    const r = box(), dpr = globalThis.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.round(r.width * dpr));
-    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    const r = box(), dpr = globalThis.devicePixelRatio || 1, w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    // a canvas resized clears and reallocates: only when its box changed, since the cursor redraws every frame
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     const g = canvas.getContext('2d');
     if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -83,6 +95,24 @@ export function bindCurveEditor(root: HTMLElement, curve: Curve, onChange: (curv
     const step = grid();
     if (step) for (let x = step; x < 1; x += step) { const [px] = toPx(x, 0); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, r.height); g.stroke(); }
     g.globalAlpha = 1;
+    if (ghostValues?.length) {
+      const n = ghostValues.length;
+      g.save();
+      g.globalAlpha = 0.18;
+      g.fillStyle = ink;
+      g.beginPath();
+      g.moveTo(0, r.height);
+      for (let k = 0; k < n; k++) g.lineTo(((k + 0.5) / n) * r.width, r.height * (1 - ghostValues[k]!));
+      g.lineTo(r.width, r.height);
+      g.fill();
+      g.globalAlpha = 0.5;
+      g.setLineDash([3, 3]);
+      g.lineWidth = 1;
+      g.beginPath();
+      for (let k = 0; k < n; k++) { const px = ((k + 0.5) / n) * r.width, py = r.height * (1 - ghostValues[k]!); if (k) g.lineTo(px, py); else g.moveTo(px, py); }
+      g.stroke();
+      g.restore();
+    }
     g.lineWidth = 2;
     g.beginPath();
     for (let k = 0; k <= r.width; k++) { const [px, py] = toPx(k / r.width, evaluateCurve(live, Math.min(k / r.width, 1 - 1e-9))); if (k) g.lineTo(px, py); else g.moveTo(px, py); }
@@ -98,6 +128,13 @@ export function bindCurveEditor(root: HTMLElement, curve: Curve, onChange: (curv
       g.beginPath(); g.arc(px, py, p.id === selected ? 7 : 5, 0, 2 * Math.PI);
       g.fillStyle = ink;
       if (p.id === selected) g.fill(); else g.stroke();
+    }
+    if (cursorAt !== null) {
+      const [px] = toPx(cursorAt, 0);
+      g.lineWidth = 1;
+      g.globalAlpha = 0.8;
+      g.beginPath(); g.moveTo(px, 0); g.lineTo(px, r.height); g.stroke();
+      g.globalAlpha = 1;
     }
   };
 
@@ -234,7 +271,25 @@ export function bindCurveEditor(root: HTMLElement, curve: Curve, onChange: (curv
   gridSelect.addEventListener('change', draw);
   new ResizeObserver(draw).observe(canvas);
   show();
+  const collapse = root.querySelector<HTMLButtonElement>('[data-curve-collapse]'), body2 = root.querySelector<HTMLElement>('[data-curve-body]');
+  collapse?.addEventListener('click', () => {
+    const open = collapse.getAttribute('aria-expanded') !== 'true';
+    collapse.setAttribute('aria-expanded', String(open));
+    collapse.textContent = open ? 'Hide the graph' : 'Show the graph';
+    if (body2) body2.hidden = !open;
+    if (open) draw();
+  });
   return {
+    cursor(x) {
+      cursorAt = x === null || !Number.isFinite(x) ? null : x - Math.floor(x);
+      if (cursorAt === null) delete canvas.dataset.cursor; else canvas.dataset.cursor = cursorAt.toFixed(4);
+      if (!body2?.hidden) draw();
+    },
+    ghost(values) {
+      ghostValues = values;
+      if (values) canvas.dataset.ghost = String(values.length); else delete canvas.dataset.ghost;
+      draw();
+    },
     curve: () => live,
     set(c) {
       history = new CurveHistory(checkCurve(c));

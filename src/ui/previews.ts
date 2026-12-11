@@ -47,7 +47,7 @@ export async function transientHit(module: Processor, p: Record<string, number>,
 /** Two cycles of the volume shaper's gain at the card's settings: a constant input of 1 through the module, so the
  * output is the gain itself, edges, phase and depth included. A cycle is `division` at `bpm`. */
 /** The volume shaper's divisions in beats, in the order of its `division` values (1/16 to 4/1, then the triplets). */
-const SHAPER_BEATS = [0.25, 0.5, 1, 2, 4, 8, 16, 1 / 6, 1 / 3, 2 / 3];
+export const SHAPER_BEATS = [0.25, 0.5, 1, 2, 4, 8, 16, 1 / 6, 1 / 3, 2 / 3];
 
 export async function shaperCurve(module: Processor, p: Record<string, number>, rate: number, points = 1000, events: readonly ParamEvent[] = []): Promise<Float32Array> {
   const beats = SHAPER_BEATS[Math.round(p.division ?? 2)] ?? 1, cycle = (60 / (p.bpm || 100)) * beats;

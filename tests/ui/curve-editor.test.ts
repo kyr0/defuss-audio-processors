@@ -5,7 +5,8 @@ import { describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { curveShape, type Curve } from '../../src/curve.ts';
 import { customShape } from '../../src/effects/volume_shaper.ts';
-import { bindModuleView, sequenceOf } from '../../src/ui/bind.ts';
+import { announceInput, announcePlay, announceStop, bindModuleView, sequenceOf } from '../../src/ui/bind.ts';
+import { foldInput } from '../../src/ui/custom-shape.tsx';
 import { factoryShape } from '../../src/ui/curve-edit.ts';
 import * as view from '../../src/ui/effects/volume_shaper.tsx';
 import * as lfoView from '../../src/ui/modulators/synth_lfo.tsx';
@@ -61,4 +62,38 @@ describe('the volume shaper\'s curve editor', () => {
       expect(sent.length).toBe(lfoShape(points, 0, smooth).length);
     } finally { Object.assign(globalThis, saved); }
   });
+
+  test('playback: dap-play draws the cursor at the cycle\'s phase, dap-stop removes it; dap-input draws the ghost; the graph collapses', () => {
+    const window = new Window(), root = window.document.createElement('div');
+    root.innerHTML = html(ModuleView({ spec: view.processor.spec, id: 'vs', extras: view.Figures() }));
+    window.document.body.appendChild(root);
+    const names = ['HTMLInputElement', 'HTMLSelectElement', 'Event', 'CustomEvent', 'document', 'ResizeObserver'] as const;
+    const saved = Object.fromEntries(names.map((n) => [n, (globalThis as Record<string, unknown>)[n]]));
+    Object.assign(globalThis, Object.fromEntries(names.map((n) => [n, (window as unknown as Record<string, unknown>)[n]])));
+    try {
+      const el = root as unknown as HTMLElement, binding = bindModuleView(el, { set: () => undefined, send: () => undefined });
+      binding.attach(view.bind);
+      // the knobs' inputs as the knob runtime leaves them (happy-dom has none): bpm 120, a beat per cycle, phase 0.25
+      for (const [name, value] of [['bpm', '120'], ['division', '2'], ['phase', '0.25']]) el.querySelector<HTMLInputElement>(`[data-param="${name}"]`)!.value = value!;
+      expect(binding.params()).toMatchObject({ bpm: 120, division: 2, phase: 0.25 });
+      const graph = el.querySelector<HTMLElement>('[data-curve-graph]')!;
+      announcePlay(el, { context: { currentTime: 10.25 }, start: 10 }); // half a beat in, plus the phase
+      expect(graph.dataset.cursor).toBe('0.7500');
+      announceStop(el);
+      expect(graph.dataset.cursor).toBeUndefined();
+      announceInput(el, { channels: [new Float32Array(48000)], sampleRate: 48000 });
+      expect(graph.dataset.ghost).toBe('128');
+      const toggle = el.querySelector<HTMLButtonElement>('[data-curve-collapse]')!;
+      toggle.click();
+      expect([toggle.getAttribute('aria-expanded'), el.querySelector<HTMLElement>('[data-curve-body]')!.hidden, el.querySelectorAll('.knob').length > 0]).toEqual(['false', true, true]);
+    } finally { Object.assign(globalThis, saved); }
+  });
+  test('foldInput: a click on every beat lands in the bin of its phase; the loudest bin is 1; no free phase, no ghost', () => {
+    const rate = 1000, x = new Float32Array(4 * rate);
+    for (let beat = 0; beat < 8; beat++) x[Math.round(beat * 0.5 * rate)] = 0.5; // 120 BPM: a beat every 0.5 s
+    const bins = foldInput({ channels: [x], sampleRate: rate }, (s) => s * 2 + 0.25, 8)!;
+    expect([...bins]).toEqual([0, 0, 1, 0, 0, 0, 0, 0]);
+    expect(foldInput({ channels: [x], sampleRate: rate }, () => null)).toBeNull();
+  });
 });
+

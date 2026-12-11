@@ -18,7 +18,7 @@ import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
 import { series, spectrum } from 'defuss-audio-processors/ui/draw';
 import { affectedBands, crossoverBands } from './bands.ts';
-import { bindModuleView, sequenceOf, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
+import { announceInput, announcePlay, announceStop, bindModuleView, sequenceOf, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
 import { VIEWS, type ViewFile } from 'defuss-audio-processors/ui/views';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
 import { db, hzNote, noteHz } from 'defuss-audio-processors/ui/units';
@@ -263,6 +263,10 @@ export class ProcessorCard extends Card {
     const live = await processor.live(ctx, { channels: 2, params: start, capacity: this.capacity(), input: rings ?? undefined, frames: 16384, sample });
     // what the view keeps for the start (the volume shaper's custom shape), after the parameters
     for (const e of sequenceOf(this.el)) live.control.set(e.param, e.value);
+    // the view hears that its module plays, and what it hears (a curve editor's cursor and input ghost)
+    announcePlay(this.el, { context: ctx, start: ctx.currentTime });
+    stops.push(() => announceStop(this.el));
+    if (src && this.input() !== 'mic') announceInput(this.el, { channels: (await recording(this.input() as RecordingName)).channels, sampleRate: RATE });
     const from = { get frames() { return bridge?.frames ?? 0; } };
     meter(g, live);
     this.control = (name, value) => { if (!live.control.set(name, value)) this.say('Control ring full', true); };
@@ -484,6 +488,7 @@ export class ProcessorCard extends Card {
     if (spec.name === 'upsampler') return offlineOversampling(this.host(processor), g);
     const inputs = spec.inputs ?? 2, name = this.input();
     const dry = this.generates() ? null : (await this.channels(g)).slice(0, 2);
+    if (dry) announceInput(this.el, { channels: dry, sampleRate: RATE });
     const seconds = dry ? dry[0]!.length / RATE : 8;
     // The key of a keyed or follower card, looped or cut to the input's length.
     const key = kind === 'keyed' || kind === 'follower' ? fit((await recording(this.key())).channels, dry![0]!.length) : null;

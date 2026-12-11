@@ -13,7 +13,7 @@ export { MeterMap, MusicalClock, TempoMap, type ClockCommand, type GridPoint, ty
 export { checkSteps, draw, stepLevel, stepSignal, type Step, type StepPattern } from './steps.ts';
 export { acidMovement, stamps, trancePump, type Stamp } from './stamps.ts';
 export { compileRack, meterChannels, PreparedRack, telemetryOf, RACK_INPUT, RACK_OUTPUT, RackSlot, renderRack, type ReplaceOptions, type ReplaceResult, type AudioCable, type ModCable, type PlanCable, type PlanNode, type RackDoc, type RackEvent, type RackNode, type RackOptions, type RackPlan, type RenderRackOptions, type TempoSync, type CurveSync } from './rack.ts';
-export { bakeCurve, checkCurve, curveShape, curveSignal, evaluateCurve, lookupCurve, type BakedCurve, type Curve, type CurvePoint, type CurveSegment, type Handle } from './curve.ts';
+export { bakeCurve, checkCurve, curveShape, curveSignal, envelopeCurve, envelopeOf, evaluateCurve, lookupCurve, type BakedCurve, type Curve, type CurvePoint, type CurveSegment, type Envelope, type Handle } from './curve.ts';
 export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */
 export { RingBuffer } from 'ringbuf.js';

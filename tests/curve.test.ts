@@ -3,7 +3,8 @@
  * and its playback on the musical clock across a seek, a tempo change and a loop. */
 import { describe, expect, test } from 'bun:test';
 import { MusicalClock, TempoMap } from '../src/clock.ts';
-import { bakeCurve, checkCurve, curveShape, curveSignal, evaluateCurve, lookupCurve, type Curve, type CurvePoint } from '../src/curve.ts';
+import { bakeCurve, checkCurve, curveShape, curveSignal, envelopeCurve, envelopeOf, evaluateCurve, lookupCurve, type Curve, type CurvePoint, type Envelope } from '../src/curve.ts';
+import { envelopePoints, parameterProducer } from '../src/producers/parameter_producer.ts';
 import { customShape, volumeShaper } from '../src/effects/volume_shaper.ts';
 
 const SR = 48000;
@@ -156,3 +157,45 @@ describe('curveShape: a curve as the modules\' custom shape (plans/01 A2)', () =
     expect(() => curveShape(mixed, 1e-9)).toThrow('more than 100 points');
   });
 });
+
+// plans/01 A2: "preserve 16-point curve/arp, migrate editor via a lossless adapter"
+describe('parameter_producer envelopes as curves', () => {
+  const envelope: Envelope = { loop: 4, points: [
+    { time: 0, value: 0.1, curve: 0.5 }, { time: 0.75, value: 0.9, curve: -1 }, { time: 1.5, value: 0.4 },
+    { time: 2, value: 0.4 }, { time: 2, value: 1, curve: 0.25 }, { time: 3.5, value: 0.2, curve: -0.3 },
+  ] };
+  test('the module plays what the converted curve draws: within 1e-6 at every sample of two loops', async () => {
+    const rate = 48000, bpm = 120, frames = Math.round((2 * envelope.loop * 60 / bpm) * rate);
+    const params = { modulationType: 1, from: 0, to: 1, step: 1e-6, quantize: 0, bpm, loop: envelope.loop };
+    const [y] = await parameterProducer.render({ sampleRate: rate, frames, params, events: envelopePoints(envelope.points) });
+    const curve = envelopeCurve(envelope);
+    let worst = 0;
+    for (let n = 0; n < frames; n++) {
+      const beat = (n / rate) * (bpm / 60), phase = (beat / envelope.loop) % 1;
+      if (Math.abs(phase * envelope.loop - 2) < 1e-3) continue; // the step at beat 2: one sample either side
+      worst = Math.max(worst, Math.abs(y![n]! - evaluateCurve(curve, phase)));
+    }
+    expect(worst).toBeLessThan(1e-6);
+  });
+  test('envelopeOf gives the points back exactly, curves and the step included', () => {
+    const back = envelopeOf(envelopeCurve(envelope));
+    expect(back.loop).toBe(4);
+    expect(back.points).toEqual(envelope.points.map((p) => ({ time: p.time, value: p.value, curve: p.curve ?? 0 })));
+  });
+  test('a point between two others on its time is left out, as the module never plays it; points set early sit on their predecessor', () => {
+    const c = envelopeCurve({ loop: 4, points: [{ time: 0, value: 0 }, { time: 4, value: 1 }, { time: 4, value: 0.5 }, { time: 4, value: 0 }, { time: 1, value: 0.3 }] });
+    expect(c.points.map((p) => [p.id, p.x])).toEqual([['p1', 0], ['p2', 1], ['p5', 1]]);
+  });
+  test('a cubic or a steep power is cut into pieces within the error; past 16 points, in Hz or bipolar it throws', () => {
+    const cubic = checkCurve({ format: 'defuss-curve', version: 1, domain: 'unipolar', rate: { beats: 2 }, points: [
+      { id: 'a', x: 0, y: 0, segment: 'cubic', out: { x: 0.1, y: 0.5 } }, { id: 'b', x: 0.5, y: 1, segment: 'power', power: 10 } ] });
+    const env = envelopeOf(cubic, 0.02);
+    expect(env.points.length).toBeLessThanOrEqual(16);
+    const back = envelopeCurve(env);
+    for (let k = 0; k < 400; k++) expect(Math.abs(evaluateCurve(back, k / 400) - evaluateCurve(cubic, k / 400))).toBeLessThan(0.02 + 1e-9);
+    expect(() => envelopeOf(cubic, 1e-6)).toThrow(/16 points/);
+    expect(() => envelopeOf({ ...cubic, rate: { hz: 1 } })).toThrow(/beats/);
+    expect(() => envelopeOf({ ...cubic, domain: 'bipolar' })).toThrow(/unipolar/);
+  });
+});
+
