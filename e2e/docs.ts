@@ -452,6 +452,14 @@ try {
     const undone = await field(2, 'y');
     return [Math.abs(raised - y1 - 0.05) < 1e-6 && custom === 5 && dragged < y2 - 0.15 && undone === y2, JSON.stringify({ y1, raised, custom, y2, dragged, undone })];
   });
+  await viewCheck('modulators/synth_lfo', 'the LFO\'s curve editor selects its custom shape on an edit', async (card) => {
+    await page.focus(`${card} [data-curve-graph]`);
+    await page.keyboard.press(']');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(100);
+    const shape = await knob(card, 'shape'), y = await page.inputValue(`${card} [data-curve-points] tbody tr:nth-child(2) [data-curve-field="y"]`).then(Number);
+    return [shape === 6 && Math.abs(y - 0.95) < 1e-6, JSON.stringify({ shape, y })];
+  });
   await viewCheck('filters/formant_filter', 'the vowel pad moves x with the arrows', async (card) => {
     const before = await knob(card, 'x');
     await page.focus(`${card} .dap-xy-dot`);
