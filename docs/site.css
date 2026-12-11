@@ -315,6 +315,16 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .dap-xy-corner[data-corner="tl"] { left: 0.5rem; top: 0.5rem; } .dap-xy-corner[data-corner="tr"] { right: 0.5rem; top: 0.5rem; }
 .dap-xy-dot { position: absolute; width: 1rem; height: 1rem; margin: -0.5rem 0 0 -0.5rem; border: 2px solid var(--primary); border-radius: 50%; background: var(--background); outline-offset: 2px; }
 .dap-shape { display: block; width: 100%; height: 6rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); }
+/* the curve editor (src/ui/curve-editor.tsx): a wide graph over its toolbar's edits and its point list */
+.dap-curve-editor { display: grid; gap: 0.5rem; }
+.dap-curve-tools { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
+.dap-curve-tools label { display: inline-flex; gap: 0.25rem; align-items: center; font-size: 0.8rem; }
+.dap-curve-graph { display: block; width: 100%; height: 10rem; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); color: var(--primary, currentColor); touch-action: none; }
+.dap-curve-graph:focus-visible { outline: 2px solid var(--ring, currentColor); outline-offset: 2px; }
+.dap-curve-points { width: 100%; font-size: 0.8rem; border-collapse: collapse; }
+.dap-curve-points input, .dap-curve-points select { width: 100%; min-width: 4rem; }
+.dap-curve-points tr[aria-selected="true"] { background: var(--accent, transparent); }
+.dap-curve-points { display: block; max-height: 10rem; overflow: auto; }
 /* the row over a card's screens: on/off at the left, gain compensation at the right */
 .dap-routing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; }
 .dap-dynamics > .tacho { flex: 0 0 auto; --tacho-size: 8.5rem; }

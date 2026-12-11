@@ -59,7 +59,8 @@ export function bindModuleView(root: HTMLElement, host: ModuleHost, options: Bin
     params() {
       const out: Record<string, number> = {};
       for (const input of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-param]'))
-        if (!input.closest('[data-capacity], [data-site]')) out[input.dataset.param!] = value(input);
+        // a sequence's inputs (data-sequence: the custom shape's index, x and y) mean something only in their order
+        if (!input.closest('[data-capacity], [data-site], [data-sequence]')) out[input.dataset.param!] = value(input);
       return out;
     },
     setKnob(name, v) {

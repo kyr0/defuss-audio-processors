@@ -430,6 +430,28 @@ try {
     const after = await knob(card, 'step2');
     return [after === (before > 0 ? 0 : 1), `${before} -> ${after}`];
   });
+  // The curve editor (plans/01 A2): the arrows move the selected point and select the custom shape, a pointer drags a
+  // point, and Ctrl+Z undoes the drag; the point list shows every value.
+  await viewCheck('effects/volume_shaper', 'the curve editor moves a point with the arrows and the pointer, selects the custom shape, and undoes the drag', async (card) => {
+    const field = (row: number, name: string) => page.inputValue(`${card} [data-curve-points] tbody tr:nth-child(${row}) [data-curve-field="${name}"]`).then(Number);
+    const graph = `${card} [data-curve-graph]`, y1 = await field(1, 'y'), y2 = await field(2, 'y'), x2 = await field(2, 'x');
+    await page.focus(graph);
+    await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(100);
+    const raised = await field(1, 'y'), custom = await knob(card, 'shape');
+    const box = (await page.locator(graph).boundingBox())!, px = box.x + x2 * box.width, py = box.y + (1 - y2) * box.height;
+    await page.mouse.move(px, py);
+    await page.mouse.down();
+    await page.mouse.move(px, py + box.height * 0.25, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const dragged = await field(2, 'y');
+    await page.focus(graph);
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(100);
+    const undone = await field(2, 'y');
+    return [Math.abs(raised - y1 - 0.05) < 1e-6 && custom === 5 && dragged < y2 - 0.15 && undone === y2, JSON.stringify({ y1, raised, custom, y2, dragged, undone })];
+  });
   await viewCheck('filters/formant_filter', 'the vowel pad moves x with the arrows', async (card) => {
     const before = await knob(card, 'x');
     await page.focus(`${card} .dap-xy-dot`);

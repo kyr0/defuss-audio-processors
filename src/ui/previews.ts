@@ -3,6 +3,7 @@
  * VERIFIED: tests/site/previews.test.ts checks the tape speed against the rate model of c/effects/tape_stop.h and that
  * the transient shaper's view changes the hit's start with attack and its tail with sustain, and the volume shaper's
  * view is its duck at the default settings. */
+import type { ParamEvent } from '../spec.ts';
 import type { Processor } from '../processor.ts';
 
 /** Every n-th value, so a view gets about `points` of them. */
@@ -48,9 +49,9 @@ export async function transientHit(module: Processor, p: Record<string, number>,
 /** The volume shaper's divisions in beats, in the order of its `division` values (1/16 to 4/1, then the triplets). */
 const SHAPER_BEATS = [0.25, 0.5, 1, 2, 4, 8, 16, 1 / 6, 1 / 3, 2 / 3];
 
-export async function shaperCurve(module: Processor, p: Record<string, number>, rate: number, points = 1000): Promise<Float32Array> {
+export async function shaperCurve(module: Processor, p: Record<string, number>, rate: number, points = 1000, events: readonly ParamEvent[] = []): Promise<Float32Array> {
   const beats = SHAPER_BEATS[Math.round(p.division ?? 2)] ?? 1, cycle = (60 / (p.bpm || 100)) * beats;
   const frames = Math.max(64, Math.round(2 * cycle * rate));
-  const [y] = await module.render({ sampleRate: rate, input: [new Float32Array(frames).fill(1)], params: p });
+  const [y] = await module.render({ sampleRate: rate, input: [new Float32Array(frames).fill(1)], params: p, events });
   return thin(y!, points);
 }
