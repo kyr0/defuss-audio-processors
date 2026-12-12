@@ -16,6 +16,8 @@ export { compileRack, meterChannels, PreparedRack, telemetryOf, RACK_INPUT, RACK
 export { CROSSOVER, splitBands, type BandSplit } from './bands.ts';
 export { decayTime, dftAt, harmonics, measureResponse, stereoLevels, type ResponseOptions } from './response.ts';
 export { mixEvents, mixSlots, slotGain, type MixSlot } from './mix.ts';
+export { floorParams, learnFloor, pitchControl, prefilteredFollower, type FloorCalibration, type PitchControlOptions } from './analysis-control.ts';
+export { analysisKey, cachedAnalysis, type AnalysisStore } from './analysis-cache.ts';
 export { prepareSample, type SampleCut } from './samples.ts';
 export { DYNAMIC_EQ, dynamicEqRack, learnThreshold, SIBILANCE } from './deesser.ts';
 export { filterMovementRack, formantShiftRack, pitchShaperRack, SHAPER_PROCESSORS, volumeShaperRack, widthShaperRack, type FilterMovement, type PitchShaper, type Retrigger, type VolumeShaper, type WidthShaper } from './shapers.ts';

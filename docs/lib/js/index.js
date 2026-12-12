@@ -1,7 +1,10 @@
 export { E as Engine, M as MOD_STEP, a as createEngine, f as fromTurn, l as load, m as modulated, r as render, t as toTurn } from './offline-aYTj2ogD.js';
 export { d as defineProcessor, g as graphInput, a as graphOutput, i as install, l as liveRack } from './processor-4lvqJl54.js';
 export { M as MIDI_CONTROL_OUTPUTS, a as MeterMap, b as MidiControl, d as MusicalClock, P as PreparedRack, R as RACK_INPUT, e as RACK_OUTPUT, f as RackSlot, T as TempoMap, g as checkSteps, c as compileRack, h as draw, i as gridFrame, m as meterChannels, r as renderRack, s as stepLevel, j as stepSignal, k as tapTempo, t as telemetryOf } from './rack-BW7UNhVJ.js';
-export { d as decayTime, a as dftAt, h as harmonics, m as measureResponse, s as stereoLevels } from './response-BDGY0K5w.js';
+import { s as stereoLevels } from './response-BDGY0K5w.js';
+export { d as decayTime, a as dftAt, h as harmonics, m as measureResponse } from './response-BDGY0K5w.js';
+import { a as assetHash } from './rack-file-S7TJ_4Yk.js';
+export { R as RACK_EXTENSION, b as RACK_FORMAT, c as RACK_VERSION, r as rackOf, d as readRackFile, w as writeRackFile } from './rack-file-S7TJ_4Yk.js';
 export { b as bakeCurve, c as checkCurve, a as curveShape, d as curveSignal, e as envelopeCurve, f as envelopeOf, g as evaluateCurve, l as lookupCurve } from './curve-Dg1i1S5q.js';
 export { C as Control, R as RECORD, d as RingBuffer, e as RingReader, a as audioRings, c as controlRing } from './rings-DeOlI-Em.js';
 export { R as RESET, p as paramId, r as ramp } from './spec-Bbndk8nJ.js';
@@ -9,7 +12,6 @@ import { d as decodeWav, e as encodeWav } from './wav-Dc3-hq9n.js';
 export { P as PcmStore } from './wav-Dc3-hq9n.js';
 export { M as MidiStore } from './midi-DGqWhhPE.js';
 export { P as PPQ, T as TICKS_PER_SECOND, r as readSmf, w as writeSmf } from './smf-VyLQKsY_.js';
-export { R as RACK_EXTENSION, a as RACK_FORMAT, b as RACK_VERSION, c as assetHash, r as rackOf, d as readRackFile, w as writeRackFile } from './rack-file-ZDelsui1.js';
 export { T as Transport, n as nextPass, p as passFrom, a as positionIn, s as span, b as startAt } from './transport-5-UTybTM.js';
 export { B as BEND_RANGE, M as MidiVoice, V as VOICES, v as voiceFrame } from './voice-BN2GhCh6.js';
 export { A as ALGORITHMS, K as KEYS, M as MidiTransformer, S as SCALES, T as TUNING, q as quantize } from './transform-DBLdYLBj.js';
@@ -168,6 +170,58 @@ function mixSlots(slots, into) {
 }
 function mixEvents(slots, frame) {
   return slots.map((slot) => ({ frame, kind: "base", node: `${slot.id}.level`, param: "gain", value: slotGain(slot, slots) }));
+}
+
+function pitchControl(hz, confidence, o) {
+  const min = o.confidence ?? 0.8, hold = Math.round((o.hold ?? Infinity) * o.sampleRate), fallback = (o.fallback ?? 60) / 127;
+  if (!(min > 0 && min <= 1)) throw new RangeError("pitchControl: a confidence from 0 to 1");
+  const note = new Float32Array(hz.length), voiced = new Float32Array(hz.length);
+  let last = fallback, since = Infinity;
+  for (let i = 0; i < hz.length; i++) {
+    if (hz[i] > 0 && confidence[i] >= min) {
+      last = (69 + 12 * Math.log2(hz[i] / 440)) / 127;
+      since = 0;
+      voiced[i] = 1;
+    } else since++;
+    note[i] = since <= hold ? last : fallback;
+  }
+  return { note, voiced };
+}
+function learnFloor(input, sampleRate, o) {
+  const a = Math.round((o.from ?? 0) * sampleRate), b = o.to === void 0 ? input[0].length : Math.round(o.to * sampleRate);
+  if (!(a >= 0 && b > a && b <= input[0].length)) throw new RangeError("learnFloor: a span inside the input");
+  const { rmsDb } = stereoLevels(input.map((x) => x.subarray(a, b)));
+  return { floorDb: Math.max(-100, ...rmsDb), sampleRate, inputId: o.inputId };
+}
+function floorParams(calibration, now) {
+  if (calibration.inputId !== now.inputId || calibration.sampleRate !== now.sampleRate)
+    throw new RangeError(`floorParams: learned on ${calibration.inputId} at ${calibration.sampleRate} Hz, not ${now.inputId} at ${now.sampleRate} Hz; learn the floor again`);
+  return { low: Math.min(0, Math.max(-100, calibration.floorDb + (now.margin ?? 6))) };
+}
+function prefilteredFollower(id, from, o = {}) {
+  const nodes = [], audio = [];
+  let at = from;
+  for (const [name, mode, cutoff] of [["highpass", 1, o.highpass], ["lowpass", 0, o.lowpass]]) {
+    if (cutoff === void 0) continue;
+    nodes.push({ id: `${id}.${name}`, kind: "processor", processor: "filters/trapezoidal_svf", params: { mode, cutoff } });
+    audio.push({ from: at, to: `${id}.${name}` });
+    at = `${id}.${name}`;
+  }
+  nodes.push({ id, kind: "processor", processor: "modulators/envelope_follower", params: { ...o.params } });
+  audio.push({ from: at, to: id });
+  return { nodes, audio };
+}
+
+async function analysisKey(recording, analysis) {
+  const settings = Object.keys(analysis.settings ?? {}).sort().map((k) => [k, analysis.settings[k]]);
+  return `${analysis.name}@${analysis.version}:${await assetHash(recording)}:${JSON.stringify(settings)}`;
+}
+async function cachedAnalysis(store, recording, analysis, run) {
+  const key = await analysisKey(recording, analysis), hit = await store.get(key);
+  if (hit !== void 0) return hit;
+  const result = await run();
+  await store.set(key, result);
+  return result;
 }
 
 function prepareSample(recording, cut = {}) {
@@ -364,4 +418,4 @@ async function writeWav(path, sampleRate, channels) {
   await fs("writeWav").writeFile(path, encodeWav(sampleRate, channels));
 }
 
-export { CROSSOVER, DYNAMIC_EQ, SHAPER_PROCESSORS, SIBILANCE, acidMovement, decodeWav, dynamicEqRack, encodeWav, filterMovementRack, formantShiftRack, freezeEvents, gatedReverb, learnThreshold, mixEvents, mixSlots, pitchShaperRack, prepareSample, randomHold, readWav, reverbSend, slotGain, smoothRandom, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };
+export { CROSSOVER, DYNAMIC_EQ, SHAPER_PROCESSORS, SIBILANCE, acidMovement, analysisKey, assetHash, cachedAnalysis, decodeWav, dynamicEqRack, encodeWav, filterMovementRack, floorParams, formantShiftRack, freezeEvents, gatedReverb, learnFloor, learnThreshold, mixEvents, mixSlots, pitchControl, pitchShaperRack, prefilteredFollower, prepareSample, randomHold, readWav, reverbSend, slotGain, smoothRandom, splitBands, stamps, stereoLevels, trancePump, volumeShaperRack, widthShaperRack, writeWav };

@@ -18,7 +18,7 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { decayTime, dynamicEqRack, harmonics, mixSlots, stereoLevels, prepareSample, tapTempo, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { cachedAnalysis, decayTime, dynamicEqRack, harmonics, learnFloor, floorParams, pitchControl, mixSlots, stereoLevels, prepareSample, tapTempo, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
 import { parametricEq } from 'defuss-audio-processors/effects/parametric_eq';
 import { dynamicEq } from 'defuss-audio-processors/effects/dynamic_eq';
 import { plate } from 'defuss-audio-processors/effects/plate';
@@ -367,6 +367,16 @@ const saturated = await harmonics(adaaSaturate, { drive: 12 }, { sampleRate });
 const wash = stereoLevels(await noiseProducer.render({ sampleRate, frames: sampleRate, params: NOISE_PRESETS['mono wash'] }), Math.round(0.2 * sampleRate));
 if (!(saturated.harmonicsDb[0] < -150 && saturated.harmonicsDb[1] > -30 && Math.abs(wash.rmsDb[0] + 30) < 0.3 && wash.correlation > 0.999)) throw new Error(`color: ${JSON.stringify({ saturated, wash })}`);
 report.color = { thirdDb: saturated.harmonicsDb[1], washDb: wash.rmsDb[0] };
+
+// Analysis as control (plans/01 A8): a held note from a constant 440 Hz reading, a floor learned from the file's first
+// 50 ms, and a cached analysis run once for two asks.
+const held = pitchControl(new Float32Array(8).fill(440), new Float32Array(8).fill(1), { sampleRate });
+const floor = floorParams(learnFloor(channels, sampleRate, { inputId: 'e2e', to: 0.05 }), { sampleRate, inputId: 'e2e' });
+const cache = new Map();
+let analysisRuns = 0;
+for (let k = 0; k < 2; k++) await cachedAnalysis(cache, { sampleRate, channels }, { name: 'e2e', version: 1 }, async () => ++analysisRuns);
+if (!(Math.abs(held.note[0] * 127 - 69) < 1e-4 && floor.low <= 0 && analysisRuns === 1)) throw new Error(`analysis control: ${held.note[0] * 127}, ${floor.low}, ${analysisRuns}`);
+report.analysisControl = { note: held.note[0] * 127, low: floor.low, analysisRuns };
 
 // A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
 // it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.

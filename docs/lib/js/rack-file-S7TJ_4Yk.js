@@ -104,4 +104,4 @@ async function readRackFile(text, processors) {
   return out;
 }
 
-export { RACK_EXTENSION as R, RACK_FORMAT as a, RACK_VERSION as b, assetHash as c, readRackFile as d, rackOf as r, writeRackFile as w };
+export { RACK_EXTENSION as R, assetHash as a, RACK_FORMAT as b, RACK_VERSION as c, readRackFile as d, rackOf as r, writeRackFile as w };
