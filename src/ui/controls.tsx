@@ -6,7 +6,7 @@
  * VERIFIED: the plan's migration check rendered every card's controls equal to the old string builder's. */
 import type { ControlSpec, ParamSpec } from '../spec.ts';
 import { BEAT_LENGTHS, BEATS } from './beats.ts';
-import { EFFECT_EVENTS, EVENTS, HIDDEN, INTEGER, INTEGER_IN, LABELS, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, WHEN } from './config.ts';
+import { CABLE_WHOLE, cableEvent, EVENTS, HIDDEN, INTEGER, INTEGER_IN, isEventParam, LABELS, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, WHEN } from './config.ts';
 import { Knob, label } from './knob.tsx';
 import { groups, shortName } from './layouts.ts';
 
@@ -22,13 +22,22 @@ export interface ControlsProps {
 /** Whether parameter `p` is an event of the module played as `kind` (buttons rather than a control): an effect's
  * parameters share names with the generators' events (stutter's gate is a length), so an effect gets only the events
  * named for effects, and a meter none. */
-const isEvent = (p: ParamSpec, kind: string) => !!EVENTS[p.name] && (kind !== 'effect' || EFFECT_EVENTS.has(p.name)) && kind !== 'meter' && !kind.endsWith('recorder');
+const isEvent = (p: ParamSpec, kind: string) => isEventParam(p.name, kind);
 
 /** The parameters the module's view turns with a knob, the ones a parameter cable can move (src/ui/patch): shown,
  * neither an event nor a choice, a typed value, a seed or a whole number. */
 export function knobParams(spec: ControlSpec, kind = 'effect'): ParamSpec[] {
   return spec.params.filter((p) => !HIDDEN[spec.name]?.includes(p.name) && !isEvent(p, kind) && !p.values && !NUMBER_FIELDS[spec.name]?.includes(p.name)
     && p.name !== 'seed' && !INTEGER.has(p.name) && !INTEGER_IN[spec.name]?.includes(p.name) && p.max > p.min);
+}
+
+/** The parameters a parameter cable can move or fire (src/ui/patch), in the spec's order: the knobs, the notes and
+ * tempi the knobs turn in whole steps (CABLE_WHOLE), and the events a cable fires (CABLE_EVENTS). */
+export function cableParams(spec: ControlSpec, kind = 'effect'): ParamSpec[] {
+  const knobs = new Set(knobParams(spec, kind).map((p) => p.name));
+  // an event may list its values (the envelope's gate: off, on); a cable writes 1 and 0
+  return spec.params.filter((p) => knobs.has(p.name) || (!HIDDEN[spec.name]?.includes(p.name) && p.max > p.min
+    && ((CABLE_WHOLE.has(p.name) && !p.values && !isEvent(p, kind)) || cableEvent(p.name, kind))));
 }
 
 /** The rack (the parameter controls in their groups) and the events (buttons and the pattern switches). */

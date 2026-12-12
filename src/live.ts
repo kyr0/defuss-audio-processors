@@ -3,7 +3,7 @@
  * microseconds per quantum. */
 
 import type { Recording } from './engine.ts';
-import type { ParamRange } from './modulation.ts';
+import type { ModOptions, ParamRange } from './modulation.ts';
 import { capacitySeconds, load } from './offline.ts';
 import {
   DSP, GRAPH_INPUT, GRAPH_OUTPUT, RACK, RACK_COURIER, RACK_PLAYING, type DspOptions, type GraphInputOptions, type GraphOutputOptions, type ModulateMessage,
@@ -73,8 +73,9 @@ export interface Live {
    * is dropped. A null ring ends the modulation and leaves the parameter at the value set by then. A `control.set` on a
    * modulated parameter moves its set value on the record's frame, as it would without the cable.
    * HYPOTHESIS: 64-frame steps (1.3 ms at 48 kHz) do not click, since the modules smooth their parameters
-   * (c/lib/smooth.h); e2e checks a filter's output against modulation, not its clicks. */
-  modulate(name: string, ring: SharedArrayBuffer | null, range?: ParamRange): void;
+   * (c/lib/smooth.h); e2e checks a filter's output against modulation, not its clicks.
+   * `options` (modulation.ts ModOptions): the value cables' depth, or that the parameter is an event its ring fires. */
+  modulate(name: string, ring: SharedArrayBuffer | null, range?: ParamRange, options?: ModOptions): void;
   /** The context frame of the render quantum in which the processor computed its frame 0; null before. A processor
    * without inputs computes one quantum per callback, so its frame k is computed at context frame first + k while its
    * output rings have room: the frame a change due at a context time lands on (midi/voice.ts voiceFrame). */
@@ -118,11 +119,11 @@ export async function live(spec: ProcessorSpec, context: BaseAudioContext, optio
     waiting.push({ resolve, reject });
   });
   const controls = new Control(spec, control, status, options.params);
-  const modulate = (name: string, ring: SharedArrayBuffer | null, range?: ParamRange) => {
+  const modulate = (name: string, ring: SharedArrayBuffer | null, range?: ParamRange, how?: ModOptions) => {
     const id = paramId(spec, name, 0), p = spec.params.find((q) => q.name === name)!;
     // The creation value, not controls.value(name): that may be a set still due, which must land on its own frame.
     const base = options.params?.[name] ?? p.default;
-    const message: ModulateMessage = { modulate: { id, ring, base, range: range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } } } };
+    const message: ModulateMessage = { modulate: { id, ring, base, range: range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } }, ...(how ? { options: how } : {}) } };
     node.port.postMessage(message);
   };
   const counters = new Float64Array(status);

@@ -33,8 +33,25 @@ export function fromTurn(r: ParamRange, turn: number): number {
   return min + (max - min) * (scale.kind === 'power' ? t ** scale.exponent : t);
 }
 
-/** `base` moved by `amount` of the knob's turn: 1 is the whole turn up, -1 down; the result stays in the range. */
-export const modulated = (r: ParamRange, base: number, amount: number): number => fromTurn(r, toTurn(r, base) + amount);
+/** `base` moved by `amount` of the knob's turn: 1 is the whole turn up, -1 down; the result stays in the range.
+ * `depth` is the summed amount of the value cables among the parameter's cables (ModOptions): each brought its
+ * source's turn times its amount into `amount`, and the base gives way by as much, so one value cable at depth 1
+ * sets the parameter to its source's value and at 0.5 halfway between the knob and it. */
+export const modulated = (r: ParamRange, base: number, amount: number, depth = 0): number => fromTurn(r, toTurn(r, base) * (1 - depth) + amount);
+
+/** How a parameter takes its cables (requested 2026-12-12, after an arp could not play an oscillator's note).
+ * - A turn cable (the default) moves the knob: its signal times its amount is a share of the knob's turn, for an LFO
+ *   or an envelope, whose signal runs from 0 to 1.
+ * - A value cable carries a value in the parameter's own units (an arp's note 48 to 72, a parameter producer's Hz):
+ *   it brings toTurn(value) times its amount, and `depth`, the sum of the value cables' amounts, takes as much of the
+ *   base away (modulated).
+ * - An event cable fires an event parameter (an envelope's gate, a note-on, a restart, a kill): the parameter, the
+ *   base moved by the cables, is high from 0.5 on, and only a change between high and low writes it, 1 when it rises
+ *   and 0 when it falls, because the modules read every write of 0.5 or more as a new event. */
+export interface ModOptions {
+  depth?: number;
+  event?: boolean;
+}
 
 /** Frames between two readings of a modulation signal: a live node reads a cable's ring at most this far apart and
  * offline rendering steps the same way, so both apply the same amounts (1.3 ms at 48 kHz). */

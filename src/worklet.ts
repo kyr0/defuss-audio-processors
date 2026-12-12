@@ -63,8 +63,8 @@ class DspProcessor extends AudioWorkletProcessor {
   }
 
   /** Starts, changes or ends the modulation of a parameter (Live.modulate). */
-  private modulate({ id, ring, base, range }: ModulateMessage['modulate']): void {
-    this.engine.modulate(id, ring ? range : null, base);
+  private modulate({ id, ring, base, range, options }: ModulateMessage['modulate']): void {
+    this.engine.modulate(id, ring ? range : null, base, options);
     if (ring) this.mods.set(id, { ring: f32(ring), value: 0 });
     else this.mods.delete(id);
   }

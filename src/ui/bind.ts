@@ -91,8 +91,14 @@ export function bindModuleView(root: HTMLElement, host: ModuleHost, options: Bin
     setKnob(name, v) {
       const input = root.querySelector<HTMLInputElement>(`[data-param="${name}"]`);
       if (!input || typeof v !== 'number' || !Number.isFinite(v)) return;
-      const knob = input.closest('.knob');
-      if (knob) shadcn()?.knob?.value(knob, v);
+      const knob = input.closest<HTMLElement & { api?: unknown }>('.knob');
+      if (!knob) return;
+      // A knob defuss-shadcn has not started yet (it starts knobs from a MutationObserver, after the code that made
+      // the view, such as a patch window restoring its saved values) has no API, and its value() drops the value;
+      // the knob starts from its input's value, so that is where the value goes (VERIFIED: e2e/docs.ts reloads a
+      // patch's knob values, 2026-12-12).
+      if (knob.api) shadcn()?.knob?.value(knob, v);
+      else input.value = String(v);
     },
     setValue(name, v) {
       const input = root.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-param="${name}"]`);

@@ -59,6 +59,8 @@ export interface Modulation {
   signal: Float32Array;
   /** The knob range the amount turns in; default linear over the parameter's range, as Live.modulate. */
   range?: ParamRange;
+  /** An event parameter the signal fires (modulation.ts ModOptions): written 1 when it rises to 0.5, 0 when it falls. */
+  event?: boolean;
 }
 
 /** Validated instance setup shared by offline and live use: the engine with its initial parameters applied. */
@@ -123,7 +125,7 @@ export async function render(spec: ProcessorSpec, options: RenderOptions): Promi
   if (options.sample) engine.loadSample(options.sample);
   const mods = Object.entries(options.modulation ?? {}).map(([name, m]) => {
     const id = paramId(spec, name, 0), p = spec.params[id]!;
-    engine.modulate(id, m.range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } }, options.params?.[name] ?? p.default);
+    engine.modulate(id, m.range ?? { min: p.min, max: p.max, scale: { kind: 'linear' } }, options.params?.[name] ?? p.default, { event: m.event ?? false });
     return { id, signal: m.signal };
   });
   // A stable sort, so events on one frame keep their array order; the engine's queue keeps it too.

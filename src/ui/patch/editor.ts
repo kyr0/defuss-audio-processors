@@ -11,7 +11,7 @@
  * already refuses cycles and mismatched port types, undoes, zooms, and adds from a searchable palette; the patch only
  * adds audio.
  * VERIFIED: e2e/docs.ts drives the hero's patch through every control here. */
-import { knobParams } from '../controls.tsx';
+import { cableParams } from '../controls.tsx';
 import { DEFAULT_INPUT, inputDevices, isDevice, type InputChoice, type RememberedInput } from './devices.ts';
 import { describeMidi, isMidiDevice, midiInputs, midiOutputs, NO_MIDI, type MidiChoice } from './midi.ts';
 import type { NodeView, PatchEngine } from './engine.ts';
@@ -20,7 +20,7 @@ import { RACK_EXTENSION, writeRackFile } from '../../rack-file.ts';
 import type { ProcessorSpec } from '../../spec.ts';
 import { patchToRack } from './to-rack.ts';
 import {
-  cableLabel, diff, heightFor, INPUT, INPUT_PORTS, isParamCable, MIDI_INPUT, MIDI_INPUT_PORTS, MIDI_OUTPUT, MIDI_OUTPUT_PORTS, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, validate,
+  cableLabel, diff, heightFor, INPUT, INPUT_PORTS, isParamCable, MIDI_INPUT, MIDI_INPUT_PORTS, MIDI_OUTPUT, MIDI_OUTPUT_PORTS, mixSlots, modulePorts, OUTPUT, OUTPUT_PORTS, validate, VALUE_SOURCES,
   type ParamTarget, type PatchDoc, type PatchEdge, type PatchModule, type PatchNode, type PatchPort,
 } from './model.ts';
 import { opfsPatches, type PatchStore } from './store.ts';
@@ -61,6 +61,8 @@ const isIo = (n: PatchNode | undefined) => n?.type === INPUT || n?.type === OUTP
 const movable = (d: PatchDoc): PatchDoc => ({ ...d, nodes: d.nodes.map((n) => (n.locked && isIo(n) ? { ...n, locked: false } : n)) });
 /** The knobs a new parameter cable takes first, in this order. */
 const AUDIBLE = ['cutoff', 'drive', 'wet', 'mix'];
+/** The parameters a value source's new cable plays: a note, portamento's target, the sample source's transpose. */
+const PITCHES = ['note', 'target', 'transpose'];
 
 export interface PatchEditorOptions {
   /** The editor's markup (PatchEditorView). */
@@ -297,7 +299,7 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
     const n = nodeOf(nodeId), m = n && modules.get(n.type);
     if (!m) return [];
     const file = await viewFile(n.type), spec = file.processor?.spec ?? file.spec;
-    return spec ? knobParams(spec, m.kind) : [];
+    return spec ? cableParams(spec, m.kind) : [];
   };
   const edgeOf = (id: string) => doc.edges.find((e) => e.id === id);
   const commitTargets = (edge: PatchEdge, targets: ParamTarget[]) => W.setEdge(flow, edge.id, { type: 'param', data: { targets }, label: cableLabel(targets) });
@@ -346,11 +348,13 @@ export function mountPatch(o: PatchEditorOptions): PatchEditor {
   cablePanel.querySelector('[data-patch-cable-close]')!.addEventListener('click', () => { shownCable = null; cablePanel.hidden = true; });
   flow.addEventListener('workflow-select', (e) => void showCable((e as CustomEvent<{ edge: string | null }>).detail.edge));
   /** A new parameter cable moves the target's most audible knob by half its turn (a cutoff, a drive, the wet or the
-   * mix, else the first knob: a reverb's first, its decay, barely changes under modulation), and shows its panel. */
+   * mix, else the first knob: a reverb's first, its decay, barely changes under modulation), and shows its panel. A
+   * value source's cable (an arp's) sets the target's note at amount 1, so it plays its notes, else the knob as above. */
   const target = async (edge: PatchEdge) => {
-    const knobs = await knobsOf(edge.target.node), first = AUDIBLE.map((name) => knobs.find((p) => p.name === name)).find(Boolean) ?? knobs[0];
+    const knobs = await knobsOf(edge.target.node), value = VALUE_SOURCES.has(nodeOf(edge.source.node)?.type ?? '');
+    const first = (value ? PITCHES : AUDIBLE).map((name) => knobs.find((p) => p.name === name)).find(Boolean) ?? AUDIBLE.map((name) => knobs.find((p) => p.name === name)).find(Boolean) ?? knobs[0];
     if (!first || !edgeOf(edge.id) || edgeOf(edge.id)!.data?.targets) return;
-    commitTargets(edge, [{ param: first.name, amount: 0.5 }]);
+    commitTargets(edge, [{ param: first.name, amount: value ? 1 : 0.5 }]);
     W.select(flow, [], edge.id);
   };
 

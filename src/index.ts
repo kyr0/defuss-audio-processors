@@ -5,7 +5,7 @@
 export { Engine, type Recording } from './engine.ts';
 export { graphInput, graphOutput, install, liveRack, type Bridge, type Live, type LiveOptions, type LiveRack } from './live.ts';
 export { createEngine, load, render, type Modulation, type RenderOptions } from './offline.ts';
-export { fromTurn, MOD_STEP, modulated, toTurn, type ParamRange, type Scale } from './modulation.ts';
+export { fromTurn, MOD_STEP, modulated, toTurn, type ModOptions, type ParamRange, type Scale } from './modulation.ts';
 export { defineProcessor, type Processor } from './processor.ts';
 // Musical time and editable curves (plans/01-existing-processors-20261210-bfd26955.md A2): pure, so a DAW can clock
 // devices and play drawn curves on its transport.

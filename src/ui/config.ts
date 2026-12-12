@@ -41,6 +41,24 @@ export const EVENTS: Record<string, { label: string; value: number; hold?: boole
 /** The events an effect's card shows as buttons. */
 export const EFFECT_EVENTS = new Set(['position']);
 
+/** Whether parameter `name` is an event, not a setting, on a module played as `kind`: an effect's parameters share
+ * names with the generators' events (stutter's gate is a length), so an effect has only the events named for
+ * effects, and a meter and a recorder none. */
+export const isEventParam = (name: string, kind: string) => !!EVENTS[name] && (kind !== 'effect' || EFFECT_EVENTS.has(name)) && kind !== 'meter' && !kind.endsWith('recorder');
+
+/** The events a parameter cable fires (requested 2026-12-12; modulation.ts ModOptions): a signal from 0.5 up holds
+ * an envelope's gate and its rise fires a note-on, a restart or a kill, so a step gate or an LFO opens an envelope or
+ * restarts an arp. Not the legato filter's trigger (its values 2 and 5 are note-on and note-off) nor the volume
+ * shaper's position (a value, 0 for the bar's start). */
+export const CABLE_EVENTS: ReadonlySet<string> = new Set(['gate', 'noteOn', 'kill', 'restart']);
+
+/** Whether a parameter cable fires parameter `name` of a module played as `kind` as an event. */
+export const cableEvent = (name: string, kind: string) => CABLE_EVENTS.has(name) && isEventParam(name, kind);
+
+/** Parameters a cable moves though their knobs turn in whole steps (INTEGER), because the modules take any value: an
+ * oscillator's or an LFO's note, a tempo, portamento's notes (requested 2026-12-12: an arp could not play a note). */
+export const CABLE_WHOLE: ReadonlySet<string> = new Set(['note', 'bpm', 'target', 'source']);
+
 /** Starting values that make a module audible on the example recordings; the knobs reset (double click) to the
  * spec's defaults. */
 export const PRESETS: Record<string, Record<string, number>> = {

@@ -1,6 +1,6 @@
 import { R as RECORD, d as RingBuffer, F as FIRST_FRAME, b as CLOSED } from './rings-DeOlI-Em.js';
-import { E as Engine, M as MOD_STEP } from './offline-aYTj2ogD.js';
-import { P as PreparedRack, f as RackSlot } from './rack-BW7UNhVJ.js';
+import { E as Engine, M as MOD_STEP } from './offline-CW7qLl7o.js';
+import { P as PreparedRack, f as RackSlot } from './rack-DcZp0YL6.js';
 import { c as RACK_PLAYING, D as DSP, R as RACK, b as RACK_COURIER, G as GRAPH_INPUT, a as GRAPH_OUTPUT } from './protocol-BsO-_d7a.js';
 import './spec-Bbndk8nJ.js';
 import './curve-Dg1i1S5q.js';
@@ -34,8 +34,8 @@ class DspProcessor extends AudioWorkletProcessor {
     };
   }
   /** Starts, changes or ends the modulation of a parameter (Live.modulate). */
-  modulate({ id, ring, base, range }) {
-    this.engine.modulate(id, ring ? range : null, base);
+  modulate({ id, ring, base, range, options }) {
+    this.engine.modulate(id, ring ? range : null, base, options);
     if (ring) this.mods.set(id, { ring: f32(ring), value: 0 });
     else this.mods.delete(id);
   }

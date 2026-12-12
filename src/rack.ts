@@ -19,7 +19,7 @@
 import { MusicalClock, TempoMap, type ClockCommand, type Span, type TempoSegment } from './clock.ts';
 import { bakeCurve, lookupCurve, type BakedCurve, type Curve } from './curve.ts';
 import { Engine, type Recording } from './engine.ts';
-import { modulated, MOD_STEP, type ParamRange } from './modulation.ts';
+import { modulated, MOD_STEP, toTurn, type ParamRange } from './modulation.ts';
 import { capacitySeconds, load, sampleCapacity } from './offline.ts';
 import { paramId, RESET, type ProcessorSpec, type TelemetrySpec } from './spec.ts';
 import { MidiControl, type MidiFilter } from './midi/control.ts';
@@ -98,6 +98,11 @@ export interface ModCable {
    * source u in [0, 1] as 2u - 1, so it moves the parameter both ways; `unsigned`, a bipolar source s in [-1, 1] as
    * (s + 1) / 2. */
   map?: 'signed' | 'unsigned';
+  /** How the parameter takes it (modulation.ts ModOptions, requested 2026-12-12): a value cable carries a value in the
+   * parameter's own units, which sets the parameter at amount 1 (an arp's notes into an oscillator's note); an event
+   * cable fires an event parameter of a processor (an envelope's gate) when it rises to 0.5, and for a gate ends it
+   * when it falls. Cables on one parameter are all event cables or none. */
+  mode?: 'value' | 'event';
 }
 
 /** A control signal from a node's output channel that restarts a free or one-shot curve node each time it rises to
@@ -199,6 +204,8 @@ export interface PlanCable {
   range?: ParamRange;
   /** Added to the cable's contribution (a mapped modulation cable: `signed` reads u as 2u - 1). */
   offset?: number;
+  /** A value or event modulation cable (ModCable.mode). */
+  mode?: 'value' | 'event';
   /** A trigger cable's threshold and rearm level. */
   threshold?: number;
   rearm?: number;
@@ -302,6 +309,9 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
     if (!(Number.isInteger(channel) && channel >= 0 && channel < a.outs)) fail(`modulation cable ${k}: ${a.id} has no channel ${channel}`);
     let param = 0, range: ParamRange;
     if (c.map !== undefined && c.map !== 'signed' && c.map !== 'unsigned') fail(`modulation cable ${k}: map is signed or unsigned`);
+    if (c.mode !== undefined && c.mode !== 'value' && c.mode !== 'event') fail(`modulation cable ${k}: mode is value or event`);
+    if (c.mode === 'value' && c.map !== undefined) fail(`modulation cable ${k}: a value cable carries its value unmapped`);
+    if (c.mode === 'event' && !b.spec) fail(`modulation cable ${k}: an event cable fires a processor's parameter`);
     if (b.kind === 'gain' || b.kind === 'width' || b.kind === 'pan') {
       if (c.param !== b.kind) fail(`modulation cable ${k}: a ${b.kind} node's parameter is ${b.kind}`);
       range = c.range ?? (b.kind === 'gain' ? GAIN_RANGE : b.kind === 'width' ? WIDTH_RANGE : PAN_RANGE);
@@ -312,7 +322,7 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
     } else return fail(`modulation cable ${k}: ${b.id} has no parameters`);
     // a mapped source as a scale and an offset: signed 2u - 1, unsigned (s + 1) / 2
     const scale = c.map === 'signed' ? 2 : c.map === 'unsigned' ? 0.5 : 1, offset = c.map === 'signed' ? -1 : c.map === 'unsigned' ? 0.5 : 0;
-    return { a, b, channel, param, range, amount: c.amount, scale, offset };
+    return { a, b, channel, param, range, amount: c.amount, scale, offset, mode: c.mode };
   });
   const triggers = (doc.triggers ?? []).map((c, k) => {
     const [a, b] = ends(c.from, c.to, `trigger cable ${k} (${c.from} to ${c.to})`);
@@ -391,7 +401,7 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
       const into = mono ? channels.map(() => 0) : key ? [2, 3] : [0, 1];
       return { from: index.get(a)!, to: index.get(b)!, delay: delay(a, b), channels, into, gain: mono && stereo ? 0.5 : 1 };
     }),
-    mod: mods.map((c) => ({ from: index.get(c.a)!, to: index.get(c.b)!, delay: delay(c.a, c.b), channels: [c.channel], into: [0], gain: c.amount * c.scale, param: c.param, range: c.range, ...(c.offset ? { offset: c.amount * c.offset } : {}) })),
+    mod: mods.map((c) => ({ from: index.get(c.a)!, to: index.get(c.b)!, delay: delay(c.a, c.b), channels: [c.channel], into: [0], gain: c.amount * c.scale, param: c.param, range: c.range, ...(c.offset ? { offset: c.amount * c.offset } : {}), ...(c.mode ? { mode: c.mode } : {}) })),
     triggers: triggers.map((c) => ({ from: index.get(c.a)!, to: index.get(c.b)!, delay: delay(c.a, c.b), channels: [c.channel], into: [0], gain: 1, threshold: c.threshold, rearm: c.rearm })),
   };
 }
@@ -426,7 +436,9 @@ interface Running {
   out: Float32Array[];
   audio: { cable: PlanCable; delay: Delay }[];
   /** Per parameter: its cables, their range, their sum this block, and the sum's last frame of the block before. */
-  mods: Map<number, { cables: { cable: PlanCable; delay: Delay }[]; range: ParamRange; sum: Float32Array; tail: number; offset: number }>;
+  /** Per modulated parameter: its cables, their sum (value cables bring their source's turn, read through `scratch`),
+   * the value cables' depth and whether it is an event parameter (modulation.ts ModOptions). */
+  mods: Map<number, { cables: { cable: PlanCable; delay: Delay }[]; range: ParamRange; sum: Float32Array; tail: number; offset: number; depth: number; event: boolean; scratch: Float32Array }>;
   /** A curve node's trigger cables: each delayed into its buffer, and whether its signal is above its threshold. */
   trig: { cable: PlanCable; delay: Delay; buf: Float32Array; above: boolean }[];
   engine?: Engine;
@@ -499,8 +511,11 @@ export class PreparedRack {
     this.byId = new Map(this.running.map((r) => [r.node.id, r]));
     for (const cable of plan.audio) this.running[cable.to]!.audio.push({ cable, delay: new Delay(cable.channels.length, cable.delay, block) });
     for (const cable of plan.mod) {
-      const target = this.running[cable.to]!, entry = target.mods.get(cable.param!) ?? { cables: [], range: cable.range!, sum: new Float32Array(block), tail: 0, offset: 0 };
+      const event = cable.mode === 'event', target = this.running[cable.to]!;
+      const entry = target.mods.get(cable.param!) ?? { cables: [], range: cable.range!, sum: new Float32Array(block), tail: 0, offset: 0, depth: 0, event, scratch: new Float32Array(block) };
+      if (entry.event !== event) fail(`node ${target.node.id}: modulation cables on one parameter are all event cables or none`);
       entry.offset += cable.offset ?? 0;
+      if (cable.mode === 'value') entry.depth += cable.gain;
       if (JSON.stringify(entry.range) !== JSON.stringify(cable.range)) fail(`node ${target.node.id}: modulation cables on one parameter need one range`);
       entry.cables.push({ cable, delay: new Delay(1, cable.delay, block) });
       target.mods.set(cable.param!, entry);
@@ -518,7 +533,7 @@ export class PreparedRack {
       const p = r.node.processor!, engine = new Engine(p.module, this.sampleRate, p.channels, p.capacity);
       for (const [id, value] of p.params) engine.set(id, value);
       if (p.sample) engine.loadSample(p.sample);
-      for (const [param, m] of r.mods) engine.modulate(param, m.range, p.defaults[param]!);
+      for (const [param, m] of r.mods) engine.modulate(param, m.range, p.defaults[param]!, { depth: m.depth, event: m.event });
       r.engine = engine;
       const on = p.bypass ? 1 : 0;
       r.bypass = { dry: new Delay(2, r.node.latency, this.maxBlockFrames), share: on, target: on, queue: [] };
@@ -642,7 +657,13 @@ export class PreparedRack {
       for (const { cable, delay } of r.audio) delay.pass(this.running[cable.from]!.out, staging, cable.channels, cable.into, frames, cable.gain);
       for (const m of r.mods.values()) {
         m.sum.fill(0, 0, frames);
-        for (const { cable, delay } of m.cables) delay.pass(this.running[cable.from]!.out, [m.sum], cable.channels, cable.into, frames, cable.gain);
+        for (const { cable, delay } of m.cables) {
+          if (cable.mode !== 'value') { delay.pass(this.running[cable.from]!.out, [m.sum], cable.channels, cable.into, frames, cable.gain); continue; }
+          // a value cable brings its source's turn of the knob
+          m.scratch.fill(0, 0, frames);
+          delay.pass(this.running[cable.from]!.out, [m.scratch], cable.channels, cable.into, frames, 1);
+          for (let i = 0; i < frames; i++) m.sum[i] = m.sum[i]! + cable.gain * toTurn(m.range, m.scratch[i]!);
+        }
         if (m.offset) for (let i = 0; i < frames; i++) m.sum[i] = m.sum[i]! + m.offset;
       }
       for (const t of r.trig) {
@@ -862,7 +883,7 @@ export class PreparedRack {
         const u = ++r.done / glide;
         r.base = u >= 1 ? r.target : r.from + (r.target - r.from) * u * u * (3 - 2 * u);
       }
-      const g = m ? modulated(m.range, r.base, m.sum[i]!) : r.base;
+      const g = m ? modulated(m.range, r.base, m.sum[i]!, m.depth) : r.base;
       if (pan) {
         // the far side along a quarter sine; the centre copies the input
         const far = g === 0 ? 1 : Math.abs(g) >= 1 ? 0 : Math.cos((Math.abs(g) * Math.PI) / 2);

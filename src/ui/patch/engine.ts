@@ -5,7 +5,9 @@
  * the loudness match (route.ts), played into the node's own output. Audio cables are gains that fade in and out, so a
  * cable plugged or pulled while the patch plays does not click. A parameter cable is a gain per target, set to the
  * target's amount, from the modulator's control output into the target's parameter input: a sum per parameter, bridged
- * into a ring that the module reads as the parameter's modulation (Live.modulate).
+ * into a ring that the module reads as the parameter's modulation (Live.modulate). A value source's cable (VALUE_SOURCES)
+ * passes the target's value input first (ValueInput), and a cable into an event parameter fires it (config.ts
+ * cableEvent, modulation.ts ModOptions).
  * Why every node through the audio graph rather than chaining the modules' rings directly: a cable can then join any
  * output to any input and sum there, and three graph hops measured 10.7 ms in Chromium (P0 of
  * plans/2026-12-08_21-49_hero-rig-workflow.md), under its 30 ms bound.
@@ -16,7 +18,7 @@ import type { ToolHost, ToolRun } from '../analysis/live.ts';
 import { graphInput, graphOutput, type Bridge, type Live } from '../../live.ts';
 import { MidiTransformer } from '../../midi/transform.ts';
 import { MidiVoice, VOICES } from '../../midi/voice.ts';
-import { modulated } from '../../modulation.ts';
+import { modulated, toTurn, type ParamRange } from '../../modulation.ts';
 import { announcePlay, announceStop } from '../bind.ts';
 import type { Recording } from '../../engine.ts';
 import type { Processor } from '../../processor.ts';
@@ -27,7 +29,8 @@ import { paramRange } from '../knob.tsx';
 import { liveVoice, NO_MIDI, openMidiInput, openMidiOutput, type MidiListener } from './midi.ts';
 import type { MidiMedium } from '../recorders/midi.ts';
 import type { Recorder, RecorderIo } from '../recorders/recorder.ts';
-import { cableType, chainDelay, INPUT, isParamCable, MIDI, MIDI_INPUT, MIDI_OUTPUT, MIX_PORTS, OUTPUT, type PatchDoc, type PatchEdge, type PatchNode, type PatchOp } from './model.ts';
+import { cableEvent } from '../config.ts';
+import { cableType, chainDelay, INPUT, isParamCable, MIDI, MIDI_INPUT, MIDI_OUTPUT, MIX_PORTS, OUTPUT, VALUE_SOURCES, type PatchDoc, type PatchEdge, type PatchNode, type PatchOp } from './model.ts';
 import { routeLive, type LiveRoute } from './route.ts';
 
 /** What the engine needs of a module node's view (windows.tsx): its root, where the on/off switch and the screens
@@ -100,6 +103,8 @@ interface Chain {
   /** Where parameter cables to `param` end, made on first use; `release` drops one use. */
   param?(name: string): Promise<AudioNode>;
   release?(name: string): void;
+  /** A value cable's way into parameter `name` (VALUE_SOURCES): null for an event parameter or a module without. */
+  valueInput?(name: string): ValueInput | null;
   /** Where MIDI cables end: a message arriving at input `port`. */
   receive?(port: string, data: Uint8Array, time: number): void;
   /** Where MIDI cables start: the listeners of the node's MIDI output. */
@@ -261,10 +266,54 @@ function transformerChain(host: PatchHost, view: NodeView): Chain {
   };
 }
 
-/** Parameter inputs of a running module: per parameter a sum of its cables, bridged into a ring the module reads. */
-function paramInputs(ctx: BaseAudioContext, processor: Processor, live: Live) {
-  const used = new Map<string, Promise<{ sum: GainNode; bridge: Bridge; uses: number }>>();
+/** A value cable's conditioning (modulation.ts ModOptions): its source's value v in the parameter's units in at
+ * `input`, toTurn(v) - toTurn(base) out of `output`, which the cable's gain, its amount, scales. Subtracting the base
+ * here rather than in the engine lets the cable fade in and out like any other: at amount 1 the parameter is v, at
+ * 0.5 halfway between the knob and v. A WaveShaperNode maps the value onto the knob's turn (8193 points over the
+ * range, exact on a linear knob such as a note's); a ConstantSourceNode subtracts the base's turn. */
+interface ValueInput {
+  input: AudioNode;
+  output: AudioNode;
+  close(): void;
+}
+
+/** Parameter inputs of a running module: per parameter a sum of its cables, bridged into a ring the module reads.
+ * `kind` decides which parameters are events a cable fires (config.ts cableEvent); `start` holds the knobs' values,
+ * which `rebase` follows, for the value cables. */
+function paramInputs(ctx: BaseAudioContext, processor: Processor, live: Live, kind: string, start: Record<string, number>) {
+  const used = new Map<string, Promise<{ sum: GainNode; bridge: Bridge; uses: number }>>(), bases = { ...start };
+  const values = new Map<string, Set<{ base: ConstantSourceNode; range: ParamRange }>>();
   return {
+    rebase(name: string, value: number): void {
+      bases[name] = value;
+      for (const v of values.get(name) ?? []) v.base.offset.setValueAtTime(-toTurn(v.range, value), ctx.currentTime);
+    },
+    valueInput(name: string): ValueInput | null {
+      const p = processor.spec.params.find((q) => q.name === name);
+      if (!p || cableEvent(name, kind) || !(p.max > p.min)) return null;
+      const range = paramRange(p), span = p.max - p.min, n = 8193;
+      // v onto the shaper's -1 to 1, then its turn, less the base's turn
+      const scale = new GainNode(ctx, { gain: 2 / span, channelCount: 1, channelCountMode: 'explicit' });
+      const shift = new ConstantSourceNode(ctx, { offset: -1 - (2 * p.min) / span });
+      const shaper = new WaveShaperNode(ctx, { curve: Float32Array.from({ length: n }, (_, k) => toTurn(range, p.min + (span * k) / (n - 1))), channelCount: 1, channelCountMode: 'explicit' });
+      const base = new ConstantSourceNode(ctx, { offset: -toTurn(range, bases[name] ?? p.default) }), output = bus(ctx, 1);
+      scale.connect(shaper);
+      shift.connect(shaper);
+      shaper.connect(output);
+      base.connect(output);
+      shift.start();
+      base.start();
+      const entry = { base, range }, set = values.get(name) ?? new Set();
+      values.set(name, set.add(entry));
+      return {
+        input: scale, output,
+        close: () => {
+          set.delete(entry);
+          for (const c of [shift, base]) c.stop();
+          for (const x of [scale, shift, shaper, base, output]) x.disconnect();
+        },
+      };
+    },
     async param(name: string): Promise<AudioNode> {
       let p = used.get(name);
       if (!p) {
@@ -273,7 +322,7 @@ function paramInputs(ctx: BaseAudioContext, processor: Processor, live: Live) {
         p = graphInput(ctx, { channels: 1, frames: MOD_FRAMES }).then((bridge) => {
           const sum = bus(ctx, 1);
           sum.connect(bridge.node);
-          live.modulate(name, bridge.rings[0]!, paramRange(spec));
+          live.modulate(name, bridge.rings[0]!, paramRange(spec), cableEvent(name, kind) ? { event: true } : undefined);
           return { sum, bridge, uses: 0 };
         });
         used.set(name, p);
@@ -332,7 +381,9 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   host.started?.(live);
   // the view hears that its module plays (a curve editor's cursor), from the context time of its first frame
   announcePlay(view.el, { context: ctx, start: ctx.currentTime });
-  const params = paramInputs(ctx, processor, live), notes = liveVoice(ctx, live, voice, voice !== null && midi);
+  // which parameters are events: a modulator's and a producer's, not an effect's (stutter's gate is a length)
+  const params = paramInputs(ctx, processor, live, control || generator ? 'modulator' : 'effect', start), notes = liveVoice(ctx, live, voice, voice !== null && midi);
+  const set = (name: string, value: number) => { notes.set(name, value); params.rebase(name, value); };
   let bridge: Bridge | null = null;
   const closeAll: (() => void)[] = [() => live.close(), () => bridge?.close(), () => announceStop(view.el)];
   try {
@@ -369,7 +420,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
         series(canvas, [history], lo, hi, null, ['mod out']);
       };
       return {
-        inputs, control: signal, value, ...params, ...notes, knob: (param) => knobOf(view, param), delay: () => null, tick,
+        inputs, control: signal, value, ...params, ...notes, set, knob: (param) => knobOf(view, param), delay: () => null, tick,
         async data() { /* a module's settings live in its view */ },
         stop: () => { for (const c of closeAll) c(); signal.disconnect(); for (const n of Object.values(inputs)) n.disconnect(); },
       };
@@ -407,7 +458,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
     const tap = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.6 }), canvas = view.el.querySelector<HTMLCanvasElement>('.dap-screen:not([data-before]) canvas');
     output.connect(tap);
     return {
-      inputs, output, ...params, ...notes, knob: (param) => knobOf(view, param), delay: () => route.delay(),
+      inputs, output, ...params, ...notes, set, knob: (param) => knobOf(view, param), delay: () => route.delay(),
       tick: () => { route.tick(); level?.(); if (canvas?.isConnected) spectrum(canvas, tap); },
       async data() { /* a module's settings live in its view */ },
       stop: () => {
@@ -510,6 +561,8 @@ const knobOf = (view: NodeView, param: string) => view.el.querySelector(`[data-p
 interface Cable {
   from: AudioNode;
   gains: Map<string, GainNode>;
+  /** A value cable's conditioning per target (ValueInput), between `from` and the target's gain. */
+  values?: Map<string, ValueInput>;
   /** A parameter cable's ends: the modulator, and the node whose parameters it moves. */
   source?: string;
   to?: string;
@@ -659,15 +712,24 @@ export class PatchEngine {
     const now = this.host.context.currentTime, want = new Map((edge.data?.targets ?? []).map((t) => [t.param, t.amount]));
     for (const [param, gain] of cable.gains) if (!want.has(param)) {
       cable.gains.delete(param);
-      this.fadeOut(cable.from, gain, () => target.release?.(param));
+      const value = cable.values?.get(param);
+      cable.values?.delete(param);
+      this.fadeOut(value?.output ?? cable.from, gain, () => { target.release?.(param); this.closeValue(cable.from, value); });
     }
+    // a value source's cable sets the parameter (VALUE_SOURCES), through the target's value input
+    const valued = VALUE_SOURCES.has(this.doc.nodes.find((n) => n.id === edge.source.node)?.type ?? '');
     for (const [param, amount] of want) {
       const gain = cable.gains.get(param);
       if (gain) { gain.gain.setTargetAtTime(amount, now, FADE); continue; }
       const into = await target.param(param).catch(() => null);
       if (!into || this.stopped || this.cables.get(edge.id) !== cable) { if (into) target.release?.(param); continue; }
       const g = new GainNode(this.host.context, { gain: 0, channelCount: 1, channelCountMode: 'explicit' });
-      cable.from.connect(g).connect(into);
+      const value = valued ? target.valueInput?.(param) ?? null : null;
+      if (value) {
+        cable.from.connect(value.input);
+        (cable.values ??= new Map()).set(param, value);
+      }
+      (value?.output ?? cable.from).connect(g).connect(into);
       g.gain.setTargetAtTime(amount, this.host.context.currentTime, FADE);
       cable.gains.set(param, g);
     }
@@ -702,8 +764,18 @@ export class PatchEngine {
     if (!cable) return;
     this.cables.delete(id);
     const target = cable.to ? this.chains.get(cable.to) : undefined;
-    for (const [param, gain] of cable.gains) this.fadeOut(cable.from, gain, () => { if (param) target?.release?.(param); });
+    for (const [param, gain] of cable.gains) {
+      const value = cable.values?.get(param);
+      this.fadeOut(value?.output ?? cable.from, gain, () => { if (param) target?.release?.(param); this.closeValue(cable.from, value); });
+    }
     if (cable.to) this.showRings(cable.to);
+  }
+
+  /** Takes a value cable's conditioning out of the graph. */
+  private closeValue(from: AudioNode, value: ValueInput | undefined): void {
+    if (!value) return;
+    try { from.disconnect(value.input); } catch { /* not connected any more */ }
+    value.close();
   }
 
   /** Fades `gain` out and takes it out of the graph after the fade (8 time constants: below -69 dB). */

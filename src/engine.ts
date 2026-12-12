@@ -2,7 +2,7 @@
  * touch DOM or Node APIs: AudioWorkletGlobalScope has neither. VERIFIED: tests/runtime.test.ts gets the same samples
  * from random splits of process() calls as from one render. */
 
-import { modulated, type ParamRange } from './modulation.ts';
+import { modulated, type ModOptions, type ParamRange } from './modulation.ts';
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -62,8 +62,9 @@ export class Engine {
   private tail = 0;
   /** Each parameter's set value (its base), NaN until a set or a record reaches it. */
   private readonly bases: Float64Array;
-  /** The modulated parameters: the knob range a modulation amount turns in, and the latest amount. */
-  private readonly mods = new Map<number, { range: ParamRange; amount: number }>();
+  /** The modulated parameters: the knob range a modulation amount turns in, the latest amount, the value cables'
+   * depth, and for an event parameter whether it is high (modulation.ts ModOptions). */
+  private readonly mods = new Map<number, { range: ParamRange; amount: number; depth: number; event: boolean; high: boolean }>();
 
   constructor(module: WebAssembly.Module, sampleRate: number, channels: number, capacity = 0) {
     this.ex = new WebAssembly.Instance(module, {}).exports as unknown as Exports;
@@ -99,7 +100,8 @@ export class Engine {
   set(param: number, value: number): void {
     if (param >= 0 && param < this.paramCount) this.bases[param] = value;
     const mod = this.mods.get(param);
-    this.ex.dap_set(param, mod ? modulated(mod.range, value, mod.amount) : value);
+    // an event parameter's set is an event of its own (a button), whatever its cables do
+    this.ex.dap_set(param, mod && !mod.event ? modulated(mod.range, value, mod.amount, mod.depth) : value);
   }
 
   /** Starts (`range`) or ends (null) the modulation of `param`, now. The base is the value the parameter was last set
@@ -107,11 +109,20 @@ export class Engine {
    * the value set by now: a record due later still lands on its own frame, because records set bases in `process`.
    * Why the engine holds the base rather than its caller: only the engine knows which records are due, so a caller's
    * copy of the base moved early (plans/01-existing-processors-20261210-bfd26955.md A1). */
-  modulate(param: number, range: ParamRange | null, initial: number): void {
+  modulate(param: number, range: ParamRange | null, initial: number, o: ModOptions = {}): void {
     if (!(param >= 0 && param < this.paramCount)) throw new RangeError(`parameter ${param} outside [0, ${this.paramCount})`);
-    const base = Number.isNaN(this.bases[param]!) ? initial : this.bases[param]!;
-    if (range) this.mods.set(param, { range, amount: 0 });
-    else this.mods.delete(param);
+    const base = Number.isNaN(this.bases[param]!) ? initial : this.bases[param]!, was = this.mods.get(param);
+    if (range) {
+      const event = o.event ?? false;
+      // a changed modulation keeps the amount it read last and whether its event is high, until the next reading
+      this.mods.set(param, { range, amount: was?.amount ?? 0, depth: o.depth ?? 0, event, high: event && (was?.high ?? false) });
+      // an event parameter is written only on a change: a write of its base now would be an event
+      if (event) { this.bases[param] = base; return; }
+    } else {
+      this.mods.delete(param);
+      // an event held high by its cables falls when they go (a gate's note-off), and the base is not written again
+      if (was?.event) { if (was.high) this.ex.dap_set(param, 0); return; }
+    }
     this.set(param, base);
   }
 
@@ -121,7 +132,12 @@ export class Engine {
     const mod = this.mods.get(param);
     if (!mod) return;
     mod.amount = Number.isFinite(amount) ? amount : 0;
-    this.ex.dap_set(param, modulated(mod.range, this.bases[param]!, mod.amount));
+    const value = modulated(mod.range, this.bases[param]!, mod.amount, mod.depth);
+    if (!mod.event) { this.ex.dap_set(param, value); return; }
+    const high = value >= 0.5;
+    if (high === mod.high) return;
+    mod.high = high;
+    this.ex.dap_set(param, high ? 1 : 0);
   }
 
   /** Copies a recording into a module that plays one (sample_source), replacing the one it holds; between `process`

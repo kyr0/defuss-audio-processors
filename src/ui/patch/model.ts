@@ -85,6 +85,10 @@ export type ModuleKind =
   | 'midi-transformer';
 
 export const INPUT = 'patch/input', OUTPUT = 'patch/output';
+/** Modules whose control output is a value in the units of the parameter it drives (an arp's notes 48 to 72, a
+ * parameter producer's Hz), not a 0 to 1 signal: their cables are value cables (modulation.ts ModOptions), which set
+ * the parameter at amount 1 (requested 2026-12-12). */
+export const VALUE_SOURCES: ReadonlySet<string> = new Set(['producers/arp', 'producers/parameter_producer', 'modulators/interpolator', 'utilities/portamento_slope']);
 /** The MIDI input and output nodes: any number of each, deleted like modules (requested 2026-12-09). */
 export const MIDI_INPUT = 'patch/midi-input', MIDI_OUTPUT = 'patch/midi-output';
 /** The mixer's slots a patch shows as inputs (of its eight). */

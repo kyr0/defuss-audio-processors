@@ -5,7 +5,7 @@
  * The mapping: a module that makes or changes audio, a modulator or a follower becomes a processor node with the
  * parameters the patch saved, switched off when the patch has it off (rack bypass); a parameter cable becomes a
  * modulation cable per target from the source's first output channel, in the knob's scale (paramRange), as the patch
- * engine moves a knob; the mixer, whose slots a patch sets to stereo per cable and which sums them at unity, becomes a
+ * engine moves a knob, a value cable from a value source (VALUE_SOURCES) and an event cable into an event (cableEvent); the mixer, whose slots a patch sets to stereo per cable and which sums them at unity, becomes a
  * gain node of 1 that sums its cables; a meter or an analyzer passes its input on, as in the patch, so it becomes a gain
  * node of 1 (its readings are not audio); a muted output becomes a gain of 0 before the output.
  * What a rack cannot play yet is refused with the reason rather than dropped: a recorder (it plays a store) and every
@@ -17,7 +17,8 @@ import type { ParamRange } from '../../modulation.ts';
 import type { AudioCable, ModCable, RackDoc, RackNode } from '../../rack.ts';
 import type { ProcessorSpec } from '../../spec.ts';
 import { paramRange } from '../knob.tsx';
-import { cableType, INPUT, MIDI_INPUT, MIDI_OUTPUT, MOD, OUTPUT, type PatchDoc, type PatchModule } from './model.ts';
+import { cableEvent } from '../config.ts';
+import { cableType, INPUT, MIDI_INPUT, MIDI_OUTPUT, MOD, OUTPUT, VALUE_SOURCES, type PatchDoc, type PatchModule } from './model.ts';
 
 export interface PatchRack {
   doc: RackDoc;
@@ -76,10 +77,12 @@ export function patchToRack(doc: PatchDoc, modules: ReadonlyMap<string, PatchMod
     }
     if (e.source.port !== MOD) fail(`cable ${e.id}: a parameter cable leaves a mod output`);
     const spec = processors[typeOf.get(e.target.node)!]?.spec ?? fail(`cable ${e.id}: ${e.target.node} has no parameters`);
+    // a value source's cable sets the parameter, a cable into an event fires it (modulation.ts ModOptions)
+    const played = modules.get(typeOf.get(e.target.node)!)?.kind ?? 'effect', value = VALUE_SOURCES.has(typeOf.get(e.source.node)!);
     for (const t of e.data?.targets ?? []) {
       const p = spec.params.find((q) => q.name === t.param) ?? fail(`cable ${e.id}: ${spec.name} has no parameter ${t.param}`);
-      const range: ParamRange = paramRange(p);
-      mod.push({ from, channel: 0, to, param: t.param, amount: t.amount, range });
+      const range: ParamRange = paramRange(p), mode = cableEvent(t.param, played) ? 'event' as const : value ? 'value' as const : undefined;
+      mod.push({ from, channel: 0, to, param: t.param, amount: t.amount, range, ...(mode ? { mode } : {}) });
     }
   }
   return { doc: { nodes, audio, mod }, omitted };

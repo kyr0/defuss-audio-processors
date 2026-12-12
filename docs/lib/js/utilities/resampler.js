@@ -1,4 +1,4 @@
-import { l as load } from '../offline-aYTj2ogD.js';
+import { l as load } from '../offline-CW7qLl7o.js';
 import '../spec-Bbndk8nJ.js';
 
 const QUALITIES = ["fast", "high"];

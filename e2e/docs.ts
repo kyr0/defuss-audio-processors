@@ -896,6 +896,57 @@ try {
     await page.waitForTimeout(200);
     await W(`df$.shadcn.workflow.connect(__rig.element, { node: window.__rnd, port: 'mod' }, { node: 'reverb', port: 'params' })`);
     const reverbTarget = await page.waitForFunction(() => (window as unknown as { __rig: { doc(): { edges: { type?: string; label?: string }[] } } }).__rig.doc().edges.find((e) => e.type === 'param')?.label ?? null, null, { timeout: 5_000 }).then((h) => h.jsonValue(), () => null);
+    // Value and event cables (requested 2026-12-12: an arp could not play a square's note). A patch of an arp cabled to a
+    // square's note at 100% (A3 then A4, a step a second at 120 BPM, the note knob at A2), a step gate cabled to an
+    // envelope's gate and the envelope to the square's level (its knob at -60 dB, a whole turn up). The square plays
+    // the arp's notes, and its level follows the steps: the output's loudest and quietest 10 ms differ by over 40 dB (60 dB measured), and the knobs show the patch's values.
+    // A new cable from the arp to another square takes its note at 100%.
+    await W(`(() => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.id === 'input'), output = d.nodes.find((n) => n.id === 'output');
+      const node = (path, id, x, y, params) => ({ ...W.node(el, path, { x, y }), id, title: id, data: { params } });
+      window.__loaded = __rig.editor.load({ schemaVersion: 1, id: 'notes', title: 'Notes', groups: [], nodes: [input,
+        node('producers/arp', 'arp', 0, 0, { from: 57, to: 69, step: 12, bpm: 120, division: 4 }),
+        node('producers/square', 'square', 230, 0, { note: 45, level: -60 }),
+        node('modulators/step_gate', 'steps', 0, 220, { bpm: 120, division: 1, length: 0.5 }),
+        node('modulators/envelope', 'env', 230, 220, { attack: 0.002, decay: 0.05, sustain: 1, release: 0.02 }), output], edges: [
+        { id: 'a', source: { node: 'square', port: 'out' }, target: { node: 'output', port: 'in' } },
+        { id: 'n', source: { node: 'arp', port: 'mod' }, target: { node: 'square', port: 'params' }, type: 'param', label: 'note +100%', data: { targets: [{ param: 'note', amount: 1 }] } },
+        { id: 'g', source: { node: 'steps', port: 'mod' }, target: { node: 'env', port: 'params' }, type: 'param', label: 'gate +100%', data: { targets: [{ param: 'gate', amount: 1 }] } },
+        { id: 'l', source: { node: 'env', port: 'mod' }, target: { node: 'square', port: 'params' }, type: 'param', label: 'level +100%', data: { targets: [{ param: 'level', amount: 1 }] } },
+      ] }, 'Notes');
+    })()`);
+    await W('window.__loaded');
+    await play();
+    const notesPlaying = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 20_000 }).then(() => true, () => false);
+    await page.waitForTimeout(800);
+    const heard = await page.evaluate(() => (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(2.2));
+    // the docs page's context rate (site/app.ts RATE)
+    const rate = 48000, notesHeard = new Set<number>();
+    // per 0.1 s window the strongest of A2, A3 and A4, where the envelope is open
+    for (let at = 0; at + rate / 10 <= heard.samples.length; at += rate / 10) {
+      const level = [45, 57, 69].map((n) => {
+        const w = (2 * Math.PI * 440 * 2 ** ((n - 69) / 12)) / rate;
+        let re = 0, im = 0;
+        for (let i = 0; i < rate / 10; i++) { re += heard.samples[at + i]! * Math.cos(w * i); im += heard.samples[at + i]! * Math.sin(w * i); }
+        return Math.hypot(re, im);
+      });
+      if (Math.max(...level) > 1) notesHeard.add([45, 57, 69][level.indexOf(Math.max(...level))]!);
+    }
+    const tens = Array.from({ length: Math.floor(heard.samples.length / (rate / 100)) }, (_, k) => Math.sqrt(heard.samples.slice(k * rate / 100, (k + 1) * rate / 100).reduce((e, v) => e + v * v, 0) / (rate / 100)));
+    const gatedDb = 20 * Math.log10(Math.max(...tens) / Math.max(1e-9, Math.min(...tens)));
+    // the patch's saved knob values are restored, not the knobs' defaults (a knob defuss-shadcn had not started dropped them)
+    const knobsSeen = await page.evaluate(() => ['square:level', 'square:note', 'env:release', 'env:sustain', 'arp:from', 'steps:division'].map((k) => { const [n, p] = k.split(':'); return `${k}=${(document.querySelector(`#dap-win-${n} [data-param="${p}"]`) as HTMLInputElement | null)?.value}`; }).join(' '));
+    await W(`(() => { const W = df$.shadcn.workflow, el = __rig.element; window.__sq2 = W.addNode(el, 'producers/square', { x: 460, y: 0 }); })()`);
+    await page.waitForTimeout(200);
+    await W(`df$.shadcn.workflow.connect(__rig.element, { node: 'arp', port: 'mod' }, { node: window.__sq2, port: 'params' })`);
+    const arpTarget = await page.waitForFunction(() => (window as unknown as { __rig: { doc(): { edges: { id: string; type?: string; label?: string }[] } } }).__rig.doc().edges.find((e) => e.type === 'param' && !['n', 'g', 'l'].includes(e.id))?.label ?? null, null, { timeout: 5_000 }).then((h) => h.jsonValue(), () => null);
+    checks.push(expect('a loaded patch restores its knobs; an arp cabled to a square\'s note plays its notes (A3, A4) whatever the note knob, a step gate cabled to an envelope\'s gate opens and closes it on the steps (the level it moves differs by over 40 dB), and a new cable from the arp takes the note at 100%',
+      notesPlaying && notesHeard.has(57) && notesHeard.has(69) && !notesHeard.has(45) && gatedDb > 40 && arpTarget === 'note +100%'
+      && knobsSeen === 'square:level=-60 square:note=45 env:release=0.02 env:sustain=1 arp:from=57 steps:division=1',
+      JSON.stringify({ knobsSeen, notesPlaying, notes: [...notesHeard], gatedDb, arpTarget })));
+    await play();
+    await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
     await W(`(() => {
       const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
       const input = { ...d.nodes.find((n) => n.id === 'input'), data: { source: 'rec:groove' } }, output = d.nodes.find((n) => n.id === 'output');

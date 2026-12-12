@@ -2,7 +2,7 @@
  * worklet.ts reads them. VERIFIED: `make lint` typechecks both sides against these types. */
 
 import type { Recording } from './engine.ts';
-import type { ParamRange } from './modulation.ts';
+import type { ModOptions, ParamRange } from './modulation.ts';
 import type { RackEvent, RackPlan, ReplaceOptions } from './rack.ts';
 
 export const DSP = 'dap-processor';
@@ -37,7 +37,7 @@ export interface SampleMessage {
  * value of `ring` (one Float32 channel) in the parameter's scale; a null ring ends that and restores the set value.
  * `base` is the parameter's value at creation, which the engine uses only while no set has reached it. No reply. */
 export interface ModulateMessage {
-  modulate: { id: number; ring: SharedArrayBuffer | null; base: number; range: ParamRange };
+  modulate: { id: number; ring: SharedArrayBuffer | null; base: number; range: ParamRange; options?: ModOptions };
 }
 
 /** DSP processor port → Live.loadSample, one per SampleMessage and in their order: the frame (engine position) from
