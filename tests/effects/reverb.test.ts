@@ -115,6 +115,15 @@ describe('reverb (Vital port)', () => {
           expect(Math.abs(rt60(l!, r!, sampleRate) / expected - 1)).toBeLessThan(0.08);
         });
 
+  // c/dap.h dap_flush: Wasm has no flush-to-zero mode, so a decaying network would otherwise end in subnormal values
+  test('the tail ends in exact zeros, never in subnormal numbers', async () => {
+    const [l, r] = await reverb.render({ sampleRate: SR, input: [impulse(SR / 10), impulse(SR / 10)], tail: 8, params: { decay: 0.2, wet: 1 } });
+    for (const y of [l!, r!]) {
+      expect(y.some((v) => v !== 0 && Math.abs(v) < 2 ** -126)).toBe(false);
+      expect(y.subarray(y.length - SR).every((v) => v === 0)).toBe(true);
+    }
+  });
+
   test('wet 0 passes the input unchanged once the first block has ramped the dry gain to 1', async () => {
     const x = noise(4096, 3, 0.5);
     const [l, r] = await reverb.render({ sampleRate: SR, input: [x, x], params: { wet: 0 } });

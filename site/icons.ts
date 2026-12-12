@@ -66,7 +66,7 @@ export const MODULE_ICONS: Record<string, string> = {
   'effects/parametric_eq': AXES + a('M8 36h8c6 0 8-18 12-18s6 18 12 18 6 12 12 12h6') + dot(28, 18) + dot(52, 48),
   'effects/phaser': a('M48 18a20 20 0 1 0 4 14') + b('M44 12l6 6-6 6') + b('M22 32c3-8 5-8 8 0s5 8 8 0'),
   'effects/pitch_shifter': ring(16, 46, 6) + a('M22 46V18') + ring(36, 34, 6) + a('M42 34V8') + b('M54 50V18m-6 6 6-6 6 6'),
-  'effects/plate': a('M10 42l14-26h32l-14 26z') + b('M10 54c4-4 8-4 12 0s8 4 12 0 8-4 12 0 6 3 8 1'),
+  'effects/defuss_reverb': a('M10 38l14-26h32l-14 26z') + b('M10 56V46M16 56V48M22 56V50M28 56V51M34 56V52M40 56V53M46 56V54M52 56V55'),
   'effects/reverb': x('M6 54h52') + a('M8 54V12') + b('M14 54V20M18 54V26M22 54V30M26 54V34M30 54V37M34 54V40M38 54V43M42 54V45M46 54V47M50 54V49M54 54V50'),
   'effects/sidechain_compressor': a('M6 18h4l2 30c8 0 10-30 20-30l2 30c8 0 10-30 20-30h4') + b('M12 56v-6M34 56v-6M56 56v-6'),
   'effects/stereo_imager': a('M26 18a16 16 0 0 0 0 28') + b('M38 18a16 16 0 0 1 0 28') + x('M32 10v44') + a('M16 32H6m4-4-4 4 4 4') + b('M48 32h10m-4-4 4 4-4 4'),
@@ -105,6 +105,9 @@ export const MODULE_ICONS: Record<string, string> = {
   'producers/arp': x('M6 56h52') + a('M8 46h10V36h10V26h10V16h10v30h10') + dot(13, 46) + dot(23, 36) + dot(33, 26) + dot(43, 16),
   // a curve through points with the steps that play under it
   'producers/parameter_producer': x('M6 56h52') + dash('M6 46h12V30h14V14h12v16h14') + a('M6 46c10 0 14-32 26-32s14 32 26 32') + dot(32, 14),
+  // drum machines: a row of pads, the struck ones lit, and the knobs above them
+  'producers/dm808': ring(16, 18, 6) + ring(32, 18, 6) + ring(48, 18, 6) + a('M8 36h12v14H8zM26 36h12v14H26z') + b('M44 36h12v14H44z'),
+  'producers/dm909': ring(16, 18, 6) + ring(32, 18, 6) + ring(48, 18, 6) + b('M8 36h12v14H8zM44 36h12v14H44z') + a('M26 36h12v14H26z'),
   'producers/noise': a('M6 32l3-10 3 18 3-14 3 22 3-26 3 16 3-8 3 20 3-24 3 12 3-6 3 14 3-18 3 10 3-4 3 8'),
   // recorders: what each one keeps, and the record dot
   'recorders/sample_recorder': x('M6 32h52') + a('M8 32h2M12 22v20M16 14v36M20 24v16M24 18v28M28 28v8M32 26v12M36 30v4') + dot(50, 18, 6),

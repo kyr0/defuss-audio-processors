@@ -19,14 +19,14 @@ import { graphInput, graphOutput, type Bridge, type Live } from '../../live.ts';
 import { MidiTransformer } from '../../midi/transform.ts';
 import { MidiVoice, VOICES } from '../../midi/voice.ts';
 import { modulated, toTurn, type ParamRange } from '../../modulation.ts';
-import { announcePlay, announceStop } from '../bind.ts';
+import { announcePlay, announceStop, RESET_EVENT } from '../bind.ts';
 import type { Recording } from '../../engine.ts';
 import type { Processor } from '../../processor.ts';
 import type { ControlSpec } from '../../spec.ts';
 import type { MidiMonitor } from '../midi-monitor.ts';
 import { series, spectrum } from '../draw.ts';
 import { paramRange } from '../knob.tsx';
-import { liveVoice, NO_MIDI, openMidiInput, openMidiOutput, type MidiListener } from './midi.ts';
+import { liveMidiMap, liveVoice, type MidiListener, NO_MIDI, openMidiInput, openMidiOutput } from './midi.ts';
 import type { MidiMedium } from '../recorders/midi.ts';
 import type { Recorder, RecorderIo } from '../recorders/recorder.ts';
 import { cableEvent } from '../config.ts';
@@ -369,7 +369,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
     into = merge;
     dry = inputs[keyed ? 'in' : 'in1']!;
   } else if (!generator) {
-    // a mono module (plate) hears the downmix
+    // a mono module hears the downmix
     into = dry = inputs.in = bus(ctx, Math.min(2, channels));
   }
   // The rings first, the bridge into them last, once the module and its route run (see route.ts: a bridge started
@@ -384,8 +384,12 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   // which parameters are events: a modulator's and a producer's, not an effect's (stutter's gate is a length)
   const params = paramInputs(ctx, processor, live, control || generator ? 'modulator' : 'effect', start), notes = liveVoice(ctx, live, voice, voice !== null && midi);
   const set = (name: string, value: number) => { notes.set(name, value); params.rebase(name, value); };
+  // a module's own MIDI map (an effect MIDI controls: defuss_reverb), and the Clear its view asks for (bind.ts RESET_EVENT)
+  const own = has(MIDI) && spec.midi ? liveMidiMap(ctx, live, spec.midi, view.el) : null;
+  const clear = () => void live.control.reset();
+  view.el.addEventListener(RESET_EVENT, clear);
   let bridge: Bridge | null = null;
-  const closeAll: (() => void)[] = [() => live.close(), () => bridge?.close(), () => announceStop(view.el)];
+  const closeAll: (() => void)[] = [() => live.close(), () => bridge?.close(), () => announceStop(view.el), () => own?.stop(), () => view.el.removeEventListener(RESET_EVENT, clear)];
   try {
     if (control) {
       // a control signal: the module's first output channel
@@ -458,7 +462,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
     const tap = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.6 }), canvas = view.el.querySelector<HTMLCanvasElement>('.dap-screen:not([data-before]) canvas');
     output.connect(tap);
     return {
-      inputs, output, ...params, ...notes, set, knob: (param) => knobOf(view, param), delay: () => route.delay(),
+      inputs, output, ...params, ...notes, ...(own ? { receive: own.receive } : {}), set, knob: (param) => knobOf(view, param), delay: () => route.delay(),
       tick: () => { route.tick(); level?.(); if (canvas?.isConnected) spectrum(canvas, tap); },
       async data() { /* a module's settings live in its view */ },
       stop: () => {

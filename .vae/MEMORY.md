@@ -11,7 +11,6 @@ Mechanizable lessons belong in tests or .vae/VERIFY.py.
 Budget 4 KiB (`vae.py doctor --repo .`); entries are injected at session start. -->
 - VERIFIED[speed claims] judge Wasm speed by interleaved A/B rounds in one Node process (variant .wasm builds in tmp/, render() with spec.wasm overridden); a single best-of run misled on the SLP flag BC 2026-12-04 A/B svf 4.9 vs 3.5 ms.
 - VERIFIED[tests/delay.test.ts] decimal delay times are not whole samples in float32 (100/48000 s → 100.0000076); exact-delay tests use 2^-k s BC 2026-12-04 failing test.
-- VERIFIED[c/plate.h] allpasses ring on their own (0.70 coefficient ≈ 0.44 s RT60), so short decays measured 0.58 s until coefficients were capped by the requested RT60 BC 2026-12-04 Schroeder probe.
 - VERIFIED[scripts/yin-ab.mjs] per-call Wasm timings need thousands of untimed calls first: with a 200-call warm-up, V8/JSC tier-up fell into the first case and tripled its p95 (yin FFT 3.96 vs 1.29 µs) BC 2026-12-04 rerun with 4,000 calls.
 - VERIFIED[c/pffft] vendored C can add WASI imports (PFFFT's printf self-checks imported fd_write); tests/runtime.test.ts asserts every module imports nothing BC 2026-12-04 WebAssembly.Module.imports.
 - VERIFIED[c/lib/simd.h] V8 (Node 26) may give a NaN result another sign in vector than in scalar Wasm (clamp(-NaN, +inf, -NaN): -NaN vs +NaN); JSC matched; the Wasm spec leaves NaN sign and payload open, so SIMD-vs-scalar tests compare NaN as NaN, numbers bit for bit BC 2026-12-04 tests/lib/simd.test.ts.

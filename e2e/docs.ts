@@ -1352,7 +1352,7 @@ try {
     await page.waitForTimeout(600);
     const played = heard(await record(2.6));
     checks.push(expect('the rig offers every producer, the trigger random, the envelope and the MIDI transformer; a sine whose MIDI sends nothing is silent, and it plays the demo phrase moved into D major, silent between the phrases',
-      offered.length === 11 && playing && unplayed.loud < 1e-4 && played.notes.join() === '59,64,67,71' && played.quiet < 1e-3 && played.loud > 0.02,
+      offered.length === 13 && playing && unplayed.loud < 1e-4 && played.notes.join() === '59,64,67,71' && played.quiet < 1e-3 && played.loud > 0.02,
       JSON.stringify({ offered, playing, unplayed, played })));
     // the repeater: each note and two copies, an LFO moving the delay
     await set('algorithm', 1);
@@ -1389,6 +1389,34 @@ try {
     await page.waitForTimeout(1200);
     const sampler = heard(await record(2.6));
     checks.push(expect('a sample source in the rig plays the keys on the demo phrase\'s notes and falls silent between the phrases', sampler.loud > 0.01 && sampler.quiet < 1e-3, JSON.stringify(sampler)));
+    // the reverb takes MIDI (requested 2026-12-12): the demo phrase's sustain pedal and C4 hold its Freeze and release it
+    // (defuss-reverb's map), which its window shows; the window holds defuss-reverb's own figures over the knobs
+    await W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
+      await __rig.editor.load({ schemaVersion: 1, id: 'reverb-midi', title: 'Reverb MIDI', groups: [], nodes: [input, output, { ...W.node(el, 'patch/midi-input', { x: 0, y: 200 }), id: 'mi', data: { source: 'demo:phrase' } }, { ...W.node(el, 'effects/defuss_reverb', { x: 240, y: 0 }), id: 'rv' }], edges: [
+        { id: 'a0', source: { node: input.id, port: 'out' }, target: { node: 'rv', port: 'in' } }, { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'rv', port: 'midi' } },
+        { id: 'a1', source: { node: 'rv', port: 'out' }, target: { node: output.id, port: 'in' } }] }, 'Reverb MIDI');
+    })()`);
+    const freeze = '#dap-win-rv [data-param="freeze"]', checked = (want: boolean) => page.waitForFunction(([s, w]) => document.querySelector<HTMLInputElement>(s as string)?.checked === w, [freeze, want] as const, { timeout: 6000 }).then(() => true, () => false);
+    const held = await checked(true), released = await checked(false);
+    const reverbFigures = await page.$$eval('#dap-win-rv .dr-figures', (f) => f.length);
+    checks.push(expect('the reverb in the rig takes MIDI: the demo phrase\'s sustain pedal and C4 hold its Freeze and release it, and its window shows defuss-reverb\'s figures',
+      held && released && reverbFigures === 1, JSON.stringify({ held, released, reverbFigures })));
+    // the drum machines take MIDI (requested 2026-12-12: the 808 and 909 as producers that receive MIDI, their UIs in the
+    // module window): the demo beat plays the 909 in the rig, and its window holds the package's face with running knobs
+    await W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
+      await __rig.editor.load({ schemaVersion: 1, id: 'drums', title: 'Drums', groups: [], nodes: [input, output, { ...W.node(el, 'patch/midi-input', { x: 0, y: 200 }), id: 'mi', data: { source: 'demo:beat' } }, { ...W.node(el, 'producers/dm909', { x: 240, y: 0 }), id: 'dm' }], edges: [
+        { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'dm', port: 'midi' } },
+        { id: 'a1', source: { node: 'dm', port: 'out' }, target: { node: output.id, port: 'in' } }] }, 'Drums');
+    })()`);
+    await page.waitForSelector('#dap-win-dm .dmx-machine', { state: 'attached', timeout: 10_000 }).catch(() => {});
+    const beat = heard(await record(2.6));
+    const face = await page.$$eval('#dap-win-dm .dmx-machine .knob', (k) => ({ knobs: k.length, running: k.filter((e) => (e as HTMLElement & { api?: unknown }).api).length }));
+    checks.push(expect('the 909 in the rig plays the demo beat, and its window shows the drum machine\'s face with its 27 knobs running',
+      beat.loud > 0.02 && face.knobs === 27 && face.running === 27, JSON.stringify({ beat: { loud: beat.loud, quiet: beat.quiet }, face })));
     await page.click('[data-rig-play]');
     // the cards: a sine and an envelope on the demo phrase, the transformer repeating it on its triangle
     const card = async (path: string, before: (id: string) => Promise<void>) => {
@@ -1407,6 +1435,26 @@ try {
     const demo = (id: string) => page.selectOption(`${id} [data-card-midi-in]`, 'demo:phrase').then(() => undefined);
     const sine = await card('producers/sine', demo), envelope = await card('modulators/envelope', demo);
     const transformer = await card('modulators/midi_transformer', async (id) => { await page.selectOption(`${id} [data-param="algorithm"]`, '1'); });
+    // the 808's card starts on the demo beat (site/catalog.ts CARD_MIDI); the 909's pad strikes its kick with no MIDI
+    const dm808Card = await card('producers/dm808', async () => {});
+    await page.evaluate(() => { location.hash = '#/producers/dm909'; });
+    await page.waitForSelector('#producers-dm909[data-ready]', { timeout: 15_000 });
+    await page.selectOption('#producers-dm909 [data-card-midi-in]', 'none');
+    await page.$eval('#producers-dm909 [data-action="live"]', (b) => (b as HTMLElement).click());
+    await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'producers/dm909:live', null, { timeout: 15_000 });
+    // the module runs once its worklet has compiled it and warmed its circuits: its output turns from exact zeros to noise
+    let silent = heard(await record(0.3));
+    for (let k = 0; k < 20 && silent.loud === 0; k++) silent = heard(await record(0.3));
+    // the pad pressed 0.3 s into a 1.2 s recording, both timed in the page
+    const pad = heard(await page.evaluate(async () => {
+      const take = (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(1.2);
+      await new Promise((f) => setTimeout(f, 300));
+      document.querySelector<HTMLElement>('#producers-dm909 [data-event="kick"]')!.click();
+      return (await take).samples;
+    }));
+    await page.$eval('#producers-dm909 [data-action="live"]', (b) => (b as HTMLElement).click());
+    checks.push(expect('the drum machines\' cards: the 808 plays the demo beat it starts on; the 909 is silent until its kick pad strikes',
+      dm808Card.live && dm808Card.loud > 0.01 && silent.loud < 1e-3 && pad.loud > 0.02, JSON.stringify({ dm808: dm808Card, silent: silent.loud, pad: pad.loud })));
     checks.push(expect('the cards: the sine plays the demo phrase and the envelope opens and closes with it; the transformer card repeats each note three times, sends them and plays them',
       sine.live && sine.notes.join() === '60,64,67,72' && sine.quiet < 1e-3 && envelope.live && envelope.loud > 0.01 && envelope.quiet < envelope.loud / 30
         && transformer.live && transformer.in > 2 && transformer.out === 4 * transformer.in && transformer.sent > 0 && transformer.loud > 0.01,

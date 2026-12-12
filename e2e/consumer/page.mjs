@@ -334,7 +334,8 @@ try {
     trapezoidal_svf: [{ mode: 5, cutoff: 1200, q: 3, gain: 9 }, { param: 'gain', value: -6 }],
     adaa_saturate: [{ shape: 2, drive: 12 }, { param: 'shape', value: 0 }],
     delay_line: [{ time: 0.003 }, { param: 'time', value: 0.01 }],
-    plate: [{ decay: 1.2, predelay: 0.02 }, { param: 'damping', value: 3000 }],
+    defuss_reverb: [{ mode: 0, decay: 1.2, preDelay: 20 }, { param: 'highCut', value: 3000 }], // its Classic Plate
+    dm909: [{}, { param: 'kick', value: 120 }], dm808: [{}, { param: 'bd', value: 120 }], // a hit on its frame
     yin: [{ hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }],
     distortion: [{ type: 3, drive: 12 }, { param: 'type', value: 5 }],
     multiband_compressor: [{}, { param: 'enabledBands', value: 2 }], // a band layout change resets the state

@@ -13,7 +13,7 @@ import type { Recorder, RecorderIo } from 'defuss-audio-processors/ui/recorders/
 import { VIEWS } from 'defuss-audio-processors/ui/views';
 import { begin, end, graph, liveReady, source, type Input, type Session } from './audio.ts';
 import { midiDevices } from './midi-select.ts';
-import { DEMO_MIDI, demoMidi } from './rig/midi-demo.ts';
+import { demoMidi, isDemoMidi } from './rig/midi-demo.ts';
 
 export class RecorderCard {
   readonly path: string;
@@ -75,7 +75,7 @@ export class RecorderCard {
       } else {
         const medium = rec.medium as MidiMedium, from = this.el.querySelector<HTMLSelectElement>('[data-card-midi-in]')!.value, to = this.el.querySelector<HTMLSelectElement>('[data-card-midi-out]')!.value;
         const listen = (data: Uint8Array, time: number) => medium.receive(data, time);
-        const input = from === DEMO_MIDI ? demoMidi(listen) : await openMidiInput(from, listen), sink = await openMidiOutput(to);
+        const input = isDemoMidi(from) ? demoMidi(listen, from) : await openMidiInput(from, listen), sink = await openMidiOutput(to);
         const seen = this.el.querySelector<HTMLElement>('[data-midi-activity]');
         let count = 0;
         rec.attach({ ...io, send: (data: Uint8Array, time: number) => {

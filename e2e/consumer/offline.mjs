@@ -21,7 +21,7 @@ import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
 import { cachedAnalysis, decayTime, dynamicEqRack, harmonics, learnFloor, floorParams, pitchControl, mixSlots, stereoLevels, prepareSample, tapTempo, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
 import { parametricEq } from 'defuss-audio-processors/effects/parametric_eq';
 import { dynamicEq } from 'defuss-audio-processors/effects/dynamic_eq';
-import { plate } from 'defuss-audio-processors/effects/plate';
+import { defussReverb } from 'defuss-audio-processors/effects/defuss_reverb';
 import { adaaSaturate } from 'defuss-audio-processors/effects/adaa_saturate';
 import { NOISE_PRESETS, noise as noiseProducer } from 'defuss-audio-processors/producers/noise';
 import { reverb } from 'defuss-audio-processors/effects/reverb';
@@ -45,7 +45,7 @@ const chosen = {
   trapezoidal_svf: { params: { mode: 0, cutoff: 800, q: 4 }, events: [{ frame: sampleRate / 2, param: 'cutoff', value: 4000 }] },
   adaa_saturate: { params: { shape: 0, drive: 18, output: -12, mix: 0.5 } },
   delay_line: { params: { time: 0.125 }, tail: 0.25 },
-  plate: { input: mono, params: { decay: 1.5, mix: 0.4 }, tail: 2 },
+  defuss_reverb: { params: { mode: 0, decay: 1.5, wet: 0.4 }, tail: 2 }, // its Classic Plate
   yin: { input: [channels[1]], params: { hop: 0.005, fmax: 20000 } }, // the right channel holds the sweep alone
   legato_filter: { events: [{ frame: 1000, param: 'trigger', value: 2 }] }, // passes this note-on; silent otherwise
   distortion: { params: { type: 2, drive: 12 } },
@@ -61,6 +61,9 @@ const chosen = {
   envelope: { params: { gate: 1, sustain: 0.5 }, events: [{ frame: sampleRate / 2, param: 'gate', value: 0 }] },
   trigger_random: { params: { noteOn: 1 }, events: [{ frame: 9600, param: 'noteOn', value: 1 }] },
   interpolator: { params: { value: 33, time: 0.25 }, events: [{ frame: sampleRate / 2, param: 'value', value: 80 }] },
+  // the drum machines (defuss-drum-machine, installed beside this package): a kick and a snare
+  dm909: { events: [{ frame: 2400, param: 'kick', value: 120 }, { frame: 24000, param: 'snare', value: 100 }] },
+  dm808: { events: [{ frame: 2400, param: 'bd', value: 120 }, { frame: 24000, param: 'sd', value: 100 }] },
   arp: { params: { from: 3, to: 4 } },
   // slot 1 the input, slot 2 the input with its right channel inverted, summed to mono: the downmix keeps the low end
   mixer: { input: [channels[0], channels[1], channels[0], channels[1].map((v) => -v), ...Array.from({ length: 12 }, () => new Float32Array(channels[0].length))], params: { mode: 1, in2: 2 } },
@@ -342,15 +345,19 @@ const deltaError = channels[0].reduce((m, v, i) => Math.max(m, Math.abs(deessed[
 if (!(deessBand.threshold >= -60 && deessBand.threshold <= 0 && deltaError < 1e-6)) throw new Error(`de-essing: threshold ${deessBand.threshold}, delta error ${deltaError}`);
 report.deess = { threshold: deessBand.threshold, deltaError };
 
-// Time and space (plans/01 A6): the plate's measured decay against its setting, the gated reverb stamp on the e2e file,
-// and a grid line at 100 BPM.
+// Time and space (plans/01 A6): the plate's measured decay against its setting (defuss_reverb's Classic Plate, from the
+// defuss-reverb package DAP depends on), the gated reverb stamp on the e2e file, and a grid line at 100 BPM.
 const plateIr = new Float32Array(4 * sampleRate);
 plateIr[0] = 0.5;
-const plateDecay = decayTime((await plate.render({ sampleRate, input: [plateIr], params: { decay: 1, mix: 1 } }))[0], sampleRate);
+const plateDecay = decayTime((await defussReverb.render({ sampleRate, input: [plateIr, plateIr], params: { mode: 0, decay: 1, wet: 1, gainMatch: 0, preDelay: 0 } }))[0], sampleRate);
 const [gatedRoom] = await renderRack(gatedReverb.rack, { sampleRate, processors: { 'effects/reverb': reverb, 'effects/sidechain_gate': sidechainGate }, input: channels });
 const line = gridFrame(new TempoMap([{ beat: 0, bpm: 100 }]), sampleRate, Math.round(0.149 * sampleRate), 0.25);
 if (!(Math.abs(plateDecay - 1) < 0.15 && gatedRoom.every(Number.isFinite) && line === Math.round(0.15 * sampleRate))) throw new Error(`space: plate ${plateDecay} s, line ${line}`);
 report.space = { plateDecay, line };
+// Its MIDI map (ProcessorSpec.midi): a program change recalls a program, CC 91 sets the wet level.
+const midiChanges = [...defussReverb.spec.midi([0xc0, 0]), ...defussReverb.spec.midi([0xb0, 91, 127])];
+if (JSON.stringify(midiChanges) !== JSON.stringify([{ param: 'preset', value: 0 }, { param: 'wet', value: 1 }])) throw new Error(`reverb MIDI: ${JSON.stringify(midiChanges)}`);
+report.reverbMidi = midiChanges;
 
 // Mixing and samples (plans/01 A6, A7): the e2e file through a soloed mixer slot panned left, a tap tempo, and a looped
 // cut of the file.

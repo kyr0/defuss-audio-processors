@@ -1,15 +1,13 @@
 /* Test-only module for tests/effects/delay_simd.test.ts, compiled by tests/cc.ts. Two builds:
    - with -msimd128: the vector delay-line reads of c/effects/delay.h (a past per lane) and c/filters/comb_filter.h
      (one past for every lane) next to memory.h's scalar dap_lib_memory_get, on four lines whose contents and shared
-     write offset the test sets, and the vector helpers dap_delay4_saturate_large and dap_plate4_hermite next to their
-     scalar twins. Each export writes the vector results to vo[] and the scalar ones to so[], as raw bits.
+     write offset the test sets, and the vector helper dap_delay4_saturate_large next to its scalar twin. Each export writes the vector results to vo[] and the scalar ones to so[], as raw bits.
    - with -DSIMD_MODULE='"<path>"': that processor module, which without -msimd128 takes its scalar path, so the test
      can compare it with the shipped SIMD build. */
 #ifdef SIMD_MODULE
 #include SIMD_MODULE
 #else
 #include "../../c/effects/delay.h"
-#include "../../c/effects/plate.h"
 #include "../../c/filters/comb_filter.h"
 
 #define EXPORT(name) __attribute__((export_name(#name)))
@@ -57,12 +55,4 @@ EXPORT(saturate_large) void t_saturate_large(int n) {
   SCALAR_LOOP(n) so[i] = BITS(dap_delay_saturate_large(a[i]));
 }
 
-/* Sample i interpolates xm1, x0, x1, x2 = b[i], b[N + i], b[2 N + i], b[3 N + i] at t = b[4 N + i]. */
-EXPORT(hermite) void t_hermite(int n) {
-  for (int i = 0; i < n; i += 4)
-    wasm_v128_store(vo + i, DAP_V(dap_plate4_hermite(dap_lib4_load(b + i), dap_lib4_load(b + N + i),
-                                                     dap_lib4_load(b + 2 * N + i), dap_lib4_load(b + 3 * N + i),
-                                                     dap_lib4_load(b + 4 * N + i))));
-  SCALAR_LOOP(n) so[i] = BITS(dap_hermite(b[i], b[N + i], b[2 * N + i], b[3 * N + i], b[4 * N + i]));
-}
 #endif

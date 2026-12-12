@@ -4,7 +4,8 @@ import { delayLine } from '../src/effects/delay_line.ts';
 import { Engine } from '../src/engine.ts';
 import { createEngine } from '../src/offline.ts';
 import { onepoleFilter } from '../src/filters/onepole_filter.ts';
-import { plate } from '../src/effects/plate.ts';
+import { defussReverb } from '../src/effects/defuss_reverb.ts';
+import { reverb } from '../src/effects/reverb.ts';
 import type { Processor } from '../src/processor.ts';
 import { audioRings, Control, controlRing, RECORD, statusBuffer } from '../src/rings.ts';
 import { ramp, RESET, type ParamEvent, type ResetEvent } from '../src/spec.ts';
@@ -67,7 +68,7 @@ describe('every processor', () => {
           const b = await p.render({ sampleRate: SR, ...input, params: { [q.name]: bound }, capacity: spec.capacity?.max && 0.5 });
           a.forEach((c, i) => expect(same(c, b[i]!)).toBe(true));
         }
-    });
+    }, 60_000); // four renders a parameter: a drum machine's 38 warm up a circuit model each, 17 s in all
 
     test(`${spec.name}: any split into process calls gives the same samples, events included`, async () => {
       const length = 5000;
@@ -177,7 +178,7 @@ describe('events and engine', () => {
   // dynamics modules are here because their envelopes act only as a gain on the input, which silence cannot show.
   test('a reset event at frame n gives the same samples from n on as a fresh render of the rest', async () => {
     const n = 1000; // inside a 256-frame block, off the 64-sample grid
-    const cases = [[trapezoidalSvf, { cutoff: 300, q: 4 }], [delayLine, { time: 0.01 }], [plate, { decay: 2 }],
+    const cases = [[trapezoidalSvf, { cutoff: 300, q: 4 }], [delayLine, { time: 0.01 }], [defussReverb, { decay: 2 }],
       [gate, { threshold: -20, release: 0.5 }], [limiter, { ceiling: -12 }], [loudnessMatch, { window: 0.05 }],
       [sidechainCompressor, { threshold: -30, release: 0.5 }], [transientShaper, { attack: 0.5, sustain: 0.5 }],
       [dynamicEq, { release: 0.5 }], [envelopeFollower, { release: 0.5 }]] as const;
@@ -287,7 +288,7 @@ describe('events and engine', () => {
     await expect(onepoleFilter.render({ sampleRate: SR, input: [impulse(4)], params: { nope: 1 } })).rejects.toThrow(/unknown parameter/);
     await expect(onepoleFilter.render({ sampleRate: SR, input: [impulse(4)], params: { cutoff: NaN } })).rejects.toThrow(/not finite/);
     await expect(onepoleFilter.render({ sampleRate: SR, input: [impulse(4), impulse(5)] })).rejects.toThrow(/equal length/);
-    await expect(plate.render({ sampleRate: SR, input: [impulse(4)], capacity: 11 })).rejects.toThrow(/maxPredelay/);
+    await expect(reverb.render({ sampleRate: SR, input: [impulse(4), impulse(4)], capacity: 11 })).rejects.toThrow(/maxDelay/);
   });
 
   test('tail extends the output after the input ends', async () => {

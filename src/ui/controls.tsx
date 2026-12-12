@@ -6,7 +6,7 @@
  * VERIFIED: the plan's migration check rendered every card's controls equal to the old string builder's. */
 import type { ControlSpec, ParamSpec } from '../spec.ts';
 import { BEAT_LENGTHS, BEATS } from './beats.ts';
-import { CABLE_WHOLE, cableEvent, EVENTS, HIDDEN, INTEGER, INTEGER_IN, isEventParam, LABELS, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, WHEN } from './config.ts';
+import { CABLE_WHOLE, cableEvent, EVENTS, FACED, HIDDEN, INTEGER, INTEGER_IN, isEventParam, LABELS, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, SWITCHES, WHEN } from './config.ts';
 import { Knob, label } from './knob.tsx';
 import { groups, shortName } from './layouts.ts';
 
@@ -42,7 +42,7 @@ export function cableParams(spec: ControlSpec, kind = 'effect'): ParamSpec[] {
 
 /** The rack (the parameter controls in their groups) and the events (buttons and the pattern switches). */
 export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: JSX.Element[]; events: JSX.Element[] } {
-  const shown = spec.params.filter((p) => !HIDDEN[spec.name]?.includes(p.name));
+  const shown = FACED.has(spec.name) ? [] : spec.params.filter((p) => !HIDDEN[spec.name]?.includes(p.name));
   const size = shown.length > 8 ? 'sm' : '';
   const control = new Map<string, JSX.Element | JSX.Element[]>(), events: JSX.Element[] = [], preset = PRESETS[spec.name] ?? {};
   const text = (name: string) => LABELS[spec.name]?.[name] ?? label(shortName(spec.name, name));
@@ -60,7 +60,7 @@ export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: 
     }
     const inputId = `${id}-${p.name}`;
     const solo = SOLO[spec.name]?.[p.name]?.join(',');
-    if (p.values && p.values.length === 2 && /^(off|standby)$/.test(p.values[0]!)) {
+    if ((p.values && p.values.length === 2 && /^(off|standby)$/.test(p.values[0]!)) || SWITCHES[spec.name]?.includes(p.name)) {
       control.set(p.name, <div class="dap-switch"><input class="switch" type="checkbox" role="switch" id={inputId} data-param={p.name} data-solo={solo} checked={start ? true : undefined} /><label for={inputId}>{text(p.name)}</label></div>);
     } else if (p.values) {
       control.set(p.name, <div class="dap-field" data-when={when([p.name])}><label class="label" for={inputId}>{text(p.name)}</label><select class="select" data-size="sm" id={inputId} data-param={p.name} data-solo={solo}>{p.values.map((v, i) => <option value={i} selected={i === start ? true : undefined}>{v}</option>)}</select></div>);

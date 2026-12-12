@@ -32,6 +32,10 @@ export interface InputDetail { channels: readonly Float32Array[]; sampleRate: nu
 export const announcePlay = (root: Element, detail: PlayDetail) => root.dispatchEvent(new CustomEvent('dap-play', { detail }));
 export const announceStop = (root: Element) => root.dispatchEvent(new CustomEvent('dap-stop'));
 export const announceInput = (root: Element, detail: InputDetail) => root.dispatchEvent(new CustomEvent('dap-input', { detail }));
+/** What a view asks of its host, the other way: `dap-reset` clears its module's state (a reverb's Clear button), as
+ * Control.reset does; a host that plays the module answers it, one that does not ignores it. */
+export const RESET_EVENT = 'dap-reset';
+export const requestReset = (root: Element) => root.dispatchEvent(new CustomEvent(RESET_EVENT, { bubbles: true }));
 
 /** Where a view's controls go. */
 export interface ModuleHost {

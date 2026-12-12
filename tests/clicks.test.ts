@@ -10,8 +10,10 @@ import { processors } from './modules.ts';
 // sound; a modulator's output multiplies the test sine, as a gain it drives would. Left out: analysis modules and
 // meters, outputs that are not audio or a gain (portamento_slope's pitch, legato_filter's note events,
 // arp's and parameter_producer's value per step, which steps by design; trigger_random's value glides since
-// 2026-12-07, so it is scored as a gain), and enumerated parameters (`values`), which switch modes. A new module or
-// parameter joins the test without a list to edit.
+// 2026-12-07, so it is scored as a gain), enumerated parameters (`values`), which switch modes, and the drum machines:
+// their knobs move the defuss-drum-machine package's circuit models, whose renders made this test take 6 minutes more.
+// VERIFIED (2026-12-12, with every instrument struck 25 ms before the change): every knob of dm909 and dm808 scored
+// below 3. A new module or parameter joins the test without a list to edit.
 //
 // The exceptions, each bounded by its [jump, turn] scores measured on 2026-12-06 (x1.05, so a change that makes it
 // worse fails), each by design and argued by measurement in its header. VERIFIED (2026-12-07, after the plan's six
@@ -40,9 +42,26 @@ const BOUNDS: Record<string, [number, number]> = {
   // a slow depth turn passes through louder settings: held at depth 0.15 the right output's largest second difference
   // is 3.7 times the ends' (c/effects/chorus.h)
   'chorus.modDepth': [2.77, 4.82],
+  // defuss_reverb is the defuss-reverb package's (a dependency): it smooths the wet level and trims over 2 ms and
+  // steps or crossfades the rest, against this package's 10 ms glides, so these changes click by this measure; measured
+  // 2026-12-12 on defuss-reverb 0.1.1, and a fix belongs in that package
+  'defuss_reverb.decay': [32.21, 23.14], 'defuss_reverb.size': [1.20, 53.46], 'defuss_reverb.diffusion': [1.21, 49.92],
+  'defuss_reverb.lowRatio': [21.19, 18.40], 'defuss_reverb.highRatio': [6.15, 2.49],
+  'defuss_reverb.modDepth': [98.78, 16.83], 'defuss_reverb.lowCut': [9.05, 1.31],
+  'defuss_reverb.early': [99.31, 10.11], 'defuss_reverb.width': [11.92, 1.71], 'defuss_reverb.bloom': [11.47, 129.42],
+  'defuss_reverb.duck': [40.16, 4.04], 'defuss_reverb.seed': [1.20, 54.09], 'defuss_reverb.wet': [11.31, 3.91],
+  'defuss_reverb.distance': [36.36, 11.15], 'defuss_reverb.brightness': [61.17, 10.66],
+  'defuss_reverb.clarity': [11.04, 33.31], 'defuss_reverb.spaceX': [72.64, 3.79],
+  'defuss_reverb.spaceY': [33.33, 3.03], 'defuss_reverb.midRatio': [6.20, 3.02],
+  'defuss_reverb.eqLowHz': [13.31, 1.04], 'defuss_reverb.eqLowDb': [10.10, 1.25],
+  'defuss_reverb.eqMidDb': [32.65, 1.31], 'defuss_reverb.eqHighHz': [119.76, 3.05],
+  'defuss_reverb.eqHighDb': [60.02, 23.09], 'defuss_reverb.inputGain': [11.67, 12.77],
+  'defuss_reverb.outputGain': [10.72, 1.32], 'defuss_reverb.bypass': [5.19, 7.27],
+  'defuss_reverb.preMidDb': [9.32, 1.27], 'defuss_reverb.preHighDb': [21.66, 10.66],
+  'defuss_reverb.gainMatch': [1.00, 5.17],
 };
 
-const SKIP = /^(portamento_slope|legato_filter|peak_meter|tempo|arp|parameter_producer)$/;
+const SKIP = /^(portamento_slope|legato_filter|peak_meter|tempo|arp|parameter_producer|dm909|dm808)$/;
 const group = (p: (typeof processors)[number]) => p.spec.wasm.pathname.split('/').at(-2)!;
 const sounding = processors.filter((p) => group(p) !== 'analysis' && !SKIP.test(p.spec.name));
 

@@ -1,7 +1,7 @@
 // VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
 import { defineProcessor } from '../processor.ts';
 
-/** Vital's reverb (not effects/plate): a 16-line feedback delay network, stereo in and out. `decay` is the T60 of the
+/** Vital's reverb (not effects/defuss_reverb): a 16-line feedback delay network, stereo in and out. `decay` is the T60 of the
  * tank loss in seconds; cutoffs are MIDI notes (Hz = 8.1758 * 2^(note / 12)) of the input band and the damping
  * shelves, whose gains are in dB; `chorusAmount` and `chorusFrequency` modulate the lines; `size` scales them by
  * 2^(4 size - 3); `delay` is the predelay in seconds; `wet` an equal-power crossfade. Changes apply every 64 samples

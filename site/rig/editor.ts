@@ -5,7 +5,7 @@
  * VERIFIED: e2e/docs.ts loads the default rig, plays it, mutes it, opens windows, edits the rig and cables an LFO
  * while it plays, and saves, opens, exports and imports patches. */
 import { rememberInput, isDevice, openInput } from 'defuss-audio-processors/ui/patch/devices';
-import { DEMO_MIDI, demoMidi } from './midi-demo.ts';
+import { DEMO_SOURCES, demoMidi, isDemoMidi } from './midi-demo.ts';
 import { mountPatch } from 'defuss-audio-processors/ui/patch/editor';
 import { PatchEngine } from 'defuss-audio-processors/ui/patch/engine';
 import type { PatchModule } from 'defuss-audio-processors/ui/patch/model';
@@ -24,7 +24,7 @@ export function mountRig(root: HTMLElement, desktop: HTMLElement, icons: () => v
     root, desktop, modules, icons, remembered,
     doc: defaultRig(remembered.get() ?? 'default', midiIn.get() ?? 'none', midiOut.get() ?? 'none'),
     sources: RECORDINGS.map(([id, name]) => ({ value: `rec:${id}`, label: `Recording: ${name}` })),
-    midiSources: [{ value: DEMO_MIDI, label: 'Demo phrase' }],
+    midiSources: [...DEMO_SOURCES],
     rememberedMidi: { input: midiIn, output: midiOut },
     async play(doc, view) {
       const g = await graph();
@@ -43,7 +43,7 @@ export function mountRig(root: HTMLElement, desktop: HTMLElement, icons: () => v
           processor: async (path) => (await viewFile(path)).processor!,
           source: async (value) => (isDevice(value) ? openInput(g.context, value) : playing(g, (await recording(value.slice(4) as RecordingName)).channels, true, RATE, false)),
           started: (live) => meter(g, live),
-          midiSource: (value, listener) => (value === DEMO_MIDI ? Promise.resolve(demoMidi(listener)) : null),
+          midiSource: (value, listener) => (isDemoMidi(value) ? Promise.resolve(demoMidi(listener, value)) : null),
           // a sample source node plays the keys, a melodic recording its MIDI notes transpose
           sample: () => recording('keys'),
         }, doc);

@@ -25,7 +25,7 @@ export { bakeCurve, checkCurve, curveShape, curveSignal, envelopeCurve, envelope
 export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */
 export { RingBuffer } from 'ringbuf.js';
-export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec, type ResetEvent, type TelemetrySpec } from './spec.ts';
+export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec, type ResetEvent, type TelemetrySpec, type MidiChange } from './spec.ts';
 // The recorders' stores, codecs and transport (plans/2026-12-09_17-05_recorders.md): pure, so an app such as a DAW can
 // keep and play takes without the recorder views.
 export { PcmStore } from './recorders/pcm.ts';

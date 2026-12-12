@@ -6,6 +6,7 @@
  * VERIFIED: e2e/docs.ts plays the app's demo source through a MIDI input node into a MIDI output node; a device
  * itself is the machine's, and the probe in the plan listed this machine's through Playwright's Chromium. */
 import type { Live } from '../../live.ts';
+import type { ProcessorSpec } from '../../spec.ts';
 import { voiceFrame, type MidiVoice, type VoiceEvent } from '../../midi/voice.ts';
 
 /** A MIDI message for a listener: raw bytes and a time in ms (performance.now's clock; 0 means now). */
@@ -113,4 +114,50 @@ export function liveVoice(ctx: BaseAudioContext, live: Live, voice: MidiVoice | 
       else live.control.set(name, value);
     },
   };
+}
+
+/** A module's own MIDI map (ProcessorSpec.midi: defuss_reverb's program changes and controllers, a drum machine's
+ * notes) on a live module, for a patch node and a docs card: a message's changes reach the module when the message is
+ * due, and the view's controls show them then (a program change recalls a preset, whose view then shows the program's
+ * values). A producer takes them on the frame they are due, as its notes (liveVoice); a module with inputs on the next
+ * frame after the main thread's timer.
+ * Why the time on the main thread for a module with inputs: it counts its frames by the input it got, not by the
+ * context's clock (Live.first), and a controller moved a few ms late is not heard; a drum hit a few ms late is. */
+export function liveMidiMap(ctx: BaseAudioContext, live: Live, map: NonNullable<ProcessorSpec['midi']>, view?: HTMLElement) {
+  const timers = new Set<ReturnType<typeof setTimeout>>(), producer = live.input.length === 0;
+  const show = (changes: ReturnType<typeof map>) => { if (view) for (const c of changes) showValue(view, c.param, c.value); };
+  const apply = (changes: ReturnType<typeof map>) => {
+    for (const c of changes) live.control.set(c.param, c.value);
+    show(changes);
+  };
+  return {
+    receive: (_port: string, data: Uint8Array, time: number) => {
+      const changes = map(data);
+      if (!changes.length) return;
+      const due = time ? midiClock(ctx).toContext(time) : 0;
+      if (producer) {
+        const frame = due > ctx.currentTime ? voiceFrame(due, ctx.sampleRate, live.first, live.control.position) : -1;
+        for (const c of changes) live.control.set(c.param, c.value, frame);
+      }
+      const run = () => (producer ? show(changes) : apply(changes)), wait = Math.max(0, (due - ctx.currentTime) * 1000);
+      if (wait < 1) return run();
+      const t = setTimeout(() => { timers.delete(t); run(); }, wait);
+      timers.add(t);
+    },
+    stop: () => { for (const t of timers) clearTimeout(t); timers.clear(); },
+  };
+}
+
+/** Shows a value on a view's control as if it was set there: its input takes it and tells the view (and so the host,
+ * which sends it to the module, where it is already). A knob through defuss-shadcn's runtime once it runs. */
+function showValue(view: HTMLElement, name: string, value: number): void {
+  const input = view.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-param="${name}"]`);
+  if (!input || !Number.isFinite(value)) return;
+  const knob = input.closest<HTMLElement & { api?: unknown }>('.knob');
+  const runtime = (globalThis as { df$?: { shadcn?: { knob?: { value(el: Element, v: number): void } } } }).df$?.shadcn?.knob;
+  if (knob?.api && runtime) return runtime.value(knob, value);
+  const box = input instanceof HTMLInputElement && input.type === 'checkbox';
+  if (box) input.checked = value !== 0;
+  else input.value = String(value);
+  if (!knob) input.dispatchEvent(new Event(box || input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
 }

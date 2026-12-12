@@ -74,7 +74,8 @@ export interface PatchModule {
    * analysis). Both pass their input on unchanged. recorder: audio in, a store, audio out (the sample recorder);
    * midi-recorder: MIDI in, a store, MIDI out (the MIDI recorder). producer: MIDI in, audio out (an oscillator, noise,
    * the sample source); triggered: MIDI in, a control signal out (the arp, the parameter producer, the trigger random,
-   * the envelope); midi-transformer: MIDI in, MIDI out (plans/2026-12-09_22-58_midi-producers-transformer.md). */
+   * the envelope); midi-transformer: MIDI in, MIDI out (plans/2026-12-09_22-58_midi-producers-transformer.md);
+   * midi-effect: audio and MIDI in, audio out (an effect whose own MIDI map, ProcessorSpec.midi, MIDI plays: defuss_reverb). */
   kind: ModuleKind;
   /** The module's picture, as SVG markup. */
   icon: string;
@@ -82,7 +83,7 @@ export interface PatchModule {
 
 export type ModuleKind =
   | 'effect' | 'keyed' | 'mix' | 'modulator' | 'follower' | 'meter' | 'analyzer' | 'recorder' | 'midi-recorder' | 'producer' | 'triggered'
-  | 'midi-transformer';
+  | 'midi-transformer' | 'midi-effect';
 
 export const INPUT = 'patch/input', OUTPUT = 'patch/output';
 /** Modules whose control output is a value in the units of the parameter it drives (an arp's notes 48 to 72, a
@@ -117,6 +118,7 @@ export function modulePorts(kind: ModuleKind): PatchPort[] {
   if (kind === 'midi-recorder' || kind === 'midi-transformer') return [port('in', 'MIDI in', 'input', 'midi'), params, port('out', 'MIDI out', 'output', 'midi')];
   // MIDI plays the producers' notes and starts the triggered modulators (D1, D4)
   if (kind === 'producer') return [port(MIDI, 'MIDI in', 'input', 'midi'), params, out];
+  if (kind === 'midi-effect') return [port('in', 'in L+R', 'input'), port(MIDI, 'MIDI in', 'input', 'midi'), params, out];
   if (kind === 'triggered') return [port(MIDI, 'MIDI in', 'input', 'midi'), params, mod];
   return [port('in', 'in L+R', 'input'), params, out];
 }

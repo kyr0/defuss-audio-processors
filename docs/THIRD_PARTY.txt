@@ -38,7 +38,7 @@ Isolated Guitar Chords Dataset (test and e2e fixtures only; not in the npm packa
   tests/fixtures/analysis/chords/fender-majmin.json and reference.json hold numbers the lab computed from its takes
   (tests/fixtures/analysis/chords/RECORDINGS.md).
 
-ringbuf.js 0.4.0 (bundled into dist/)
+ringbuf.js 0.4.0 (bundled into dist/; the docs site also serves its ES build as docs/vendor/ringbuf.js for defuss-reverb)
   Copyright Paul Adenot. Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/
   Source: https://github.com/padenot/ringbuf.js (unmodified; npm package ringbuf.js@0.4.0)
 
@@ -124,6 +124,24 @@ docs/vendor/licenses/)
   docs/audio/*.wav are synthesized by scripts/docs-audio.ts (this repository, GPL-3.0-or-later); no recording is
   sampled.
 
+defuss-drum-machine 0.4.0 (an optional peer of this package, producers/dm909 and producers/dm808; not copied into it,
+  not installed with it)
+  AGPL-3.0-only, Copyright 2026 Aron Homberg; https://github.com/kyr0/defuss-drum-machine. Its DAP Wasm builds, processor
+  descriptions, MIDI maps and faces load from the installed package. Its THIRD_PARTY.md lists what it is made from: the
+  Lemus 909 and 808 circuit models (AGPL-3.0) and the MAME-derived uPD7810 and NEC uCOM-43 CPU cores (BSD-3-Clause).
+  The docs site serves the files of the installed copy that this package's views and modules reach, in
+  docs/lib/defuss-drum-machine/, with its license in docs/vendor/licenses/defuss-drum-machine.txt and its THIRD_PARTY.md
+  beside it.
+
+defuss-reverb 0.1.1 (an npm dependency of this package, effects/defuss_reverb; not copied into it)
+  MIT License, Copyright 2026 Aron Homberg; https://github.com/kyr0/defuss-reverb. Its Wasm, parameter table, MIDI map
+  and figures load from the installed package. Its NOTICE.md lists what it is made from: Ghost Note Audio's CloudSeedCore
+  LcgRandom (MIT), Dattorro's plate and Geraint Luff's FDN from their publications, ringbuf.js (MPL-2.0) in its own
+  worklet and render worker, and this package's loudness match, which its author licenses to it under MIT. The docs site
+  serves the files of the installed copy that this package's views and modules reach, in docs/lib/defuss-reverb/, with its
+  bundled code's notices in docs/lib/defuss-reverb/dist/licenses/, its license in docs/vendor/licenses/defuss-reverb.txt
+  and its NOTICE.md beside it.
+
 wasi-libc / musl libm (math functions compiled into wasm/*.wasm)
   musl: MIT License, Copyright 2005-2020 Rich Felker et al.
   wasi-libc: Apache-2.0 WITH LLVM-exception, MIT, CC0; https://github.com/WebAssembly/wasi-libc
@@ -131,7 +149,6 @@ wasi-libc / musl libm (math functions compiled into wasm/*.wasm)
 
 Algorithms implemented from publications (no code copied):
   A. de Cheveigne, H. Kawahara, "YIN, a fundamental frequency estimator for speech and music", JASA 111(4), 2002
-  J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997
   A. Simper, "Linear Trap Optimised SVF", Cytomic, 2013
   V. Zavalishin, "The Art of VA Filter Design", 2018
   J. Parker, V. Zavalishin, E. Le Bivic, "Reducing the aliasing of nonlinear waveshaping using continuous-time convolution", DAFx 2016

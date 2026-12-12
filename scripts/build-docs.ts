@@ -57,7 +57,7 @@ mkdirSync(out, { recursive: true });
 // The package as a user installs it: dist/ (scripts only, as lib/js/: a folder named dist is gitignored) and the Wasm
 // modules beside it, so dist's relative URLs (../../wasm/<group>/<name>.wasm, ./worklet.js) resolve unchanged.
 const libFiles = copyTree(join(root, 'dist'), join(out, 'lib/js'), (n) => n.endsWith('.js')) + copyTree(join(root, 'wasm'), join(out, 'lib/wasm'), (n) => n.endsWith('.wasm'));
-const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, { import: string }>; version: string };
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { exports: Record<string, { import: string }>; version: string; dependencies?: Record<string, string> };
 // the views are bundled into app.js (uiSource), so the import map holds the modules only
 const imports = Object.fromEntries(Object.entries(pkg.exports).filter(([key]) => !key.startsWith('./ui/')).map(([key, e]) => [`defuss-audio-processors${key.slice(1)}`, `./lib/js/${e.import.slice('./dist/'.length)}`]));
 // defuss-dson by its bare name for the package's rack files (src/rack-file.ts imports it when one is read or written,
@@ -65,6 +65,50 @@ const imports = Object.fromEntries(Object.entries(pkg.exports).filter(([key]) =>
 mkdirSync(join(out, 'vendor'), { recursive: true });
 cpSync(join(root, 'node_modules/defuss-dson/dist/index.mjs'), join(out, 'vendor/defuss-dson.js'));
 imports['defuss-dson'] = './vendor/defuss-dson.js'; // .js: static servers send .mjs as octet-stream
+
+// The packages modules come from (defuss-reverb, a dependency: defuss_reverb's parameters, Wasm, MIDI map and figures;
+// defuss-drum-machine, an optional peer: the drum machines' Wasm, MIDI maps and faces), as installed: each entry this
+// package's sources import and every file it reaches by a relative import or URL (its Wasm, workers, worklets), in the
+// package's own layout under lib/<package>/, so those relative URLs resolve unchanged; and the notices of its bundled
+// code (dist/licenses). The import map holds the entries and the page's bundle leaves them to it, so a module and its
+// view share one copy; the page links the packages' styles.
+// Why the reached files rather than the package's dist/: the drum machine's other entries reach 7.8 MB of engines the
+// page never loads.
+const DEPENDENCIES = [...Object.keys(pkg.dependencies ?? {}), 'defuss-drum-machine'];
+const sourceText = (dir: string): string => readdirSync(dir).map((n) => join(dir, n))
+  .map((f) => (statSync(f).isDirectory() ? sourceText(f) : /\.tsx?$/.test(f) ? readFileSync(f, 'utf8') : '')).join('\n');
+const ownSources = sourceText(join(root, 'src'));
+let dependencyCss = '';
+for (const dep of DEPENDENCIES) {
+  const base = join(root, 'node_modules', dep), own = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8')) as { exports: Record<string, string | { import?: string }> };
+  const copied = new Set<string>();
+  const reach = (file: string) => {
+    if (copied.has(file)) return;
+    copied.add(file);
+    mkdirSync(dirname(join(out, 'lib', dep, file)), { recursive: true });
+    cpSync(join(base, file), join(out, 'lib', dep, file));
+    if (!file.endsWith('.js')) return;
+    for (const [, ref] of readFileSync(join(base, file), 'utf8').matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|new URL\(\s*)["'](\.\.?\/[^"']+)["']/g))
+      reach(join(dirname(file), ref!));
+  };
+  const target = (key: string) => { const e = own.exports[key]; return typeof e === 'string' ? e : e?.import; };
+  for (const name of new Set([...ownSources.matchAll(new RegExp(`['"](${dep}(?:/[^'"]+)?)['"]`, 'g'))].map((m) => m[1]!))) {
+    const file = target(`.${name.slice(dep.length)}`);
+    if (!file) throw new Error(`${name}: not an export of ${dep}`);
+    reach(file.slice(2));
+    imports[name] = `./lib/${dep}/${file.slice(2)}`;
+  }
+  for (const [key, e] of Object.entries(own.exports)) if (typeof e === 'string' && e.endsWith('.css') && !key.includes('*')) {
+    reach(e.slice(2));
+    dependencyCss += `<link rel="stylesheet" href="./lib/${dep}/${e.slice(2)}" />\n`;
+  }
+  if (existsSync(join(base, 'dist/licenses'))) copyTree(join(base, 'dist/licenses'), join(out, 'lib', dep, 'dist/licenses'), () => true);
+}
+// defuss-reverb's dist/rings.js imports ringbuf.js by name (this package bundles it into its own dist instead): the
+// page maps the name to ringbuf.js's ES build, which imports nothing; 0.4.0's exports name a dist/index.mjs it does not
+// ship, so the build file is named here
+cpSync(join(root, 'node_modules/ringbuf.js/dist/index.es.js'), join(out, 'vendor/ringbuf.js'));
+imports['ringbuf.js'] = './vendor/ringbuf.js';
 
 // defuss-shadcn: the minified core and components, unchanged.
 const shadcn = join(root, 'node_modules/defuss-shadcn/dist/components');
@@ -78,11 +122,15 @@ cpSync(join(shadcn, 'NOTICE.txt'), join(out, 'vendor/shadcn/NOTICE.txt'));
 // The licenses of what the page ships: shadcn (with its NOTICE above), the router, defuss-dson and lucide in app.js (and
 // defuss-dson in vendor/), the fonts, and
 // the search worker's packages (search-worker.js; ONNX Runtime Web's WASM it loads from jsDelivr).
-for (const name of ['defuss-shadcn', 'defuss-dom-router', 'defuss-dson', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`), ...SEARCH_PACKAGES]) {
+for (const name of ['defuss-shadcn', 'defuss-dom-router', 'defuss-dson', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`), ...SEARCH_PACKAGES, ...DEPENDENCIES, 'ringbuf.js']) {
   mkdirSync(join(out, 'vendor/licenses'), { recursive: true });
   // onnxruntime-web's package carries no license file: site/licenses/ holds its MIT text from microsoft/onnxruntime
   const own = join(root, 'site/licenses', `${name.replace('/', '-')}.txt`), text = statSync(own, { throwIfNoEntry: false }) ? own : join(root, 'node_modules', name, 'LICENSE');
   cpSync(text, join(out, 'vendor/licenses', `${name.replace('@fontsource-variable/', 'font-').replace('/', '-')}.txt`));
+}
+// the module packages' notices for the code they carry (the drum machine's Lemus circuits and MAME CPU core)
+for (const dep of DEPENDENCIES) for (const n of ['NOTICE.md', 'THIRD_PARTY.md']) {
+  if (existsSync(join(root, 'node_modules', dep, n))) cpSync(join(root, 'node_modules', dep, n), join(out, 'vendor/licenses', `${dep}-${n}`));
 }
 cpSync(join(root, 'THIRD_PARTY.txt'), join(out, 'THIRD_PARTY.txt'));
 cpSync(join(root, 'LICENSE'), join(out, 'LICENSE.txt'));
@@ -127,7 +175,7 @@ const bundle = await Bun.build({
   entrypoints: [join(root, 'site/app.ts')], target: 'browser', format: 'esm', minify: true, sourcemap: 'none', splitting: true,
   naming: { entry: '[name].[ext]', chunk: 'chunks/[name]-[hash].[ext]' },
   // the page loads the package's modules as published (docs/lib, the import map); its views (src/ui) are bundled
-  external: ['defuss-audio-processors', 'defuss-audio-processors/worklet', ...GROUP_DIRS.map((g) => `defuss-audio-processors/${g}/*`)],
+  external: ['defuss-audio-processors', 'defuss-audio-processors/worklet', ...GROUP_DIRS.map((g) => `defuss-audio-processors/${g}/*`), ...DEPENDENCIES.flatMap((d) => [d, `${d}/*`])],
   plugins: [uiSource],
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, 'site bundle failed');
@@ -161,7 +209,7 @@ const facts = `<li><b>${processors}</b> audio processors</li><li><b>${tools}</b>
 const css = SHADCN_CSS.map((n) => `<link rel="stylesheet" href="./vendor/shadcn/${file(n, 'css')}" />`).join('\n');
 const js = SHADCN_JS.map((n) => `<script type="module" src="./vendor/shadcn/${file(n, 'js')}"></script>`).join('\n');
 const html = readFileSync(join(root, 'site/index.html'), 'utf8')
-  .replace('<!--SHADCN_CSS-->', css)
+  .replace('<!--SHADCN_CSS-->', css + '\n' + dependencyCss.trimEnd())
   .replace('<!--SHADCN_JS-->', js)
   .replace('IMPORT_MAP', JSON.stringify({ imports }, null, 1))
   .replace('<!--INDEX-->', index)

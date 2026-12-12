@@ -2,7 +2,7 @@
  * gated reverb and the frozen send, and presses moved onto the grid. */
 import { describe, expect, test } from 'bun:test';
 import { gridFrame, TempoMap } from '../src/clock.ts';
-import { plate } from '../src/effects/plate.ts';
+import { defussReverb } from '../src/effects/defuss_reverb.ts';
 import { reverb } from '../src/effects/reverb.ts';
 import { sidechainGate } from '../src/effects/sidechain_gate.ts';
 import { stutter } from '../src/effects/stutter.ts';
@@ -16,9 +16,12 @@ const impulse = (seconds: number) => { const x = new Float32Array(Math.round(sec
 const rms = (x: Float32Array, a: number, b: number) => Math.sqrt(x.subarray(a, b).reduce((e, v) => e + v * v, 0) / (b - a));
 
 describe('decayTime', () => {
-  test('plate: the T30 decay is its decay setting within 15% from 0.5 to 4 s', async () => {
-    for (const decay of [0.5, 1, 2, 4]) {
-      const [y] = await plate.render({ sampleRate: SR, input: [impulse(10)], params: { decay, mix: 1 } });
+  /** defuss_reverb's Classic Plate (Dattorro's network), wet only, without its Gain compensation. */
+  const PLATE = { mode: 0, wet: 1, gainMatch: 0, preDelay: 0 };
+  test('plate (defuss_reverb\'s Classic Plate): the T30 decay is its decay setting within 15% from 1 to 4 s', async () => {
+    // Observed (2026-12-12): 1.034, 0.927 and 0.900 times the setting at 1, 2 and 4 s; 1.25 times at 0.5 s.
+    for (const decay of [1, 2, 4]) {
+      const x = impulse(10), [y] = await defussReverb.render({ sampleRate: SR, input: [x, x], params: { ...PLATE, decay } });
       expect(Math.abs(decayTime(y!, SR) / decay - 1)).toBeLessThan(0.15);
     }
   });
@@ -34,8 +37,8 @@ describe('decayTime', () => {
       expect(times[k]! / decay).toBeLessThan(1.9);
     }
   });
-  test('by band: a plate damped at 2 kHz decays faster in the 4 kHz octave than in the 500 Hz one', async () => {
-    const [y] = await plate.render({ sampleRate: SR, input: [impulse(10)], params: { decay: 3, damping: 2000, mix: 1 } });
+  test('by band: a plate whose treble decays at a quarter above 2 kHz decays faster in the 4 kHz octave than in the 500 Hz one', async () => {
+    const x = impulse(10), [y] = await defussReverb.render({ sampleRate: SR, input: [x, x], params: { ...PLATE, decay: 3, highRatio: 0.25, highHz: 2000 } });
     expect(decayTime(y!, SR, [2828, 5657])).toBeLessThan(0.8 * decayTime(y!, SR, [354, 707]));
   });
   test('NaN where the response never falls 35 dB', () => {

@@ -45,6 +45,18 @@ export interface ProcessorSpec {
   readonly latency?: (sampleRate: number, params: Readonly<Record<string, number>>, capacity: number) => number;
   /** The readings the module keeps, in its order; omitted = none. */
   readonly telemetry?: readonly TelemetrySpec[];
+  /** The module's own MIDI map: the parameter changes one MIDI message makes (a program change recalls a preset, a
+   * controller moves a parameter), none for a message it ignores; omitted = no map of its own (a producer's notes go
+   * through src/midi/voice.ts). Pure, so a host runs it on the main thread and sets the changes at the message's time.
+   * Why on the spec rather than in the Wasm: the module already takes these parameters on exact frames, and the
+   * MIDI is already on the main thread (src/midi/voice.ts says the same of the voices). */
+  readonly midi?: (data: ArrayLike<number>) => readonly MidiChange[];
+}
+
+/** A parameter change a MIDI message makes (ProcessorSpec.midi). */
+export interface MidiChange {
+  readonly param: string;
+  readonly value: number;
 }
 
 /** A parameter change at an absolute frame of the processor's input stream. */

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { catalog, controls, renderBrowser, renderCard } from '../../site/catalog.ts';
 import { MODULE_ICONS, SECTION_ICONS } from '../../site/icons.ts';
 import { OSCILLATORS } from '../../site/pulse.ts';
+import { FACED } from '../../src/ui/config.ts';
 import { grouped } from '../../src/ui/layouts.ts';
 
 const root = join(import.meta.dir, '../..');
@@ -38,7 +39,9 @@ describe('docs catalog', () => {
   // requested 2026-12-09 (plans/2026-12-09_22-58_midi-producers-transformer.md R1, R2, D4)
   test('the cards of the modules MIDI plays have a MIDI in; the transformer card plays live only, with MIDI in and out', () => {
     const midi = cards.filter((c) => renderCard(c).includes('data-card-midi-in') && c.processor).map((c) => c.path).sort();
-    expect(midi).toEqual(['modulators/envelope', 'modulators/trigger_random', 'producers/arp', 'producers/noise', 'producers/parameter_producer', 'producers/sample_source', 'producers/saw', 'producers/sine', 'producers/square', 'producers/triangle']);
+    // and the reverb with a MIDI map of its own (requested 2026-12-12: defuss-reverb controlled via MIDI), and the drum
+    // machines (requested 2026-12-12: the 808 and 909 as producers that receive MIDI)
+    expect(midi).toEqual(['effects/defuss_reverb', 'modulators/envelope', 'modulators/trigger_random', 'producers/arp', 'producers/dm808', 'producers/dm909', 'producers/noise', 'producers/parameter_producer', 'producers/sample_source', 'producers/saw', 'producers/sine', 'producers/square', 'producers/triangle']);
     const card = cards.find((c) => c.path === 'modulators/midi_transformer')!, html = renderCard(card);
     expect([card.group, card.kind, html.includes('data-action="live"'), html.includes('data-action="offline"'), html.includes('data-card-midi-in'), html.includes('data-card-midi-out'), html.includes('data-midi-roll')])
       .toEqual(['modulators', 'midi-transformer', true, false, true, true, true]);
@@ -51,13 +54,15 @@ describe('docs catalog', () => {
   test('every shown parameter of a processor has a control or an event button', () => {
     for (const card of cards.filter((c) => c.processor)) {
       const { rack, events } = controls(card);
-      const bound = new Set([...`${rack}${events}`.matchAll(/data-(?:param|event)="([^"]+)"/g)].map((m) => m[1]));
+      // the drum machines' faces (their package's figures) carry all their controls
+      const face = FACED.has(card.processor!.spec.name) ? renderCard(card) : '';
+      const bound = new Set([...`${rack}${events}${face}`.matchAll(/data-(?:param|event)="([^"]+)"/g)].map((m) => m[1]));
       // set another way: synth_lfo's and volume_shaper's custom shapes are not drawn, distortion's drive comes from one knob per type
       // (tests/site/distortion-modes.test.ts), legato_filter's triggers from the melody its card plays, step_gate's
       // steps beyond its default 16 from stepPattern(), the interpolator's input source (the card feeds it none),
       // parameter_producer's points from its envelope editor's inputs (site/points.ts, tests/site/points.test.ts), the
-      // mixer's slots 5 to 8, which its card leaves empty
-      const hidden = { synth_lfo: /^custom/, volume_shaper: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/, interpolator: /^source$/, parameter_producer: /^point(s|\d+(Time|Value|Curve))$/, mixer: /^in[5-8]$/ }[card.processor!.spec.name] ?? /^$/;
+      // mixer's slots 5 to 8, which its card leaves empty, and defuss_reverb's bypass, which the card's on switch does
+      const hidden = { synth_lfo: /^custom/, volume_shaper: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/, interpolator: /^source$/, parameter_producer: /^point(s|\d+(Time|Value|Curve))$/, mixer: /^in[5-8]$/, defuss_reverb: /^bypass$/ }[card.processor!.spec.name] ?? /^$/;
       for (const p of card.processor!.spec.params) if (!hidden.test(p.name)) expect(`${card.path}.${p.name}: ${bound.has(p.name)}`).toBe(`${card.path}.${p.name}: true`);
     }
   });

@@ -8,9 +8,9 @@
 import { clipperLatency } from 'defuss-audio-processors/effects/clipper';
 import { bindCardTempo } from './tempo.ts';
 import { audioRings, graphInput, graphOutput, MidiVoice, VOICES, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
-import { liveVoice, midiInputs, NO_MIDI, openMidiInput } from 'defuss-audio-processors/ui/patch/midi';
+import { liveMidiMap, liveVoice, midiInputs, NO_MIDI, openMidiInput } from 'defuss-audio-processors/ui/patch/midi';
 import { midiDevices } from './midi-select.ts';
-import { DEMO_MIDI, demoMidi } from './rig/midi-demo.ts';
+import { DEMO_BEAT, demoMessages, demoMidi, isDemoMidi } from './rig/midi-demo.ts';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
 import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
@@ -18,7 +18,7 @@ import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
 import { series, spectrum } from 'defuss-audio-processors/ui/draw';
 import { affectedBands, crossoverBands } from './bands.ts';
-import { announceInput, announcePlay, announceStop, bindModuleView, sequenceOf, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
+import { announceInput, announcePlay, announceStop, bindModuleView, RESET_EVENT, sequenceOf, type ModuleViewBinding } from 'defuss-audio-processors/ui/bind';
 import { VIEWS, type ViewFile } from 'defuss-audio-processors/ui/views';
 import { OSCILLATORS, pulseAt, pulsed } from './pulse.ts';
 import { db, hzNote, noteHz } from 'defuss-audio-processors/ui/units';
@@ -93,6 +93,12 @@ function pattern(name: string, seconds: number): ParamEvent[] {
     }
   }
   return events.sort((a, b) => a.frame - b.frame);
+}
+
+/** A drum machine's Render pattern: the demo beat through its own MIDI map (a generator with ProcessorSpec.midi). */
+function beat(spec: Processor['spec'], seconds: number): ParamEvent[] {
+  if (spec.inputs !== 0 || !spec.midi) return [];
+  return demoMessages(DEMO_BEAT, seconds).flatMap(([t, bytes]) => spec.midi!(bytes).map((c) => ({ frame: Math.round(t * RATE), ...c })));
 }
 
 export class ProcessorCard extends Card {
@@ -275,10 +281,21 @@ export class ProcessorCard extends Card {
       const notes = liveVoice(ctx, live, voice, true);
       notes.plugMidi(1);
       const listen = (data: Uint8Array, time: number) => notes.receive('in', data, time);
-      const input = midiIn === DEMO_MIDI ? demoMidi(listen) : await openMidiInput(midiIn, listen);
+      const input = isDemoMidi(midiIn) ? demoMidi(listen, midiIn) : await openMidiInput(midiIn, listen);
       stops.push(() => input.stop());
       this.control = (name, value) => notes.set(name, value);
     }
+    // a module's own MIDI map (defuss_reverb's program changes and controllers, the drum machines' notes) from a demo
+    // source or a device
+    if (!voice && spec.midi && midiIn !== NO_MIDI) {
+      const own = liveMidiMap(ctx, live, spec.midi, this.el), listen = (data: Uint8Array, time: number) => own.receive('in', data, time);
+      const input = isDemoMidi(midiIn) ? demoMidi(listen, midiIn) : await openMidiInput(midiIn, listen);
+      stops.push(() => { input.stop(); own.stop(); });
+    }
+    // the Clear a view asks for (bind.ts RESET_EVENT)
+    const clear = () => void live.control.reset();
+    this.el.addEventListener(RESET_EVENT, clear);
+    stops.push(() => this.el.removeEventListener(RESET_EVENT, clear));
     const inputTap = new AnalyserNode(ctx, { fftSize: 2048 });
     if (src) src.node.connect(inputTap);
     let readings: RingReader | null = null, tick: (() => void) | undefined, route: LiveRoute | null = null;
@@ -512,13 +529,13 @@ export class ProcessorCard extends Card {
     const latency = spec.name === 'pitch_shifter' ? pitchShifterLatency(RATE)
       : spec.name === 'sidechain_compressor' ? Math.round((this.params().lookahead ?? 0) * RATE) // its lookahead delays the audio
       : spec.name === 'clipper' ? clipperLatency(RATE, this.params()) : 0; // safety on at 2x and above: 1 ms
-    const tail = /reverb|plate|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : latency / RATE;
+    const tail = /reverb|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : latency / RATE;
     const t0 = performance.now();
     let out = await processor.render({
       sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
       events: OSCILLATORS.has(spec.name) ? (this.el.querySelector<HTMLInputElement>('[data-auto]')?.checked !== false
         ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : [])
-        : kind === 'value' ? valueSteps(this.params().value!, seconds) : [...sequenceOf(this.el).map((e) => ({ frame: 0, ...e })), ...pattern(spec.name, seconds)], sample, tail,
+        : kind === 'value' ? valueSteps(this.params().value!, seconds) : [...sequenceOf(this.el).map((e) => ({ frame: 0, ...e })), ...pattern(spec.name, seconds), ...beat(spec, seconds)], sample, tail,
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
     g.rendered = { ms, frames: out[0]!.length };

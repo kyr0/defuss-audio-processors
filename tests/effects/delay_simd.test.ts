@@ -1,7 +1,6 @@
 /** The SIMD builds of the delay-line modules against their scalar builds: delay (left and right in two lanes), chorus
  * (each voice pair's four lanes in one f32x4), flanger (two lanes), comb_filter (channels in lane groups of up to
- * four) and plate (four consecutive samples in the lanes), each against the same module compiled without -msimd128,
- * which takes the scalar path. Outputs must hold equal
+ * four), each against the same module compiled without -msimd128, which takes the scalar path. Outputs must hold equal
  * bits wherever the scalar output is a number and a NaN wherever it is NaN: Wasm leaves a NaN result's sign and
  * payload to the engine (.vae/MEMORY.md, c/lib/simd.h). The vector line reads, dap_delay4_memory_get (a past per lane)
  * and dap_comb_filter4_get (one past for all lanes), are compared with memory.h's scalar read first. */
@@ -10,7 +9,6 @@ import { readFileSync } from 'node:fs';
 import { chorus } from '../../src/effects/chorus.ts';
 import { delay } from '../../src/effects/delay.ts';
 import { flanger } from '../../src/effects/flanger.ts';
-import { plate } from '../../src/effects/plate.ts';
 import { combFilter } from '../../src/filters/comb_filter.ts';
 import { createEngine } from '../../src/offline.ts';
 import { RESET, type ProcessorSpec } from '../../src/spec.ts';
@@ -56,15 +54,6 @@ describe('the vector line reads and helpers equal their scalar twins bit for bit
       const v = new Uint32Array(ex.memory.buffer, ex.vo_ptr!(), N), s = new Uint32Array(ex.memory.buffer, ex.so_ptr!(), N);
       expect({ r, at: firstDifference(v, s) }).toEqual({ r, at: -1 });
     }
-  });
-  test('hermite (the plate\'s modulated read)', () => {
-    // Points from the line contents above, t in [0, 1) with its ends, 0.5 and the edge values.
-    const b = new Float32Array(ex.memory.buffer, ex.b_ptr!(), 5 * N);
-    for (let k = 0; k < 4; k++) for (let i = 0; i < N; i++) b[k * N + i] = value((i * 7 + k * 13) % 97);
-    for (let i = 0; i < N; i++) b[4 * N + i] = [0, 0.99999994, 0.5][i] ?? (i < 30 ? value(i % 9) : random());
-    ex.hermite!(N);
-    const v = new Uint32Array(ex.memory.buffer, ex.vo_ptr!(), N), s = new Uint32Array(ex.memory.buffer, ex.so_ptr!(), N);
-    expect(firstDifference(v, s)).toBe(-1);
   });
   for (const [name, words] of [['delay_get', N], ['comb_get', 4 * N]] as const)
     test(name, () => {
@@ -178,32 +167,6 @@ describe('the SIMD builds equal the scalar builds bit for bit', () => {
       const reference = run(combFilter.spec, scalar.module, input, events);
       reference.forEach((r, c) =>
         expect({ channels, c, at: firstDifference(bits(vector[c]!), bits(r)) }).toEqual({ channels, c, at: -1 }));
-    }
-  });
-
-  // 1 kHz is the lowest rate the ABI takes; there the shortest input diffuser holds exactly 4 samples. The predelay steps
-  // through 0 and 1 to 3 samples (shorter than a group of four) and back up; the LFO renormalizes every 4,096 samples.
-  test('plate: 1, 44.1, 48 and 192 kHz, every parameter, short predelays, resets', async () => {
-    const scalar = build(['-DSIMD_MODULE="../../wasm/effects/plate.c"']);
-    expect(scalar.stderr).toBe('');
-    const module = await plate.load();
-    for (const rate of [1000, 44100, 48000, 192000]) {
-      const at = (s: number) => Math.round(s * rate);
-      const events: Event[] = [
-        { frame: 0, param: 'predelay', value: 0 }, { frame: 0, param: 'decay', value: 20 },
-        { frame: at(0.1), param: 'modDepth', value: 2 }, { frame: at(0.1), param: 'modRate', value: 10 },
-        { frame: at(0.2), param: 'predelay', value: 1 / rate }, { frame: at(0.3), param: 'predelay', value: 3 / rate },
-        { frame: at(0.4), param: 'predelay', value: 0.3 }, { frame: at(0.5), param: 'damping', value: 20000 },
-        { frame: at(0.6), param: 'bandwidth', value: 10 }, { frame: at(0.7), param: 'bandwidth', value: 20000 },
-        { frame: at(0.8) + 3, param: 'reset', value: 0 }, { frame: at(0.9), param: 'decay', value: 0.1 },
-        { frame: at(1), param: 'predelay', value: 2 / rate }, { frame: at(1.1), param: 'modDepth', value: 0 },
-      ];
-      const length = at(1.5);
-      const input = [noise(length, 5, 1.5).map((x, i) => (i < at(1.2) ? x : 0))];
-      const vector = run(plate.spec, module, input, events, undefined, rate);
-      const reference = run(plate.spec, scalar.module, input, events, undefined, rate);
-      reference.forEach((r, c) => expect({ rate, c, at: firstDifference(bits(vector[c]!), bits(r)) }).toEqual({ rate, c, at: -1 }));
-      expect(reference[0]!.some((x) => x !== 0)).toBe(true);
     }
   });
 });

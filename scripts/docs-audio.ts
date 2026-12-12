@@ -3,7 +3,7 @@
 // between, for delays, reverbs and the gate) and song (the dry voice in the center over the keys in stereo, for the
 // stereo imager: its mid is mostly the voice, its side only the keys' width). Synthesized here; keys, groove and voice
 // are mixed
-// through this package's chorus, plate and limiter and set to -16 LUFS by its loudness meter: the site's inputs are
+// through this package's chorus, defuss_reverb's Classic Plate and the limiter and set to -16 LUFS by its loudness meter: the site's inputs are
 // made with the processors it demonstrates. Deterministic: seeded noise, no clock, no randomness from the platform.
 //
 //     bun scripts/docs-audio.ts [outDir]     (default docs/audio; needs `make wasm`)
@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render as chorus } from '../src/effects/chorus.ts';
 import { render as limiter } from '../src/effects/limiter.ts';
-import { render as plate } from '../src/effects/plate.ts';
+import { render as reverb } from '../src/effects/defuss_reverb.ts';
 import { render as loudness } from '../src/analysis/loudness_meter.ts';
 
 export const SR = 48000;
@@ -246,11 +246,12 @@ export function plucks(): Float32Array[] {
   return mix.map((c) => c.map((v) => v * g));
 }
 
-/** Adds `wet` of a plate reverb of `decay` seconds (and the chorus, when asked) to `dry`. */
+/** Adds `wet` of a plate reverb of `decay` seconds (and the chorus, when asked) to `dry`: defuss_reverb's Silver Arp
+ * Plate program (its Classic Plate, Dattorro's network), wet only, without its Gain compensation, its high cut at 7 kHz. */
 async function space(dry: Float32Array[], decay: number, wet: number, withChorus = false): Promise<Float32Array[]> {
   const base = withChorus ? await chorus({ sampleRate: SR, input: dry, params: { wet: 0.35, frequency: 0.3, voices: 2, modDepth: 0.4 } }) : dry;
   const mono = base[0]!.map((v, i) => 0.5 * (v + base[1]![i]!));
-  const [l, r] = await plate({ sampleRate: SR, input: [mono], params: { decay, predelay: 0.02, damping: 7000 } });
+  const [l, r] = await reverb({ sampleRate: SR, input: [mono, mono], params: { preset: 3, decay, preDelay: 20, highCut: 7000, wet: 1, gainMatch: 0 } });
   return base.map((c, k) => c.map((v, i) => v + wet * (k ? r! : l!)[i]!));
 }
 

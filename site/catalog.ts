@@ -16,6 +16,7 @@ import type { PatchModule } from 'defuss-audio-processors/ui/patch/model';
 import { html } from './ssr.ts';
 import { highlighter } from './highlight.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
+import { DEMO_BEAT, DEMO_SOURCES } from './rig/midi-demo.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
@@ -80,7 +81,7 @@ const KINDS: Record<string, Kind> = {
  * beat; the keyed cards hear the keys under their key. VERIFIED: e2e/docs.ts measures the gate's preset closing on the
  * plucks (28% of the sounding 20 ms blocks, 2026-12-05). */
 const CARD_INPUTS: Record<string, string> = {
-  'effects/delay': 'plucks', 'effects/delay_line': 'plucks', 'effects/gate': 'plucks', 'effects/reverb': 'plucks', 'effects/plate': 'plucks',
+  'effects/delay': 'plucks', 'effects/delay_line': 'plucks', 'effects/gate': 'plucks', 'effects/reverb': 'plucks', 'effects/defuss_reverb': 'plucks',
   'effects/transient_shaper': 'groove', 'effects/clipper': 'groove', 'effects/dynamic_eq': 'groove', 'effects/tape_stop': 'groove', 'effects/stutter': 'groove',
   'effects/sidechain_compressor': 'keys', 'effects/sidechain_gate': 'keys', 'effects/vocoder': 'keys', 'modulators/envelope_follower': 'keys', 'effects/pitch_shifter': 'voice', 'effects/exciter': 'voice',
   'analysis/key_detect': 'keys', 'analysis/tempo_detect': 'groove',
@@ -217,13 +218,20 @@ function inputPicker(card: Card): string[] {
   return [...audioPicker(card), ...midiPicker(card)];
 }
 
-/** A MIDI input for the cards of the modules MIDI plays (plans/2026-12-09_22-58_midi-producers-transformer.md R1, D4):
- * the card's own pattern (or the steady tone) by default, the demo phrase, and the devices once the select is used
- * (site/midi-select.ts), which asks for MIDI access. */
+/** The MIDI source a card's picker starts on: the drum machines play the demo beat, the rest nothing until one is
+ * chosen. */
+const CARD_MIDI: Readonly<Record<string, string>> = { 'producers/dm909': DEMO_BEAT, 'producers/dm808': DEMO_BEAT };
+
+/** A MIDI input for the cards of the modules MIDI plays (plans/2026-12-09_22-58_midi-producers-transformer.md R1, D4)
+ * and of those with a MIDI map of their own (ProcessorSpec.midi: defuss_reverb, whose freeze the demo phrase's sustain
+ * pedal and C4 hold; the drum machines, which the demo beat plays): the card's own pattern (or the steady tone) by
+ * default, the demo sources, and the devices once the select is used (site/midi-select.ts), which asks for MIDI
+ * access. */
 function midiPicker(card: Card): string[] {
-  if (!card.processor || !VOICES[card.processor.spec.name]) return [];
-  const id = card.path.replace('/', '-');
-  return [`<div class="dap-field dap-card-input"><label class="label" for="${id}-midi-in">MIDI in:</label><select class="select" data-size="sm" id="${id}-midi-in" data-card-midi-in><option value="none" selected>None</option><option value="demo:phrase">Demo phrase</option></select></div>`];
+  if (!card.processor || !(VOICES[card.processor.spec.name] || card.processor.spec.midi)) return [];
+  const id = card.path.replace('/', '-'), start = CARD_MIDI[card.path] ?? 'none';
+  const options = [{ value: 'none', label: 'None' }, ...DEMO_SOURCES].map((o) => `<option value="${o.value}"${o.value === start ? ' selected' : ''}>${o.label}</option>`).join('');
+  return [`<div class="dap-field dap-card-input"><label class="label" for="${id}-midi-in">MIDI in:</label><select class="select" data-size="sm" id="${id}-midi-in" data-card-midi-in>${options}</select></div>`];
 }
 
 function audioPicker(card: Card): string[] {
@@ -288,10 +296,14 @@ export const TRANSFORMERS: readonly { path: string; label: string; kind: 'midi-t
 
 /** The modules MIDI plays in the rig (plans/2026-12-09_22-58_midi-producers-transformer.md D4): the producers, and the
  * modulators a note starts. */
-const RIG_MIDI: Readonly<Record<string, 'producer' | 'triggered'>> = {
+const RIG_MIDI: Readonly<Record<string, 'producer' | 'triggered' | 'midi-effect'>> = {
   'producers/sine': 'producer', 'producers/saw': 'producer', 'producers/triangle': 'producer', 'producers/square': 'producer',
   'producers/noise': 'producer', 'producers/sample_source': 'producer',
   'producers/arp': 'triggered', 'producers/parameter_producer': 'triggered', 'modulators/trigger_random': 'triggered', 'modulators/envelope': 'triggered',
+  // an effect with its own MIDI map (ProcessorSpec.midi): program changes and controllers
+  'effects/defuss_reverb': 'midi-effect',
+  // the drum machines: General MIDI drum notes strike their instruments (their ProcessorSpec.midi)
+  'producers/dm909': 'producer', 'producers/dm808': 'producer',
 };
 
 /** The recorders (plans/2026-12-09_17-05_recorders.md): modules of the patch library that run on the main thread. */
@@ -327,7 +339,7 @@ function rigCards(cards: readonly Card[]): PatchModule[] {
 function renderRecorderCard(card: Card): string {
   const id = card.path.replace('/', '-'), file = viewFiles.get(card.path)!, midi = card.kind !== 'recorder';
   const select = (key: string, label: string, options: [string, string][]) => `<div class="dap-field dap-card-input"><label class="label" for="${id}-${key}">${label}:</label><select class="select" data-size="sm" id="${id}-${key}" data-card-${key}>${options.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>`;
-  const pickers = midi ? select('midi-in', 'MIDI in', [['demo:phrase', 'Demo phrase']]) + select('midi-out', 'MIDI out', [['none', 'No MIDI output']])
+  const pickers = midi ? select('midi-in', 'MIDI in', DEMO_SOURCES.map((o): [string, string] => [o.value, o.label])) + select('midi-out', 'MIDI out', [['none', 'No MIDI output']])
     : select('input', 'Input', [...RECORDING_TITLES, ['mic', 'Microphone']]);
   return `<article class="card dap-card ${card.kind === 'midi-transformer' ? 'dap-transformer-card' : 'dap-recorder-card'}" id="${id}" data-path="${card.path}" data-kind="${card.kind}" data-name="${card.name}">
 <div class="card-header dap-card-head"><div class="dap-card-top"><div class="dap-card-title">${moduleIcon(card, 'dap-module-icon dap-card-icon')}<h3 class="card-title"><a href="#/${card.path}" data-router-link>${card.name}</a></h3><span class="badge" data-variant="outline">${channels(card)}</span><span class="dap-live-dot" aria-hidden="true"></span></div><div class="dap-card-actions">${pickers}<button class="btn" data-size="sm" type="button" data-action="live" aria-pressed="false">${ICON('radio')} <span>Live demo</span></button></div></div><p class="card-description">${esc(card.description)}</p><code class="dap-import">${card.importHtml ?? esc(importLine(card))}</code></div>

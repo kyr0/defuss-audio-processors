@@ -35,6 +35,9 @@ run(['bun', 'add', join(work, tarball)], consumer);
 // the views' optional peers: defuss for the components, defuss-dson, defuss-storage and defuss-store for patches
 const peers = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).peerDependencies as Record<string, string>;
 run(['bun', 'add', '--exact', ...['defuss', 'defuss-dson', 'defuss-storage', 'defuss-store'].map((n) => `${n}@${peers[n]}`)], consumer);
+// and the drum machines' package, the optional peer producers/dm909 and dm808 load: the version this package develops with
+const drums = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies as Record<string, string>)['defuss-drum-machine']!;
+run(['bun', 'add', drums.startsWith('file:') ? drums.slice(5) : `defuss-drum-machine@${drums}`], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
 for (const file of ['tap-example.wav', 'tap-example-profile.json', 'c-major.wav']) cpSync(join(root, 'input', file), join(consumer, file));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
@@ -42,6 +45,16 @@ const pkg = JSON.parse(readFileSync(join(consumer, 'node_modules/defuss-audio-pr
 // (the views, ./ui/*, are a pattern export that Node resolves; the page imports none of them)
 const imports = Object.fromEntries(Object.entries(pkg.exports as Record<string, { import: string }>).filter(([key]) => !key.includes('*')).map(([key, e]) => [
   `defuss-audio-processors${key.slice(1)}`, `./node_modules/defuss-audio-processors/${e.import.slice(2)}`]));
+// and the script exports of the packages modules come from (defuss-reverb, which defuss_reverb loads; the drum machine), as
+// installed beside it
+for (const dep of [...Object.keys(pkg.dependencies ?? {}), 'defuss-drum-machine']) {
+  const own = JSON.parse(readFileSync(join(consumer, 'node_modules', dep, 'package.json'), 'utf8')) as { exports: Record<string, string | { import?: string }> };
+  for (const [key, e] of Object.entries(own.exports))
+    if (!key.includes('*') && typeof e === 'object' && e.import) imports[`${dep}${key.slice(1)}`] = `./node_modules/${dep}/${e.import.slice(2)}`;
+}
+// defuss-reverb's graph entry (its Wasm URL) loads its rings, which import ringbuf.js by name: its ES build, as installed
+// (0.4.0's exports name a dist/index.mjs it does not ship)
+imports['ringbuf.js'] = './node_modules/ringbuf.js/dist/index.es.js';
 const page = join(consumer, 'page.html');
 writeFileSync(page, readFileSync(page, 'utf8').replace('IMPORT_MAP', JSON.stringify({ imports }, null, 2)));
 
@@ -67,7 +80,7 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
 log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
-if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 78 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 80 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
 // MIDI into a producer and the MIDI transformer in the consumer
 if (!(ui.midi.moved && ui.midi.repeated && ui.midi.voice && ui.midi.view)) throw new Error(`midi: ${JSON.stringify(ui.midi)}`);
 // the recorders' view and stores in the consumer

@@ -92,6 +92,10 @@
       "types": "./dist/effects/clipper.d.ts",
       "import": "./dist/effects/clipper.js"
     },
+    "./effects/defuss_reverb": {
+      "types": "./dist/effects/defuss_reverb.d.ts",
+      "import": "./dist/effects/defuss_reverb.js"
+    },
     "./effects/delay": {
       "types": "./dist/effects/delay.d.ts",
       "import": "./dist/effects/delay.js"
@@ -147,10 +151,6 @@
     "./effects/pitch_shifter": {
       "types": "./dist/effects/pitch_shifter.d.ts",
       "import": "./dist/effects/pitch_shifter.js"
-    },
-    "./effects/plate": {
-      "types": "./dist/effects/plate.d.ts",
-      "import": "./dist/effects/plate.js"
     },
     "./effects/reverb": {
       "types": "./dist/effects/reverb.d.ts",
@@ -288,6 +288,14 @@
       "types": "./dist/producers/arp.d.ts",
       "import": "./dist/producers/arp.js"
     },
+    "./producers/dm808": {
+      "types": "./dist/producers/dm808.d.ts",
+      "import": "./dist/producers/dm808.js"
+    },
+    "./producers/dm909": {
+      "types": "./dist/producers/dm909.d.ts",
+      "import": "./dist/producers/dm909.js"
+    },
     "./producers/noise": {
       "types": "./dist/producers/noise.d.ts",
       "import": "./dist/producers/noise.js"
@@ -363,6 +371,9 @@
     "test": "bun test ./tests",
     "lint": "oxlint --deny-warnings src tests scripts e2e site examples && tsc --noEmit"
   },
+  "dependencies": {
+    "defuss-reverb": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-reverb-0.1.1.tgz"
+  },
   "devDependencies": {
     "@fontsource-variable/bricolage-grotesque": "5.3.0",
     "@fontsource-variable/instrument-sans": "5.3.0",
@@ -370,6 +381,7 @@
     "@types/bun": "1.4.5",
     "defuss": "3.4.9",
     "defuss-dom-router": "0.1.1",
+    "defuss-drum-machine": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-drum-machine-0.4.0.tgz",
     "defuss-dson": "1.5.1",
     "defuss-lexicalsearch": "0.4.0",
     "defuss-query": "0.2.0",
@@ -388,6 +400,7 @@
     "typescript": "5.9.3"
   },
   "peerDependencies": {
+    "defuss-drum-machine": ">=0.4.0 <1",
     "defuss": "3.4.9",
     "defuss-query": "0.2.0",
     "defuss-shadcn": "0.10.2",
@@ -396,6 +409,9 @@
     "defuss-store": "0.1.0"
   },
   "peerDependenciesMeta": {
+    "defuss-drum-machine": {
+      "optional": true
+    },
     "defuss": {
       "optional": true
     },

@@ -1,6 +1,6 @@
 /* Feedback-delay-network reverb, ported from Vital (vendor/vital/src/synthesis/effects/reverb.cpp and reverb.h, Reverb,
-   Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). This is Vital's reverb; effects/plate is this library's Dattorro
-   plate and stays separate. Stereo in, stereo out.
+   Copyright 2013-2019 Matt Tytel, GPL-3.0-or-later). This is Vital's reverb; effects/defuss_reverb (the defuss-reverb
+   package) has a Dattorro plate among its algorithms, and stays separate. Stereo in, stereo out.
 
    Signal flow, as Vital has it. The input passes a band of two one-poles (preLowCutoff, preHighCutoff), a quarter of it
    is fed into 16 lines (each stereo channel into 8), and each line is a Schroeder allpass (coefficient 0.6, delays of
@@ -14,7 +14,7 @@
    oscillator at chorusFrequency with a different phase per lane. The output sums the lines (plus an eighth of their
    decayed, remixed values, as Vital has it) per stereo channel, passes a predelay (`delay`) and is crossfaded with the
    dry input at equal power (`wet`).
-   Why an FDN over the plate's figure-of-eight: 16 lines with a dense mixing matrix build echo density fast and decay
+   Why an FDN over a plate's figure-of-eight: 16 lines with a dense mixing matrix build echo density fast and decay
    evenly; the decay gain per line follows from the line's own length, so `decay` sets the T60 directly.
 
    Parameters, in Vital's input order and units: decay in seconds (0.1 to 100, Vital's clamp; the T60 for the tank

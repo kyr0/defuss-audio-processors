@@ -15,6 +15,9 @@ export const HIDDEN: Record<string, readonly string[]> = {
   volume_shaper: ['customPoints', 'customIndex', 'customX', 'customY', 'customPower', 'customSmooth'],
   // its card plays a melody that sends the triggers (site/demos.ts)
   legato_filter: ['trigger'],
+  // the drum machines' triggers: their faces' pads strike them, and every write strikes, so no knob or cable moves them
+  dm909: ['kick', 'rim', 'snare', 'clap', 'lowTom', 'midTom', 'highTom', 'closedHat', 'openHat', 'crash', 'ride'],
+  dm808: ['bd', 'sd', 'lt', 'mt', 'ht', 'rs', 'cp', 'cb', 'cy', 'oh', 'ch'],
   // its card shows one knob per type instead, each in that type's unit (src/ui/distortion-modes.ts)
   distortion: ['drive'],
   // the default pattern has 16 steps; 16 more knobs would crowd the card, and stepPattern() sets them in code
@@ -25,7 +28,16 @@ export const HIDDEN: Record<string, readonly string[]> = {
   mixer: ['in5', 'in6', 'in7', 'in8'],
   // the envelope editor sets the points (src/ui/points.ts)
   parameter_producer: ['points', ...Array.from({ length: 16 }, (_, k) => [`point${k + 1}Time`, `point${k + 1}Value`, `point${k + 1}Curve`]).flat()],
+  // the card's on switch does it, crossfaded
+  defuss_reverb: ['bypass'],
 };
+
+/** Modules whose view's figures carry every control (the drum machines' faces from their package): the rack shows none,
+ * and the figures' knobs are the ones a cable moves. */
+export const FACED: ReadonlySet<string> = new Set(['dm909', 'dm808']);
+
+/** Parameters of 0 (off) and 1 (on) without value names, shown as a switch rather than a knob. */
+export const SWITCHES: Record<string, readonly string[]> = { defuss_reverb: ['freeze', 'gainMatch'] };
 
 /** Parameters that are events, not settings: a button sends them. */
 export const EVENTS: Record<string, { label: string; value: number; hold?: boolean }[]> = {
@@ -71,7 +83,7 @@ export const PRESETS: Record<string, Record<string, number>> = {
   adaa_saturate: { drive: 6 }, distortion: { drive: 12 }, limiter: { ceiling: -9 }, gate: { threshold: -24, hysteresis: 3, hold: 0.01, release: 0.05 },
   // the groove's kicks open the keys, which fall 30 dB between them
   sidechain_gate: { threshold: -18, hysteresis: 6, hold: 0.03, release: 0.06, range: -30 },
-  reverb: { wet: 0.35, decay: 2.5 }, plate: { decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
+  reverb: { wet: 0.35, decay: 2.5 }, decimator: { oversampling: 2 }, upsampler: { oversampling: 2 },
   svf_filter: { cutoff: 800, resonance: 0.6 }, ladder_filter: { cutoff: 800, resonance: 0.6 }, sallen_key_filter: { cutoff: 800, resonance: 0.6 },
   dirty_filter: { cutoff: 800, resonance: 0.6 }, diode_filter: { cutoff: 800, resonance: 0.6 }, onepole_filter: { cutoff: 500 },
   trapezoidal_svf: { cutoff: 800, q: 2 }, equalizer: { lowGain: 6, bandGain: 6, highGain: 4 },

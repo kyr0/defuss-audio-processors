@@ -11,7 +11,7 @@ import { VIEWS } from 'defuss-audio-processors/ui/views';
 import { begin, end, graph, liveReady, meter, type Session } from './audio.ts';
 import { processorAt } from './demos.ts';
 import { midiDevices } from './midi-select.ts';
-import { DEMO_MIDI, demoMidi } from './rig/midi-demo.ts';
+import { demoMidi, isDemoMidi } from './rig/midi-demo.ts';
 
 /** The oscillator the card plays the output on: its note follows the MIDI, its level is the loudest note's. */
 const SYNTH = { note: 60, level: -14 };
@@ -80,7 +80,7 @@ export class TransformerCard {
         const last = sent.at(-1);
         if (seen && last) { seen.dataset.midiActivity = String(count); seen.textContent = `${count} sent, last ${describeMidi(last.data)}`; }
       };
-      const input = from === DEMO_MIDI ? demoMidi(listen) : await openMidiInput(from, listen);
+      const input = isDemoMidi(from) ? demoMidi(listen, from) : await openMidiInput(from, listen);
       const session: Session = {
         card: this.path, mode: 'live', graph: g, tick: () => this.monitor?.tick(),
         stop: () => { input.stop(); sink.stop(); synth.close(); out.close(); },

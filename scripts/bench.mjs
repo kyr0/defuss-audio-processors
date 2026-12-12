@@ -24,7 +24,7 @@ const chosen = {
   trapezoidal_svf: [{ mode: 5, cutoff: 2000, q: 2, gain: 6 }],
   adaa_saturate: [{ shape: 0, drive: 12 }, { shape: 2, drive: 12 }],
   delay_line: [{ time: 0.3 }],
-  plate: [{ decay: 2 }],
+  defuss_reverb: [{ decay: 2 }],
   yin: [{ hop: 0.01 }],
   // Eight bands on: a 24 dB/octave low cut, six bells and a high shelf.
   parametric_eq: [{ b1Type: 4, b2Type: 1, b2Gain: 3, b3Type: 1, b3Gain: -3, b4Type: 1, b4Gain: 3, b5Type: 1, b5Gain: -3,
