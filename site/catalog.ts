@@ -218,11 +218,11 @@ function inputPicker(card: Card): string[] {
   return [...audioPicker(card), ...midiPicker(card)];
 }
 
-/** The MIDI source a card's picker starts on: the drum machines play the demo beat, the instruments the demo phrase, the
- * rest nothing until one is chosen. */
+/** The MIDI source a card's picker starts on: the drum machines play the demo beat, the instruments and the LM-1 the demo
+ * phrase, the rest nothing until one is chosen. */
 const CARD_MIDI: Readonly<Record<string, string>> = {
   'producers/dm909': DEMO_BEAT, 'producers/dm808': DEMO_BEAT,
-  'producers/jl8000': DEMO_MIDI, 'producers/la303': DEMO_MIDI, 'producers/ls101': DEMO_MIDI, 'producers/vaccine_b': DEMO_MIDI,
+  'producers/jl8000': DEMO_MIDI, 'producers/la303': DEMO_MIDI, 'producers/ls101': DEMO_MIDI, 'producers/vaccine_b': DEMO_MIDI, 'producers/lm1': DEMO_MIDI,
 };
 
 /** A MIDI input for the cards of the modules MIDI plays (plans/2026-12-09_22-58_midi-producers-transformer.md R1, D4)
@@ -309,6 +309,8 @@ const RIG_MIDI: Readonly<Record<string, 'producer' | 'triggered' | 'midi-effect'
   'producers/dm909': 'producer', 'producers/dm808': 'producer',
   // the defuss-va-synth instruments: every MIDI message plays them (src/instrument.ts)
   'producers/jl8000': 'producer', 'producers/la303': 'producer', 'producers/ls101': 'producer', 'producers/vaccine_b': 'producer',
+  // the LM-1: note messages write its notes (its ProcessorSpec.midi)
+  'producers/lm1': 'producer',
 };
 
 /** The recorders (plans/2026-12-09_17-05_recorders.md): modules of the patch library that run on the main thread. */

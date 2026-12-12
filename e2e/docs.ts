@@ -1367,7 +1367,7 @@ try {
     await page.waitForTimeout(600);
     const played = heard(await record(2.6));
     checks.push(expect('the rig offers every producer, the trigger random, the envelope and the MIDI transformer; a sine whose MIDI sends nothing is silent, and it plays the demo phrase moved into D major, silent between the phrases',
-      offered.length === 17 && playing && unplayed.loud < 1e-4 && played.notes.join() === '59,64,67,71' && played.quiet < 1e-3 && played.loud > 0.02,
+      offered.length === 18 && playing && unplayed.loud < 1e-4 && played.notes.join() === '59,64,67,71' && played.quiet < 1e-3 && played.loud > 0.02,
       JSON.stringify({ offered, playing, unplayed, played })));
     // the repeater: each note and two copies, an LFO moving the delay
     await set('algorithm', 1);
@@ -1448,6 +1448,17 @@ try {
     // and a window between the phrases 0
     checks.push(expect('the LA-303 in the rig plays the demo phrase, and its window shows its seven knobs and its waveform',
       acid.loud > 0.005 && acid.quiet < 1e-4 && panel.knobs === 7 && panel.selects === 1, JSON.stringify({ acid: { loud: acid.loud, quiet: acid.quiet }, panel })));
+    // the LM-1 takes MIDI through its map (requested 2026-12-12): the demo phrase plays its first multisound in the rig
+    await W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
+      await __rig.editor.load({ schemaVersion: 1, id: 'keys', title: 'Keys', groups: [], nodes: [input, output, { ...W.node(el, 'patch/midi-input', { x: 0, y: 200 }), id: 'mi', data: { source: 'demo:phrase' } }, { ...W.node(el, 'producers/lm1', { x: 240, y: 0 }), id: 'lm' }], edges: [
+        { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'lm', port: 'midi' } },
+        { id: 'a1', source: { node: 'lm', port: 'out' }, target: { node: output.id, port: 'in' } }] }, 'Keys');
+    })()`);
+    await page.waitForSelector('#dap-win-lm [data-param="sound"]', { state: 'attached', timeout: 10_000 }).catch(() => {});
+    const keys = heard(await record(2.6));
+    checks.push(expect('the LM-1 in the rig plays the demo phrase on its collection, silent between the phrases', keys.loud > 0.01 && keys.quiet < 1e-4, JSON.stringify({ loud: keys.loud, quiet: keys.quiet })));
     await page.click('[data-rig-play]');
     // the cards: a sine and an envelope on the demo phrase, the transformer repeating it on its triangle
     const card = async (path: string, before: (id: string) => Promise<void>) => {

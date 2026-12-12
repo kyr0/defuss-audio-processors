@@ -35,13 +35,15 @@ run(['bun', 'add', join(work, tarball)], consumer);
 // the views' optional peers: defuss for the components, defuss-dson, defuss-storage and defuss-store for patches
 const peers = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).peerDependencies as Record<string, string>;
 run(['bun', 'add', '--exact', ...['defuss', 'defuss-dson', 'defuss-storage', 'defuss-store'].map((n) => `${n}@${peers[n]}`)], consumer);
-// and the instrument packages, the optional peers producers/dm909 and dm808 (the drum machines) and jl8000, la303,
-// ls101 and vaccine_b (the synths) load: the versions this package develops with
-const INSTRUMENT_PACKAGES = ['defuss-drum-machine', 'defuss-va-synth'];
+// and the instrument packages, the optional peers producers/dm909 and dm808 (the drum machines), lm1 (the workstation)
+// and jl8000, la303, ls101 and vaccine_b (the synths) load: the versions this package develops with
+const INSTRUMENT_PACKAGES = ['defuss-drum-machine', 'defuss-music-workstation', 'defuss-va-synth'];
 const devs = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies as Record<string, string>;
 run(['bun', 'add', ...INSTRUMENT_PACKAGES.map((n) => (devs[n]!.startsWith('file:') ? devs[n]!.slice(5) : `${n}@${devs[n]}`))], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
 for (const file of ['tap-example.wav', 'tap-example-profile.json', 'c-major.wav']) cpSync(join(root, 'input', file), join(consumer, file));
+// the LM-1's collection, the docs site's ten multisounds of Libre Studio (scripts/lm1-collection.ts)
+cpSync(join(root, 'docs/audio/lm1.dmw'), join(consumer, 'lm1.dmw'));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
 const pkg = JSON.parse(readFileSync(join(consumer, 'node_modules/defuss-audio-processors/package.json'), 'utf8'));
 // (the views, ./ui/*, are a pattern export that Node resolves; the page imports none of them)
@@ -82,7 +84,7 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
 log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
-if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 84 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 85 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
 // MIDI into a producer and the MIDI transformer in the consumer
 if (!(ui.midi.moved && ui.midi.repeated && ui.midi.voice && ui.midi.view)) throw new Error(`midi: ${JSON.stringify(ui.midi)}`);
 // the recorders' view and stores in the consumer

@@ -12,7 +12,7 @@ import { liveMidiMap, liveVoice, midiInputs, NO_MIDI, openMidiInput } from 'defu
 import { midiDevices } from './midi-select.ts';
 import { DEMO_BEAT, DEMO_MIDI, demoMessages, demoMidi, isDemoMidi } from './rig/midi-demo.ts';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
-import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
+import { encodeWav, lm1Collection, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
 import { Card, rmsDb, shadcn } from './card.ts';
 import { loudnessLine, routeLive, routeOffline, type LiveRoute } from './routing.ts';
@@ -95,10 +95,11 @@ function pattern(name: string, seconds: number): ParamEvent[] {
   return events.sort((a, b) => a.frame - b.frame);
 }
 
-/** A drum machine's Render pattern: the demo beat through its own MIDI map (a generator with ProcessorSpec.midi). */
-function beat(spec: Processor['spec'], seconds: number): ParamEvent[] {
+/** The Render pattern of a generator with ProcessorSpec.midi (the drum machines, the LM-1): the demo source its card's
+ * MIDI in picks, else the demo beat, through its own MIDI map. */
+function beat(spec: Processor['spec'], seconds: number, source: string): ParamEvent[] {
   if (spec.inputs !== 0 || !spec.midi) return [];
-  return demoMessages(DEMO_BEAT, seconds).flatMap(([t, bytes]) => spec.midi!(bytes).map((c) => ({ frame: Math.round(t * RATE), ...c })));
+  return demoMessages(isDemoMidi(source) ? source : DEMO_BEAT, seconds).flatMap(([t, bytes]) => spec.midi!(bytes).map((c) => ({ frame: Math.round(t * RATE), ...c })));
 }
 
 export class ProcessorCard extends Card {
@@ -232,7 +233,7 @@ export class ProcessorCard extends Card {
     // A keyed card's module hears the input and its key; a follower hears only the key and gains the input.
     const key = kind === 'keyed' || kind === 'follower' ? await source(g, this.key()) : null;
     if (key) stops.push(() => key.stop());
-    const sample = spec.name === 'sample_source' && this.input() !== 'mic' ? await recording(this.input() as RecordingName) : undefined;
+    const sample = spec.name === 'lm1' ? await lm1Collection() : spec.name === 'sample_source' && this.input() !== 'mic' ? await recording(this.input() as RecordingName) : undefined;
     // The module's input rings, and what fills them: the bridge into them starts last, once the module and its route
     // run, as a bridge started earlier would queue the frames it took meanwhile for good (site/routing.ts routeLive).
     const rings = inputs > 0 ? audioRings(inputs, 16384) : null;
@@ -530,7 +531,7 @@ export class ProcessorCard extends Card {
       }
     }
     else if (inputs > 0) input = dry!.slice(0, inputs);
-    const sample = spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
+    const sample = spec.name === 'lm1' ? await lm1Collection() : spec.name === 'sample_source' ? await recording(name === 'mic' ? 'keys' : name) : undefined;
     // A module with latency needs a tail of at least that latency (README, Offline rendering).
     const latency = spec.name === 'pitch_shifter' ? pitchShifterLatency(RATE)
       : spec.name === 'sidechain_compressor' ? Math.round((this.params().lookahead ?? 0) * RATE) // its lookahead delays the audio
@@ -545,7 +546,7 @@ export class ProcessorCard extends Card {
       sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
       events: OSCILLATORS.has(spec.name) ? (this.el.querySelector<HTMLInputElement>('[data-auto]')?.checked !== false
         ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : [])
-        : kind === 'value' ? valueSteps(this.params().value!, seconds) : [...sequenceOf(this.el).map((e) => ({ frame: 0, ...e })), ...pattern(spec.name, seconds), ...beat(spec, seconds)], sample, tail,
+        : kind === 'value' ? valueSteps(this.params().value!, seconds) : [...sequenceOf(this.el).map((e) => ({ frame: 0, ...e })), ...pattern(spec.name, seconds), ...beat(spec, seconds, midiIn)], sample, tail,
     });
     const ms = performance.now() - t0, rendered = out[0]!.length / RATE;
     g.rendered = { ms, frames: out[0]!.length };

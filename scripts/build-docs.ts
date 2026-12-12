@@ -15,6 +15,7 @@ import { icon, MODULE_ICONS, SECTION_ICONS } from '../site/icons.ts';
 import { searchDocuments } from '../site/search-docs.ts';
 import { highlighter } from '../site/highlight.ts';
 import { recordings, wav16 } from './docs-audio.ts';
+import { lm1Collection } from './lm1-collection.ts';
 
 const root = resolve(import.meta.dir, '..');
 const args = process.argv.slice(2);
@@ -74,7 +75,7 @@ imports['defuss-dson'] = './vendor/defuss-dson.js'; // .js: static servers send 
 // view share one copy; the page links the packages' styles.
 // Why the reached files rather than the package's dist/: the drum machine's other entries reach 7.8 MB of engines the
 // page never loads.
-const DEPENDENCIES = [...Object.keys(pkg.dependencies ?? {}), 'defuss-drum-machine', 'defuss-va-synth'];
+const DEPENDENCIES = [...Object.keys(pkg.dependencies ?? {}), 'defuss-drum-machine', 'defuss-music-workstation', 'defuss-va-synth'];
 const sourceText = (dir: string): string => readdirSync(dir).map((n) => join(dir, n))
   .map((f) => (statSync(f).isDirectory() ? sourceText(f) : /\.tsx?$/.test(f) ? readFileSync(f, 'utf8') : '')).join('\n');
 const ownSources = sourceText(join(root, 'src'));
@@ -239,5 +240,7 @@ writeFileSync(join(out, '.nojekyll'), '');
 // The input recordings.
 mkdirSync(join(out, 'audio'), { recursive: true });
 for (const [name, channels] of Object.entries(await recordings())) writeFileSync(join(out, 'audio', `${name}.wav`), wav16(channels, name.length));
+// the LM-1's collection: ten multisounds of the installed Libre Studio pack (scripts/lm1-collection.ts)
+writeFileSync(join(out, 'audio/lm1.dmw'), lm1Collection(Uint8Array.from(readFileSync(join(root, 'node_modules/defuss-music-workstation/assets/libre.dmw'))).buffer));
 
 log('docs built', { out: relative(root, out) || '.', cards: cards.length, lib: libFiles, shadcn: shadcnVersion });

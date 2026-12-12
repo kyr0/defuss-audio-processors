@@ -12,6 +12,7 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { SungNotes, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, TapDetector } from 'defuss-audio-processors/analysis/tapping';
 import { clickTrack, defaultEvent, instrumentsOf, processors, sungPhrase, wasmModules } from './modules.mjs';
+import { lm1Collection } from 'defuss-audio-processors/producers/lm1';
 import { decodeWav } from './wav.mjs';
 
 const SR = 48000;
@@ -30,6 +31,8 @@ const watch = (node, name) => node.addEventListener('processorerror', (e) => err
 
 // The limiter's capacity is its lookahead, which is its latency: 0.5 s would delay everything past the compared frames.
 const CAPACITY = { limiter: 0.005 };
+/** The capacity a run gives: the LM-1's is its collection's, which the module sizes (src/producers/lm1.ts). */
+const capacityOf = (spec) => (spec.name === 'lm1' ? undefined : spec.capacity && (CAPACITY[spec.name] ?? 0.5));
 
 async function liveEqualsOffline(context, processor, params, event, sweep, sample) {
   const { spec } = processor;
@@ -39,8 +42,8 @@ async function liveEqualsOffline(context, processor, params, event, sweep, sampl
   const swept = sweep ? ramp(sweep.param, params[sweep.param], sweep.to, 0, FRAMES, 8) : [];
   // A generator (no inputs) renders FRAMES frames offline and runs on the audio clock live.
   const source = input.length ? { input } : { frames: FRAMES };
-  const offline = await processor.render({ sampleRate: SR, ...source, params, events: [...events, ...swept], capacity: spec.capacity && (CAPACITY[spec.name] ?? 0.5), sample });
-  const live = await processor.live(context, { params, capacity: spec.capacity && (CAPACITY[spec.name] ?? 0.5), frames: 32768, sample });
+  const offline = await processor.render({ sampleRate: SR, ...source, params, events: [...events, ...swept], capacity: capacityOf(spec), sample });
+  const live = await processor.live(context, { params, capacity: capacityOf(spec), frames: 32768, sample });
   watch(live.node, spec.name);
   for (const e of events) if (!live.control.set(e.param, e.value, e.frame)) throw new Error('control ring full');
   if (sweep && !live.control.ramp(sweep.param, sweep.to, FRAMES, 8)) throw new Error('control ring full');
@@ -371,6 +374,8 @@ try {
     delay_line: [{ time: 0.003 }, { param: 'time', value: 0.01 }],
     defuss_reverb: [{ mode: 0, decay: 1.2, preDelay: 20 }, { param: 'highCut', value: 3000 }], // its Classic Plate
     dm909: [{}, { param: 'kick', value: 120 }], dm808: [{}, { param: 'bd', value: 120 }], // a hit on its frame
+    // a note on its frame (key 60 of the collection's first multisound), from the docs' ten-sound collection
+    lm1: [{}, { param: 'noteOn', value: 100 }, lm1Collection(await (await fetch('./lm1.dmw')).arrayBuffer(), SR)],
     yin: [{ hop: 0.005, fmax: 4000 }, { param: 'threshold', value: 0.3 }],
     distortion: [{ type: 3, drive: 12 }, { param: 'type', value: 5 }],
     multiband_compressor: [{}, { param: 'enabledBands', value: 2 }], // a band layout change resets the state

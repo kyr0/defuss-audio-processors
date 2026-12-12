@@ -17,6 +17,7 @@
         "defuss-drum-machine": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-drum-machine-0.4.0.tgz",
         "defuss-dson": "1.5.1",
         "defuss-lexicalsearch": "0.4.0",
+        "defuss-music-workstation": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-music-workstation-0.1.0.tgz",
         "defuss-query": "0.2.0",
         "defuss-search": "0.5.0",
         "defuss-shadcn": "0.10.2",
@@ -37,6 +38,7 @@
         "defuss": "3.4.9",
         "defuss-drum-machine": ">=0.4.0 <1",
         "defuss-dson": "1.5.1",
+        "defuss-music-workstation": ">=0.1.0 <1",
         "defuss-query": "0.2.0",
         "defuss-shadcn": "0.10.2",
         "defuss-storage": "0.4.1",
@@ -47,6 +49,7 @@
         "defuss",
         "defuss-drum-machine",
         "defuss-dson",
+        "defuss-music-workstation",
         "defuss-query",
         "defuss-shadcn",
         "defuss-storage",
@@ -435,6 +438,8 @@
     "defuss-morph": ["defuss-morph@0.2.0", "", {}, "sha512-QMzZL3zMB100dTycyE7NJ1ey7KE8iap7CpfXrZ+tXu+tzoWugVJdMPr7v7pm+ce8iPjLLaYgTqAUG9p35U9cKQ=="],
 
     "defuss-multicore": ["defuss-multicore@0.1.0", "", {}, "sha512-bIlt3E8EYPqhpnFxzFKZ2RnLhuiU3dokF1jtDQQcq0imoi2L1i3zta4oOynTti36aswarDIMki1XA62V7ZTYdg=="],
+
+    "defuss-music-workstation": ["defuss-music-workstation@/Users/admin/Code/defuss-audio-processors/tmp/defuss-music-workstation-0.1.0.tgz", {}, "sha512-j8bpxav8iWTZZ9RaDIbLLQ1IZjTvnEMFjQMcmD8Y63vemhokd+7xQJc5LIVdTJzuR10ISgfyPpEIlMKEsQ+FrA=="],
 
     "defuss-query": ["defuss-query@0.2.0", "", { "peerDependencies": { "defuss-morph": "^0.2.0" } }, "sha512-S18fLhxZXS8WTRXBqy0EQ9FZnecF6v1KEiGAoONjCQjOiJ5GiBY2ejiU+L0BIdDUkS1KYGi8KGZ4suC6l7r6lQ=="],
 

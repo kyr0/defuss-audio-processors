@@ -41,7 +41,7 @@ describe('docs catalog', () => {
     const midi = cards.filter((c) => renderCard(c).includes('data-card-midi-in') && c.processor).map((c) => c.path).sort();
     // and the reverb with a MIDI map of its own (requested 2026-12-12: defuss-reverb controlled via MIDI), and the drum
     // machines (requested 2026-12-12: the 808 and 909 as producers that receive MIDI)
-    expect(midi).toEqual(['effects/defuss_reverb', 'modulators/envelope', 'modulators/trigger_random', 'producers/arp', 'producers/dm808', 'producers/dm909', 'producers/jl8000', 'producers/la303', 'producers/ls101', 'producers/noise', 'producers/parameter_producer', 'producers/sample_source', 'producers/saw', 'producers/sine', 'producers/square', 'producers/triangle', 'producers/vaccine_b']);
+    expect(midi).toEqual(['effects/defuss_reverb', 'modulators/envelope', 'modulators/trigger_random', 'producers/arp', 'producers/dm808', 'producers/dm909', 'producers/jl8000', 'producers/la303', 'producers/lm1', 'producers/ls101', 'producers/noise', 'producers/parameter_producer', 'producers/sample_source', 'producers/saw', 'producers/sine', 'producers/square', 'producers/triangle', 'producers/vaccine_b']);
     const card = cards.find((c) => c.path === 'modulators/midi_transformer')!, html = renderCard(card);
     expect([card.group, card.kind, html.includes('data-action="live"'), html.includes('data-action="offline"'), html.includes('data-card-midi-in'), html.includes('data-card-midi-out'), html.includes('data-midi-roll')])
       .toEqual(['modulators', 'midi-transformer', true, false, true, true, true]);
@@ -61,8 +61,9 @@ describe('docs catalog', () => {
       // (tests/site/distortion-modes.test.ts), legato_filter's triggers from the melody its card plays, step_gate's
       // steps beyond its default 16 from stepPattern(), the interpolator's input source (the card feeds it none),
       // parameter_producer's points from its envelope editor's inputs (site/points.ts, tests/site/points.test.ts), the
-      // mixer's slots 5 to 8, which its card leaves empty, and defuss_reverb's bypass, which the card's on switch does
-      const hidden = { synth_lfo: /^custom/, volume_shaper: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/, interpolator: /^source$/, parameter_producer: /^point(s|\d+(Time|Value|Curve))$/, mixer: /^in[5-8]$/, defuss_reverb: /^bypass$/ }[card.processor!.spec.name] ?? /^$/;
+      // mixer's slots 5 to 8, which its card leaves empty, defuss_reverb's bypass, which the card's on switch does, and the
+      // LM-1's notes, which its MIDI map writes
+      const hidden = { synth_lfo: /^custom/, volume_shaper: /^custom/, distortion: /^drive$/, legato_filter: /^trigger$/, step_gate: /^step(1[7-9]|2\d|3[0-2])$/, interpolator: /^source$/, parameter_producer: /^point(s|\d+(Time|Value|Curve))$/, mixer: /^in[5-8]$/, defuss_reverb: /^bypass$/, lm1: /^(key|noteOn|noteOff|allOff)$/ }[card.processor!.spec.name] ?? /^$/;
       for (const p of card.processor!.spec.params) if (!hidden.test(p.name)) expect(`${card.path}.${p.name}: ${bound.has(p.name)}`).toBe(`${card.path}.${p.name}: true`);
     }
   });

@@ -304,6 +304,10 @@
       "types": "./dist/producers/la303.d.ts",
       "import": "./dist/producers/la303.js"
     },
+    "./producers/lm1": {
+      "types": "./dist/producers/lm1.d.ts",
+      "import": "./dist/producers/lm1.js"
+    },
     "./producers/ls101": {
       "types": "./dist/producers/ls101.d.ts",
       "import": "./dist/producers/ls101.js"
@@ -400,6 +404,7 @@
     "defuss-drum-machine": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-drum-machine-0.4.0.tgz",
     "defuss-dson": "1.5.1",
     "defuss-lexicalsearch": "0.4.0",
+    "defuss-music-workstation": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-music-workstation-0.1.0.tgz",
     "defuss-query": "0.2.0",
     "defuss-search": "0.5.0",
     "defuss-shadcn": "0.10.2",
@@ -418,6 +423,7 @@
   },
   "peerDependencies": {
     "defuss-drum-machine": ">=0.4.0 <1",
+    "defuss-music-workstation": ">=0.1.0 <1",
     "defuss-va-synth": ">=0.3.0 <1",
     "defuss": "3.4.9",
     "defuss-query": "0.2.0",
@@ -428,6 +434,9 @@
   },
   "peerDependenciesMeta": {
     "defuss-drum-machine": {
+      "optional": true
+    },
+    "defuss-music-workstation": {
       "optional": true
     },
     "defuss-va-synth": {

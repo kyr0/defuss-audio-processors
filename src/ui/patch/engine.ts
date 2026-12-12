@@ -69,8 +69,9 @@ export interface PatchHost {
   started?(live: Live): void;
   /** A MIDI input node's source by its value: the app's own (a demo), else a device (midi.ts) is opened. */
   midiSource?(value: string, listener: MidiListener): Promise<{ stop(): void }> | null;
-  /** The recording a sample source node plays (an app's own); without it, the node plays silence. */
-  sample?(): Promise<Recording>;
+  /** The recording a node of `module` plays (an app's own): a sample source's sample, the LM-1's collection; without it,
+   * the node plays silence. */
+  sample?(module: string): Promise<Recording>;
 }
 
 /** A ring around a knob: a cable's source and how far it moves the knob, as defuss-shadcn's knob draws it. */
@@ -376,7 +377,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   // The rings first, the bridge into them last, once the module and its route run (see route.ts: a bridge started
   // before them would queue frames for good).
   const rings = generator ? [] : audioRings(channels, 16384);
-  const sample = spec.name === 'sample_source' ? await host.sample?.() : undefined;
+  const sample = spec.name === 'sample_source' || spec.name === 'lm1' ? await host.sample?.(spec.name) : undefined;
   const live = await processor.live(ctx, { channels: 2, params: start, capacity: view.capacity(), input: rings, frames: 16384, sample });
   for (const e of view.sequence?.() ?? []) live.control.set(e.param, e.value);
   host.started?.(live);

@@ -33,6 +33,7 @@ import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
 import { patchToRack } from 'defuss-audio-processors/ui/patch/to-rack';
 import { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, patchNode } from 'defuss-audio-processors/ui/patch/model';
 import { clickTrack, instrumentsOf, processors, sungPhrase, wasmModules } from './modules.mjs';
+import { lm1Collection } from 'defuss-audio-processors/producers/lm1';
 import { decodeWav, encodeWav } from './wav.mjs';
 
 const [wavPath, outDir] = process.argv.slice(2);
@@ -64,6 +65,8 @@ const chosen = {
   // the drum machines (defuss-drum-machine, installed beside this package): a kick and a snare
   dm909: { events: [{ frame: 2400, param: 'kick', value: 120 }, { frame: 24000, param: 'snare', value: 100 }] },
   dm808: { events: [{ frame: 2400, param: 'bd', value: 120 }, { frame: 24000, param: 'sd', value: 100 }] },
+  // the LM-1 (defuss-music-workstation, installed beside this package) on the docs' ten-sound collection: C4 and E4
+  lm1: { sample: lm1Collection(Uint8Array.from(readFileSync('lm1.dmw')).buffer, sampleRate), events: [{ frame: 2400, param: 'key', value: 60 }, { frame: 2400, param: 'noteOn', value: 100 }, { frame: 24000, param: 'key', value: 64 }, { frame: 24000, param: 'noteOn', value: 100 }] },
   arp: { params: { from: 3, to: 4 } },
   // slot 1 the input, slot 2 the input with its right channel inverted, summed to mono: the downmix keeps the low end
   mixer: { input: [channels[0], channels[1], channels[0], channels[1].map((v) => -v), ...Array.from({ length: 12 }, () => new Float32Array(channels[0].length))], params: { mode: 1, in2: 2 } },

@@ -18,6 +18,8 @@ export const HIDDEN: Record<string, readonly string[]> = {
   // the drum machines' triggers: their faces' pads strike them, and every write strikes, so no knob or cable moves them
   dm909: ['kick', 'rim', 'snare', 'clap', 'lowTom', 'midTom', 'highTom', 'closedHat', 'openHat', 'crash', 'ride'],
   dm808: ['bd', 'sd', 'lt', 'mt', 'ht', 'rs', 'cp', 'cb', 'cy', 'oh', 'ch'],
+  // the LM-1's notes: its MIDI map writes them, a key then a velocity, and every noteOn write strikes
+  lm1: ['key', 'noteOn', 'noteOff', 'allOff'],
   // its card shows one knob per type instead, each in that type's unit (src/ui/distortion-modes.ts)
   distortion: ['drive'],
   // the default pattern has 16 steps; 16 more knobs would crowd the card, and stepPattern() sets them in code
@@ -128,7 +130,7 @@ export const LABELS: Record<string, Record<string, string>> = { midi_transformer
  * also stands for a fraction elsewhere (synth_lfo's stereo is a phase offset, step_gate's a step count). */
 export const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits', 'repeats']);
 
-export const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'] };
+export const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'], lm1: ['sound', 'transpose'] };
 
 /** Modules whose every parameter is a whole number: the defuss-va-synth instruments (src/instrument.ts), which round
  * what they are sent. */

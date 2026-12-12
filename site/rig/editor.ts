@@ -10,7 +10,7 @@ import { mountPatch } from 'defuss-audio-processors/ui/patch/editor';
 import { PatchEngine } from 'defuss-audio-processors/ui/patch/engine';
 import type { PatchModule } from 'defuss-audio-processors/ui/patch/model';
 import { viewFile } from 'defuss-audio-processors/ui/patch/windows';
-import { active, begin, end, graph, meter, onSession, playing, recording, RATE, type RecordingName, type Session } from '../audio.ts';
+import { active, begin, end, graph, meter, onSession, playing, recording, RATE, sampleFor, type RecordingName, type Session } from '../audio.ts';
 import { defaultRig } from './default.ts';
 
 const RECORDINGS = [['keys', 'Keys'], ['groove', 'Groove'], ['voice', 'Voice'], ['plucks', 'Plucks'], ['song', 'Song']] as const;
@@ -44,8 +44,8 @@ export function mountRig(root: HTMLElement, desktop: HTMLElement, icons: () => v
           source: async (value) => (isDevice(value) ? openInput(g.context, value) : playing(g, (await recording(value.slice(4) as RecordingName)).channels, true, RATE, false)),
           started: (live) => meter(g, live),
           midiSource: (value, listener) => (isDemoMidi(value) ? Promise.resolve(demoMidi(listener, value)) : null),
-          // a sample source node plays the keys, a melodic recording its MIDI notes transpose
-          sample: () => recording('keys'),
+          // a sample source node plays the keys, a melodic recording its MIDI notes transpose; the LM-1 its collection
+          sample: (module) => sampleFor(module, 'keys'),
         }, doc);
       } catch (e) {
         end(s);

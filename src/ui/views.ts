@@ -91,6 +91,7 @@ export const VIEWS: Readonly<Record<string, () => Promise<ViewFile>>> = {
   'producers/dm909': () => import('./producers/dm909.tsx'),
   'producers/jl8000': () => import('./producers/jl8000.tsx'),
   'producers/la303': () => import('./producers/la303.tsx'),
+  'producers/lm1': () => import('./producers/lm1.tsx'),
   'producers/ls101': () => import('./producers/ls101.tsx'),
   'producers/noise': () => import('./producers/noise.tsx'),
   'producers/parameter_producer': () => import('./producers/parameter_producer.tsx'),

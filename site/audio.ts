@@ -3,7 +3,7 @@
  * AudioWorklet processors it started. VERIFIED: the package's processors (src/worklet.ts) return true from every
  * process() call, so a live node runs until its context closes; one shared context would keep every node a visitor
  * ever started. */
-import { decodeWav as decode, encodeWav as wavBytes, graphInput, RingReader } from 'defuss-audio-processors';
+import { decodeWav as decode, encodeWav as wavBytes, graphInput, RingReader, type Recording as ModuleRecording } from 'defuss-audio-processors';
 
 export { RingReader };
 
@@ -25,6 +25,21 @@ export const encodeWav = (sampleRate: number, channels: readonly Float32Array[])
 
 const cache = new Map<RecordingName, Promise<Recording>>();
 /** One of the input recordings (RECORDINGS), fetched and decoded once. */
+let lm1: Promise<ModuleRecording> | null = null;
+/** The LM-1's collection (docs/audio/lm1.dmw: ten multisounds of Libre Studio, cut by scripts/lm1-collection.ts), loaded
+ * once, as its module takes it (defuss-audio-processors/producers/lm1 lm1Collection). */
+export function lm1Collection(): Promise<ModuleRecording> {
+  lm1 ??= Promise.all([fetch(new URL('./audio/lm1.dmw', document.baseURI)), import('defuss-audio-processors/producers/lm1')]).then(async ([res, m]) => {
+    if (!res.ok) throw new Error(`audio/lm1.dmw: HTTP ${res.status}`);
+    return m.lm1Collection(await res.arrayBuffer(), RATE);
+  });
+  lm1.catch(() => { lm1 = null; });
+  return lm1;
+}
+
+/** The recording a module plays (PatchHost.sample): the LM-1's collection, else a sample source's recording. */
+export const sampleFor = (module: string, name: RecordingName): Promise<ModuleRecording> => (module === 'lm1' ? lm1Collection() : recording(name));
+
 export function recording(name: RecordingName): Promise<Recording> {
   let r = cache.get(name);
   if (!r) {

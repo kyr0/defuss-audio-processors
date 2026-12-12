@@ -13,7 +13,9 @@ import { processors } from './modules.ts';
 // 2026-12-07, so it is scored as a gain), enumerated parameters (`values`), which switch modes, and the drum machines:
 // their knobs move the defuss-drum-machine package's circuit models, whose renders made this test take 6 minutes more.
 // VERIFIED (2026-12-12, with every instrument struck 25 ms before the change): every knob of dm909 and dm808 scored
-// below 3. A new module or parameter joins the test without a list to edit.
+// below 3. The LM-1 is left out too: without a collection it plays nothing, and with one its envelope, filter, tuning and
+// pan take effect at the next note (defuss-music-workstation's src/dap.ts), so a change cannot click a sounding note.
+// A new module or parameter joins the test without a list to edit.
 //
 // The exceptions, each bounded by its [jump, turn] scores measured on 2026-12-06 (x1.05, so a change that makes it
 // worse fails), each by design and argued by measurement in its header. VERIFIED (2026-12-07, after the plan's six
@@ -61,7 +63,7 @@ const BOUNDS: Record<string, [number, number]> = {
   'defuss_reverb.gainMatch': [1.00, 5.17],
 };
 
-const SKIP = /^(portamento_slope|legato_filter|peak_meter|tempo|arp|parameter_producer|dm909|dm808)$/;
+const SKIP = /^(portamento_slope|legato_filter|peak_meter|tempo|arp|parameter_producer|dm909|dm808|lm1)$/;
 const group = (p: (typeof processors)[number]) => p.spec.wasm!.pathname.split('/').at(-2)!;
 const sounding = processors.filter((p) => group(p) !== 'analysis' && !SKIP.test(p.spec.name));
 
