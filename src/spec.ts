@@ -30,8 +30,9 @@ export interface TelemetrySpec {
 /** Static description of a processor module. */
 export interface ProcessorSpec {
   readonly name: string;
-  /** Location of the module's Wasm binary. */
-  readonly wasm: URL;
+  /** Location of the module's Wasm binary; absent for an instrument of another package (src/instrument.ts), which
+   * runs in that package's own engine. */
+  readonly wasm?: URL;
   readonly params: readonly ParamSpec[];
   /** Fixed input channel count (a reverb takes 1, a generator 0); omitted = one input per channel. */
   readonly inputs?: number;

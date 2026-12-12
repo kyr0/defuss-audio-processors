@@ -3,7 +3,7 @@
 // of the example take, the notes of a sung phrase, the chord and the key of a guitar take and the tempo of a click
 // track, each whole and streamed in render quanta.
 // VERIFIED: make e2e (Chromium 151) finds 0 differing samples in every run.
-import { audioRings, compileRack, createEngine, graphInput, graphOutput, liveRack, PreparedRack, RackSlot, ramp, renderRack, RingBuffer } from 'defuss-audio-processors';
+import { audioRings, compileRack, createEngine, graphInput, graphOutput, liveRack, PreparedRack, RackSlot, ramp, renderRack, RingBuffer, RingReader } from 'defuss-audio-processors';
 import { create as createFFT } from 'defuss-audio-processors/analysis/fft';
 import { sliceActivation } from 'defuss-audio-processors/analysis/basic_pitch';
 import { ChordGesture, rankAudio, rankNotes } from 'defuss-audio-processors/analysis/chords';
@@ -11,7 +11,7 @@ import { detectKey, KeyDetector } from 'defuss-audio-processors/analysis/key_det
 import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tempo_detect';
 import { SungNotes, sungNotes } from 'defuss-audio-processors/analysis/sung_notes';
 import { detectTaps, TapDetector } from 'defuss-audio-processors/analysis/tapping';
-import { clickTrack, defaultEvent, processors, sungPhrase } from './modules.mjs';
+import { clickTrack, defaultEvent, instrumentsOf, processors, sungPhrase, wasmModules } from './modules.mjs';
 import { decodeWav } from './wav.mjs';
 
 const SR = 48000;
@@ -322,11 +322,46 @@ async function cabledSet(context, interpolator) {
   return { uncabled: await firstOne(false), cabled: await firstOne(true) };
 }
 
+/** An instrument of defuss-va-synth live (the package's src/instrument.ts): its output rings stay silent until notes
+ * sent through receive() play; with `cable`, a parameter cable (a ring the page fills with 0.8 of the knob's turn) opens
+ * the LA-303's cutoff from 10, so the same notes come out brighter (the RMS of the output's first difference over its
+ * RMS) than they did twice before it. */
+async function instrumentLive(context, p, key, cable = false) {
+  const live = await p.live(context, { params: cable ? { cutoff: 10 } : {}, frames: 65536 }), reader = new RingReader(live.output);
+  const take = async (ms) => {
+    const parts = [], end = performance.now() + ms;
+    while (performance.now() < end) { await new Promise((r) => setTimeout(r, 20)); parts.push(reader.read()[0].slice()); }
+    const out = new Float32Array(parts.reduce((n, a) => n + a.length, 0));
+    parts.reduce((at, a) => (out.set(a, at), at + a.length), 0);
+    return out;
+  };
+  const notes = () => { const t = performance.now() + 50; for (let k = 0; k < 4; k++) { live.receive([0x90, key, 100], t + 250 * k); live.receive([0x80, key, 0], t + 250 * k + 200); } };
+  const peak = (x) => x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const brightness = (x) => { let d = 0, e = 0; for (let i = 1; i < x.length; i++) { d += (x[i] - x[i - 1]) ** 2; e += x[i] ** 2; } return Math.sqrt(d / Math.max(e, 1e-12)); };
+  await take(300);
+  const quiet = peak(await take(200));
+  notes();
+  const first = await take(1200), result = { quiet, loud: peak(first), frames: live.control.position };
+  if (cable) {
+    notes();
+    const again = brightness(await take(1200));
+    const [ring] = audioRings(1, 4096);
+    new RingBuffer(ring, Float32Array).push(Float32Array.of(0.8));
+    live.modulate('cutoff', ring);
+    await take(100);
+    notes();
+    Object.assign(result, { dark: Math.max(brightness(first), again), bright: brightness(await take(1200)) });
+  }
+  live.close();
+  return result;
+}
+
 try {
   if (!crossOriginIsolated) throw new Error('page is not cross-origin isolated');
   const context = new AudioContext({ sampleRate: SR });
   await context.resume();
-  const all = await processors(await (await fetch('./node_modules/defuss-audio-processors/package.json')).json(), (s) => import(s));
+  const everything = await processors(await (await fetch('./node_modules/defuss-audio-processors/package.json')).json(), (s) => import(s));
+  const all = wasmModules(everything), instruments = Object.fromEntries(instrumentsOf(everything).map((p) => [p.spec.name, p]));
   const byName = Object.fromEntries(all.map((p) => [p.spec.name, p]));
   // Chosen settings per module; any other module runs with default parameters and defaultEvent.
   const chosen = {
@@ -369,6 +404,11 @@ try {
   const replaced = await rackReplace(byName.pitch_shifter);
   const telemetry = await rackTelemetry(byName.limiter);
   const rackSampled = await rackSample(byName.sample_source);
+  const played = {
+    la303: await instrumentLive(context, instruments.la303, 45, true), ls101: await instrumentLive(context, instruments.ls101, 57),
+    jl8000: await instrumentLive(context, instruments.jl8000, 57),
+    vaccine_b: await instruments.vaccine_b.live(context).then((l) => { l.close(); return 'played'; }, (e) => e.message),
+  };
   await context.close();
   // The tap example with the profile defuss-drum-machine saved: one call, then 128-frame pushes as a worklet sends them.
   const take = decodeWav(new Uint8Array(await (await fetch('./tap-example.wav')).arrayBuffer())).channels[0];
@@ -402,7 +442,7 @@ try {
   for (let at = 0; at < clicks.length; at += 128) tempoStream.push(clicks.subarray(at, at + 128));
   const beat = await detectTempo({ sampleRate: 48000, channels: [clicks] });
   const tempo = { bpm: beat.bpm, beatOffset: beat.beatOffset, streamed: tempoStream.finish().bpm };
-  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, replaced, telemetry, rackSampled, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
+  window.__result = { ok: errors.length === 0, errors, runs, expectedRuns: all.length + 2, chain, modulated, cabled, rack, replaced, telemetry, rackSampled, instruments: played, fft: { size: 512, roundTrip }, tapping, sung, chords, key, tempo, sampleRate: context.sampleRate };
 } catch (e) {
   window.__result = { ok: false, errors: [...errors, String(e?.stack ?? e)] };
 }

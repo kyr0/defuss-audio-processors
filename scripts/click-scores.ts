@@ -13,7 +13,7 @@ import { processors } from '../tests/modules.ts';
 
 const pattern = new RegExp(process.argv[2] ?? '.');
 const wasm = process.argv.find((a) => a.startsWith('--wasm='))?.slice(7);
-const group = (p: (typeof processors)[number]) => p.spec.wasm.pathname.split('/').at(-2)!;
+const group = (p: (typeof processors)[number]) => p.spec.wasm!.pathname.split('/').at(-2)!;
 
 for (const found of processors.filter((p) => pattern.test(p.spec.name))) {
   const p = wasm ? defineProcessor({ ...found.spec, wasm: pathToFileURL(wasm) }) : found;

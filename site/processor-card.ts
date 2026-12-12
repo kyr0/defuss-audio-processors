@@ -7,10 +7,10 @@
  * card offline and live in Chromium and fails when one stays silent. */
 import { clipperLatency } from 'defuss-audio-processors/effects/clipper';
 import { bindCardTempo } from './tempo.ts';
-import { audioRings, graphInput, graphOutput, MidiVoice, VOICES, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
+import { audioRings, graphInput, graphOutput, isInstrument, MidiVoice, takesMidi, VOICES, type Bridge, type ParamEvent, type Processor } from 'defuss-audio-processors';
 import { liveMidiMap, liveVoice, midiInputs, NO_MIDI, openMidiInput } from 'defuss-audio-processors/ui/patch/midi';
 import { midiDevices } from './midi-select.ts';
-import { DEMO_BEAT, demoMessages, demoMidi, isDemoMidi } from './rig/midi-demo.ts';
+import { DEMO_BEAT, DEMO_MIDI, demoMessages, demoMidi, isDemoMidi } from './rig/midi-demo.ts';
 import { pitchShifterLatency } from 'defuss-audio-processors/effects/pitch_shifter';
 import { encodeWav, meter, mono, playing, recording, RingReader, RATE, source, type Graph, type RecordingName, type Session, type Source } from './audio.ts';
 import { liveDistortion, liveLegato, liveMatch, liveOversampling, offlineDistortion, offlineLegato, offlineMatch, offlineOversampling, type DemoHost } from './demos.ts';
@@ -292,6 +292,12 @@ export class ProcessorCard extends Card {
       const input = isDemoMidi(midiIn) ? demoMidi(listen, midiIn) : await openMidiInput(midiIn, listen);
       stops.push(() => { input.stop(); own.stop(); });
     }
+    // an instrument (src/instrument.ts) takes every message as bytes
+    if (takesMidi(live) && midiIn !== NO_MIDI) {
+      const listen = (data: Uint8Array, time: number) => live.receive(data, time);
+      const input = isDemoMidi(midiIn) ? demoMidi(listen, midiIn) : await openMidiInput(midiIn, listen);
+      stops.push(() => input.stop());
+    }
     // the Clear a view asks for (bind.ts RESET_EVENT)
     const clear = () => void live.control.reset();
     this.el.addEventListener(RESET_EVENT, clear);
@@ -530,8 +536,12 @@ export class ProcessorCard extends Card {
       : spec.name === 'sidechain_compressor' ? Math.round((this.params().lookahead ?? 0) * RATE) // its lookahead delays the audio
       : spec.name === 'clipper' ? clipperLatency(RATE, this.params()) : 0; // safety on at 2x and above: 1 ms
     const tail = /reverb|delay|chorus|flanger/.test(spec.name) ? 1.5 : spec.name === 'limiter' ? this.capacity() ?? 0.005 : latency / RATE;
+    // an instrument plays the demo source its MIDI in picks, else the demo phrase, as bytes on their frames
+    const midiIn = this.el.querySelector<HTMLSelectElement>('[data-card-midi-in]')?.value ?? NO_MIDI;
+    const midi = isInstrument(processor) ? demoMessages(isDemoMidi(midiIn) ? midiIn : DEMO_MIDI, seconds).map(([t, bytes]) => ({ frame: Math.round(t * RATE), bytes: Uint8Array.from(bytes) })) : null;
     const t0 = performance.now();
     let out = await processor.render({
+      ...(midi ? { midi } : {}),
       sampleRate: RATE, ...(input ? { input } : { frames: Math.round(seconds * RATE) }), params: this.params(), capacity: this.capacity(),
       events: OSCILLATORS.has(spec.name) ? (this.el.querySelector<HTMLInputElement>('[data-auto]')?.checked !== false
         ? pulsed({ note: this.params().note!, level: this.params().level! }, seconds, RATE) : [])

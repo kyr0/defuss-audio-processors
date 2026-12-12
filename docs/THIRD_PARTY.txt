@@ -133,6 +133,19 @@ defuss-drum-machine 0.4.0 (an optional peer of this package, producers/dm909 and
   docs/lib/defuss-drum-machine/, with its license in docs/vendor/licenses/defuss-drum-machine.txt and its THIRD_PARTY.md
   beside it.
 
+defuss-va-synth 0.3.0 (an optional peer of this package, producers/jl8000, la303, ls101 and vaccine_b; not copied
+  into it, not installed with it)
+  GPL-3.0-only AND AGPL-3.0-only, Copyright 2026 Aron Homberg and contributors; https://github.com/kyr0/defuss-va-synth.
+  Its instruments, their engines and their parameter tables load from the installed package. Its THIRD_PARTY.txt lists
+  what it is made from: the Gearmulator emulators (GPL-3.0; dsp56300, mc68k with Musashi, SoftFloat, AsmJit, libresample
+  and the MAME resamplers under their own notices) in the JL8000 and Vaccine B engines, the Lemus TB-303 circuit and
+  board (AGPL-3.0) with a MAME uCOM-43 core (BSD-3-Clause) in the LA-303 engine, and a MAME MCS-48 core
+  (BSD-3-Clause) in the LS-101's. Its bundled JL8000 image, jp8000-free.bin, is GPL-3.0-or-later
+  (https://github.com/kyr0/jl8000-firmware-oss). No Virus B image ships: the user supplies one. The docs site serves the
+  installed copy's dist/ and that image in docs/lib/defuss-va-synth/, with its license in
+  docs/vendor/licenses/defuss-va-synth.txt, its THIRD_PARTY.txt and the image's page (defuss-va-synth-firmware.md)
+  beside it.
+
 defuss-reverb 0.1.1 (an npm dependency of this package, effects/defuss_reverb; not copied into it)
   MIT License, Copyright 2026 Aron Homberg; https://github.com/kyr0/defuss-reverb. Its Wasm, parameter table, MIDI map
   and figures load from the installed package. Its NOTICE.md lists what it is made from: Ghost Note Audio's CloudSeedCore

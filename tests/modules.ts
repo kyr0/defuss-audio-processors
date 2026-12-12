@@ -10,7 +10,10 @@ for (const file of [...new Glob('*/*.ts').scanSync(src)].sort())
   for (const value of Object.values(await import(join(src, file))))
     if (value && typeof value === 'object' && 'spec' in value && 'render' in value) found.add(value as Processor);
 
-export const processors: Processor[] = [...found].sort((a, b) => a.spec.name.localeCompare(b.spec.name));
+const byName = (a: Processor, b: Processor) => a.spec.name.localeCompare(b.spec.name);
+/** The Wasm modules of this package; an instrument of another package (src/instrument.ts) has no `wasm`. */
+export const processors: Processor[] = [...found].filter((p) => p.spec.wasm).sort(byName);
+export const instruments: Processor[] = [...found].filter((p) => !p.spec.wasm).sort(byName);
 
 /** Paths of every built Wasm module, processors and others (the FFT) alike. */
 const root = join(import.meta.dir, '..');

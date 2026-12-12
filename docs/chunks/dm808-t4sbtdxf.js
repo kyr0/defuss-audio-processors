@@ -1,0 +1,1 @@
+import{c}from"./app-nkcq66k9.js";import{t}from"./app-zptfrnpf.js";import{figures808 as r}from"defuss-drum-machine/dap/ui";import{dm808 as m}from"defuss-audio-processors/producers/dm808";var f=m,g=({id:o})=>t(c,{html:r(o)},void 0,!1,void 0,this);export{g as Figures,f as processor};

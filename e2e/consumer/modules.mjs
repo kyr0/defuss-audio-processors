@@ -13,6 +13,11 @@ export async function processors(pkg, load) {
   return found.sort((a, b) => a.spec.name.localeCompare(b.spec.name));
 }
 
+/** The Wasm modules among `all`: an instrument of another package (the package's src/instrument.ts) has no `wasm`, runs
+ * in that package's engine and gets checks of its own. */
+export const wasmModules = (all) => all.filter((p) => p.spec.wasm);
+export const instrumentsOf = (all) => all.filter((p) => !p.spec.wasm);
+
 /** A sung phrase for the sung-note accumulator: the MIDI notes in `notes`, 0.4 s each with 0.1 s of silence between
  * them, as harmonic tones (eight harmonics at 1/h) at `sampleRate`, with a 10 ms fade at each end of a note. */
 export function sungPhrase(notes, sampleRate) {

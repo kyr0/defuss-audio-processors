@@ -6,7 +6,7 @@
  * VERIFIED: the plan's migration check rendered every card's controls equal to the old string builder's. */
 import type { ControlSpec, ParamSpec } from '../spec.ts';
 import { BEAT_LENGTHS, BEATS } from './beats.ts';
-import { CABLE_WHOLE, cableEvent, EVENTS, FACED, HIDDEN, INTEGER, INTEGER_IN, isEventParam, LABELS, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, SWITCHES, WHEN } from './config.ts';
+import { CABLE_WHOLE, cableEvent, EVENTS, FACED, HIDDEN, INTEGER, INTEGER_IN, isEventParam, LABELS, NUMBER_FIELDS, OSCILLATORS, PATTERNED, PRESETS, SOLO, SWITCHES, WHEN, WHOLE } from './config.ts';
 import { Knob, label } from './knob.tsx';
 import { groups, shortName } from './layouts.ts';
 
@@ -71,7 +71,7 @@ export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: 
       control.set(p.name, <div class="dap-field"><label class="label" for={inputId}>seed</label><input class="input" data-size="sm" type="number" id={inputId} data-param="seed" min={p.min} max={p.max} step="1" value={p.default} /></div>);
     } else {
       const cond = when([p.name]);
-      const knob = <Knob id={id} param={p} size={size} attrs={cond ? { 'data-when': cond } : {}} value={start} integer={INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name)} text={text(p.name)} />;
+      const knob = <Knob id={id} param={p} size={size} attrs={cond ? { 'data-when': cond } : {}} value={start} integer={INTEGER.has(p.name) || INTEGER_IN[spec.name]?.includes(p.name) || WHOLE.has(spec.name)} text={text(p.name)} />;
       const beats = BEATS[spec.name]?.includes(p.name)
         ? <div class="dap-field"><label class="label" for={`${inputId}-beats`}>{`${text(p.name)} in beats`}</label><select class="select" data-size="sm" id={`${inputId}-beats`} data-beats={p.name}><option value="">free (seconds)</option>{BEAT_LENGTHS.map(([t, b]) => <option value={b}>{t}</option>)}</select></div>
         : null;

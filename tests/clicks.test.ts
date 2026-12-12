@@ -62,7 +62,7 @@ const BOUNDS: Record<string, [number, number]> = {
 };
 
 const SKIP = /^(portamento_slope|legato_filter|peak_meter|tempo|arp|parameter_producer|dm909|dm808)$/;
-const group = (p: (typeof processors)[number]) => p.spec.wasm.pathname.split('/').at(-2)!;
+const group = (p: (typeof processors)[number]) => p.spec.wasm!.pathname.split('/').at(-2)!;
 const sounding = processors.filter((p) => group(p) !== 'analysis' && !SKIP.test(p.spec.name));
 
 describe('parameter jumps and turns (tests/click.ts, jumpScores)', () => {

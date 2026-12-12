@@ -22,6 +22,7 @@
         "defuss-shadcn": "0.10.2",
         "defuss-storage": "0.4.1",
         "defuss-store": "0.1.0",
+        "defuss-va-synth": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-va-synth-0.3.0.tgz",
         "defuss-vectorsearch": "0.4.0",
         "happy-dom": "20.14.6",
         "lucide": "1.88.0",
@@ -40,6 +41,7 @@
         "defuss-shadcn": "0.10.2",
         "defuss-storage": "0.4.1",
         "defuss-store": "0.1.0",
+        "defuss-va-synth": ">=0.3.0 <1",
       },
       "optionalPeers": [
         "defuss",
@@ -49,6 +51,7 @@
         "defuss-shadcn",
         "defuss-storage",
         "defuss-store",
+        "defuss-va-synth",
       ],
     },
   },
@@ -446,6 +449,8 @@
     "defuss-storage": ["defuss-storage@0.4.1", "", {}, "sha512-C+p8PBqeAhCefACA/dKxVR9ZmAMIaLb7R30UiuA850gFUyP8gMJxsWa9qC4tsYeqhq8VUrz23NZFcxDR+QVD9w=="],
 
     "defuss-store": ["defuss-store@0.1.0", "", {}, "sha512-1FaR2bO8Zz8MyD95v1/+NXKcxsWarq3p1vazlwWfvW/JBWUcM/srvxNLFgFs2tUQh8bLLQUmYiZxCguTvLs85Q=="],
+
+    "defuss-va-synth": ["defuss-va-synth@/Users/admin/Code/defuss-audio-processors/tmp/defuss-va-synth-0.3.0.tgz", { "dependencies": { "ringbuf.js": "0.4.0" } }, "sha512-Ozs4qvwkAd3UPXlpJWB/frBB6aKiKxkHZ/kkVPC6gyANIH9WKVVUKTZOuodjlS9Olx3AdSrL/t89D9zMZkyiiQ=="],
 
     "defuss-vectorsearch": ["defuss-vectorsearch@0.4.0", "", { "dependencies": { "@huggingface/tokenizers": "0.2.0", "@huggingface/transformers": "^3.8.1", "defuss-brotli": "0.3.0", "defuss-db": "^2.0.0", "defuss-multicore": "0.1.0", "onnxruntime-web": "1.30.0" }, "peerDependencies": { "onnxruntime-node": "1.21.0" }, "optionalPeers": ["onnxruntime-node"] }, "sha512-uwjfxu8qWhnJ7hB0tvIPRi7eRivXyEMvWVNj8G15DIZvTT8/Zpy1CrcGJ5DHyMDWOjs2gkBJYs5rMWnZdiUHtQ=="],
 

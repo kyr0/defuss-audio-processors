@@ -74,7 +74,7 @@ imports['defuss-dson'] = './vendor/defuss-dson.js'; // .js: static servers send 
 // view share one copy; the page links the packages' styles.
 // Why the reached files rather than the package's dist/: the drum machine's other entries reach 7.8 MB of engines the
 // page never loads.
-const DEPENDENCIES = [...Object.keys(pkg.dependencies ?? {}), 'defuss-drum-machine'];
+const DEPENDENCIES = [...Object.keys(pkg.dependencies ?? {}), 'defuss-drum-machine', 'defuss-va-synth'];
 const sourceText = (dir: string): string => readdirSync(dir).map((n) => join(dir, n))
   .map((f) => (statSync(f).isDirectory() ? sourceText(f) : /\.tsx?$/.test(f) ? readFileSync(f, 'utf8') : '')).join('\n');
 const ownSources = sourceText(join(root, 'src'));
@@ -104,6 +104,13 @@ for (const dep of DEPENDENCIES) {
   }
   if (existsSync(join(base, 'dist/licenses'))) copyTree(join(base, 'dist/licenses'), join(out, 'lib', dep, 'dist/licenses'), () => true);
 }
+// defuss-va-synth's firmware host names its worker, worklet and engines by computed paths (new URL(`${name}_engine.wasm`,
+// assets)), which the scan above cannot follow, so the page serves its whole dist/ (1.8 MB), and the page of the free
+// JL8000 image it boots (firmware/README.md: its license)
+const vaSynth = join(root, 'node_modules/defuss-va-synth');
+copyTree(join(vaSynth, 'dist'), join(out, 'lib/defuss-va-synth/dist'), (n) => /\.(m?js|wasm)$/.test(n));
+mkdirSync(join(out, 'vendor/licenses'), { recursive: true });
+cpSync(join(vaSynth, 'firmware/README.md'), join(out, 'vendor/licenses/defuss-va-synth-firmware.md'));
 // defuss-reverb's dist/rings.js imports ringbuf.js by name (this package bundles it into its own dist instead): the
 // page maps the name to ringbuf.js's ES build, which imports nothing; 0.4.0's exports name a dist/index.mjs it does not
 // ship, so the build file is named here
@@ -128,8 +135,9 @@ for (const name of ['defuss-shadcn', 'defuss-dom-router', 'defuss-dson', 'lucide
   const own = join(root, 'site/licenses', `${name.replace('/', '-')}.txt`), text = statSync(own, { throwIfNoEntry: false }) ? own : join(root, 'node_modules', name, 'LICENSE');
   cpSync(text, join(out, 'vendor/licenses', `${name.replace('@fontsource-variable/', 'font-').replace('/', '-')}.txt`));
 }
-// the module packages' notices for the code they carry (the drum machine's Lemus circuits and MAME CPU core)
-for (const dep of DEPENDENCIES) for (const n of ['NOTICE.md', 'THIRD_PARTY.md']) {
+// the module packages' notices for the code they carry (the drum machine's Lemus circuits and MAME CPU core, the synths'
+// Gearmulator emulators)
+for (const dep of DEPENDENCIES) for (const n of ['NOTICE.md', 'THIRD_PARTY.md', 'THIRD_PARTY.txt']) {
   if (existsSync(join(root, 'node_modules', dep, n))) cpSync(join(root, 'node_modules', dep, n), join(out, 'vendor/licenses', `${dep}-${n}`));
 }
 cpSync(join(root, 'THIRD_PARTY.txt'), join(out, 'THIRD_PARTY.txt'));

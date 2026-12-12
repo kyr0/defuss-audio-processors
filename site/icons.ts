@@ -109,6 +109,12 @@ export const MODULE_ICONS: Record<string, string> = {
   'producers/dm808': ring(16, 18, 6) + ring(32, 18, 6) + ring(48, 18, 6) + a('M8 36h12v14H8zM26 36h12v14H26z') + b('M44 36h12v14H44z'),
   'producers/dm909': ring(16, 18, 6) + ring(32, 18, 6) + ring(48, 18, 6) + b('M8 36h12v14H8zM44 36h12v14H44z') + a('M26 36h12v14H26z'),
   'producers/noise': a('M6 32l3-10 3 18 3-14 3 22 3-26 3 16 3-8 3 20 3-24 3 12 3-6 3 14 3-18 3 10 3-4 3 8'),
+  // instruments: a keyboard under what each panel shows most, the JL8000's sliders, the LA-303's knobs, the LS-101's
+  // two sliders and a switch, the Vaccine B's display
+  'producers/jl8000': a('M12 10v18M22 10v18M32 10v18M42 10v18M52 10v18') + b('M9 18h6M19 22h6M29 14h6M39 20h6M49 16h6') + x('M6 56h52') + a('M8 36h48v18H8zM16 36v18M24 36v18M32 36v18M40 36v18M48 36v18') + b('M13 36v10M21 36v10M37 36v10M45 36v10'),
+  'producers/la303': ring(14, 18, 6) + ring(32, 18, 6) + ring(50, 18, 6) + b('M14 18l3-4M32 18l-3-4M50 18l4 1') + x('M6 56h52') + a('M8 36h48v18H8zM16 36v18M24 36v18M32 36v18M40 36v18M48 36v18') + b('M13 36v10M21 36v10M37 36v10M45 36v10'),
+  'producers/ls101': a('M12 10v18M22 10v18') + b('M9 20h6M19 14h6') + a('M34 12h18v12H34z') + b('M40 12v12') + x('M6 56h52') + a('M8 36h48v18H8zM16 36v18M24 36v18M32 36v18M40 36v18M48 36v18') + b('M13 36v10M21 36v10M37 36v10M45 36v10'),
+  'producers/vaccine_b': a('M8 10h48v16H8z') + b('M12 18h4l3-4 3 8 3-4h4M34 15h18M34 21h12') + x('M6 56h52') + a('M8 36h48v18H8zM16 36v18M24 36v18M32 36v18M40 36v18M48 36v18') + b('M13 36v10M21 36v10M37 36v10M45 36v10'),
   // recorders: what each one keeps, and the record dot
   'recorders/sample_recorder': x('M6 32h52') + a('M8 32h2M12 22v20M16 14v36M20 24v16M24 18v28M28 28v8M32 26v12M36 30v4') + dot(50, 18, 6),
   // notes in, an arrow, the notes moved and repeated

@@ -9,18 +9,20 @@ import { paramId, RESET, type ParamEvent, type ProcessorSpec, type ResetEvent } 
 const modules = new Map<string, Promise<WebAssembly.Module>>();
 
 /** Compiles a processor's Wasm binary once per URL: read from disk for file: URLs (Node, Bun), fetched otherwise. */
-export function load(spec: Pick<ProcessorSpec, 'wasm'>): Promise<WebAssembly.Module> {
-  const href = spec.wasm.href;
+export function load(spec: Pick<ProcessorSpec, 'wasm'> & Partial<Pick<ProcessorSpec, 'name'>>): Promise<WebAssembly.Module> {
+  const wasm = spec.wasm;
+  if (!wasm) return Promise.reject(new Error(`${spec.name ?? 'this processor'} runs in its own package's engine: it has no Wasm module (src/instrument.ts)`));
+  const href = wasm.href;
   let module = modules.get(href);
   if (!module) {
     module = (async () => {
-      if (spec.wasm.protocol === 'file:') {
+      if (wasm.protocol === 'file:') {
         // Node >= 22.3 and Bun; not an import, so browser bundlers never try to resolve node:fs.
         const fs = globalThis.process?.getBuiltinModule?.('node:fs/promises') as typeof import('node:fs/promises') | undefined;
         if (!fs) throw new Error(`${href}: file: URLs need Node >= 22.3 or Bun`);
-        return WebAssembly.compile(await fs.readFile(spec.wasm));
+        return WebAssembly.compile(await fs.readFile(wasm));
       }
-      const response = await fetch(spec.wasm);
+      const response = await fetch(wasm);
       if (!response.ok) throw new Error(`${href}: HTTP ${response.status}`);
       return WebAssembly.compile(await response.arrayBuffer());
     })();

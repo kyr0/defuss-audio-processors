@@ -35,9 +35,11 @@ run(['bun', 'add', join(work, tarball)], consumer);
 // the views' optional peers: defuss for the components, defuss-dson, defuss-storage and defuss-store for patches
 const peers = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).peerDependencies as Record<string, string>;
 run(['bun', 'add', '--exact', ...['defuss', 'defuss-dson', 'defuss-storage', 'defuss-store'].map((n) => `${n}@${peers[n]}`)], consumer);
-// and the drum machines' package, the optional peer producers/dm909 and dm808 load: the version this package develops with
-const drums = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies as Record<string, string>)['defuss-drum-machine']!;
-run(['bun', 'add', drums.startsWith('file:') ? drums.slice(5) : `defuss-drum-machine@${drums}`], consumer);
+// and the instrument packages, the optional peers producers/dm909 and dm808 (the drum machines) and jl8000, la303,
+// ls101 and vaccine_b (the synths) load: the versions this package develops with
+const INSTRUMENT_PACKAGES = ['defuss-drum-machine', 'defuss-va-synth'];
+const devs = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies as Record<string, string>;
+run(['bun', 'add', ...INSTRUMENT_PACKAGES.map((n) => (devs[n]!.startsWith('file:') ? devs[n]!.slice(5) : `${n}@${devs[n]}`))], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
 for (const file of ['tap-example.wav', 'tap-example-profile.json', 'c-major.wav']) cpSync(join(root, 'input', file), join(consumer, file));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
@@ -47,7 +49,7 @@ const imports = Object.fromEntries(Object.entries(pkg.exports as Record<string, 
   `defuss-audio-processors${key.slice(1)}`, `./node_modules/defuss-audio-processors/${e.import.slice(2)}`]));
 // and the script exports of the packages modules come from (defuss-reverb, which defuss_reverb loads; the drum machine), as
 // installed beside it
-for (const dep of [...Object.keys(pkg.dependencies ?? {}), 'defuss-drum-machine']) {
+for (const dep of [...Object.keys(pkg.dependencies ?? {}), ...INSTRUMENT_PACKAGES]) {
   const own = JSON.parse(readFileSync(join(consumer, 'node_modules', dep, 'package.json'), 'utf8')) as { exports: Record<string, string | { import?: string }> };
   for (const [key, e] of Object.entries(own.exports))
     if (!key.includes('*') && typeof e === 'object' && e.import) imports[`${dep}${key.slice(1)}`] = `./node_modules/${dep}/${e.import.slice(2)}`;
@@ -80,7 +82,7 @@ run([join(root, 'node_modules/.bin/tsc'), '--noEmit', '--strict', '--noUnchecked
 log('consumer typecheck passed');
 // The views render on the server in the consumer, tied to their module, with no input picker (e2e/consumer/ui.mjs).
 const ui = JSON.parse(run(['node', 'ui.mjs'], consumer).trim());
-if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 80 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
+if (!(ui.tiedToItsModule && ui.everyShownParam && ui.xyPad && ui.routing && ui.screens === 2 && !ui.inputPicker && ui.views === 84 && ui.unnamed.length === 0)) throw new Error(`views: ${JSON.stringify(ui)}`);
 // MIDI into a producer and the MIDI transformer in the consumer
 if (!(ui.midi.moved && ui.midi.repeated && ui.midi.voice && ui.midi.view)) throw new Error(`midi: ${JSON.stringify(ui.midi)}`);
 // the recorders' view and stores in the consumer
@@ -144,11 +146,18 @@ try {
   // The page's key of the guitar take and tempo of the click track, whole and streamed, must be the Node consumer's.
   const key = result.key as { best: { key: string; camelot: string; score: number }; streamed: string } | undefined;
   const tempo = result.tempo as { bpm: number; beatOffset: number; streamed: number } | undefined;
+  // The synths live: silent until their notes, loud with them; the LA-303's cutoff cable brightens the same notes; the
+  // Vaccine B asks for the user's firmware.
+  type Played = { quiet: number; loud: number; dark?: number; bright?: number };
+  const played = result.instruments as { la303: Played; ls101: Played; jl8000: Played; vaccine_b: string } | undefined;
+  const sounded = (p: Played | undefined) => !!p && p.quiet < 1e-3 && p.loud > 0.01;
   const failures = [
     ...problems,
     ...((result.errors as string[]) ?? []),
     ...(runs.length === result.expectedRuns ? [] : [`expected ${result.expectedRuns} live runs, got ${runs.length}`]),
     ...(fft && fft.roundTrip < 1e-6 ? [] : [`fft round trip in Chromium: ${JSON.stringify(fft)}`]),
+    ...(played && sounded(played.la303) && sounded(played.ls101) && sounded(played.jl8000) && played.la303.bright! > 1.5 * played.la303.dark! && /needs your firmware image/.test(played.vaccine_b)
+      ? [] : [`instruments live: ${JSON.stringify(played)}`]),
     ...(tapping && JSON.stringify(tapping.frames) === nodeFrames && JSON.stringify(tapping.streamed) === nodeFrames ? [] : [`taps in Chromium ${JSON.stringify(tapping)}, in Node ${nodeFrames}`]),
     ...(sung && JSON.stringify(sung.notes) === nodeNotes && JSON.stringify(sung.streamed) === nodeNotes ? [] : [`sung notes in Chromium ${JSON.stringify(sung)}, in Node ${nodeNotes}`]),
     ...(chords && JSON.stringify(chords.whole) === nodeChords && JSON.stringify(chords.streamed) === nodeChords && JSON.stringify(chords.notes) === nodeNoteChords &&

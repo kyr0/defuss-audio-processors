@@ -296,6 +296,18 @@
       "types": "./dist/producers/dm909.d.ts",
       "import": "./dist/producers/dm909.js"
     },
+    "./producers/jl8000": {
+      "types": "./dist/producers/jl8000.d.ts",
+      "import": "./dist/producers/jl8000.js"
+    },
+    "./producers/la303": {
+      "types": "./dist/producers/la303.d.ts",
+      "import": "./dist/producers/la303.js"
+    },
+    "./producers/ls101": {
+      "types": "./dist/producers/ls101.d.ts",
+      "import": "./dist/producers/ls101.js"
+    },
     "./producers/noise": {
       "types": "./dist/producers/noise.d.ts",
       "import": "./dist/producers/noise.js"
@@ -323,6 +335,10 @@
     "./producers/triangle": {
       "types": "./dist/producers/triangle.d.ts",
       "import": "./dist/producers/triangle.js"
+    },
+    "./producers/vaccine_b": {
+      "types": "./dist/producers/vaccine_b.d.ts",
+      "import": "./dist/producers/vaccine_b.js"
     },
     "./utilities/legato_filter": {
       "types": "./dist/utilities/legato_filter.d.ts",
@@ -389,6 +405,7 @@
     "defuss-shadcn": "0.10.2",
     "defuss-storage": "0.4.1",
     "defuss-store": "0.1.0",
+    "defuss-va-synth": "file:/Users/admin/Code/defuss-audio-processors/tmp/defuss-va-synth-0.3.0.tgz",
     "defuss-vectorsearch": "0.4.0",
     "happy-dom": "20.14.6",
     "lucide": "1.88.0",
@@ -401,6 +418,7 @@
   },
   "peerDependencies": {
     "defuss-drum-machine": ">=0.4.0 <1",
+    "defuss-va-synth": ">=0.3.0 <1",
     "defuss": "3.4.9",
     "defuss-query": "0.2.0",
     "defuss-shadcn": "0.10.2",
@@ -410,6 +428,9 @@
   },
   "peerDependenciesMeta": {
     "defuss-drum-machine": {
+      "optional": true
+    },
+    "defuss-va-synth": {
       "optional": true
     },
     "defuss": {

@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParamSpec, Processor } from '../src/index.ts';
-import { VOICES } from 'defuss-audio-processors';
+import { isInstrument, VOICES } from 'defuss-audio-processors';
 import { controls as moduleControls } from 'defuss-audio-processors/ui/controls';
 import { Knob } from 'defuss-audio-processors/ui/knob';
 import { ModuleView } from 'defuss-audio-processors/ui/module-view';
@@ -16,7 +16,7 @@ import type { PatchModule } from 'defuss-audio-processors/ui/patch/model';
 import { html } from './ssr.ts';
 import { highlighter } from './highlight.ts';
 import { icon, MODULE_ICONS, SECTION_ICONS } from './icons.ts';
-import { DEMO_BEAT, DEMO_SOURCES } from './rig/midi-demo.ts';
+import { DEMO_BEAT, DEMO_MIDI, DEMO_SOURCES } from './rig/midi-demo.ts';
 
 /** How a card plays its module. Processors are typed by their I/O; tools have a kind of their own. */
 export type Kind =
@@ -218,17 +218,20 @@ function inputPicker(card: Card): string[] {
   return [...audioPicker(card), ...midiPicker(card)];
 }
 
-/** The MIDI source a card's picker starts on: the drum machines play the demo beat, the rest nothing until one is
- * chosen. */
-const CARD_MIDI: Readonly<Record<string, string>> = { 'producers/dm909': DEMO_BEAT, 'producers/dm808': DEMO_BEAT };
+/** The MIDI source a card's picker starts on: the drum machines play the demo beat, the instruments the demo phrase, the
+ * rest nothing until one is chosen. */
+const CARD_MIDI: Readonly<Record<string, string>> = {
+  'producers/dm909': DEMO_BEAT, 'producers/dm808': DEMO_BEAT,
+  'producers/jl8000': DEMO_MIDI, 'producers/la303': DEMO_MIDI, 'producers/ls101': DEMO_MIDI, 'producers/vaccine_b': DEMO_MIDI,
+};
 
 /** A MIDI input for the cards of the modules MIDI plays (plans/2026-12-09_22-58_midi-producers-transformer.md R1, D4)
  * and of those with a MIDI map of their own (ProcessorSpec.midi: defuss_reverb, whose freeze the demo phrase's sustain
- * pedal and C4 hold; the drum machines, which the demo beat plays): the card's own pattern (or the steady tone) by
- * default, the demo sources, and the devices once the select is used (site/midi-select.ts), which asks for MIDI
- * access. */
+ * pedal and C4 hold; the drum machines, which the demo beat plays), and of the instruments, which take MIDI as bytes
+ * (src/instrument.ts): the card's own pattern (or the steady tone) by default, the demo sources, and the devices once
+ * the select is used (site/midi-select.ts), which asks for MIDI access. */
 function midiPicker(card: Card): string[] {
-  if (!card.processor || !(VOICES[card.processor.spec.name] || card.processor.spec.midi)) return [];
+  if (!card.processor || !(VOICES[card.processor.spec.name] || card.processor.spec.midi || isInstrument(card.processor))) return [];
   const id = card.path.replace('/', '-'), start = CARD_MIDI[card.path] ?? 'none';
   const options = [{ value: 'none', label: 'None' }, ...DEMO_SOURCES].map((o) => `<option value="${o.value}"${o.value === start ? ' selected' : ''}>${o.label}</option>`).join('');
   return [`<div class="dap-field dap-card-input"><label class="label" for="${id}-midi-in">MIDI in:</label><select class="select" data-size="sm" id="${id}-midi-in" data-card-midi-in>${options}</select></div>`];
@@ -304,6 +307,8 @@ const RIG_MIDI: Readonly<Record<string, 'producer' | 'triggered' | 'midi-effect'
   'effects/defuss_reverb': 'midi-effect',
   // the drum machines: General MIDI drum notes strike their instruments (their ProcessorSpec.midi)
   'producers/dm909': 'producer', 'producers/dm808': 'producer',
+  // the defuss-va-synth instruments: every MIDI message plays them (src/instrument.ts)
+  'producers/jl8000': 'producer', 'producers/la303': 'producer', 'producers/ls101': 'producer', 'producers/vaccine_b': 'producer',
 };
 
 /** The recorders (plans/2026-12-09_17-05_recorders.md): modules of the patch library that run on the main thread. */

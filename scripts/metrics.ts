@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { processors } from '../tests/modules.ts';
 
 for (const p of processors) {
-  const bytes = readFileSync(p.spec.wasm);
+  const bytes = readFileSync(p.spec.wasm!);
   const exports = new WebAssembly.Instance(await p.load(), {}).exports as {
     memory: WebAssembly.Memory;
     dap_init(sr: number, channels: number, capacity: number): number;

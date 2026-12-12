@@ -41,7 +41,7 @@ describe('docs catalog', () => {
     const midi = cards.filter((c) => renderCard(c).includes('data-card-midi-in') && c.processor).map((c) => c.path).sort();
     // and the reverb with a MIDI map of its own (requested 2026-12-12: defuss-reverb controlled via MIDI), and the drum
     // machines (requested 2026-12-12: the 808 and 909 as producers that receive MIDI)
-    expect(midi).toEqual(['effects/defuss_reverb', 'modulators/envelope', 'modulators/trigger_random', 'producers/arp', 'producers/dm808', 'producers/dm909', 'producers/noise', 'producers/parameter_producer', 'producers/sample_source', 'producers/saw', 'producers/sine', 'producers/square', 'producers/triangle']);
+    expect(midi).toEqual(['effects/defuss_reverb', 'modulators/envelope', 'modulators/trigger_random', 'producers/arp', 'producers/dm808', 'producers/dm909', 'producers/jl8000', 'producers/la303', 'producers/ls101', 'producers/noise', 'producers/parameter_producer', 'producers/sample_source', 'producers/saw', 'producers/sine', 'producers/square', 'producers/triangle', 'producers/vaccine_b']);
     const card = cards.find((c) => c.path === 'modulators/midi_transformer')!, html = renderCard(card);
     expect([card.group, card.kind, html.includes('data-action="live"'), html.includes('data-action="offline"'), html.includes('data-card-midi-in'), html.includes('data-card-midi-out'), html.includes('data-midi-roll')])
       .toEqual(['modulators', 'midi-transformer', true, false, true, true, true]);

@@ -120,12 +120,27 @@ try {
   }
 
   for (const card of cards) {
+    // the Vaccine B boots only the user's firmware, which no package carries: checked below for asking for it
+    if (card === 'producers/vaccine_b') continue;
     // No event button is pressed: live modulators play Render's event pattern on their own (requested 2026-12-05, the
     // envelope and trigger_random were silent until Gate or Note on was pressed).
     await exercise(card, 'offline');
     await exercise(card, 'live');
   }
   await stopAll();
+  // the Vaccine B's card shows its firmware field and, with no image chosen, says so instead of playing
+  if (!only || only.includes('producers/vaccine_b')) {
+    await open('producers/vaccine_b');
+    const asked: Record<string, string> = {};
+    for (const mode of ['offline', 'live'] as const) {
+      await page.click(`#producers-vaccine_b [data-action="${mode}"]`);
+      await page.waitForSelector('#producers-vaccine_b [data-status][data-error]', { timeout: 15_000 }).catch(() => {});
+      asked[mode] = (await page.textContent('#producers-vaccine_b [data-status][data-error]').catch(() => null)) ?? '';
+    }
+    const field = await page.$$eval('#producers-vaccine_b input[type="file"][data-firmware]', (f) => f.length);
+    if (!(field === 1 && Object.values(asked).every((t) => /needs your firmware image/.test(t))))
+      failures.push(`producers/vaccine_b: no firmware field or no request for an image: ${JSON.stringify({ field, asked })}`);
+  }
 
   // What the tools find on the recordings made for them.
   const result = (path: string) => page.textContent(`#${path.replace('/', '-')} [data-result]`).then((t) => t ?? '');
@@ -1352,7 +1367,7 @@ try {
     await page.waitForTimeout(600);
     const played = heard(await record(2.6));
     checks.push(expect('the rig offers every producer, the trigger random, the envelope and the MIDI transformer; a sine whose MIDI sends nothing is silent, and it plays the demo phrase moved into D major, silent between the phrases',
-      offered.length === 13 && playing && unplayed.loud < 1e-4 && played.notes.join() === '59,64,67,71' && played.quiet < 1e-3 && played.loud > 0.02,
+      offered.length === 17 && playing && unplayed.loud < 1e-4 && played.notes.join() === '59,64,67,71' && played.quiet < 1e-3 && played.loud > 0.02,
       JSON.stringify({ offered, playing, unplayed, played })));
     // the repeater: each note and two copies, an LFO moving the delay
     await set('algorithm', 1);
@@ -1417,6 +1432,22 @@ try {
     const face = await page.$$eval('#dap-win-dm .dmx-machine .knob', (k) => ({ knobs: k.length, running: k.filter((e) => (e as HTMLElement & { api?: unknown }).api).length }));
     checks.push(expect('the 909 in the rig plays the demo beat, and its window shows the drum machine\'s face with its 27 knobs running',
       beat.loud > 0.02 && face.knobs === 27 && face.running === 27, JSON.stringify({ beat: { loud: beat.loud, quiet: beat.quiet }, face })));
+    // the defuss-va-synth instruments take MIDI as bytes (requested 2026-12-12): the demo phrase plays the LA-303 in the
+    // rig, and its window holds its seven knobs and the waveform select
+    await W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
+      await __rig.editor.load({ schemaVersion: 1, id: 'acid', title: 'Acid', groups: [], nodes: [input, output, { ...W.node(el, 'patch/midi-input', { x: 0, y: 200 }), id: 'mi', data: { source: 'demo:phrase' } }, { ...W.node(el, 'producers/la303', { x: 240, y: 0 }), id: 'la' }], edges: [
+        { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'la', port: 'midi' } },
+        { id: 'a1', source: { node: 'la', port: 'out' }, target: { node: output.id, port: 'in' } }] }, 'Acid');
+    })()`);
+    await page.waitForSelector('#dap-win-la [data-param="waveform"]', { state: 'attached', timeout: 10_000 }).catch(() => {});
+    const acid = heard(await record(2.6));
+    const panel = await page.$$eval('#dap-win-la', (w) => ({ knobs: w[0]?.querySelectorAll('.knob').length ?? 0, selects: w[0]?.querySelectorAll('select[data-param]').length ?? 0 }));
+    // VERIFIED (2026-12-12): at its power-on knobs (cutoff and resonance at half) its loudest 40 ms reads -37 dBFS here,
+    // and a window between the phrases 0
+    checks.push(expect('the LA-303 in the rig plays the demo phrase, and its window shows its seven knobs and its waveform',
+      acid.loud > 0.005 && acid.quiet < 1e-4 && panel.knobs === 7 && panel.selects === 1, JSON.stringify({ acid: { loud: acid.loud, quiet: acid.quiet }, panel })));
     await page.click('[data-rig-play]');
     // the cards: a sine and an envelope on the demo phrase, the transformer repeating it on its triangle
     const card = async (path: string, before: (id: string) => Promise<void>) => {

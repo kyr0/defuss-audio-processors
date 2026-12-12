@@ -32,7 +32,7 @@ import { ladderFilter } from 'defuss-audio-processors/filters/ladder_filter';
 import { pitchShifter } from 'defuss-audio-processors/effects/pitch_shifter';
 import { patchToRack } from 'defuss-audio-processors/ui/patch/to-rack';
 import { audioCable, INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, patchNode } from 'defuss-audio-processors/ui/patch/model';
-import { clickTrack, processors, sungPhrase } from './modules.mjs';
+import { clickTrack, instrumentsOf, processors, sungPhrase, wasmModules } from './modules.mjs';
 import { decodeWav, encodeWav } from './wav.mjs';
 
 const [wavPath, outDir] = process.argv.slice(2);
@@ -93,7 +93,8 @@ const chosen = {
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve('defuss-audio-processors')), 'utf8'));
 // a keyed module (four inputs: audio, then key) hears the file as both
 const inputFor = (spec) => (spec.inputs === 0 ? [] : spec.inputs === 1 ? mono : spec.inputs === 4 ? [...channels, ...channels] : channels);
-const jobs = (await processors(pkg, (s) => import(s))).map((p) => [p, {
+const everything = await processors(pkg, (s) => import(s));
+const jobs = wasmModules(everything).map((p) => [p, {
   input: inputFor(p.spec), frames: p.spec.inputs === 0 ? sampleRate : undefined, tail: 0.5, ...chosen[p.spec.name],
 }]);
 const report = {};
@@ -401,6 +402,21 @@ try { await readRackFile(rackText, {}); } catch (e) { rackFileRefused = e.messag
 if (!(rackFile.name === 'Dark bus' && rackFileSame && fromFile.some((v) => v !== 0) && rackFileRefused.includes('unknown processor filters/ladder_filter')))
   throw new Error(`rack file: name ${rackFile.name}, same ${rackFileSame}, refused '${rackFileRefused}'`);
 report.rackFile = { name: rackFile.name, presets: Object.keys(rackFile.presets), sameAsInline: rackFileSame, refused: rackFileRefused };
+
+// The defuss-va-synth instruments (src/instrument.ts), installed beside the package: a MIDI note sounds from its frame
+// and not before; the Vaccine B, which boots only the user's firmware, asks for it.
+const instruments = Object.fromEntries(instrumentsOf(everything).map((p) => [p.spec.name, p]));
+report.instruments = {};
+for (const [name, key] of [['la303', 45], ['ls101', 57], ['jl8000', 57]]) {
+  const midi = [{ frame: 4800, bytes: Uint8Array.of(0x90, key, 100) }, { frame: 4800 + sampleRate / 4, bytes: Uint8Array.of(0x80, key, 0) }];
+  const output = await instruments[name].render({ sampleRate, frames: sampleRate / 2, midi });
+  writeFileSync(join(outDir, `${name}.wav`), encodeWav(sampleRate, output));
+  const peakOf = (from, to) => Math.max(...output.map((c) => c.subarray(from, to).reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+  report.instruments[name] = { before: peakOf(0, 4800), after: peakOf(4800, sampleRate / 2) };
+  if (!(report.instruments[name].before < 1e-6 && report.instruments[name].after > 0.02)) throw new Error(`${name}: ${JSON.stringify(report.instruments[name])}`);
+}
+report.instruments.vaccine_b = await instruments.vaccine_b.render({ sampleRate, frames: 128 }).then(() => 'rendered', (e) => e.message);
+if (!/needs your firmware image/.test(report.instruments.vaccine_b)) throw new Error(`vaccine_b without firmware: ${report.instruments.vaccine_b}`);
 
 writeFileSync(join(outDir, 'e2e-offline.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report));

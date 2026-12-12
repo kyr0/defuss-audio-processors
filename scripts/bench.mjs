@@ -45,7 +45,8 @@ const all = [];
 for (const [key, e] of Object.entries(exports)) {
   if (key === '.' || key === './worklet') continue;
   for (const v of Object.values(await import(new URL(`.${e.import.slice(1)}`, new URL('../', import.meta.url)).href)))
-    if (v && v.spec && typeof v.render === 'function' && !all.includes(v)) all.push(v);
+    // the Wasm modules: an instrument of another package (src/instrument.ts) runs in its own engine
+    if (v && v.spec?.wasm && typeof v.render === 'function' && !all.includes(v)) all.push(v);
 }
 for (const [p, params] of all.flatMap((p) => (chosen[p.spec.name] ?? [{}]).map((params) => [p, params]))) {
   // More than two inputs (loudness_match's reference and signal, the sidechain's audio and key, the vocoder's carrier and

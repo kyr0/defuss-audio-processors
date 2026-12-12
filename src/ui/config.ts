@@ -130,6 +130,10 @@ export const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'n
 
 export const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'] };
 
+/** Modules whose every parameter is a whole number: the defuss-va-synth instruments (src/instrument.ts), which round
+ * what they are sent. */
+export const WHOLE: ReadonlySet<string> = new Set(['jl8000', 'la303', 'ls101', 'vaccine_b']);
+
 /** Solo and listen modes: a parameter value that plays one part of the signal (the imager's mid or side, the dynamic
  * EQ's detector band) on purpose at that part's own level. Match loudness would undo the level difference that the
  * mode exists to show, so site/routing.ts pauses the match while one is selected (decided 2026-12-06,

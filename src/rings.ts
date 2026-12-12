@@ -90,7 +90,8 @@ export class Control {
     return this.push(frame, RESET, 0);
   }
 
-  private push(frame: number, code: number, value: number): boolean {
+  /** Sends one record; an instrument's control (src/instrument.ts) sends it to the instrument instead. */
+  protected push(frame: number, code: number, value: number): boolean {
     // A record is written whole or not at all, so the consumer always reads complete records.
     if (this.ring.available_write() < RECORD) return false;
     this.record[0] = frame;

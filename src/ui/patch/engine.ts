@@ -22,6 +22,7 @@ import { modulated, toTurn, type ParamRange } from '../../modulation.ts';
 import { announcePlay, announceStop, RESET_EVENT } from '../bind.ts';
 import type { Recording } from '../../engine.ts';
 import type { Processor } from '../../processor.ts';
+import { takesMidi } from '../../instrument.ts';
 import type { ControlSpec } from '../../spec.ts';
 import type { MidiMonitor } from '../midi-monitor.ts';
 import { series, spectrum } from '../draw.ts';
@@ -384,8 +385,10 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   // which parameters are events: a modulator's and a producer's, not an effect's (stutter's gate is a length)
   const params = paramInputs(ctx, processor, live, control || generator ? 'modulator' : 'effect', start), notes = liveVoice(ctx, live, voice, voice !== null && midi);
   const set = (name: string, value: number) => { notes.set(name, value); params.rebase(name, value); };
-  // a module's own MIDI map (an effect MIDI controls: defuss_reverb), and the Clear its view asks for (bind.ts RESET_EVENT)
-  const own = has(MIDI) && spec.midi ? liveMidiMap(ctx, live, spec.midi, view.el) : null;
+  // a module's own MIDI map (an effect MIDI controls: defuss_reverb), or an instrument, which takes every message as
+  // bytes (src/instrument.ts); and the Clear its view asks for (bind.ts RESET_EVENT)
+  const own = has(MIDI) && spec.midi ? liveMidiMap(ctx, live, spec.midi, view.el)
+    : has(MIDI) && takesMidi(live) ? { receive: (_port: string, data: Uint8Array, time: number) => live.receive(data, time), stop() {} } : null;
   const clear = () => void live.control.reset();
   view.el.addEventListener(RESET_EVENT, clear);
   let bridge: Bridge | null = null;
