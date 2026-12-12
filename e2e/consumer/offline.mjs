@@ -18,7 +18,7 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { decayTime, dynamicEqRack, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { decayTime, dynamicEqRack, mixSlots, prepareSample, tapTempo, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
 import { parametricEq } from 'defuss-audio-processors/effects/parametric_eq';
 import { dynamicEq } from 'defuss-audio-processors/effects/dynamic_eq';
 import { plate } from 'defuss-audio-processors/effects/plate';
@@ -349,6 +349,16 @@ const [gatedRoom] = await renderRack(gatedReverb.rack, { sampleRate, processors:
 const line = gridFrame(new TempoMap([{ beat: 0, bpm: 100 }]), sampleRate, Math.round(0.149 * sampleRate), 0.25);
 if (!(Math.abs(plateDecay - 1) < 0.15 && gatedRoom.every(Number.isFinite) && line === Math.round(0.15 * sampleRate))) throw new Error(`space: plate ${plateDecay} s, line ${line}`);
 report.space = { plateDecay, line };
+
+// Mixing and samples (plans/01 A6, A7): the e2e file through a soloed mixer slot panned left, a tap tempo, and a looped
+// cut of the file.
+const mix = mixSlots([{ id: 'dry', from: 'input', level: 0.5, pan: -1, solo: true }, { id: 'other', from: 'input' }], 'output');
+const [mixLeft, mixRight] = await renderRack({ nodes: mix.nodes, audio: mix.audio }, { sampleRate, processors: {}, input: channels });
+const mixError = channels[0].reduce((m, v, i) => Math.max(m, Math.abs(mixLeft[i] - 0.5 * v)), 0);
+const cutLength = prepareSample({ sampleRate, channels }, { start: 0.05, end: 0.15, loop: true }).channels[0].length;
+const tapped = tapTempo([0, 0.5, 1, 1.5]);
+if (!(mixError < 1e-6 && mixRight.every((v) => v === 0) && cutLength === Math.round(0.15 * sampleRate) - Math.round(0.05 * sampleRate) && Math.abs(tapped - 120) < 1e-9)) throw new Error(`mix: error ${mixError}, cut ${cutLength}, tapped ${tapped}`);
+report.mix = { mixError, cutLength, tapped };
 
 // A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
 // it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.

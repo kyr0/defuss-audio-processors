@@ -9,14 +9,16 @@ export { fromTurn, MOD_STEP, modulated, toTurn, type ParamRange, type Scale } fr
 export { defineProcessor, type Processor } from './processor.ts';
 // Musical time and editable curves (plans/01-existing-processors-20261210-bfd26955.md A2): pure, so a DAW can clock
 // devices and play drawn curves on its transport.
-export { gridFrame, MeterMap, MusicalClock, TempoMap, type ClockCommand, type GridPoint, type Loop, type MeterChange, type Span, type TempoSegment } from './clock.ts';
+export { gridFrame, MeterMap, tapTempo, MusicalClock, TempoMap, type ClockCommand, type GridPoint, type Loop, type MeterChange, type Span, type TempoSegment } from './clock.ts';
 export { checkSteps, draw, stepLevel, stepSignal, type Step, type StepPattern } from './steps.ts';
 export { acidMovement, freezeEvents, gatedReverb, randomHold, reverbSend, smoothRandom, stamps, trancePump, type Stamp } from './stamps.ts';
 export { compileRack, meterChannels, PreparedRack, telemetryOf, RACK_INPUT, RACK_OUTPUT, RackSlot, renderRack, type ReplaceOptions, type ReplaceResult, type AudioCable, type ModCable, type PlanCable, type PlanNode, type RackDoc, type RackEvent, type RackNode, type RackOptions, type RackPlan, type RenderRackOptions, type TempoSync, type CurveSync, type TriggerCable } from './rack.ts';
 export { CROSSOVER, splitBands, type BandSplit } from './bands.ts';
 export { decayTime, dftAt, measureResponse, type ResponseOptions } from './response.ts';
+export { mixEvents, mixSlots, slotGain, type MixSlot } from './mix.ts';
+export { prepareSample, type SampleCut } from './samples.ts';
 export { DYNAMIC_EQ, dynamicEqRack, learnThreshold, SIBILANCE } from './deesser.ts';
-export { filterMovementRack, SHAPER_PROCESSORS, volumeShaperRack, widthShaperRack, type FilterMovement, type Retrigger, type VolumeShaper, type WidthShaper } from './shapers.ts';
+export { filterMovementRack, formantShiftRack, pitchShaperRack, SHAPER_PROCESSORS, volumeShaperRack, widthShaperRack, type FilterMovement, type PitchShaper, type Retrigger, type VolumeShaper, type WidthShaper } from './shapers.ts';
 export { bakeCurve, checkCurve, curveShape, curveSignal, envelopeCurve, envelopeOf, evaluateCurve, lookupCurve, type BakedCurve, type Curve, type CurvePoint, type CurveSegment, type Envelope, type Handle } from './curve.ts';
 export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */

@@ -30,6 +30,7 @@ export const RACK_INPUT = 'input', RACK_OUTPUT = 'output';
 /** A gain node's range, and a width node's. */
 const GAIN_RANGE: ParamRange = { min: -4, max: 4, scale: { kind: 'linear' } };
 const WIDTH_RANGE: ParamRange = { min: 0, max: 4, scale: { kind: 'linear' } };
+const PAN_RANGE: ParamRange = { min: -1, max: 1, scale: { kind: 'linear' } };
 /** A gain node's glide to a new base, seconds (plans/01 A7: input gains move over 5 to 10 ms). */
 const GAIN_GLIDE = 0.005;
 /** Bypass crossfade, seconds. */
@@ -48,6 +49,10 @@ export type RackNode =
    * L' = M + w S, R' = M - w S, `width` w from 0 (mono) through 1 (unchanged, the input copied bit for bit) to 4; base
    * events glide as a gain node's, and cables move it at audio rate. */
   | { id: string; kind: 'width'; width?: number; glide?: number }
+  /** Stereo balance per sample (plans/01 A7, mixer slots): `pan` p from -1 (left) to 1 (right); the far side falls
+   * along a quarter sine, cos(|p| pi / 2), to silence at -1 and 1, the near side stays at 1, so the centre copies its
+   * input bit for bit and a mono source panned keeps its level on the near side. Base events glide and cables move it as a gain node's. */
+  | { id: string; kind: 'pan'; pan?: number; glide?: number }
   /** A drawn curve played on the rack's clock: a control signal, left (channel 0) and right (channel 1). */
   | { id: string; kind: 'curve'; curve: Curve; sync?: CurveSync }
   /** A step pattern played on the rack's clock: a gate level as a control signal (channel 0). */
@@ -146,7 +151,7 @@ export interface RackOptions {
 /** A node of a plan: its index is its place in the order. */
 export interface PlanNode {
   id: string;
-  kind: 'input' | 'output' | 'processor' | 'gain' | 'width' | 'curve' | 'steps' | 'midi';
+  kind: 'input' | 'output' | 'processor' | 'gain' | 'width' | 'pan' | 'curve' | 'steps' | 'midi';
   /** Output channels. */
   outs: number;
   /** Audio input channels: 0, 1, 2 or 4. */
@@ -257,6 +262,10 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
       if (!(node.width === undefined || (Number.isFinite(node.width) && node.width >= 0 && node.width <= 4))) fail(`node ${node.id}: width outside [0, 4]`);
       if (!(node.glide === undefined || (Number.isFinite(node.glide) && node.glide >= 0 && node.glide <= 1))) fail(`node ${node.id}: glide outside 0 to 1 s`);
       add({ id: node.id, kind: 'width', outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.width ?? 1, glide: Math.round((node.glide ?? GAIN_GLIDE) * sampleRate), source: node });
+    } else if (node.kind === 'pan') {
+      if (!(node.pan === undefined || (Number.isFinite(node.pan) && Math.abs(node.pan) <= 1))) fail(`node ${node.id}: pan outside [-1, 1]`);
+      if (!(node.glide === undefined || (Number.isFinite(node.glide) && node.glide >= 0 && node.glide <= 1))) fail(`node ${node.id}: glide outside 0 to 1 s`);
+      add({ id: node.id, kind: 'pan', outs: 2, ins: 2, latency: 0, arrival: 0, gain: node.pan ?? 0, glide: Math.round((node.glide ?? GAIN_GLIDE) * sampleRate), source: node });
     } else if (node.kind === 'curve') {
       const sync = node.sync ?? 'project';
       if (sync !== 'project' && sync !== 'free' && sync !== 'oneshot') fail(`node ${node.id}: sync is project, free or oneshot`);
@@ -293,9 +302,9 @@ export async function compileRack(doc: RackDoc, options: RackOptions): Promise<R
     if (!(Number.isInteger(channel) && channel >= 0 && channel < a.outs)) fail(`modulation cable ${k}: ${a.id} has no channel ${channel}`);
     let param = 0, range: ParamRange;
     if (c.map !== undefined && c.map !== 'signed' && c.map !== 'unsigned') fail(`modulation cable ${k}: map is signed or unsigned`);
-    if (b.kind === 'gain' || b.kind === 'width') {
+    if (b.kind === 'gain' || b.kind === 'width' || b.kind === 'pan') {
       if (c.param !== b.kind) fail(`modulation cable ${k}: a ${b.kind} node's parameter is ${b.kind}`);
-      range = c.range ?? (b.kind === 'gain' ? GAIN_RANGE : WIDTH_RANGE);
+      range = c.range ?? (b.kind === 'gain' ? GAIN_RANGE : b.kind === 'width' ? WIDTH_RANGE : PAN_RANGE);
     } else if (b.spec) {
       param = paramId(b.spec, c.param, 0);
       const p = b.spec.params[param]!;
@@ -575,6 +584,10 @@ export class PreparedRack {
         if (e.kind === 'reset' || !(e.param === 'width' && Number.isFinite(e.value) && e.value >= 0 && e.value <= 4)) fail(`event: width node ${r.node.id} takes width in [0, 4]`);
         continue;
       }
+      if (r.node.kind === 'pan') {
+        if (e.kind === 'reset' || !(e.param === 'pan' && Number.isFinite(e.value) && Math.abs(e.value) <= 1)) fail(`event: pan node ${r.node.id} takes pan in [-1, 1]`);
+        continue;
+      }
       const engine = r.engine ?? fail(`event: node ${r.node.id} has no parameters`);
       if (e.kind === 'base' && (!r.node.processor!.names.includes(e.param) || !Number.isFinite(e.value))) fail(`event: ${r.node.id} has no parameter ${e.param}, or its value is not finite`);
       if (e.kind === 'base' && r.node.processor!.sync.some(([id]) => r.node.processor!.names[id] === e.param)) fail(`event: ${r.node.id}.${e.param} follows the tempo`);
@@ -600,7 +613,7 @@ export class PreparedRack {
       } else if (e.kind === 'midi') insert(r.messages, { frame, data: [...e.data] });
       else if (r.midi) insert(r.messages, { frame, data: null });
       else if (e.kind === 'bypass') insert(r.bypass!.queue, { frame, on: e.on });
-      else if (e.kind === 'base' && (r.node.kind === 'gain' || r.node.kind === 'width')) insert(r.queue, { frame, value: e.value });
+      else if (e.kind === 'base' && (r.node.kind === 'gain' || r.node.kind === 'width' || r.node.kind === 'pan')) insert(r.queue, { frame, value: e.value });
       else if (e.kind === 'base') r.engine!.schedule(frame, r.node.processor!.names.indexOf(e.param), e.value);
       else r.engine!.schedule(frame, RESET, 0);
     }
@@ -652,7 +665,7 @@ export class PreparedRack {
       else if (node.kind === 'processor') {
         this.runEngine(r, frames, spans);
         this.mixBypass(r, frames);
-      } else if (node.kind === 'gain' || node.kind === 'width') this.runGain(r, frames);
+      } else if (node.kind === 'gain' || node.kind === 'width' || node.kind === 'pan') this.runGain(r, frames);
       else if (node.kind === 'curve') this.runCurve(r, spans, frames); else if (node.kind === 'steps') stepSignal(node.pattern!, spans, r.out[0]!, this.position);
       else if (r.midi) this.runMidi(r, frames);
     }
@@ -839,7 +852,7 @@ export class PreparedRack {
    * smoothstep rather than a linear ramp: on tests/click.ts's measure a linear 5 ms ramp's corners score 4.2, over the
    * limit of 3, a smoothstep 1.1 (a step 966). */
   private runGain(r: Running, frames: number): void {
-    const [left, right] = this.staging, m = r.mods.get(0), glide = r.node.glide ?? 0, width = r.node.kind === 'width';
+    const [left, right] = this.staging, m = r.mods.get(0), glide = r.node.glide ?? 0, width = r.node.kind === 'width', pan = r.node.kind === 'pan';
     for (let i = 0; i < frames; i++) {
       while (r.queue.length && r.queue[0]!.frame <= this.position + i) {
         [r.from, r.target, r.done] = [r.base, r.queue.shift()!.value, 0];
@@ -850,7 +863,12 @@ export class PreparedRack {
         r.base = u >= 1 ? r.target : r.from + (r.target - r.from) * u * u * (3 - 2 * u);
       }
       const g = m ? modulated(m.range, r.base, m.sum[i]!) : r.base;
-      if (!width) {
+      if (pan) {
+        // the far side along a quarter sine; the centre copies the input
+        const far = g === 0 ? 1 : Math.abs(g) >= 1 ? 0 : Math.cos((Math.abs(g) * Math.PI) / 2);
+        r.out[0]![i] = g > 0 ? left![i]! * far : left![i]!;
+        r.out[1]![i] = g < 0 ? right![i]! * far : right![i]!;
+      } else if (!width) {
         r.out[0]![i] = left![i]! * g;
         r.out[1]![i] = right![i]! * g;
       } else if (g === 1) {

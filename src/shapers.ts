@@ -187,3 +187,37 @@ export function filterMovementRack(o: FilterMovement): RackDoc {
     mod: [{ from: 'follower', to: 'filter', param: 'cutoff', amount, range }],
   };
 }
+
+export interface PitchShaper extends Clocked {
+  /** What moves the pitch: unipolar from 0 up, bipolar (or `signed`) both ways. */
+  curve: Curve;
+  signed?: boolean;
+  /** Semitones at the curve's full value (-24 to 24). */
+  semitones: number;
+  /** pitch_shifter's other parameters (formant: 1 keeps the formants, a Pitch Shaper's formant lock). */
+  params?: Readonly<Record<string, number>>;
+}
+
+/** A pitch shaper (plans/01 A6: "Pitch Shaper reuses pitch/cents modulation and the existing phase vocoder"): a curve
+ * moves pitch_shifter's `semitones` by `semitones` at its full value (a cable whose range is the parameter's, -24 to
+ * 24, one turn 48 semitones), at the engine's 64-frame modulation steps; the shifter applies each step at its hops. */
+export function pitchShaperRack(o: PitchShaper): RackDoc {
+  return shiftRack(o, 'semitones', 24, o.semitones);
+}
+
+/** A formant shifter (plans/01 A6: "a Formant Shifter facing can use semitones = 0 plus formantShift"): the curve
+ * moves `formantShift` (-12 to 12 semitones) by `semitones` at its full value, the pitch staying put. */
+export function formantShiftRack(o: PitchShaper): RackDoc {
+  return shiftRack({ ...o, params: { ...o.params, semitones: 0 } }, 'formantShift', 12, o.semitones);
+}
+
+function shiftRack(o: PitchShaper, param: string, half: number, by: number): RackDoc {
+  if (!(Math.abs(by) <= half)) fail(`${param}: at most ${half} semitones`);
+  const clock = clocked('shape', o.curve, o), map = o.signed && o.curve.domain === 'unipolar' ? { map: 'signed' as const } : {};
+  return {
+    nodes: [...clock.nodes, { id: 'shifter', kind: 'processor', processor: 'effects/pitch_shifter', params: { ...o.params } }],
+    audio: [...clock.audio, { from: 'input', to: 'shifter' }, { from: 'shifter', to: 'output' }],
+    mod: [{ from: 'shape', to: 'shifter', param, amount: by / (2 * half), range: { min: -half, max: half, scale: { kind: 'linear' } }, ...map }],
+    triggers: clock.triggers,
+  };
+}

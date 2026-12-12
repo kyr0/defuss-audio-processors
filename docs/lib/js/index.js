@@ -1,6 +1,6 @@
 export { E as Engine, M as MOD_STEP, a as createEngine, f as fromTurn, l as load, m as modulated, r as render, t as toTurn } from './offline-aYTj2ogD.js';
-export { d as defineProcessor, g as graphInput, a as graphOutput, i as install, l as liveRack } from './processor-Bw_9CXjG.js';
-export { M as MIDI_CONTROL_OUTPUTS, a as MeterMap, b as MidiControl, d as MusicalClock, P as PreparedRack, R as RACK_INPUT, e as RACK_OUTPUT, f as RackSlot, T as TempoMap, g as checkSteps, c as compileRack, h as draw, i as gridFrame, m as meterChannels, r as renderRack, s as stepLevel, j as stepSignal, t as telemetryOf } from './rack-C9jpwL4Y.js';
+export { d as defineProcessor, g as graphInput, a as graphOutput, i as install, l as liveRack } from './processor-4lvqJl54.js';
+export { M as MIDI_CONTROL_OUTPUTS, a as MeterMap, b as MidiControl, d as MusicalClock, P as PreparedRack, R as RACK_INPUT, e as RACK_OUTPUT, f as RackSlot, T as TempoMap, g as checkSteps, c as compileRack, h as draw, i as gridFrame, m as meterChannels, r as renderRack, s as stepLevel, j as stepSignal, k as tapTempo, t as telemetryOf } from './rack-BW7UNhVJ.js';
 export { d as decayTime, a as dftAt, m as measureResponse } from './response-B3TTb-FT.js';
 export { b as bakeCurve, c as checkCurve, a as curveShape, d as curveSignal, e as envelopeCurve, f as envelopeOf, g as evaluateCurve, l as lookupCurve } from './curve-Dg1i1S5q.js';
 export { C as Control, R as RECORD, d as RingBuffer, e as RingReader, a as audioRings, c as controlRing } from './rings-DeOlI-Em.js';
@@ -9,7 +9,7 @@ import { d as decodeWav, e as encodeWav } from './wav-Dc3-hq9n.js';
 export { P as PcmStore } from './wav-Dc3-hq9n.js';
 export { M as MidiStore } from './midi-DGqWhhPE.js';
 export { P as PPQ, T as TICKS_PER_SECOND, r as readSmf, w as writeSmf } from './smf-VyLQKsY_.js';
-export { R as RACK_EXTENSION, a as RACK_FORMAT, b as RACK_VERSION, c as assetHash, r as rackOf, d as readRackFile, w as writeRackFile } from './rack-file-Dm0yE9zb.js';
+export { R as RACK_EXTENSION, a as RACK_FORMAT, b as RACK_VERSION, c as assetHash, r as rackOf, d as readRackFile, w as writeRackFile } from './rack-file-ZDelsui1.js';
 export { T as Transport, n as nextPass, p as passFrom, a as positionIn, s as span, b as startAt } from './transport-5-UTybTM.js';
 export { B as BEND_RANGE, M as MidiVoice, V as VOICES, v as voiceFrame } from './voice-BN2GhCh6.js';
 export { A as ALGORITHMS, K as KEYS, M as MidiTransformer, S as SCALES, T as TUNING, q as quantize } from './transform-DBLdYLBj.js';
@@ -144,6 +144,53 @@ function splitBands(id, from, [low, high], into) {
       { from: split2, channel: 2, to: into[2] }
     ]
   };
+}
+
+function slotGain(slot, slots) {
+  const soloed = slots.some((s) => s.solo);
+  return slot.mute || soloed && !slot.solo ? 0 : slot.level ?? 1;
+}
+function mixSlots(slots, into) {
+  const ids = /* @__PURE__ */ new Set(), nodes = [], audio = [];
+  for (const slot of slots) {
+    if (ids.has(slot.id)) throw new RangeError(`mixSlots: two slots are called ${slot.id}`);
+    ids.add(slot.id);
+    const level = `${slot.id}.level`, pan = `${slot.id}.pan`;
+    nodes.push({ id: level, kind: "gain", gain: slotGain(slot, slots) }, { id: pan, kind: "pan", pan: slot.pan ?? 0 });
+    audio.push({ from: slot.from, to: level }, { from: level, to: pan }, { from: pan, to: into });
+    if (slot.send) {
+      const send = `${slot.id}.send`;
+      nodes.push({ id: send, kind: "gain", gain: slot.send.level });
+      audio.push({ from: slot.send.pre ? slot.from : pan, to: send }, { from: send, to: slot.send.to });
+    }
+  }
+  return { nodes, audio };
+}
+function mixEvents(slots, frame) {
+  return slots.map((slot) => ({ frame, kind: "base", node: `${slot.id}.level`, param: "gain", value: slotGain(slot, slots) }));
+}
+
+function prepareSample(recording, cut = {}) {
+  const { sampleRate, channels } = recording, length = channels[0]?.length ?? 0;
+  const a = Math.round((cut.start ?? 0) * sampleRate), b = cut.end === void 0 ? length : Math.round(cut.end * sampleRate);
+  if (!(a >= 0 && b > a && b <= length)) throw new RangeError(`prepareSample: a cut from 0 to ${length / sampleRate} s, its start before its end`);
+  let fade = Math.max(0, Math.round((cut.fade ?? 5e-3) * sampleRate));
+  if (cut.loop) fade = Math.min(fade, a, b - a);
+  else fade = Math.min(fade, b - a >> 1);
+  const out = channels.map((x) => x.slice(a, b));
+  for (const [c, y] of out.entries()) {
+    const x = channels[c], n = y.length;
+    if (cut.loop) {
+      for (let i = 0; i < fade; i++) {
+        const w = (i + 1) / (fade + 1);
+        y[n - fade + i] = (1 - w) * y[n - fade + i] + w * x[a - fade + i];
+      }
+      continue;
+    }
+    if (y[0] !== 0) for (let i = 0; i < fade; i++) y[i] = y[i] * ((i + 1) / (fade + 1));
+    if (y[n - 1] !== 0) for (let i = 0; i < fade; i++) y[n - 1 - i] = y[n - 1 - i] * ((i + 1) / (fade + 1));
+  }
+  return { sampleRate, channels: out };
 }
 
 const DYNAMIC_EQ = "effects/dynamic_eq";
@@ -288,6 +335,22 @@ function filterMovementRack(o) {
     mod: [{ from: "follower", to: "filter", param: "cutoff", amount, range }]
   };
 }
+function pitchShaperRack(o) {
+  return shiftRack(o, "semitones", 24, o.semitones);
+}
+function formantShiftRack(o) {
+  return shiftRack({ ...o, params: { ...o.params, semitones: 0 } }, "formantShift", 12, o.semitones);
+}
+function shiftRack(o, param, half, by) {
+  if (!(Math.abs(by) <= half)) fail(`${param}: at most ${half} semitones`);
+  const clock = clocked("shape", o.curve, o), map = o.signed && o.curve.domain === "unipolar" ? { map: "signed" } : {};
+  return {
+    nodes: [...clock.nodes, { id: "shifter", kind: "processor", processor: "effects/pitch_shifter", params: { ...o.params } }],
+    audio: [...clock.audio, { from: "input", to: "shifter" }, { from: "shifter", to: "output" }],
+    mod: [{ from: "shape", to: "shifter", param, amount: by / (2 * half), range: { min: -half, max: half, scale: { kind: "linear" } }, ...map }],
+    triggers: clock.triggers
+  };
+}
 
 function fs(caller) {
   const fs2 = globalThis.process?.getBuiltinModule?.("node:fs/promises");
@@ -301,4 +364,4 @@ async function writeWav(path, sampleRate, channels) {
   await fs("writeWav").writeFile(path, encodeWav(sampleRate, channels));
 }
 
-export { CROSSOVER, DYNAMIC_EQ, SHAPER_PROCESSORS, SIBILANCE, acidMovement, decodeWav, dynamicEqRack, encodeWav, filterMovementRack, freezeEvents, gatedReverb, learnThreshold, randomHold, readWav, reverbSend, smoothRandom, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };
+export { CROSSOVER, DYNAMIC_EQ, SHAPER_PROCESSORS, SIBILANCE, acidMovement, decodeWav, dynamicEqRack, encodeWav, filterMovementRack, formantShiftRack, freezeEvents, gatedReverb, learnThreshold, mixEvents, mixSlots, pitchShaperRack, prepareSample, randomHold, readWav, reverbSend, slotGain, smoothRandom, splitBands, stamps, trancePump, volumeShaperRack, widthShaperRack, writeWav };

@@ -323,3 +323,14 @@ export function gridFrame(tempo: TempoMap, sampleRate: number, frame: number, be
   const before = at(k * beats) <= frame || k === 0 ? at(k * beats) : at((k - 1) * beats), after = at(k * beats) >= frame ? at(k * beats) : at((k + 1) * beats);
   return mode === 'previous' ? before : mode === 'next' ? after : frame - before <= after - frame ? before : after;
 }
+
+/** A tempo from taps (plans/01 A6: "tap timing"): `taps` are times in seconds; the BPM is 60 over the median of the
+ * intervals between them, leaving out intervals more than half again or less than half the median (a missed or a
+ * double tap). Throws with fewer than three taps. */
+export function tapTempo(taps: readonly number[]): number {
+  if (taps.length < 3) throw new RangeError('tapTempo: at least three taps');
+  const gaps = taps.slice(1).map((t, i) => t - taps[i]!).filter((g) => g > 0);
+  const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
+  const first = median(gaps), kept = gaps.filter((g) => g > first / 2 && g < first * 1.5);
+  return 60 / median(kept.length ? kept : gaps);
+}
