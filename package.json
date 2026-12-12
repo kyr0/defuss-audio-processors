@@ -1,6 +1,6 @@
 {
   "name": "defuss-audio-processors",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "High performance, high quality web audio processors, ported to WebAssembly and SIMD optimized; includes per-module reusable UIs and dynamic audio rack-routing.",
   "type": "module",
   "license": "GPL-3.0-or-later",
