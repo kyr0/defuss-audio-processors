@@ -18,9 +18,12 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { dynamicEqRack, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { decayTime, dynamicEqRack, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
 import { parametricEq } from 'defuss-audio-processors/effects/parametric_eq';
 import { dynamicEq } from 'defuss-audio-processors/effects/dynamic_eq';
+import { plate } from 'defuss-audio-processors/effects/plate';
+import { reverb } from 'defuss-audio-processors/effects/reverb';
+import { sidechainGate } from 'defuss-audio-processors/effects/sidechain_gate';
 import { linkwitzRileyFilter } from 'defuss-audio-processors/filters/linkwitz_riley_filter';
 import { envelopeFollower } from 'defuss-audio-processors/modulators/envelope_follower';
 import { ladderFilter } from 'defuss-audio-processors/filters/ladder_filter';
@@ -336,6 +339,16 @@ const removed = await renderRack(dynamicEqRack([deessBand], { delta: true }), { 
 const deltaError = channels[0].reduce((m, v, i) => Math.max(m, Math.abs(deessed[0][i] + removed[0][i] - v)), 0);
 if (!(deessBand.threshold >= -60 && deessBand.threshold <= 0 && deltaError < 1e-6)) throw new Error(`de-essing: threshold ${deessBand.threshold}, delta error ${deltaError}`);
 report.deess = { threshold: deessBand.threshold, deltaError };
+
+// Time and space (plans/01 A6): the plate's measured decay against its setting, the gated reverb stamp on the e2e file,
+// and a grid line at 100 BPM.
+const plateIr = new Float32Array(4 * sampleRate);
+plateIr[0] = 0.5;
+const plateDecay = decayTime((await plate.render({ sampleRate, input: [plateIr], params: { decay: 1, mix: 1 } }))[0], sampleRate);
+const [gatedRoom] = await renderRack(gatedReverb.rack, { sampleRate, processors: { 'effects/reverb': reverb, 'effects/sidechain_gate': sidechainGate }, input: channels });
+const line = gridFrame(new TempoMap([{ beat: 0, bpm: 100 }]), sampleRate, Math.round(0.149 * sampleRate), 0.25);
+if (!(Math.abs(plateDecay - 1) < 0.15 && gatedRoom.every(Number.isFinite) && line === Math.round(0.15 * sampleRate))) throw new Error(`space: plate ${plateDecay} s, line ${line}`);
+report.space = { plateDecay, line };
 
 // A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
 // it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.

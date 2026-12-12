@@ -13,7 +13,7 @@ const db = (x: number) => 20 * Math.log10(x);
 
 describe('stamps', () => {
   test('each has a stable id, a version and the processors it names', () => {
-    expect(Object.keys(stamps)).toEqual(['trance-pump', 'acid-movement', 'random-hold', 'smooth-random']);
+    expect(Object.keys(stamps)).toEqual(['trance-pump', 'acid-movement', 'random-hold', 'smooth-random', 'gated-reverb', 'reverb-send']);
     for (const s of Object.values(stamps)) {
       expect(s.version).toBe(1);
       const named = s.rack.nodes.flatMap((n) => (n.kind === 'processor' ? [n.processor] : []));

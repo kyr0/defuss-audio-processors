@@ -237,6 +237,13 @@ class MusicalClock {
     return span;
   }
 }
+function gridFrame(tempo, sampleRate, frame, beats, mode = "next", start = 0) {
+  if (!(beats > 0)) throw new RangeError(`gridFrame: beats ${beats} must be positive`);
+  const at = (beat2) => start + Math.round(tempo.secondsAt(beat2) * sampleRate);
+  const beat = tempo.beatAt(Math.max(0, frame - start) / sampleRate), k = Math.floor(beat / beats + 1e-9);
+  const before = at(k * beats) <= frame || k === 0 ? at(k * beats) : at((k - 1) * beats), after = at(k * beats) >= frame ? at(k * beats) : at((k + 1) * beats);
+  return mode === "previous" ? before : mode === "next" ? after : frame - before <= after - frame ? before : after;
+}
 
 const MIDI_CONTROL_OUTPUTS = ["gate", "note", "velocity", "cc"];
 class MidiControl {
@@ -1103,4 +1110,4 @@ async function renderRack(doc, options) {
   return out.map((x) => x.slice(latency));
 }
 
-export { MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, compileRack as c, MusicalClock as d, RACK_OUTPUT as e, RackSlot as f, checkSteps as g, draw as h, stepSignal as i, meterChannels as m, renderRack as r, stepLevel as s, telemetryOf as t };
+export { MIDI_CONTROL_OUTPUTS as M, PreparedRack as P, RACK_INPUT as R, TempoMap as T, MeterMap as a, MidiControl as b, compileRack as c, MusicalClock as d, RACK_OUTPUT as e, RackSlot as f, checkSteps as g, draw as h, gridFrame as i, stepSignal as j, meterChannels as m, renderRack as r, stepLevel as s, telemetryOf as t };

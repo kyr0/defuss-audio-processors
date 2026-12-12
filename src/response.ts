@@ -56,3 +56,54 @@ export async function measureResponse(processor: Processor, params: Readonly<Rec
     phase: re.map((r, k) => Math.atan2(im[k]!, r)),
   };
 }
+
+/** The decay time of an impulse response (plans/01 A6: "plot an impulse's Schroeder energy decay, estimate RT60 from
+ * -5 to -35 dB where valid"): M. R. Schroeder's backward integration of the energy, a least-squares line through it
+ * from -5 to -35 dB (T30), extrapolated to 60 dB. NaN where the decay never reaches -35 dB within the response.
+ * `band` [low, high] Hz first filters the response through a second-order band-pass at their geometric mean whose
+ * bandwidth spans them (an octave band: [707, 1414] around 1 kHz), forward and backward, so the filter adds no
+ * decay of its own to the slope's start. */
+export function decayTime(ir: ArrayLike<number>, sampleRate: number, band?: readonly [number, number]): number {
+  let x = Float64Array.from(ir);
+  if (band) {
+    const [lo, hi] = band, f = Math.sqrt(lo * hi), q = f / (hi - lo), w = (2 * Math.PI * f) / sampleRate, alpha = Math.sin(w) / (2 * q);
+    const a0 = 1 + alpha, b0 = alpha / a0, a1 = (-2 * Math.cos(w)) / a0, a2 = (1 - alpha) / a0;
+    const pass = (y: Float64Array) => {
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < y.length; i++) {
+        const v = b0 * y[i]! - b0 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1;
+        x1 = y[i]!;
+        y2 = y1;
+        y1 = v;
+        y[i] = v;
+      }
+    };
+    pass(x);
+    x.reverse();
+    pass(x);
+    x = x.reverse();
+  }
+  const energy = new Float64Array(x.length);
+  let sum = 0;
+  for (let i = x.length - 1; i >= 0; i--) energy[i] = sum += x[i]! * x[i]!;
+  if (!(sum > 0)) return NaN;
+  const db = (i: number) => 10 * Math.log10(energy[i]! / sum);
+  let start = -1, end = -1;
+  for (let i = 0; i < x.length; i++) {
+    if (start < 0 && db(i) <= -5) start = i;
+    if (db(i) <= -35) { end = i; break; }
+  }
+  if (start < 0 || end <= start) return NaN;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, n = 0;
+  for (let i = start; i <= end; i++) {
+    const t = i / sampleRate, y = db(i);
+    sx += t;
+    sy += y;
+    sxx += t * t;
+    sxy += t * y;
+    n++;
+  }
+  const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  return slope < 0 ? -60 / slope : NaN;
+}

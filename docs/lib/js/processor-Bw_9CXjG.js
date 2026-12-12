@@ -2,7 +2,7 @@ import { l as load, c as capacitySeconds, r as render } from './offline-aYTj2ogD
 import { D as DSP, G as GRAPH_INPUT, a as GRAPH_OUTPUT, R as RACK, b as RACK_COURIER, c as RACK_PLAYING } from './protocol-BsO-_d7a.js';
 import { a as audioRings, c as controlRing, s as statusBuffer, C as Control, F as FIRST_FRAME, b as CLOSED } from './rings-DeOlI-Em.js';
 import { b as bakeCurve } from './curve-Dg1i1S5q.js';
-import { c as compileRack, m as meterChannels, t as telemetryOf } from './rack-oS0k60lm.js';
+import { c as compileRack, m as meterChannels, t as telemetryOf } from './rack-C9jpwL4Y.js';
 import { p as paramId } from './spec-Bbndk8nJ.js';
 
 const installed = /* @__PURE__ */ new WeakMap();

@@ -309,3 +309,17 @@ export class MusicalClock {
     return span;
   }
 }
+
+/** The frame of a grid line near `frame` (plans/01 A6: "quantized press/release"): with the transport playing from
+ * beat 0 at `start` on the tempo map `tempo`, the line of `beats` (0.25 a sixteenth) at or after `frame` (`next`, the
+ * default), at or before it (`previous`) or the closer one (`nearest`), rounded once from the line's time, as the
+ * clock's grid is. A host moves a press of a stutter or a tape stop there, so it captures the slice that starts on the
+ * line, not the click just before it. */
+export function gridFrame(tempo: TempoMap, sampleRate: number, frame: number, beats: number, mode: 'next' | 'previous' | 'nearest' = 'next', start = 0): number {
+  if (!(beats > 0)) throw new RangeError(`gridFrame: beats ${beats} must be positive`);
+  const at = (beat: number) => start + Math.round(tempo.secondsAt(beat) * sampleRate);
+  const beat = tempo.beatAt(Math.max(0, frame - start) / sampleRate), k = Math.floor(beat / beats + 1e-9);
+  // before the transport's start the first line is both the previous and the next one
+  const before = at(k * beats) <= frame || k === 0 ? at(k * beats) : at((k - 1) * beats), after = at(k * beats) >= frame ? at(k * beats) : at((k + 1) * beats);
+  return mode === 'previous' ? before : mode === 'next' ? after : frame - before <= after - frame ? before : after;
+}
