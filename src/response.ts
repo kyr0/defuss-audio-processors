@@ -107,3 +107,31 @@ export function decayTime(ir: ArrayLike<number>, sampleRate: number, band?: read
   const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
   return slope < 0 ? -60 / slope : NaN;
 }
+
+/** The harmonics `processor` adds at `params` (plans/01 A7: "fundamental/harmonic markers", "actual harmonics
+ * preview"): a sine of `hz` (default 1 kHz, moved onto the analysis window's nearest bin) at `levelDb` dBFS peak
+ * (default -6) on every input channel, and on output channel `output` after `warm` seconds (default 0.1) the level of
+ * the fundamental in dBFS and of harmonics 2 to `count` (default 5) in dB under it. */
+export async function harmonics(processor: Processor, params: Readonly<Record<string, number>>, o: { sampleRate: number; hz?: number; levelDb?: number; count?: number; warm?: number; output?: number }): Promise<{ fundamentalDb: number; harmonicsDb: number[] }> {
+  const n = 8192, k = Math.max(1, Math.round(((o.hz ?? 1000) * n) / o.sampleRate)), hz = (k * o.sampleRate) / n, count = o.count ?? 5;
+  if (!(count >= 2 && count * hz < o.sampleRate / 2)) throw new RangeError(`harmonics: harmonic ${count} of ${hz} Hz lies past Nyquist`);
+  const at = Math.round((o.warm ?? 0.1) * o.sampleRate), amplitude = 10 ** ((o.levelDb ?? -6) / 20);
+  const sine = Float32Array.from({ length: at + n }, (_, i) => amplitude * Math.sin((2 * Math.PI * hz * i) / o.sampleRate));
+  const out = await processor.render({ sampleRate: o.sampleRate, input: Array.from({ length: processor.spec.inputs ?? 2 }, () => sine), params: { ...params } });
+  const { re, im } = dftAt(out[o.output ?? 0]!.subarray(at, at + n), o.sampleRate, Array.from({ length: count }, (_, h) => (h + 1) * hz));
+  // dftAt sums without scaling: a sine of amplitude a on a bin reads a n / 2
+  const db = re.map((r, h) => 20 * Math.log10(Math.max(1e-12, (2 * Math.hypot(r, im[h]!)) / n)));
+  return { fundamentalDb: db[0]!, harmonicsDb: Array.from(db.subarray(1), (v) => v - db[0]!) };
+}
+
+/** Each channel's RMS level in dBFS and, for two channels, their correlation coefficient (plans/01 A7: noise "level in
+ * dBFS RMS, L/R correlation"), over the frames from `from` (default 0). Silence reads -Infinity dBFS and correlation 0. */
+export function stereoLevels(channels: readonly Float32Array[], from = 0): { rmsDb: number[]; correlation: number } {
+  const sums = channels.map((x) => x.subarray(from).reduce((e, v) => e + v * v, 0));
+  const rmsDb = sums.map((e, c) => 10 * Math.log10(e / Math.max(1, channels[c]!.length - from)));
+  if (channels.length < 2 || !(sums[0]! > 0 && sums[1]! > 0)) return { rmsDb, correlation: 0 };
+  const [l, r] = channels;
+  let lr = 0;
+  for (let i = from; i < l!.length; i++) lr += l![i]! * r![i]!;
+  return { rmsDb, correlation: lr / Math.sqrt(sums[0]! * sums[1]!) };
+}

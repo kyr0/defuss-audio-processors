@@ -21,5 +21,12 @@ const noise = defineProcessor({
   ]
 });
 const { spec, load, render, live } = noise;
+const NOISE_PRESETS = {
+  "pink bed": { color: 1, level: -40, correlation: 0 },
+  rumble: { color: 2, level: -30, correlation: 0.5 },
+  air: { color: 3, level: -48, correlation: 0 },
+  "mono wash": { color: 0, level: -30, correlation: 1 },
+  crackle: { color: 5, level: -36, density: 300, correlation: 0 }
+};
 
-export { live, load, noise, render, spec };
+export { NOISE_PRESETS, live, load, noise, render, spec };

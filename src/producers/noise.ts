@@ -23,3 +23,13 @@ export const noise = defineProcessor({
   ],
 });
 export const { spec, load, render, live } = noise;
+
+/** Audition presets (plans/01 A7): a quiet pink bed, a brown rumble, blue air, a mono white wash (correlation 1) and
+ * sparse velvet crackle, each `level` the RMS of each channel in dBFS. */
+export const NOISE_PRESETS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  'pink bed': { color: 1, level: -40, correlation: 0 },
+  rumble: { color: 2, level: -30, correlation: 0.5 },
+  air: { color: 3, level: -48, correlation: 0 },
+  'mono wash': { color: 0, level: -30, correlation: 1 },
+  crackle: { color: 5, level: -36, density: 300, correlation: 0 },
+};

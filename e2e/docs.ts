@@ -396,6 +396,18 @@ try {
   const drawn = (selector: string) => page.waitForFunction((s) => !!document.querySelector(s)?.getAttribute('d'), selector, { timeout: 10_000 }).then(() => true, () => false);
   const knob = (card: string, name: string) => page.inputValue(`${card} [data-param="${name}"]`).then(Number);
   await viewCheck('effects/clipper', 'the clipper draws its transfer curve', async (card) => [await drawn(`${card} .dap-transfer-curve`), 'curve']);
+  /** The text of `selector` once it starts with `prefix` (a line a view fills after measuring), or what it holds after 10 s. */
+  const filled = (selector: string, prefix: string) => page.waitForFunction(([s, p]) => document.querySelector(s!)?.textContent?.startsWith(p!) ?? false, [selector, prefix], { timeout: 10_000 }).then(() => true, () => false).then(async (ok) => [ok, String(await page.textContent(selector))] as [boolean, string]);
+  await viewCheck('effects/adaa_saturate', 'the saturator shows the harmonics it adds, odd ones only at its tanh default (plans/01 A7)', async (card) => {
+    const [ok, text] = await filled(`${card} [data-harmonics]`, 'A 1 kHz sine');
+    return [ok && /H2 –, H3 -\d+\.\d dB, H4 –/.test(text), text];
+  });
+  await viewCheck('effects/exciter', 'the exciter shows the harmonics it adds to a 3 kHz sine (plans/01 A7)', async (card) => [...(await filled(`${card} [data-harmonics]`, 'A 3 kHz sine'))] as [boolean, string]);
+  await viewCheck('producers/noise', 'a noise preset sets its parameters, and the reading follows: mono wash at -30 dBFS, correlation 1 (plans/01 A7)', async (card) => {
+    await page.click(`${card} [data-preset="mono wash"]`);
+    const [ok, text] = await filled(`${card} [data-noise-reading]`, 'RMS -30.0 and -30.0 dBFS');
+    return [ok && text.endsWith('correlation 1.00') && (await knob(card, 'level')) === -30, text];
+  });
   await viewCheck('effects/multiband_compressor', 'each band\'s caption gives its attack and release in ms (plans/01 A5)', async (card) => {
     const text = await page.textContent(`${card} figure [data-times-text]`);
     return [text === 'attack 2.8 ms, release 40 ms', String(text)];

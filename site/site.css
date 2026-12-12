@@ -299,6 +299,9 @@ body { margin: 0; background: var(--background); color: var(--foreground); font-
 .envelope .envelope-handle[data-off] { border-color: var(--muted-foreground); background: var(--background); opacity: 0.35; }
 /* a waveshaper's transfer curve (src/ui/transfer.ts): a square plot beside the knobs */
 .dap-transfer-figure { max-width: 15rem; }
+.dap-harmonics { margin: 0; font-size: 0.8rem; line-height: 1.35; }
+.dap-presets { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.dap-preset { font: inherit; font-size: 0.8rem; padding: 0.2rem 0.5rem; border-radius: 0.35rem; border: 1px solid var(--border, #444); background: transparent; color: inherit; cursor: pointer; }
 .dap-transfer { width: 100%; aspect-ratio: 1; border: 1px solid var(--border); border-radius: var(--radius-md, 0.5rem); background: var(--muted); }
 .dap-transfer-grid { fill: none; stroke: var(--border); stroke-width: 1; }
 .dap-transfer-identity { fill: none; stroke: var(--muted-foreground); stroke-width: 1; stroke-dasharray: 4 4; opacity: 0.6; }

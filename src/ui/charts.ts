@@ -7,6 +7,7 @@
  * VERIFIED: e2e/docs.ts drives one control of each figure on its card; tests/site/response.test.ts and
  * tests/site/previews.test.ts check the measurements. */
 import type { Processor } from '../processor.ts';
+import { harmonics } from '../response.ts';
 import { series } from './draw.ts';
 import { draw as drawResponse, measure } from './response.ts';
 import { drawTransfer, measureTransfer } from './transfer.ts';
@@ -84,6 +85,18 @@ export function shape(root: HTMLElement, render: (p: Params) => Promise<{ lines:
     if (!canvas) return;
     const { lines, lo, hi, names } = await render(p);
     if (fresh()) series(canvas, lines, lo, hi, null, names);
+  });
+}
+
+/** The harmonics the module adds (response.ts harmonics) written into the view's [data-harmonics] line: a 1 kHz (or
+ * `hz`) sine at -6 dBFS, harmonics 2 to 5 in dB under the fundamental, those under -120 dB shown as a dash. */
+export function harmonicsLine(root: HTMLElement, processor: Processor, hz = 1000): Update {
+  const line = root.querySelector<HTMLElement>('[data-harmonics]');
+  return settled(async (p, fresh) => {
+    if (!line) return;
+    const { fundamentalDb, harmonicsDb } = await harmonics(processor, p, { sampleRate: RATE, hz });
+    const db = (v: number) => (v < -120 ? '–' : `${v.toFixed(1)} dB`);
+    if (fresh()) line.textContent = `A ${hz / 1000} kHz sine at -6 dBFS comes out at ${fundamentalDb.toFixed(1)} dBFS; harmonics under it: ${harmonicsDb.map((v, k) => `H${k + 2} ${db(v)}`).join(', ')}`;
   });
 }
 

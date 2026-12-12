@@ -14,7 +14,7 @@ export { checkSteps, draw, stepLevel, stepSignal, type Step, type StepPattern } 
 export { acidMovement, freezeEvents, gatedReverb, randomHold, reverbSend, smoothRandom, stamps, trancePump, type Stamp } from './stamps.ts';
 export { compileRack, meterChannels, PreparedRack, telemetryOf, RACK_INPUT, RACK_OUTPUT, RackSlot, renderRack, type ReplaceOptions, type ReplaceResult, type AudioCable, type ModCable, type PlanCable, type PlanNode, type RackDoc, type RackEvent, type RackNode, type RackOptions, type RackPlan, type RenderRackOptions, type TempoSync, type CurveSync, type TriggerCable } from './rack.ts';
 export { CROSSOVER, splitBands, type BandSplit } from './bands.ts';
-export { decayTime, dftAt, measureResponse, type ResponseOptions } from './response.ts';
+export { decayTime, dftAt, harmonics, measureResponse, stereoLevels, type ResponseOptions } from './response.ts';
 export { mixEvents, mixSlots, slotGain, type MixSlot } from './mix.ts';
 export { prepareSample, type SampleCut } from './samples.ts';
 export { DYNAMIC_EQ, dynamicEqRack, learnThreshold, SIBILANCE } from './deesser.ts';

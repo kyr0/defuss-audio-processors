@@ -18,10 +18,12 @@ import { detectTempo, TempoDetector } from 'defuss-audio-processors/analysis/tem
 import { resample } from 'defuss-audio-processors/utilities/resampler';
 import { bakeCurve, checkCurve, curveSignal, evaluateCurve, MusicalClock, TempoMap } from 'defuss-audio-processors';
 import { interpolator } from 'defuss-audio-processors/modulators/interpolator';
-import { decayTime, dynamicEqRack, mixSlots, prepareSample, tapTempo, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
+import { decayTime, dynamicEqRack, harmonics, mixSlots, stereoLevels, prepareSample, tapTempo, gatedReverb, gridFrame, learnThreshold, measureResponse, rackOf, SIBILANCE, readRackFile, renderRack, stamps, volumeShaperRack, widthShaperRack, writeRackFile } from 'defuss-audio-processors';
 import { parametricEq } from 'defuss-audio-processors/effects/parametric_eq';
 import { dynamicEq } from 'defuss-audio-processors/effects/dynamic_eq';
 import { plate } from 'defuss-audio-processors/effects/plate';
+import { adaaSaturate } from 'defuss-audio-processors/effects/adaa_saturate';
+import { NOISE_PRESETS, noise as noiseProducer } from 'defuss-audio-processors/producers/noise';
 import { reverb } from 'defuss-audio-processors/effects/reverb';
 import { sidechainGate } from 'defuss-audio-processors/effects/sidechain_gate';
 import { linkwitzRileyFilter } from 'defuss-audio-processors/filters/linkwitz_riley_filter';
@@ -359,6 +361,12 @@ const cutLength = prepareSample({ sampleRate, channels }, { start: 0.05, end: 0.
 const tapped = tapTempo([0, 0.5, 1, 1.5]);
 if (!(mixError < 1e-6 && mixRight.every((v) => v === 0) && cutLength === Math.round(0.15 * sampleRate) - Math.round(0.05 * sampleRate) && Math.abs(tapped - 120) < 1e-9)) throw new Error(`mix: error ${mixError}, cut ${cutLength}, tapped ${tapped}`);
 report.mix = { mixError, cutLength, tapped };
+
+// Color readings (plans/01 A7): the saturator's harmonics and a noise preset's level and correlation.
+const saturated = await harmonics(adaaSaturate, { drive: 12 }, { sampleRate });
+const wash = stereoLevels(await noiseProducer.render({ sampleRate, frames: sampleRate, params: NOISE_PRESETS['mono wash'] }), Math.round(0.2 * sampleRate));
+if (!(saturated.harmonicsDb[0] < -150 && saturated.harmonicsDb[1] > -30 && Math.abs(wash.rmsDb[0] + 30) < 0.3 && wash.correlation > 0.999)) throw new Error(`color: ${JSON.stringify({ saturated, wash })}`);
+report.color = { thirdDb: saturated.harmonicsDb[1], washDb: wash.rmsDb[0] };
 
 // A rack file (.drack, plans/01 A3): a ladder filter on a preset the file hosts, one node with its own resonance over
 // it; written, read back with the processors (so it compiles) and rendered as the same rack with the values inline.
