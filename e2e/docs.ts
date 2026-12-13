@@ -1448,11 +1448,13 @@ try {
     // and a window between the phrases 0
     checks.push(expect('the LA-303 in the rig plays the demo phrase, and its window shows its seven knobs and its waveform',
       acid.loud > 0.005 && acid.quiet < 1e-4 && panel.knobs === 7 && panel.selects === 1, JSON.stringify({ acid: { loud: acid.loud, quiet: acid.quiet }, panel })));
-    // the LM-1 takes MIDI through its map (requested 2026-12-12): the demo phrase plays its first multisound in the rig
+    // the LM-1 takes MIDI through its map (requested 2026-12-12): the demo phrase plays Libre Studio's Tine keys (sound 1)
+    // in the rig, its release at 20 ms. Why: the phrase leaves 0.1 s between the damper's release and its next loop,
+    // where the default release (0.3 s) still sounds (quietest 40 ms 0.011 and 0.115 in two full runs, 2026-12-13)
     await W(`(async () => {
       const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
       const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
-      await __rig.editor.load({ schemaVersion: 1, id: 'keys', title: 'Keys', groups: [], nodes: [input, output, { ...W.node(el, 'patch/midi-input', { x: 0, y: 200 }), id: 'mi', data: { source: 'demo:phrase' } }, { ...W.node(el, 'producers/lm1', { x: 240, y: 0 }), id: 'lm' }], edges: [
+      await __rig.editor.load({ schemaVersion: 1, id: 'keys', title: 'Keys', groups: [], nodes: [input, output, { ...W.node(el, 'patch/midi-input', { x: 0, y: 200 }), id: 'mi', data: { source: 'demo:phrase' } }, { ...W.node(el, 'producers/lm1', { x: 240, y: 0 }), id: 'lm', data: { params: { sound: 1, release: 0.02 } } }], edges: [
         { id: 'm1', source: { node: 'mi', port: 'out' }, target: { node: 'lm', port: 'midi' } },
         { id: 'a1', source: { node: 'lm', port: 'out' }, target: { node: output.id, port: 'in' } }] }, 'Keys');
     })()`);

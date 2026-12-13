@@ -742,7 +742,7 @@ const [left, right] = await lm1.render({ sampleRate: 48000, frames: 48000, sampl
   events: lm1.spec.midi([0x90, 60, 100]).map((c) => ({ frame: 0, ...c })) });
 ```
 
-Its MIDI map writes a note as parameters, `key` and then `noteOn` with the velocity, or `noteOff`; a program change sets `sound`, CC 7 the level, CC 64 the damper, and CC 120 and 123 release every note. The envelope, filter, tuning and pan apply from the next note; level, bend and the damper at once. In a patch it is kind `producer`, and the docs site gives it ten multisounds cut from the package's Libre Studio pack (MIT, 2 MB in `docs/audio/lm1.dmw`, `scripts/lm1-collection.ts`).
+Its MIDI map writes a note as parameters, `key` and then `noteOn` with the velocity, or `noteOff`; a program change sets `sound`, CC 7 the level, CC 64 the damper, and CC 120 and 123 release every note. The envelope, filter, tuning and pan apply from the next note; level, bend and the damper at once. In a patch it is kind `producer`. The docs site gives it Libre Studio as the package publishes it for the web (MIT): `dist/libre.dmw.br`, 18.7 MB of Brotli for a 31.8 MB pack of 235 multisounds, and its entry in `dist/collections.json`, which gives that size and SHA-256. The site unpacks it with defuss-brotli and checks both before it plays, on first use of the LM-1.
 
 VERIFIED: tests/producers/lm1.test.ts plays A4 on Libre Studio's sine at 440 Hz from its frame, and refuses a capacity smaller than the collection; the shared module tests check its parameters against its Wasm. In Chromium, the packaged consumer's live run equals its offline render sample for sample, and the docs e2e plays its card and the demo phrase through it in the patch editor.
 

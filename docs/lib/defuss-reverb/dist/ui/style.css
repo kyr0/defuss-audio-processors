@@ -1,0 +1,2052 @@
+/* -- Knob component ---------------------------------------------- */
+/* A rotary control over a native range input: the dial (drawn by the */
+/* runtime) turns 270 degrees from 7:30 to 4:30. Every arc is a       */
+/* conic-gradient masked down to a ring - the value ring innermost,   */
+/* a ring per modulation source around it - and the positions come in */
+/* as custom properties (0 to 1) the runtime writes on the dial.      */
+
+@layer components {
+  .knob {
+    --knob-size: 3rem;
+    --knob-thickness: 0.25rem;
+    --knob-ring-thickness: 0.1875rem;
+    --knob-ring-gap: 0.125rem;
+    --knob-color: var(--primary);
+    --knob-track-color: var(--muted);
+    /* the room between the value ring and the face - the marks of the steps sit in it */
+    --knob-face-gap: calc(var(--knob-size) * 0.07);
+
+    position: relative;
+    display: inline-grid;
+    justify-items: center;
+    align-content: start;
+    gap: 0.25rem;
+    inline-size: max-content;
+    color: var(--foreground);
+    font-size: 0.75rem;
+    line-height: 1.2;
+    text-align: center;
+    -webkit-user-select: none;
+    user-select: none;
+
+    &[data-size="sm"] {
+      --knob-size: 2.25rem;
+      --knob-thickness: 0.1875rem;
+      --knob-ring-thickness: 0.125rem;
+      --knob-ring-gap: 0.09375rem;
+
+      font-size: 0.6875rem;
+    }
+
+    &[data-size="lg"] {
+      --knob-size: 4.5rem;
+      --knob-thickness: 0.3125rem;
+      --knob-ring-thickness: 0.25rem;
+      --knob-ring-gap: 0.125rem;
+
+      font-size: 0.8125rem;
+    }
+
+    &[data-color="chart-1"] {
+      --knob-color: var(--chart-1);
+    }
+
+    &[data-color="chart-2"] {
+      --knob-color: var(--chart-2);
+    }
+
+    &[data-color="chart-3"] {
+      --knob-color: var(--chart-3);
+    }
+
+    &[data-color="chart-4"] {
+      --knob-color: var(--chart-4);
+    }
+
+    &[data-color="chart-5"] {
+      --knob-color: var(--chart-5);
+    }
+
+    &[data-color="destructive"] {
+      --knob-color: var(--destructive);
+    }
+
+    /* the one being turned: above its neighbours, so its precision circles are not cut */
+    &[data-state-name="adjusting"] {
+      z-index: 2;
+    }
+
+    &:has(.knob-input:disabled) {
+      opacity: 0.5;
+
+      .knob-dial {
+        cursor: not-allowed;
+      }
+    }
+
+    &[data-ticks] {
+      --knob-face-gap: calc(var(--knob-size) * 0.15);
+    }
+  }
+
+  /* the input is the form control, the keyboard target and the slider assistive technology reads - drawn over by
+     the dial once the runtime runs; without scripting it is the plain range */
+  @media (scripting: enabled) {
+    .knob-input {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      margin: -1px;
+      padding: 0;
+      overflow: hidden;
+      border: 0;
+      white-space: nowrap;
+      clip-path: inset(50%);
+    }
+  }
+
+  .knob-label {
+    color: var(--muted-foreground);
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  /* the value never sizes the knob: contained, a longer text ("-60.0 dB" after "0.0 dB") spills out on both sides
+     and the dial stays where it is; a double click types the value in */
+  .knob-value {
+    display: flex;
+    justify-content: center;
+    justify-self: stretch;
+    contain: inline-size;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: text;
+  }
+
+  .knob:not(:has(.knob-input:disabled)) .knob-value:hover {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+
+  /* the editor: a Number Input (xs) laid over the readout - the knob keeps its size while it is open */
+  .knob-editor {
+    position: absolute;
+    left: 50%;
+    z-index: 3;
+    inline-size: 6.5rem;
+    translate: -50% -50%;
+  }
+
+  /* the dial: the knob's face, the value ring and the rings of the sources around it; geometry is physical - a knob
+     turns clockwise in any writing direction */
+  .knob-dial {
+    --knob-step: calc(var(--knob-ring-thickness) + var(--knob-ring-gap));
+    /* the ring slots: its rings, or as many as --knob-reserve keeps free - knobs in a row line up */
+    --knob-slots: max(var(--knob-rings, 0), var(--knob-reserve, 0));
+    --knob-dial-size: calc(var(--knob-size) + var(--knob-slots) * 2 * var(--knob-step));
+    --knob-radius: var(--knob-dial-size);
+
+    position: relative;
+    display: block;
+    inline-size: var(--knob-dial-size);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    direction: ltr;
+    cursor: ew-resize;
+    touch-action: none;
+
+    /* the precision of a drag: the radius (dashed) within which it turns at full speed, and the circle through the
+       pointer - the farther out, the finer */
+    &::before,
+    &::after {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      content: "";
+      opacity: 0;
+      pointer-events: none;
+      translate: -50% -50%;
+      transition: opacity 120ms ease;
+    }
+
+    &::before {
+      inline-size: calc(var(--knob-reach, 0px) * 2);
+      border: 1px solid color-mix(in oklab, var(--knob-color) 45%, transparent);
+    }
+
+    &::after {
+      inline-size: calc(var(--knob-radius) * 2);
+      border: 1px dashed color-mix(in oklab, var(--knob-color) 70%, transparent);
+    }
+  }
+
+  .knob[data-state-name="adjusting"] .knob-dial {
+    &::before,
+    &::after {
+      opacity: 1;
+    }
+  }
+
+  .knob:has(.knob-input:focus-visible) .knob-dial {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* the value ring: the track, the arc from the origin to the value, and - while sources move it - a mark at the
+     effective value */
+  .knob-track,
+  .knob-ring {
+    position: absolute;
+    border-radius: 50%;
+    -webkit-mask: radial-gradient(
+      farthest-side,
+      transparent calc(100% - var(--knob-w) - 0.5px),
+      #000 calc(100% - var(--knob-w))
+    );
+    mask: radial-gradient(
+      farthest-side,
+      transparent calc(100% - var(--knob-w) - 0.5px),
+      #000 calc(100% - var(--knob-w))
+    );
+  }
+
+  .knob-track {
+    --knob-w: var(--knob-thickness);
+
+    inset: calc(var(--knob-slots) * var(--knob-step));
+    background:
+      conic-gradient(
+        from -135deg,
+        transparent 0 calc(min(var(--knob-p, 0), var(--knob-o, 0)) * 270deg),
+        var(--knob-color) 0 calc(max(var(--knob-p, 0), var(--knob-o, 0)) * 270deg),
+        transparent 0
+      ),
+      conic-gradient(from -135deg, var(--knob-track-color) 0 270deg, transparent 0);
+
+    &::after {
+      position: absolute;
+      inset: 0;
+      display: none;
+      border-radius: 50%;
+      background: conic-gradient(
+        from -135deg,
+        transparent 0 calc(var(--knob-e, 0) * 270deg - 3deg),
+        var(--foreground) 0 calc(var(--knob-e, 0) * 270deg + 3deg),
+        transparent 0
+      );
+      content: "";
+    }
+  }
+
+  .knob-dial[data-modulated] .knob-track::after {
+    display: block;
+  }
+
+  /* a source's ring: its range around the value, and - while it runs - the arc to where it moves the value now */
+  .knob-ring {
+    /* the runtime writes each ring's own colour */
+    --knob-ring-color: var(--chart-1);
+    --knob-w: var(--knob-ring-thickness);
+
+    inset: calc((var(--knob-slots) - var(--knob-ring, 1)) * var(--knob-step));
+    background:
+      conic-gradient(
+        from -135deg,
+        transparent 0 calc(var(--knob-from, 0) * 270deg),
+        color-mix(in oklab, var(--knob-ring-color) 80%, transparent) 0 calc(var(--knob-to, 0) * 270deg),
+        transparent 0
+      ),
+      conic-gradient(from -135deg, color-mix(in oklab, var(--muted) 70%, transparent) 0 270deg, transparent 0);
+
+    &[data-live] {
+      background:
+        conic-gradient(
+          from -135deg,
+          transparent 0 calc(var(--knob-at-lo, 0) * 270deg),
+          var(--knob-ring-color) 0 calc(var(--knob-at-hi, 0) * 270deg),
+          transparent 0
+        ),
+        conic-gradient(
+          from -135deg,
+          transparent 0 calc(var(--knob-from, 0) * 270deg),
+          color-mix(in oklab, var(--knob-ring-color) 35%, transparent) 0 calc(var(--knob-to, 0) * 270deg),
+          transparent 0
+        ),
+        conic-gradient(from -135deg, color-mix(in oklab, var(--muted) 70%, transparent) 0 270deg, transparent 0);
+    }
+  }
+
+  /* the knob's face and its pointer, turned to the value */
+  .knob-face {
+    position: absolute;
+    inset: calc(var(--knob-slots) * var(--knob-step) + var(--knob-thickness) + var(--knob-face-gap));
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: linear-gradient(to bottom, color-mix(in oklab, var(--secondary) 80%, var(--card)), var(--card));
+    box-shadow: var(--shadow-sm);
+  }
+
+  .knob-pointer {
+    position: absolute;
+    inset: 0;
+    rotate: calc(var(--knob-p, 0) * 270deg - 135deg);
+
+    &::before {
+      position: absolute;
+      top: 10%;
+      left: calc(50% - 1px);
+      inline-size: 2px;
+      block-size: 32%;
+      border-radius: 1px;
+      background-color: var(--foreground);
+      content: "";
+    }
+  }
+
+  /* the marks of the steps (data-ticks), between the value ring and the face */
+  .knob-tick {
+    position: absolute;
+    inset: calc(var(--knob-slots) * var(--knob-step));
+    pointer-events: none;
+    rotate: calc(var(--knob-t, 0) * 270deg - 135deg);
+
+    &::before {
+      position: absolute;
+      top: calc(var(--knob-thickness) + 1px);
+      left: calc(50% - 0.5px);
+      inline-size: 1px;
+      block-size: calc(var(--knob-face-gap) - 2px);
+      background-color: var(--muted-foreground);
+      content: "";
+    }
+  }
+
+  /* flat: no face - the rings and the pointer only */
+  .knob[data-variant="flat"] .knob-face {
+    border-color: transparent;
+    background: none;
+    box-shadow: none;
+  }
+
+  .knob-rings-text {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .knob-dial::before,
+    .knob-dial::after {
+      transition: none;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    .knob {
+      --knob-track-color: var(--muted-foreground);
+    }
+
+    .knob-face {
+      border-color: var(--foreground);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .knob-dial {
+      --knob-color: Highlight;
+      --knob-track-color: GrayText;
+
+      forced-color-adjust: none;
+    }
+
+    .knob-face {
+      border-color: CanvasText;
+      background: Canvas;
+    }
+
+    .knob-pointer::before {
+      background: CanvasText;
+    }
+
+    .knob-tick::before {
+      background: GrayText;
+    }
+  }
+}
+
+/* -- Number Input component ------------------------------------- */
+
+@layer components {
+  .number-input {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--input);
+    border-radius: var(--radius-md);
+    background: var(--background);
+    box-shadow: var(--shadow-xs);
+    overflow: hidden;
+    /* explicit border-box: the size ladder below sets an explicit container
+       height and must land on it exactly (a div is content-box by default;
+       inputs get border-box from the UA). The unsized default keeps its
+       auto height (children drive it), so this changes nothing today. */
+    box-sizing: border-box;
+    /* explicit default box height (the size ladder below does the rest): an
+       auto-height box let the UA-padding children overshoot to 44px. The
+       unsized default IS the ladder's md step - field standard, see .input */
+    height: 2.25rem;
+
+    & input {
+      border: none;
+      outline: none;
+      background: transparent;
+      height: 100%;
+      /* 4rem basis, but GROWS when the container is widened (w-full demos,
+         grid cells): a fixed width left dead space after the + button.
+         width pins the intrinsic size too - Chrome otherwise derives a
+         number input's width from the digit count of max (no max: ~170px,
+         max="100": 34px), so the field width followed a validation attr. */
+      flex: 1 1 4rem;
+      width: 4rem;
+      min-width: 0;
+      text-align: center;
+      font-size: 0.875rem;
+      font-family: var(--font-sans);
+      color: var(--foreground);
+      -moz-appearance: textfield;
+
+      &::-webkit-inner-spin-button,
+      &::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+      }
+    }
+
+    & button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 2rem;
+      /* height:100% so the button can't overshoot the container's border-box
+         height (the ladder below already sets children to 100%) */
+      height: 100%;
+      border: none;
+      background: transparent;
+      color: var(--muted-foreground);
+      cursor: pointer;
+      font-size: 1rem;
+      font-family: var(--font-sans);
+      transition:
+        background 150ms,
+        color 150ms;
+      flex-shrink: 0;
+
+      &:hover {
+        background: var(--accent);
+        color: var(--accent-foreground);
+      }
+
+      &:first-child {
+        border-right: 1px solid var(--input);
+      }
+
+      &:last-child {
+        border-left: 1px solid var(--input);
+      }
+    }
+
+    /* -- Unit affix: <label class="number-input-unit" for="…"> -----
+       A unit (°C, %, kg, €, h) sits before or after the input. It is a
+       second <label> for the input: clicking it focuses the field and the
+       unit joins the accessible name ("Temperature °C"). The value aligns
+       TOWARD the unit so number + unit read as one ("19.0 °C", "€ 24.90"). */
+    & .number-input-unit {
+      display: flex;
+      align-items: center;
+      align-self: stretch;
+      flex-shrink: 0;
+      padding-inline: 0.25rem;
+      color: var(--muted-foreground);
+      font-size: 0.875rem;
+      font-family: var(--font-sans);
+      white-space: nowrap;
+      cursor: text;
+
+      /* edge of the box (no stepper on that side): field padding */
+      &:first-child {
+        padding-inline-start: 0.75rem;
+      }
+      &:last-child {
+        padding-inline-end: 0.75rem;
+      }
+    }
+
+    /* NOT user-select: none - the unit is part of the value when text is
+       selected, copied or exported ("72,5 kg", not a bare "72,5") */
+
+    &:has(input:not([type="hidden"]) + .number-input-unit) input {
+      text-align: end;
+    }
+    &:has(.number-input-unit + input:not([type="hidden"])) input {
+      text-align: start;
+    }
+
+    /* currency fields carry grouped amounts ("1.234.567,89") */
+    &[data-currency] input {
+      width: 8rem;
+    }
+
+    /* stepper-less field (currency, measurements): the input reaches the box
+       edge - give it the regular field padding there */
+    & input:first-child {
+      padding-inline-start: 0.75rem;
+    }
+    & input:last-child {
+      padding-inline-end: 0.75rem;
+    }
+
+    &:focus-within {
+      border-color: var(--ring);
+      box-shadow: 0 0 0 2px oklch(from var(--ring) l c h / 0.2);
+    }
+
+    /* -- Sizes -------------------------------------------------
+       Container height + input/button/font scale together, matching the
+       input/button ladders (md = 2.25rem; the unsized default stays at the
+       historical 2.5rem, exactly like .input does). Children switch to
+       height:100% so they can't fight the container. */
+    &[data-size="xs"] {
+      height: 1.75rem;
+      & input {
+        height: 100%;
+        width: 3rem;
+        font-size: 0.75rem;
+      }
+      & button {
+        height: 100%;
+        width: 1.5rem;
+        font-size: 0.875rem;
+      }
+      & .number-input-unit {
+        font-size: 0.75rem;
+      }
+    }
+    &[data-size="sm"] {
+      height: 2rem;
+      & input {
+        height: 100%;
+        width: 3.5rem;
+        font-size: 0.8125rem;
+      }
+      & button {
+        height: 100%;
+        width: 1.75rem;
+        font-size: 0.9375rem;
+      }
+      & .number-input-unit {
+        font-size: 0.8125rem;
+      }
+    }
+    &[data-size="md"] {
+      height: 2.25rem;
+      & input {
+        height: 100%;
+        font-size: 0.875rem;
+      }
+      & button {
+        height: 100%;
+      }
+    }
+    &[data-size="lg"] {
+      height: 2.75rem;
+      & input {
+        height: 100%;
+        width: 4.5rem;
+        font-size: 1rem;
+      }
+      & button {
+        height: 100%;
+        width: 2.25rem;
+        font-size: 1.125rem;
+      }
+      & .number-input-unit {
+        font-size: 1rem;
+      }
+    }
+    &[data-size="xl"] {
+      height: 3.25rem;
+      & input {
+        height: 100%;
+        width: 5rem;
+        font-size: 1.125rem;
+      }
+      & button {
+        height: 100%;
+        width: 2.5rem;
+        font-size: 1.25rem;
+      }
+      & .number-input-unit {
+        font-size: 1.125rem;
+      }
+    }
+  }
+}
+
+/* Accessibility: suppress motion for users who request it (REQUIRED for all
+   components - AGENTS.md "Accessibility CSS"). Near-zero duration instead of
+   `none` keeps transitionend/animationend (and discrete display flips)
+   firing so JS state machines that await them keep working. */
+@media (prefers-reduced-motion: reduce) {
+  @layer components {
+    .number-input,
+    .number-input *,
+    .number-input::before,
+    .number-input::after,
+    .number-input *::before,
+    .number-input *::after,
+    .number-input::backdrop {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+  }
+}
+
+/* -- Button component ------------------------------------------ */
+
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+    font-size: 0.875rem;
+    font-weight: 500;
+    font-family: var(--font-sans);
+    line-height: 1;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all 150ms ease;
+    outline: none;
+    flex-shrink: 0;
+    height: 2.25rem;
+    padding: 0 1rem;
+    background-color: var(--primary);
+    color: var(--primary-foreground);
+
+    & svg {
+      pointer-events: none;
+      flex-shrink: 0;
+
+      &:not([class*="size-"]) {
+        width: 1rem;
+        height: 1rem;
+      }
+    }
+
+    /* a loading .spinner inside a button takes the button's own text color —
+       spinner.css defaults it to --muted-foreground, invisible on a primary */
+    & .spinner {
+      color: inherit;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+
+    &:disabled,
+    &[aria-disabled="true"] {
+      pointer-events: none;
+      opacity: 0.5;
+    }
+
+    /* Loading state (aria-busy + a .spinner child): a disabled button must
+       freeze its spinner - "pending" is signaled by the dimming, a frozen
+       wheel is the accepted pattern; only an ENABLED busy button spins. */
+    &:disabled .spinner,
+    &[aria-disabled="true"] .spinner {
+      animation-play-state: paused;
+    }
+
+    /* -- Variants -------------------------------------------- */
+    &[data-variant="default"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+
+      &:hover {
+        opacity: 0.9;
+      }
+    }
+
+    &[data-variant="secondary"] {
+      background-color: var(--secondary);
+      color: var(--secondary-foreground);
+
+      /* --secondary is near-white in light themes, so an opacity fade would
+         wash the button further into the page background (invisible hover).
+         Mixing in the foreground color instead darkens light themes and
+         lightens dark ones - always moving away from the page surface. */
+      &:hover {
+        background-color: color-mix(in oklch, var(--secondary) 85%, var(--secondary-foreground));
+      }
+    }
+
+    &[data-variant="outline"] {
+      background-color: var(--background);
+      color: var(--foreground);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-xs);
+
+      &:hover {
+        background-color: var(--accent);
+        color: var(--accent-foreground);
+      }
+    }
+
+    &[data-variant="ghost"] {
+      background-color: transparent;
+      color: var(--foreground);
+      border-color: transparent;
+
+      &:hover {
+        background-color: var(--accent);
+        color: var(--accent-foreground);
+      }
+    }
+
+    &[data-variant="destructive"] {
+      background-color: var(--destructive);
+      color: var(--destructive-foreground);
+
+      &:hover {
+        opacity: 0.9;
+      }
+    }
+
+    &[data-variant="link"] {
+      background-color: transparent;
+      color: var(--primary);
+      height: auto;
+      padding: 0;
+      text-underline-offset: 4px;
+
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+
+    /* soft: a tint of the color, text in the color */
+    &[data-variant="soft"] {
+      background-color: color-mix(in oklch, var(--primary) 12%, transparent);
+      color: color-mix(in oklch, var(--primary) 80%, var(--foreground));
+
+      &:hover {
+        background-color: color-mix(in oklch, var(--primary) 20%, transparent);
+      }
+    }
+
+    /* dashed: a drop-zone / "add" look */
+    &[data-variant="dashed"] {
+      background-color: transparent;
+      color: var(--foreground);
+      border: 1px dashed color-mix(in oklch, var(--foreground) 35%, transparent);
+
+      &:hover {
+        background-color: var(--accent);
+        color: var(--accent-foreground);
+        border-style: solid;
+      }
+    }
+
+    /* -- Tones: any variant in another color -------------------
+       data-tone="success" / "warning" / "info" / "destructive" - or
+       data-tone="custom" with style="--btn-color: …; --btn-color-fg: …"
+       (the text on a solid fill, default white). Solid buttons fill with the
+       tone; outline / ghost / soft / dashed / link write in it, mixed toward
+       the foreground so a light tone (amber) stays readable. */
+    &[data-tone] {
+      --_tone: var(--btn-color, var(--primary));
+      --_tone-fg: var(--btn-color-fg, #fff);
+      --_tone-ink: color-mix(in oklch, var(--_tone) 78%, var(--foreground));
+    }
+    &[data-tone="success"] {
+      --_tone: oklch(0.6 0.15 150);
+    }
+    &[data-tone="warning"] {
+      --_tone: oklch(0.8 0.16 80);
+      --_tone-fg: oklch(0.28 0.06 60);
+    }
+    &[data-tone="info"] {
+      --_tone: oklch(0.6 0.16 250);
+    }
+    &[data-tone="destructive"] {
+      --_tone: var(--destructive);
+      --_tone-fg: var(--destructive-foreground, #fff);
+    }
+
+    &[data-tone]:is(:not([data-variant]), [data-variant="default"]) {
+      background-color: var(--_tone);
+      color: var(--_tone-fg);
+
+      &:hover {
+        opacity: 0.9;
+      }
+    }
+    &[data-tone][data-variant="outline"] {
+      background-color: transparent;
+      color: var(--_tone-ink);
+      border-color: var(--_tone);
+
+      &:hover {
+        background-color: color-mix(in oklch, var(--_tone) 12%, transparent);
+        color: var(--_tone-ink);
+      }
+    }
+    &[data-tone]:is([data-variant="ghost"], [data-variant="dashed"]) {
+      color: var(--_tone-ink);
+
+      &:hover {
+        background-color: color-mix(in oklch, var(--_tone) 14%, transparent);
+        color: var(--_tone-ink);
+      }
+    }
+    &[data-tone][data-variant="dashed"] {
+      border-color: var(--_tone);
+    }
+    &[data-tone][data-variant="soft"] {
+      background-color: color-mix(in oklch, var(--_tone) 16%, transparent);
+      color: var(--_tone-ink);
+
+      &:hover {
+        background-color: color-mix(in oklch, var(--_tone) 26%, transparent);
+      }
+    }
+    &[data-tone][data-variant="link"] {
+      color: var(--_tone-ink);
+    }
+
+    /* -- RTL: arrows and other directional icons mirror ----------
+       mark them data-rtl-flip; symmetric icons stay as they are */
+    &:dir(rtl) [data-rtl-flip] {
+      scale: -1 1;
+    }
+
+    /* -- Sizes ----------------------------------------------- */
+    &[data-size="xs"] {
+      height: 1.75rem;
+      padding: 0 0.5rem;
+      font-size: 0.75rem;
+      border-radius: var(--radius-sm);
+    }
+    &[data-size="sm"] {
+      height: 2rem;
+      padding: 0 0.75rem;
+      font-size: 0.8125rem;
+    }
+    &[data-size="md"] {
+      height: 2.25rem;
+      padding: 0 1rem;
+      font-size: 0.875rem;
+    }
+    &[data-size="lg"] {
+      height: 2.75rem;
+      padding: 0 2rem;
+      font-size: 1rem;
+    }
+    &[data-size="xl"] {
+      height: 3.25rem;
+      padding: 0 2.5rem;
+      font-size: 1.125rem;
+    }
+    &[data-size="icon"] {
+      height: 2.25rem;
+      width: 2.25rem;
+      padding: 0;
+    }
+    &[data-size="icon-xs"] {
+      height: 1.75rem;
+      width: 1.75rem;
+      padding: 0;
+      border-radius: var(--radius-sm);
+    }
+    &[data-size="icon-sm"] {
+      height: 2rem;
+      width: 2rem;
+      padding: 0;
+    }
+    &[data-size="icon-lg"] {
+      height: 2.75rem;
+      width: 2.75rem;
+      padding: 0;
+    }
+    &[data-size="icon-xl"] {
+      height: 3.25rem;
+      width: 3.25rem;
+      padding: 0;
+    }
+  }
+
+  /* -- Accessibility ------------------------------------------ */
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn {
+      transition: none;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    .btn {
+      border: 2px solid transparent;
+
+      &[data-variant="default"],
+      &[data-variant="secondary"],
+      &[data-variant="destructive"] {
+        border-color: currentColor;
+      }
+
+      &[data-variant="outline"],
+      &[data-variant="ghost"] {
+        border-color: var(--foreground);
+      }
+    }
+  }
+
+  @media (forced-colors: active) {
+    .btn {
+      border: 1px solid ButtonText;
+
+      &:disabled,
+      &[aria-disabled="true"] {
+        border-color: GrayText;
+        color: GrayText;
+      }
+    }
+  }
+}
+
+/* -- Switch component ------------------------------------------- */
+
+@layer components {
+  .switch {
+    appearance: none;
+    margin: 0; /* kill the UA's ~4px input margin - breaks flex/grid rhythm */
+    width: 2.25rem;
+    height: 1.25rem;
+    border-radius: 9999px;
+    background: var(--input);
+    cursor: pointer;
+    position: relative;
+    flex-shrink: 0;
+    transition: background-color 150ms;
+    border: none;
+    outline: none;
+
+    /* Thumb */
+    &::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: calc(1.25rem - 4px);
+      height: calc(1.25rem - 4px);
+      border-radius: 50%;
+      background: var(--background);
+      transition: transform 150ms;
+      box-shadow: 0 1px 2px oklch(0 0 0 / 0.15);
+    }
+
+    &:checked {
+      background: var(--primary);
+
+      &::after {
+        transform: translateX(1rem);
+      }
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+
+    /* Disabled = legible but inert: never an opacity fade (0.5 on a light
+       --border edge left a ghost you had to look for). The shape keeps its
+       full-strength edge, the surface turns muted, a chosen state keeps a
+       softened primary fill, and the label goes muted with the no-entry
+       cursor - "a choice that exists but is unavailable right now". */
+    &:disabled {
+      cursor: not-allowed;
+      /* the off track keeps its full --input shade; an edge ring holds the
+         outline even where --input sits close to the page */
+      box-shadow: inset 0 0 0 1px var(--border);
+
+      &::after {
+        background: var(--muted);
+        box-shadow: 0 0 0 1px var(--border);
+      }
+
+      &:checked {
+        background: color-mix(in oklch, var(--primary) 45%, var(--background));
+        box-shadow: none;
+
+        &::after {
+          background: var(--background);
+          box-shadow: none;
+        }
+      }
+    }
+
+    &[aria-invalid="true"] {
+      background: var(--destructive);
+
+      &:checked {
+        background: var(--destructive);
+      }
+    }
+
+    /* -- Sizes ----------------------------------------------- */
+    &[data-size="xs"] {
+      width: 1.5rem;
+      height: 0.875rem;
+
+      &::after {
+        width: calc(0.875rem - 4px);
+        height: calc(0.875rem - 4px);
+      }
+
+      &:checked::after {
+        transform: translateX(0.625rem);
+      }
+    }
+
+    &[data-size="sm"] {
+      width: 1.75rem;
+      height: 1rem;
+
+      &::after {
+        width: calc(1rem - 4px);
+        height: calc(1rem - 4px);
+      }
+
+      &:checked::after {
+        transform: translateX(0.75rem);
+      }
+    }
+
+    &[data-size="md"] {
+      /* same as the default - explicit member of the scale */
+    }
+
+    &[data-size="lg"] {
+      width: 2.75rem;
+      height: 1.5rem;
+
+      &::after {
+        width: calc(1.5rem - 4px);
+        height: calc(1.5rem - 4px);
+      }
+
+      &:checked::after {
+        transform: translateX(1.25rem);
+      }
+    }
+
+    &[data-size="xl"] {
+      width: 3.25rem;
+      height: 1.75rem;
+
+      &::after {
+        width: calc(1.75rem - 4px);
+        height: calc(1.75rem - 4px);
+      }
+
+      &:checked::after {
+        transform: translateX(1.5rem);
+      }
+    }
+  }
+
+  /* -- Switch item layout ----------------------------------- */
+  .switch-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    & > label {
+      font-size: 0.875rem;
+      cursor: pointer;
+    }
+  }
+
+  /* With-description layout: label + description stack beside the switch.
+     The switch spans both rows, so grid auto-placement (definite-row items
+     first) pins it to column 1 - the track template must therefore lead with
+     the auto (switch) track. `1fr auto` here once placed the text in the far
+     right track (reported: "description renders on the far right"). */
+  .switch-item-block {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0 0.75rem;
+    align-items: center;
+
+    & > .switch {
+      grid-row: 1 / 3;
+    }
+
+    & > label {
+      font-size: 0.875rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    & > .switch-description {
+      font-size: 0.8125rem;
+      color: var(--muted-foreground);
+      line-height: 1.5;
+    }
+  }
+
+  /* Gap hit area: inside an item layout the control's click target spans
+     the gap to its label (a transparent ::before, part of the input's own
+     hit box), so clicking the whitespace between control and text toggles
+     too - the label's `for` covers the text itself. Inline-end only: the
+     label always sits after the control (block layouts place it in the
+     second grid column). */
+  :is(.switch-item) > .switch::before {
+    content: "";
+    position: absolute;
+    inset-block: -0.25rem;
+    inset-inline: -0.25rem calc(-1 * 0.5rem);
+  }
+
+  :is(.switch-item-block) > .switch::before {
+    content: "";
+    position: absolute;
+    inset-block: -0.25rem;
+    inset-inline: -0.25rem calc(-1 * 0.75rem);
+  }
+
+  /* Label disabled styling via :has() */
+  .switch-item:has(.switch:disabled),
+  .switch-item-block:has(.switch:disabled) {
+    cursor: not-allowed;
+
+    /* the words say "unavailable" too - no hand pointer over a label whose
+       click cannot flip the switch */
+    & > label {
+      color: var(--muted-foreground);
+      cursor: not-allowed;
+    }
+  }
+
+  /* -- Accessibility ---------------------------------------- */
+  @media (prefers-reduced-motion: reduce) {
+    .switch,
+    .switch::after {
+      transition: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .switch {
+      background: ButtonFace;
+      border: 1px solid ButtonText;
+
+      &::after {
+        background: ButtonText;
+        box-shadow: none;
+      }
+
+      &:checked {
+        background: Highlight;
+        border-color: Highlight;
+
+        &::after {
+          background: HighlightText;
+        }
+      }
+
+      &:disabled {
+        border-color: GrayText;
+
+        &::after {
+          background: GrayText;
+        }
+      }
+    }
+  }
+}
+
+.dr-editor {
+  color-scheme: dark;
+}
+.dr-editor {
+  --bg: #0b1118;
+  --panel: #0d151e;
+  --edge: #283643;
+  --text: #e5efef;
+  --soft: #a0b0c1;
+  --aqua: #24dfce;
+  --gold: #ffbf70;
+  --primary: var(--aqua);
+  --muted: #27343e;
+  --muted-foreground: #9bafbf;
+  --background: var(--bg);
+  --foreground: var(--text);
+  --border: var(--edge);
+  --ring: #38decf;
+  --input: #34434f;
+  --radius: 0.45rem;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  margin: auto;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid #2e3b47;
+  border-radius: 20px;
+  background: linear-gradient(145deg, #17232d -18%, #0b1118 38%, #0a1119);
+  color: var(--text);
+  box-shadow: 0 28px 95px #0007;
+  font:
+    14px/1.35 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.dr-editor *,
+.dr-editor *:before,
+.dr-editor *:after {
+  box-sizing: border-box;
+}
+.dr-editor button,
+.dr-editor input,
+.dr-editor select {
+  font: inherit;
+  color: inherit;
+}
+.dr-editor button,
+.dr-editor select {
+  cursor: pointer;
+}
+.dr-editor button:focus-visible,
+.dr-editor select:focus-visible,
+.dr-editor input:focus-visible,
+.dr-pad:focus-visible {
+  outline: 2px solid #a2f9ed;
+  outline-offset: 3px;
+}
+.dr-editor button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.dr-editor select {
+  background: #121e28;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: #d7e5ea;
+}
+.dr-editor option {
+  background: #13202c;
+  color: #e5eff0;
+}
+.dr-header,
+.dr-rack,
+.dr-deck,
+.dr-transport {
+  padding-inline: clamp(12px, 1.55vw, 26px);
+}
+.dr-header {
+  height: 76px;
+  display: grid;
+  /* Centred preset zone while both sides fit; a wider left side pushes it right instead of overlapping. */
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  border-bottom: 1px solid #27333f;
+  background: linear-gradient(115deg, #161f2a88, #0c131c);
+}
+.dr-brand,
+.dr-lead,
+.dr-preset-zone,
+.dr-preset,
+.dr-actions,
+.dr-tail,
+.dr-settings,
+.dr-preset-name,
+.dr-panel-title > div,
+.dr-audition,
+.dr-record,
+.dr-map-foot > span,
+.dr-scope-head strong {
+  display: flex;
+  align-items: center;
+}
+.dr-brand {
+  gap: 10px;
+}
+.dr-brand h1 {
+  white-space: nowrap;
+  font-size: clamp(23px, 2.1vw, 34px);
+  font-weight: 550;
+  letter-spacing: -1.6px;
+  margin: 0;
+  color: #d9e3ea;
+}
+.dr-brand h1 span {
+  color: var(--aqua);
+  font-weight: 500;
+}
+.dr-preset-zone {
+  gap: 8px;
+}
+.dr-preset {
+  border: 1px solid #344452;
+  border-radius: 9px;
+  overflow: hidden;
+  background: linear-gradient(#1a2530, #101923);
+  box-shadow: 0 2px 6px #0004;
+}
+.dr-preset-name {
+  gap: 9px;
+  color: #91aaa9;
+}
+.dr-preset-name select {
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  padding: 9px 5px;
+  color: #e5eff2;
+  min-width: 170px;
+}
+.dr-lead {
+  gap: clamp(8px, 1.3vw, 20px);
+  min-width: 0;
+}
+.dr-actions,
+.dr-tail {
+  gap: 4px;
+}
+.dr-settings {
+  justify-self: end;
+}
+.dr-power {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 4px;
+  color: var(--soft);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+/* Fixed width, so the header does not shift between On and Off. */
+.dr-power span {
+  width: 2.2em;
+}
+.dr-match span {
+  width: auto;
+  white-space: nowrap;
+}
+.dr-settings {
+  gap: 4px;
+}
+.dr-power:has(:checked) span {
+  color: var(--aqua);
+}
+.dr-sep {
+  height: 18px;
+  border-left: 1px solid var(--edge);
+  margin: 0 5px;
+}
+.dr-editor .dr-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 32px;
+  height: 31px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #a6bac9;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: none;
+}
+.dr-editor .dr-button:hover {
+  background: #ffffff0b;
+  color: #eff;
+}
+.dr-editor .dr-button[aria-pressed='true'] {
+  color: var(--aqua);
+  background: #14312f;
+  border-color: #24665e;
+}
+.dr-rack {
+  display: grid;
+  grid-template-columns: minmax(155px, 1fr) minmax(410px, 2.28fr) minmax(155px, 1fr);
+  align-items: center;
+  gap: clamp(12px, 1.3vw, 24px);
+  padding-block: 21px;
+}
+.dr-scope {
+  height: 121px;
+  min-width: 0;
+  position: relative;
+  border: 1px solid #26424a;
+  border-radius: 9px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #0b171d, #091116 70%);
+}
+.dr-scope-head,
+.dr-scope-axis {
+  position: absolute;
+  z-index: 1;
+  left: 11px;
+  right: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.dr-scope-head {
+  top: 8px;
+  font-size: 9px;
+  letter-spacing: 1.6px;
+  color: #8aa3ad;
+}
+.dr-scope-head strong {
+  font-weight: 650;
+  font-size: 10px;
+  color: #c5d6dd;
+  text-transform: uppercase;
+  gap: 6px;
+}
+.dr-scope-head i,
+.dr-status:before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #5baba6;
+}
+.dr-out .dr-scope-head i {
+  background: var(--aqua);
+}
+.dr-scope-axis {
+  bottom: 4px;
+  left: 13%;
+  font:
+    9px ui-monospace,
+    monospace;
+  color: #718a99;
+  letter-spacing: 0.1px;
+}
+.dr-scope canvas,
+.dr-chart canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.dr-macros {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  align-items: center;
+  justify-items: center;
+  gap: 2px;
+}
+.dr-macro {
+  position: relative;
+}
+.dr-editor .knob {
+  --knob-size: clamp(33px, 3.8vw, 64px);
+  --knob-thickness: 3.5px;
+  --knob-color: var(--aqua);
+  --knob-track-color: #2b3841;
+  --knob-face-color: #17242d;
+  --knob-pointer-color: #d6ecee;
+  gap: 5px;
+}
+.dr-editor .knob-dial {
+  filter: drop-shadow(0 3px 4px #0005);
+}
+.dr-editor .knob-face {
+  background: radial-gradient(at 35% 20%, #2b3740, #121b23 65%, #0b141a);
+  border: 1px solid #283742;
+}
+.dr-editor .knob-pointer::before {
+  background: #e2f0ef;
+  top: 3%;
+  height: 34%;
+}
+.dr-editor .knob-value {
+  font-size: clamp(10px, 1.12vw, 16px);
+  font-weight: 550;
+  letter-spacing: -0.3px;
+  grid-row: 2;
+}
+.dr-editor .knob-label {
+  grid-row: 3;
+  color: #92a4b5;
+  font-size: 11px;
+  font-weight: 450;
+}
+.dr-wet .knob {
+  --knob-color: var(--gold);
+}
+.dr-wet:before {
+  position: absolute;
+  content: '';
+  height: 54%;
+  left: -6px;
+  top: 8%;
+  border-left: 1px solid #31404b;
+}
+.dr-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1.52fr) minmax(0, 1fr);
+  gap: 13px;
+  padding-bottom: 15px;
+}
+.dr-panel {
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  overflow: hidden;
+  min-width: 0;
+  background: linear-gradient(160deg, #101923, #0a1118);
+}
+.dr-panel-title {
+  height: 54px;
+  padding: 0 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #24313d;
+  background: linear-gradient(115deg, #17232c8c, #141c251a);
+}
+.dr-panel-title > div {
+  gap: 8px;
+}
+.dr-panel-title > div > svg {
+  color: #71bebc;
+}
+.dr-editor h2 {
+  margin: 0;
+  font-weight: 560;
+  font-size: 16px;
+  letter-spacing: -0.45px;
+}
+.dr-switch {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid #2b3c48;
+  border-radius: 7px;
+  background: #0d151d;
+}
+.dr-panel-title .dr-switch {
+  gap: 0;
+}
+.dr-switch .dr-button {
+  height: 23px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.dr-chart-keys {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 15px 3px;
+  color: #8195a8;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+}
+.dr-chart-keys label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dr-editor .dr-chart-keys select {
+  font-size: 10px;
+  padding: 2px 4px;
+  border: 0;
+  background: #16212a;
+  color: #aec4d0;
+}
+.aqua {
+  color: var(--aqua);
+}
+.dr-chart {
+  height: clamp(243px, min(30vw, 45vh), 454px);
+  position: relative;
+  touch-action: none;
+}
+.dr-handles {
+  position: absolute;
+  inset: 12px 38px 29px 44px;
+  pointer-events: none;
+}
+.dr-handle,
+.dr-map-dot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: auto;
+}
+.dr-editor .dr-handle {
+  height: 14px;
+  width: 14px;
+  padding: 0;
+  background: #3de1d6;
+  border: 2px solid #0b151a;
+  box-shadow:
+    0 0 0 1px #60f6e8aa,
+    0 0 13px #2ce3c73c;
+  cursor: grab;
+  touch-action: none;
+}
+.dr-handle span {
+  display: none;
+}
+.dr-handle:hover,
+.dr-handle:focus {
+  z-index: 2;
+}
+[data-layer='tone'] .dr-handle {
+  background: #ffbf70;
+  box-shadow: 0 0 0 1px #ffc686aa;
+}
+.dr-map-foot {
+  height: 45px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid #263441;
+  font-size: 11px;
+  color: #91a4b6;
+}
+/* The mode select sits at the right of the Space explorer header. */
+.dr-space .dr-panel-title {
+  gap: 8px;
+}
+.dr-space .dr-panel-title h2 {
+  white-space: nowrap;
+}
+.dr-editor .dr-mode {
+  font-size: 12px;
+  font-weight: 560;
+  padding: 4px 8px;
+  background: #0d151d;
+  border-color: #2b3c48;
+}
+.dr-xy b {
+  min-width: 2ch;
+  padding: 1px 3px;
+  border-radius: 3px;
+  font:
+    600 11px ui-monospace,
+    monospace;
+  color: #d8eef0;
+  cursor: text;
+}
+.dr-xy b:hover {
+  background: #ffffff10;
+}
+.dr-xy b:focus-visible {
+  outline: 2px solid #a2f9ed;
+  outline-offset: 1px;
+}
+.dr-editor .dr-xy-edit input {
+  width: 52px;
+  height: 22px;
+  padding: 0 4px;
+  font:
+    600 11px ui-monospace,
+    monospace;
+}
+.dr-figures > .dr-tail {
+  justify-content: flex-end;
+  padding: 0 0 8px;
+}
+[data-layer='pre'] .dr-handle {
+  background: #a788e5;
+  box-shadow: 0 0 0 1px #b9a0eeaa;
+}
+.dr-space {
+  display: flex;
+  flex-direction: column;
+}
+.dr-pad {
+  touch-action: none;
+  position: relative;
+  flex: 1;
+  min-height: 180px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 0% 0%, #124450aa, transparent 58%),
+    radial-gradient(ellipse at 100% 0%, #3f2a55a0, transparent 56%),
+    radial-gradient(ellipse at 0% 100%, #263659ad, transparent 53%),
+    radial-gradient(ellipse at 100% 100%, #114d45b0, transparent 55%), #0b151c;
+  cursor: crosshair;
+}
+.dr-pad:after {
+  content: '';
+  inset: 0;
+  position: absolute;
+  pointer-events: none;
+  background-image: radial-gradient(#9fb9c51a 0.75px, transparent 1px);
+  background-size: 13px 13px;
+}
+.dr-contours {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  opacity: 0.31;
+}
+.dr-corner {
+  position: absolute;
+  font-size: clamp(14px, 1.4vw, 22px);
+  font-weight: 450;
+  letter-spacing: -0.55px;
+  color: #b1ccce;
+}
+.dr-corner.nw {
+  top: 13px;
+  left: 18px;
+}
+.dr-corner.ne {
+  top: 13px;
+  right: 18px;
+  color: #c7b9d8;
+}
+.dr-corner.sw {
+  bottom: 13px;
+  left: 18px;
+  color: #bec6df;
+}
+.dr-corner.se {
+  bottom: 13px;
+  right: 18px;
+}
+.dr-editor .dr-map-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  background: #c0cfd2;
+  border: 1px solid #f4ffff88;
+  box-shadow: 0 0 0 4px #d5faff08;
+  z-index: 1;
+}
+.dr-cursor {
+  pointer-events: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #35e5dbaa;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 22px #18d5c53b;
+  z-index: 2;
+}
+.dr-cursor i {
+  width: 11px;
+  height: 11px;
+  background: var(--aqua);
+  border-radius: 50%;
+  box-shadow: 0 0 10px #24dfce88;
+}
+.dr-cursor b {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  padding: 3px 8px;
+  width: max-content;
+  max-width: 175px;
+  border: 1px solid #367575;
+  border-radius: 4px;
+  background: #0c2026e0;
+  font-size: 11px;
+  font-weight: 500;
+  color: #d8f6f1;
+}
+.dr-map-foot > span {
+  gap: 6px;
+}
+.swatch {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dr-transport {
+  border-top: 1px solid var(--edge);
+  background: #101820;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+}
+.dr-audition,
+.dr-record {
+  gap: 4px;
+}
+.dr-editor .dr-play {
+  background: #254440;
+  color: #a7f3e5;
+  border-color: #345d56;
+}
+.dr-audition select {
+  font-size: 11px;
+}
+.dr-status {
+  font:
+    10px ui-monospace,
+    monospace;
+  color: #96aab8;
+  letter-spacing: 0.1px;
+  text-align: center;
+}
+.dr-status:before {
+  content: '';
+  margin: 0 7px 1px 0;
+}
+.dr-record .dr-button:last-child {
+  border-left-color: #30414d;
+}
+.dr-editor .mic-monitor {
+  display: none;
+}
+.dr-editor[data-mic='true'] .mic-monitor {
+  display: inline-flex;
+}
+.dr-drawer[hidden] {
+  display: none !important;
+}
+.dr-drawer {
+  position: absolute;
+  right: 12px;
+  top: 63px;
+  bottom: 12px;
+  z-index: 10;
+  width: min(345px, 95%);
+  border: 1px solid #485d6b;
+  border-radius: 10px;
+  box-shadow: 0 10px 60px #000a;
+  background: #111b24;
+  display: flex;
+  flex-direction: column;
+}
+.dr-drawer header {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dr-fields {
+  overflow: auto;
+  padding: 0 15px 14px;
+}
+.dr-fields label {
+  padding: 6px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid #283640;
+  font-size: 12px;
+}
+.dr-fields input {
+  width: 86px;
+  background: #0b131b;
+  border: 1px solid #32434e;
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+.dr-fields label > span {
+  font-size: 10px;
+  color: #afc6cb;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 103px;
+}
+@media (min-width: 1450px) {
+  .dr-rack {
+    padding-block: 27px;
+  }
+  .dr-scope {
+    height: 144px;
+  }
+  .dr-header {
+    height: 85px;
+  }
+  .dr-panel-title {
+    height: 60px;
+  }
+}
+@media (max-width: 1200px) {
+  .dr-tail .dr-button span {
+    display: none;
+  }
+}
+/* Below 1000 px the switch alone shows Gain compensation; its title and aria-label name it. */
+@media (max-width: 1000px) {
+  .dr-match span,
+  .dr-settings .dr-sep {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .dr-rack {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .dr-macros {
+    grid-row: 2;
+    grid-column: 1/-1;
+    width: 90%;
+    justify-self: center;
+  }
+  .dr-out {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .dr-scope {
+    height: 93px;
+  }
+  .dr-editor .knob {
+    --knob-size: 41px;
+  }
+  .dr-header {
+    height: 62px;
+  }
+  .dr-deck {
+    grid-template-columns: 1.35fr 1fr;
+  }
+  .dr-panel-title {
+    padding: 0 10px;
+  }
+  .dr-panel-title h2 {
+    font-size: 14px;
+  }
+}
+@media (max-width: 700px) {
+  .dr-editor {
+    border-radius: 13px;
+  }
+  .dr-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'lead settings' 'zone zone';
+    height: auto;
+    gap: 10px;
+    padding-block: 12px;
+  }
+  .dr-lead {
+    grid-area: lead;
+    gap: 8px;
+  }
+  .dr-settings {
+    grid-area: settings;
+  }
+  .dr-header .dr-actions .dr-button {
+    min-width: 28px;
+    padding: 0 6px;
+  }
+  /* The switch alone shows the state on narrow screens; its label and the separators would push A/B off the row. */
+  .dr-power span,
+  .dr-actions .dr-sep {
+    display: none;
+  }
+  .dr-brand h1 {
+    font-size: 20px;
+  }
+  .dr-brand svg {
+    width: 30px;
+  }
+  .dr-preset-zone {
+    grid-area: zone;
+    justify-content: center;
+  }
+  .dr-preset {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .dr-preset-name select {
+    min-width: 145px;
+  }
+  .dr-rack {
+    padding-block: 12px;
+  }
+  .dr-macros {
+    width: 100%;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 13px;
+  }
+  .dr-scope {
+    height: 85px;
+  }
+  .dr-deck {
+    grid-template-columns: 1fr;
+  }
+  .dr-chart {
+    height: 245px;
+  }
+  .dr-pad {
+    min-height: 255px;
+  }
+  .dr-transport {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-block: 8px;
+    gap: 4px 12px;
+  }
+  .dr-status {
+    order: 3;
+    width: 100%;
+    margin-top: 5px;
+  }
+  .dr-wet:before {
+    display: none;
+  }
+}
+/* Small phones (360 px): a smaller brand keeps the switch, undo, redo and A/B clear of the settings button. */
+@media (max-width: 420px) {
+  .dr-brand h1 {
+    font-size: 17px;
+  }
+  .dr-brand svg {
+    width: 24px;
+  }
+  .dr-lead,
+  .dr-actions {
+    gap: 3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dr-editor * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}

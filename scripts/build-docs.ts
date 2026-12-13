@@ -7,7 +7,7 @@
 //
 // VERIFIED: two builds on one machine write identical bytes; make e2e rebuilds into tmp/ and fails when docs/ differs.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { PatchEditorView } from '../src/ui/patch/patch.tsx';
 import { catalog, GROUPS, renderBrowser, rigModules } from '../site/catalog.ts';
 import { html as ssr } from '../site/ssr.ts';
@@ -15,7 +15,6 @@ import { icon, MODULE_ICONS, SECTION_ICONS } from '../site/icons.ts';
 import { searchDocuments } from '../site/search-docs.ts';
 import { highlighter } from '../site/highlight.ts';
 import { recordings, wav16 } from './docs-audio.ts';
-import { lm1Collection } from './lm1-collection.ts';
 
 const root = resolve(import.meta.dir, '..');
 const args = process.argv.slice(2);
@@ -129,7 +128,8 @@ for (const name of new Set([...SHADCN_CSS.map((n) => file(n, 'css')), ...SHADCN_
 cpSync(join(shadcn, 'NOTICE.txt'), join(out, 'vendor/shadcn/NOTICE.txt'));
 // The licenses of what the page ships: shadcn (with its NOTICE above), the router, defuss-dson and lucide in app.js (and
 // defuss-dson in vendor/), the fonts, and
-// the search worker's packages (search-worker.js; ONNX Runtime Web's WASM it loads from jsDelivr).
+// the search worker's packages (search-worker.js; ONNX Runtime Web's WASM it loads from jsDelivr; defuss-brotli also
+// decodes the LM-1's collection).
 for (const name of ['defuss-shadcn', 'defuss-dom-router', 'defuss-dson', 'lucide', ...FONTS.map((f) => `@fontsource-variable/${f}`), ...SEARCH_PACKAGES, ...DEPENDENCIES, 'ringbuf.js']) {
   mkdirSync(join(out, 'vendor/licenses'), { recursive: true });
   // onnxruntime-web's package carries no license file: site/licenses/ holds its MIT text from microsoft/onnxruntime
@@ -141,6 +141,8 @@ for (const name of ['defuss-shadcn', 'defuss-dom-router', 'defuss-dson', 'lucide
 for (const dep of DEPENDENCIES) for (const n of ['NOTICE.md', 'THIRD_PARTY.md', 'THIRD_PARTY.txt']) {
   if (existsSync(join(root, 'node_modules', dep, n))) cpSync(join(root, 'node_modules', dep, n), join(out, 'vendor/licenses', `${dep}-${n}`));
 }
+// and defuss-brotli's, for the Rust crates in its decoder's Wasm
+cpSync(join(root, 'node_modules/defuss-brotli/THIRD_PARTY_NOTICES.txt'), join(out, 'vendor/licenses/defuss-brotli-THIRD_PARTY_NOTICES.txt'));
 cpSync(join(root, 'THIRD_PARTY.txt'), join(out, 'THIRD_PARTY.txt'));
 cpSync(join(root, 'LICENSE'), join(out, 'LICENSE.txt'));
 
@@ -240,7 +242,19 @@ writeFileSync(join(out, '.nojekyll'), '');
 // The input recordings.
 mkdirSync(join(out, 'audio'), { recursive: true });
 for (const [name, channels] of Object.entries(await recordings())) writeFileSync(join(out, 'audio', `${name}.wav`), wav16(channels, name.length));
-// the LM-1's collection: ten multisounds of the installed Libre Studio pack (scripts/lm1-collection.ts)
-writeFileSync(join(out, 'audio/lm1.dmw'), lm1Collection(Uint8Array.from(readFileSync(join(root, 'node_modules/defuss-music-workstation/assets/libre.dmw'))).buffer));
+// The LM-1's collections as the installed defuss-music-workstation publishes them for the web: its list
+// (dist/collections.json: each pack's label, Brotli-packed size, and its unpacked size and SHA-256, which site/audio.ts
+// checks) and each listed file (Libre Studio's dist/libre.dmw.br), copied to audio/lm1/ with the URL pointing beside it.
+// Why the published file rather than assets/libre.dmw: it holds the same 235 multisounds in 18.7 MB where the unpacked
+// pack takes 40 MB of the repository's docs/.
+const published = join(root, 'node_modules/defuss-music-workstation/dist');
+mkdirSync(join(out, 'audio/lm1'), { recursive: true });
+const collections = (JSON.parse(readFileSync(join(published, 'collections.json'), 'utf8')) as { url: string; compressed: number }[]).map((c) => {
+  const file = basename(c.url);
+  if (statSync(join(published, file)).size !== c.compressed) throw new Error(`defuss-music-workstation dist/${file}: not the ${c.compressed} bytes its list gives`);
+  cpSync(join(published, file), join(out, 'audio/lm1', file));
+  return { ...c, url: file };
+});
+writeFileSync(join(out, 'audio/lm1/collections.json'), `${JSON.stringify(collections, null, 2)}\n`);
 
 log('docs built', { out: relative(root, out) || '.', cards: cards.length, lib: libFiles, shadcn: shadcnVersion });

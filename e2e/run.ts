@@ -6,7 +6,8 @@
 // notes, the guitar take's chord and key and a click track's tempo in the page. Results go to output/.
 // VERIFIED: passes with Chromium 151 (Playwright 1.62.0) on 2026-12-04.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { extname, join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
+import { brotliDecompressSync } from 'node:zlib';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dir, '..');
@@ -42,8 +43,11 @@ const devs = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDep
 run(['bun', 'add', ...INSTRUMENT_PACKAGES.map((n) => (devs[n]!.startsWith('file:') ? devs[n]!.slice(5) : `${n}@${devs[n]}`))], consumer);
 cpSync(join(root, 'e2e/consumer'), consumer, { recursive: true });
 for (const file of ['tap-example.wav', 'tap-example-profile.json', 'c-major.wav']) cpSync(join(root, 'input', file), join(consumer, file));
-// the LM-1's collection, the docs site's ten multisounds of Libre Studio (scripts/lm1-collection.ts)
-cpSync(join(root, 'docs/audio/lm1.dmw'), join(consumer, 'lm1.dmw'));
+// the LM-1's collection: the first the installed defuss-music-workstation publishes for the web (Libre Studio,
+// dist/libre.dmw.br), unpacked as a Node app would
+const published = join(consumer, 'node_modules/defuss-music-workstation/dist');
+const [libre] = JSON.parse(readFileSync(join(published, 'collections.json'), 'utf8')) as { url: string }[];
+writeFileSync(join(consumer, 'lm1.dmw'), brotliDecompressSync(readFileSync(join(published, basename(libre!.url)))));
 // The page's import map lists every export of the installed package, so new modules need no page edit.
 const pkg = JSON.parse(readFileSync(join(consumer, 'node_modules/defuss-audio-processors/package.json'), 'utf8'));
 // (the views, ./ui/*, are a pattern export that Node resolves; the page imports none of them)

@@ -55,3 +55,8 @@ defuss-chord-ranking/
 defuss-fx-full-handoff-20261210-r2-9f66397b.zip
 plans/audit
 plans/research
+
+# The docs site serves other packages' files from docs/lib/<package>/ (scripts/build-docs.ts), dist/ folders and the
+# drum machine's included; GitHub Pages serves only what git holds.
+!docs/lib/defuss-drum-machine/
+!docs/lib/*/dist

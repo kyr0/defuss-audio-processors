@@ -77,4 +77,12 @@ RULES = [{
     # every module on one machine and not on others (2026-12-07). The flag keeps builds to the pinned wasi-sdk.
     "pattern": r"WASM_CFLAGS\s*:=.*--no-wasm-opt",
     "claim": "the wasm build does not run an unpinned wasm-opt from PATH",
+}, {
+    "id": "docs.nothing-ignored",
+    "kind": "command",
+    # GitHub Pages serves docs/ as committed: the `dist` and `defuss-drum-machine/` ignores kept the module packages'
+    # files in docs/lib/ out of git, so the drum machines, synths, LM-1 and defuss-reverb failed on the site but not on
+    # a local build (2026-12-13). Every file the docs build writes must be committable.
+    "command": "test -z \"$(git ls-files --others --ignored --exclude-standard docs)\"",
+    "claim": "no file of the built docs site is gitignored",
 }]

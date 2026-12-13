@@ -24,15 +24,31 @@ export const decodeWav = (bytes: Uint8Array): Recording => decode(bytes) as Reco
 export const encodeWav = (sampleRate: number, channels: readonly Float32Array[]): Blob => new Blob([wavBytes(sampleRate, channels) as BlobPart], { type: 'audio/wav' });
 
 const cache = new Map<RecordingName, Promise<Recording>>();
-/** One of the input recordings (RECORDINGS), fetched and decoded once. */
 let lm1: Promise<ModuleRecording> | null = null;
-/** The LM-1's collection (docs/audio/lm1.dmw: ten multisounds of Libre Studio, cut by scripts/lm1-collection.ts), loaded
- * once, as its module takes it (defuss-audio-processors/producers/lm1 lm1Collection). */
+/** A pack as defuss-music-workstation lists it for the web (its dist/collections.json): the Brotli-packed file, and the
+ * size and SHA-256 of the pack it unpacks to. */
+interface Collection { label: string; url: string; size: number; sha256: string }
+const hex = async (bytes: Uint8Array<ArrayBuffer>) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+/** The LM-1's collection: the first the package lists (Libre Studio, audio/lm1/, copied by scripts/build-docs.ts),
+ * fetched, unpacked by defuss-brotli (Chromium's DecompressionStream has no Brotli) and checked against its listed size
+ * and SHA-256 once, as its module takes it (defuss-audio-processors/producers/lm1 lm1Collection). */
 export function lm1Collection(): Promise<ModuleRecording> {
-  lm1 ??= Promise.all([fetch(new URL('./audio/lm1.dmw', document.baseURI)), import('defuss-audio-processors/producers/lm1')]).then(async ([res, m]) => {
-    if (!res.ok) throw new Error(`audio/lm1.dmw: HTTP ${res.status}`);
-    return m.lm1Collection(await res.arrayBuffer(), RATE);
-  });
+  lm1 ??= (async () => {
+    const list = new URL('./audio/lm1/collections.json', document.baseURI);
+    const get = async (url: URL) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${url.pathname}: HTTP ${res.status}`);
+      return res;
+    };
+    const [c] = (await (await get(list)).json()) as Collection[];
+    if (!c) throw new Error(`${list.pathname}: no collection`);
+    const [packed, brotli, m] = await Promise.all([get(new URL(c.url, list)).then((r) => r.arrayBuffer()), import('defuss-brotli/decompressor'), import('defuss-audio-processors/producers/lm1')]);
+    await brotli.init();
+    const pack = brotli.decompress(new Uint8Array(packed), { maxOutputSize: c.size }) as Uint8Array<ArrayBuffer>;
+    if (pack.length !== c.size || (await hex(pack)) !== c.sha256) throw new Error(`${c.url}: not the pack its list describes`);
+    return m.lm1Collection(pack.buffer, RATE);
+  })();
   lm1.catch(() => { lm1 = null; });
   return lm1;
 }
@@ -40,6 +56,7 @@ export function lm1Collection(): Promise<ModuleRecording> {
 /** The recording a module plays (PatchHost.sample): the LM-1's collection, else a sample source's recording. */
 export const sampleFor = (module: string, name: RecordingName): Promise<ModuleRecording> => (module === 'lm1' ? lm1Collection() : recording(name));
 
+/** One of the input recordings (RECORDINGS), fetched and decoded once. */
 export function recording(name: RecordingName): Promise<Recording> {
   let r = cache.get(name);
   if (!r) {
