@@ -311,4 +311,138 @@ DAP_INLINE void dap_arp_process(dap_arp *a, float *out, uint32_t frames) {
   }
 }
 
+/* The arp module (wasm/producers/arp.c) around the core: a musical key and an octave, and a second output that marks
+   each step (requested 2026-12-13: "the octave and music key and tempo should be choosable in the ARP module", and its
+   steps as MIDI notes, which src/midi/arp-notes.ts makes from the two outputs). c/producers/parameter_producer.h
+   embeds the core alone, so its arp mode is unchanged.
+
+   Key. `scale` 0 (off, the default) passes the core's values as they are. A scale (1 to 20: the MIDI transformer's
+   scales in its order, src/midi/transform.ts SCALES, from 1 major to 20 diminished half-whole) on the root `key` (0 C
+   to 11 B) makes the values MIDI notes of that key: `from` and `to` are notes, moved into the range to the nearest note of the scale
+   (1..1 still plays one note: when no note of the scale lies between them, `from`'s is played), and `step` counts
+   notes of the scale, rounded to a whole number of at least 1. So 60..72 step 1 in C major plays C4 D4 E4 F4 G4 A4 B4
+   C5 and step 2 C4 E4 G4 B4, the chord of the key's first degree. The core runs on the degrees (note i of the scale,
+   counted from the root of octave -1 at MIDI note `key`), so every pattern works as before; a degree d is the note
+   key + 12 floor(d / L) + s[d mod L] for the scale's L steps s. Why degrees rather than rounding each value to the
+   scale: rounding a chromatic range to a scale plays some notes twice and skips none, where degrees step through the
+   scale. `octave` (-4 to 4, 0) then adds 12 per octave, in either mode.
+   Changes of key, scale and octave apply from the next step, as the core's do: the module maps a step's value when the
+   step starts, from the parameters set by then.
+
+   Steps. Output 1 is 1 on the first sample of each step and 0 elsewhere, so a step that repeats its value (a range of
+   one value, a pattern's turn, a random draw) is still marked; a restart and a reset mark their step 0.
+   VERIFIED (tests/producers/arp.test.ts): every scale's octave equals the transformer's table; C major and A minor
+   ranges, a range moved into the scale, step 2, octaves, a key change from the next step, and the step output on
+   repeated values and restarts. */
+enum { DAP_ARP_KEY = DAP_ARP_PARAMS, DAP_ARP_SCALE, DAP_ARP_OCTAVE, DAP_ARP_MODULE_PARAMS };
+
+#define DAP_ARP_SCALES 21u
+
+typedef struct {
+  dap_arp core;
+  float from, to, step; /* as set: notes when a scale is on */
+  uint32_t key, scale;
+  int32_t octave;
+  int64_t k;            /* the core's step the output holds */
+  uint32_t fresh;       /* a restart or reset: mark the next step even when k repeats */
+  float value;
+} dap_arp_module;
+
+/* The scales' steps in semitones above the root, and their lengths: off, then src/midi/transform.ts SCALES. */
+static const uint8_t dap_arp_scale_steps[DAP_ARP_SCALES][8] = {
+  { 0 },
+  { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 9, 10 }, { 0, 1, 3, 5, 7, 8, 10 },
+  { 0, 2, 4, 6, 7, 9, 11 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 1, 3, 5, 6, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 },
+  { 0, 2, 3, 5, 7, 9, 11 }, { 0, 1, 4, 5, 7, 8, 10 }, { 0, 2, 4, 6, 7, 9, 10 }, { 0, 1, 3, 4, 6, 8, 10 },
+  { 0, 2, 3, 6, 7, 8, 11 }, { 0, 1, 4, 5, 7, 8, 11 }, { 0, 2, 4, 7, 9 }, { 0, 3, 5, 7, 10 }, { 0, 3, 5, 6, 7, 10 },
+  { 0, 2, 4, 6, 8, 10 }, { 0, 2, 3, 5, 6, 8, 9, 11 }, { 0, 1, 3, 4, 6, 7, 9, 10 },
+};
+static const uint8_t dap_arp_scale_length[DAP_ARP_SCALES] = { 0, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 5, 5, 6, 6, 8, 8 };
+
+/* The degree of the scale's lowest note at or above note m (up), or its highest at or below m. */
+DAP_INLINE double dap_arp_degree(const dap_arp_module *a, double m, int up) {
+  const uint8_t *s = dap_arp_scale_steps[a->scale];
+  const uint32_t length = dap_arp_scale_length[a->scale];
+  const double x = m - (double)a->key, octave = floor(x / 12.0), r = x - 12.0 * octave;
+  if (up) {
+    for (uint32_t j = 0; j < length; j++)
+      if ((double)s[j] >= r - 1e-9) return octave * length + j;
+    return (octave + 1.0) * length;
+  }
+  for (uint32_t j = length; j-- > 0;)
+    if ((double)s[j] <= r + 1e-9) return octave * length + j;
+  return octave * length; /* s[0] = 0 <= r: not reached */
+}
+
+/* The note of degree d. */
+DAP_INLINE double dap_arp_note(const dap_arp_module *a, double d) {
+  const double length = dap_arp_scale_length[a->scale], octave = floor(d / length);
+  return (double)a->key + 12.0 * octave + dap_arp_scale_steps[a->scale][(uint32_t)(d - octave * length)];
+}
+
+/* Hands the range to the core: as set, or as degrees of the scale. */
+DAP_INLINE void dap_arp_module_range(dap_arp_module *a) {
+  if (!a->scale) {
+    dap_arp_set(&a->core, DAP_ARP_FROM, a->from);
+    dap_arp_set(&a->core, DAP_ARP_TO, a->to);
+    dap_arp_set(&a->core, DAP_ARP_STEP, a->step);
+    return;
+  }
+  const int up = a->to >= a->from;
+  const double from = dap_arp_degree(a, a->from, up), to = dap_arp_degree(a, a->to, !up);
+  dap_arp_set(&a->core, DAP_ARP_FROM, (float)from);
+  dap_arp_set(&a->core, DAP_ARP_TO, (float)(up ? fmax(from, to) : fmin(from, to)));
+  dap_arp_set(&a->core, DAP_ARP_STEP, fmaxf(1.0f, floorf(a->step + 0.5f)));
+}
+
+DAP_INLINE void dap_arp_module_init(dap_arp_module *a, float sample_rate) {
+  dap_arp_init(&a->core, sample_rate);
+  a->from = a->core.from;
+  a->to = a->core.to;
+  a->step = a->core.step;
+  a->key = a->scale = 0u;
+  a->octave = 0;
+  a->k = -1;
+  a->fresh = 1u;
+  a->value = 0.0f;
+}
+
+DAP_INLINE void dap_arp_module_set(dap_arp_module *a, uint32_t param, float value) {
+  switch (param) {
+    case DAP_ARP_FROM: a->from = dap_clamp(value, -1000000.0f, 1000000.0f); break;
+    case DAP_ARP_TO: a->to = dap_clamp(value, -1000000.0f, 1000000.0f); break;
+    case DAP_ARP_STEP: a->step = dap_clamp(value, 0.000001f, 1000000.0f); break;
+    case DAP_ARP_KEY: a->key = dap_arp_round(value, 0.0f, 11.0f); break;
+    case DAP_ARP_SCALE: a->scale = dap_arp_round(value, 0.0f, (float)(DAP_ARP_SCALES - 1u)); break;
+    case DAP_ARP_OCTAVE: a->octave = (int32_t)floorf(dap_clamp(value, -4.0f, 4.0f) + 0.5f); return;
+    case DAP_ARP_RESTART:
+      if (dap_clamp(value, 0.0f, 1.0f) >= 0.5f) a->fresh = 1u;
+      dap_arp_set(&a->core, param, value);
+      return;
+    default: dap_arp_set(&a->core, param, value); return;
+  }
+  dap_arp_module_range(a);
+}
+
+DAP_INLINE void dap_arp_module_reset(dap_arp_module *a) {
+  dap_arp_reset(&a->core);
+  a->fresh = 1u;
+}
+
+/* One block: the step's value (a note of the key when a scale is on) and the step marks. */
+DAP_INLINE void dap_arp_module_process(dap_arp_module *a, float *value, float *step, uint32_t frames) {
+  for (uint32_t i = 0; i < frames; i++) {
+    dap_arp_tick(&a->core);
+    const uint32_t starts = a->core.k != a->k || a->fresh;
+    if (starts) {
+      a->k = a->core.k;
+      a->fresh = 0u;
+      const double v = a->scale ? dap_arp_note(a, floor((double)a->core.value + 0.5)) : (double)a->core.value;
+      a->value = (float)(v + 12.0 * a->octave);
+    }
+    value[i] = a->value;
+    step[i] = starts ? 1.0f : 0.0f;
+  }
+}
+
 #endif

@@ -299,10 +299,10 @@ export const TRANSFORMERS: readonly { path: string; label: string; kind: 'midi-t
 
 /** The modules MIDI plays in the rig (plans/2026-12-09_22-58_midi-producers-transformer.md D4): the producers, and the
  * modulators a note starts. */
-const RIG_MIDI: Readonly<Record<string, 'producer' | 'triggered' | 'midi-effect'>> = {
+const RIG_MIDI: Readonly<Record<string, 'producer' | 'triggered' | 'sequencer' | 'midi-effect'>> = {
   'producers/sine': 'producer', 'producers/saw': 'producer', 'producers/triangle': 'producer', 'producers/square': 'producer',
   'producers/noise': 'producer', 'producers/sample_source': 'producer',
-  'producers/arp': 'triggered', 'producers/parameter_producer': 'triggered', 'modulators/trigger_random': 'triggered', 'modulators/envelope': 'triggered',
+  'producers/arp': 'sequencer', 'producers/parameter_producer': 'triggered', 'modulators/trigger_random': 'triggered', 'modulators/envelope': 'triggered',
   // an effect with its own MIDI map (ProcessorSpec.midi): program changes and controllers
   'effects/defuss_reverb': 'midi-effect',
   // the drum machines: General MIDI drum notes strike their instruments (their ProcessorSpec.midi)

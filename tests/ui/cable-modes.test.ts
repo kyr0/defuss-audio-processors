@@ -14,7 +14,7 @@ import { INPUT, INPUT_PORTS, modulePorts, OUTPUT, OUTPUT_PORTS, audioCable, para
 import { patchToRack } from '../../src/ui/patch/to-rack.ts';
 
 const SR = 48000;
-const KINDS: Record<string, ModuleKind> = { 'producers/arp': 'triggered', 'producers/square': 'producer', 'modulators/envelope': 'triggered', 'modulators/step_gate': 'modulator' };
+const KINDS: Record<string, ModuleKind> = { 'producers/arp': 'sequencer', 'producers/square': 'producer', 'modulators/envelope': 'triggered', 'modulators/step_gate': 'modulator' };
 const modules = new Map<string, PatchModule>(Object.entries(KINDS).map(([path, kind]) => [path, { path, label: path, group: '', kind, icon: '' }]));
 const processors = { 'producers/arp': arp, 'producers/square': square, 'modulators/envelope': envelope, 'modulators/step_gate': stepGate };
 const module = (id: string, path: string, data: Record<string, unknown> = {}) => patchNode(id, path, id, 0, 0, modulePorts(KINDS[path]!), data);
@@ -35,7 +35,7 @@ describe('cable targets', () => {
     expect(cableParams(square.spec, 'producer').map((p) => p.name)).toContain('note');
     expect(knobParams(square.spec, 'producer').map((p) => p.name)).not.toContain('note');
     expect(cableParams(envelope.spec, 'triggered').map((p) => p.name)).toEqual(expect.arrayContaining(['gate', 'kill', 'attack']));
-    expect(cableParams(arp.spec, 'triggered').map((p) => p.name)).toContain('restart');
+    expect(cableParams(arp.spec, 'sequencer').map((p) => p.name)).toContain('restart');
   });
 });
 

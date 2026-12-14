@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { arp, ARP_BEATS, ARP_TYPES } from '../../src/producers/arp.ts';
+import { arp, ARP_BEATS, ARP_KEYS, ARP_SCALES, ARP_TYPES } from '../../src/producers/arp.ts';
+import { SCALES } from '../../src/midi/transform.ts';
 import { same, SR } from '../dsp.ts';
 
 const f = Math.fround;
@@ -176,5 +177,53 @@ describe('arp', () => {
       const [plain] = await arp.render({ sampleRate: SR, frames: 2 * SR, params });
       expect([same(y!.subarray(at), fresh!), same(y!.subarray(0, at), plain!.subarray(0, at))]).toEqual([true, true]);
     }
+  });
+});
+
+// Requested 2026-12-13: "the octave and music key and tempo should be choosable in the ARP module", and the arp's steps
+// as MIDI notes, for which output 1 marks every step (c/producers/arp.h, the arp module).
+describe('arp in a key', () => {
+  const key = (name: string) => ARP_KEYS.indexOf(name as (typeof ARP_KEYS)[number]);
+  const scale = (name: string) => ARP_SCALES.indexOf(name);
+  test('every scale is the MIDI transformer\'s: one octave up from the key plays its steps', async () => {
+    for (const [k, s] of SCALES.entries())
+      expect(await play({ key: key('E'), scale: k + 1, from: 64, to: 75 }, s.steps.length)).toEqual(s.steps.map((d) => 64 + d));
+  });
+  test('a scale on a key plays the range as notes of the key; step counts notes of the scale', async () => {
+    const major = { key: key('C'), scale: scale('major (Ionian)') };
+    expect(await play({ ...major, from: 60, to: 72 }, 9)).toEqual([60, 62, 64, 65, 67, 69, 71, 72, 60]);
+    expect(await play({ ...major, from: 60, to: 72, step: 2 }, 5)).toEqual([60, 64, 67, 71, 60]); // C E G B
+    expect(await play({ ...major, from: 72, to: 60, step: 2 }, 4)).toEqual([72, 69, 65, 62]); // down from C5
+    expect(await play({ key: key('A'), scale: scale('minor (Aeolian)'), from: 57, to: 69 }, 8)).toEqual([57, 59, 60, 62, 64, 65, 67, 69]);
+    expect(await play({ key: key('D'), scale: scale('minor pentatonic'), from: 62, to: 74 }, 6)).toEqual([62, 65, 67, 69, 72, 74]);
+  });
+
+  test('ends between notes of the scale move into the range; with none between, from\'s note plays', async () => {
+    const major = { key: key('C'), scale: scale('major (Ionian)') };
+    expect(await play({ ...major, from: 61, to: 70 }, 5)).toEqual([62, 64, 65, 67, 69]);
+    expect(await play({ ...major, from: 61.2, to: 61.8 }, 3)).toEqual([62, 62, 62]);
+    expect(await play({ ...major, from: 60, to: 72, step: 1.6 }, 4)).toEqual([60, 64, 67, 71]); // step 2
+  });
+
+  test('octave adds 12 per octave, with or without a scale', async () => {
+    expect(await play({ key: key('C'), scale: scale('major (Ionian)'), from: 60, to: 64, octave: -1 }, 3)).toEqual([48, 50, 52]);
+    expect(await play({ from: 48, to: 72, step: 12, octave: 2 }, 3)).toEqual([72, 84, 96]);
+  });
+
+  test('key, scale and octave apply from the next step', async () => {
+    const at = (k: number, param: string, value: number) => ({ frame: k * FAST.T + 500, param, value });
+    // mid-step 1 the key becomes D: 60..72 is C♯4..B4 in D major, and step 2 plays its position 2, E4
+    expect(await play({ key: key('C'), scale: scale('major (Ionian)'), from: 60, to: 72 }, 4, [at(1, 'key', key('D'))])).toEqual([60, 62, 64, 66]);
+    // the octave from step 2 (62 + 12); C major from step 3: 60..63 holds C4 and D4, and step 3 plays position 1, D4 + 12
+    expect(await play({ from: 60, to: 63 }, 4, [at(1, 'octave', 1), at(2, 'scale', scale('major (Ionian)'))])).toEqual([60, 61, 74, 74]);
+  });
+
+  test('output 1 marks the first sample of every step, a repeated value and a restart included', async () => {
+    const [y, mark] = await arp.render({ sampleRate: FAST.sampleRate, frames: 5 * FAST.T, params: { bpm: FAST.bpm, from: 60, to: 60 },
+      events: [{ frame: 2500, param: 'restart', value: 1 }] });
+    const marks = [...mark!.keys()].filter((i) => mark![i] === 1);
+    expect(marks).toEqual([0, 1000, 2000, 2500, 3500, 4500]);
+    expect(mark!.every((v) => v === 0 || v === 1)).toBe(true);
+    expect(y!.every((v) => v === 60)).toBe(true);
   });
 });

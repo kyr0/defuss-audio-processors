@@ -23,7 +23,7 @@ export { prepareSample, type SampleCut } from './samples.ts';
 export { DYNAMIC_EQ, dynamicEqRack, learnThreshold, SIBILANCE } from './deesser.ts';
 export { filterMovementRack, formantShiftRack, pitchShaperRack, SHAPER_PROCESSORS, volumeShaperRack, widthShaperRack, type FilterMovement, type PitchShaper, type Retrigger, type VolumeShaper, type WidthShaper } from './shapers.ts';
 export { bakeCurve, checkCurve, curveShape, curveSignal, envelopeCurve, envelopeOf, evaluateCurve, lookupCurve, type BakedCurve, type Curve, type CurvePoint, type CurveSegment, type Envelope, type Handle } from './curve.ts';
-export { audioRings, Control, controlRing, RECORD, RingReader } from './rings.ts';
+export { audioRings, Control, controlRing, RECORD, RingReader, type ControlFollower } from './rings.ts';
 /** The ringbuf.js class this package's rings use; producers and consumers of the rings may use it from any thread. */
 export { RingBuffer } from 'ringbuf.js';
 export { paramId, ramp, RESET, type ParamEvent, type ParamSpec, type ProcessorSpec, type ResetEvent, type TelemetrySpec, type MidiChange } from './spec.ts';
@@ -43,3 +43,4 @@ export { Transport, type Piece } from './recorders/transport.ts';
 export { BEND_RANGE, MidiVoice, VOICES, voiceFrame, type VoiceEvent, type VoiceMap } from './midi/voice.ts';
 export { MIDI_CONTROL_OUTPUTS, MidiControl, type MidiFilter } from './midi/control.ts';
 export { ALGORITHMS, KEYS, MidiTransformer, quantize, SCALES, TUNING, type TimedMidi, type TransformSettings } from './midi/transform.ts';
+export { ARP_VELOCITY, ArpNotes, type FramedMidi } from './midi/arp-notes.ts';

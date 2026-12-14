@@ -33,6 +33,7 @@ import type { Recorder, RecorderIo } from '../recorders/recorder.ts';
 import { cableEvent } from '../config.ts';
 import { cableType, chainDelay, INPUT, isParamCable, MIDI, MIDI_INPUT, MIDI_OUTPUT, MIX_PORTS, OUTPUT, VALUE_SOURCES, type PatchDoc, type PatchEdge, type PatchNode, type PatchOp } from './model.ts';
 import { routeLive, type LiveRoute } from './route.ts';
+import { arpOut } from './arp-out.ts';
 
 /** What the engine needs of a module node's view (windows.tsx): its root, where the on/off switch and the screens
  * are, and the values its controls show. */
@@ -113,6 +114,8 @@ interface Chain {
   send?: Set<MidiListener>;
   /** A MIDI cable plugged into the node (+1) or pulled (-1). */
   plugMidi?(delta: number): void;
+  /** A MIDI cable leaving the node's MIDI output (+1) or pulled (-1). */
+  plugSend?(delta: number): void;
   /** Seconds the node delays its input; 0 for the input and output nodes, null before the first reading. */
   delay(): number | null;
   tick(): void;
@@ -379,6 +382,8 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   const rings = generator ? [] : audioRings(channels, 16384);
   const sample = spec.name === 'sample_source' || spec.name === 'lm1' ? await host.sample?.(spec.name) : undefined;
   const live = await processor.live(ctx, { channels: 2, params: start, capacity: view.capacity(), input: rings, frames: 16384, sample });
+  // a sequencer's steps as MIDI notes on its MIDI output (the arp: ./arp-out.ts)
+  const notesOut = node.ports.some((p) => p.direction === 'output' && p.type === 'midi') ? await arpOut(ctx, processor, live) : null;
   for (const e of view.sequence?.() ?? []) live.control.set(e.param, e.value);
   host.started?.(live);
   // the view hears that its module plays (a curve editor's cursor), from the context time of its first frame
@@ -393,7 +398,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
   const clear = () => void live.control.reset();
   view.el.addEventListener(RESET_EVENT, clear);
   let bridge: Bridge | null = null;
-  const closeAll: (() => void)[] = [() => live.close(), () => bridge?.close(), () => announceStop(view.el), () => own?.stop(), () => view.el.removeEventListener(RESET_EVENT, clear)];
+  const closeAll: (() => void)[] = [() => notesOut?.stop(), () => live.close(), () => bridge?.close(), () => announceStop(view.el), () => own?.stop(), () => view.el.removeEventListener(RESET_EVENT, clear)];
   try {
     if (control) {
       // a control signal: the module's first output channel
@@ -428,7 +433,7 @@ async function moduleChain(host: PatchHost, node: PatchNode, view: NodeView, mid
         series(canvas, [history], lo, hi, null, ['mod out']);
       };
       return {
-        inputs, control: signal, value, ...params, ...notes, set, knob: (param) => knobOf(view, param), delay: () => null, tick,
+        inputs, control: signal, value, ...params, ...notes, ...(notesOut ? { send: notesOut.send, plugSend: notesOut.plugSend } : {}), set, knob: (param) => knobOf(view, param), delay: () => null, tick,
         async data() { /* a module's settings live in its view */ },
         stop: () => { for (const c of closeAll) c(); signal.disconnect(); for (const n of Object.values(inputs)) n.disconnect(); },
       };
@@ -694,8 +699,9 @@ export class PatchEngine {
       const port = edge.target.port, listen: MidiListener = (data, time) => target.receive?.(port, data, time);
       if (!source.send || !target.receive) return;
       source.send.add(listen);
+      source.plugSend?.(1);
       target.plugMidi?.(1);
-      this.midiCables.set(edge.id, () => { source.send!.delete(listen); target.plugMidi?.(-1); });
+      this.midiCables.set(edge.id, () => { source.send!.delete(listen); source.plugSend?.(-1); target.plugMidi?.(-1); });
       return;
     }
     if (isParamCable(this.doc, edge)) {

@@ -98,7 +98,7 @@ Modules are grouped by what they do. Each processor's import path exports it und
 | Import path | Export | Job | Channels | Origin |
 |---|---|---|---|---|
 | `defuss-audio-processors/producers/sample_source` | `sampleSource` | Plays a recording, transposed, once, looped or bouncing | generator, 2 out | Vital |
-| `defuss-audio-processors/producers/arp` | `arp` | Arpeggiator for parameters: one value of a range (from, to, step) per step of a tempo division in 15 patterns (up, down, up down, converge, diverge, pinky, thumb, random, random walk, ...), seeded, on a grid that does not drift | generator, 1 out | this library |
+| `defuss-audio-processors/producers/arp` | `arp`, `ARP_KEYS`, `ARP_SCALES` | Arpeggiator for parameters and notes: one value of a range (from, to, step) per step of a tempo division in 15 patterns (up, down, up down, converge, diverge, pinky, thumb, random, random walk, ...), seeded, on a grid that does not drift; with a key and scale its values are that key's notes, and an octave shifts them; a second output marks each step | generator, 2 out | this library |
 | `defuss-audio-processors/producers/parameter_producer` | `parameterProducer`, `envelopePoints` | Animates a parameter in steps or curves: the arp's patterns, or a looping curve of up to 16 points in beats, snapped to the range's values while quantize is on; it contains no interpolator, so it feeds one one way | generator, 1 out | this library |
 | `defuss-audio-processors/producers/dm909` | `dm909` | A TR-909 voice board's circuit model, played by its triggers (MIDI velocities) and General MIDI drum notes; its seven analog voices sound, its hi-hats and cymbals need the original sample ROMs and stay silent | generator, 2 out | defuss-drum-machine (optional peer) |
 | `defuss-audio-processors/producers/dm808` | `dm808` | A TR-808 voice board's circuit model, played by its triggers (MIDI velocities, accented from 101) and General MIDI drum notes, with the selectors for congas, claves and maracas | generator, 2 out | defuss-drum-machine (optional peer) |
@@ -670,7 +670,7 @@ VERIFIED: `make test` covers the stores, the codecs, the passes, the transport a
 
 ### MIDI into producers, and the MIDI transformer
 
-Every producer takes MIDI, as a patch module (kind `producer`: MIDI in, audio out) and on its docs card (a MIDI in select with the demo phrase): sine, saw, triangle, square, noise and the sample source. So do the modulators a note starts (kind `triggered`: MIDI in, a control signal out): the arp and the parameter producer restart on each note-on, the trigger random draws a new value, and the envelope opens with each note and closes when the last one ends. A producer with MIDI plugged in is silent between notes; unplugged, its knobs play again.
+Every producer takes MIDI, as a patch module (kind `producer`: MIDI in, audio out) and on its docs card (a MIDI in select with the demo phrase): sine, saw, triangle, square, noise and the sample source. So do the modulators a note starts (kind `triggered`: MIDI in, a control signal out; the arp is kind `sequencer`, which adds a MIDI out, below): the arp and the parameter producer restart on each note-on, the trigger random draws a new value, and the envelope opens with each note and closes when the last one ends. A producer with MIDI plugged in is silent between notes; unplugged, its knobs play again.
 
 - A producer plays one note at a time, the newest held, and returns to a note still held when the newest ends. A chord sounds as its last note.
 - The pitch is the note (the sample source transposes from C4), plus the channel's pitch bend at ±2 semitones, the General MIDI default range. The knob's level is the level at velocity 127; lower velocities scale the amplitude by (velocity / 127)².
@@ -707,6 +707,27 @@ VERIFIED: `make test` checks the voice and every algorithm (`tests/midi/*`): the
 - a sample source plays the keys on the phrase's notes.
 
 On the cards, the sine plays C4, E4, G4 and C5, the envelope opens and closes with the phrase, and the transformer card repeats each note three times and plays them.
+
+### The arp in a key, and its MIDI out
+
+With `scale` on, the arp plays its range as notes of a key. `key` names the root, C to B, and `scale` one of the MIDI transformer's 20 scales; 0 is off and plays the range's values as they are. `from` and `to` are then MIDI notes, moved into the range to the scale's nearest notes, and `step` counts notes of the scale, rounded to a whole number of at least 1. So 60 to 72 in steps of 2 in C major plays C4, E4, G4 and B4. `octave` adds 12 per octave, with or without a scale. Key, scale and octave apply from the next step, as the range does. The second output is 1 on the first sample of each step, so a repeated value still marks its step.
+
+In a patch the arp is kind `sequencer`: MIDI in (a note restarts it), parameters, a control signal out and a MIDI out. On its MIDI out each step ends the note before and plays its value as a note, on channel 1 at velocity 100; a value outside 0 to 127 rests (`ArpNotes`, package root). So an arp plays any module that takes MIDI: the producers, the drum machines, the synths and the LM-1.
+
+- The live arp runs in the AudioWorklet, which sends no timed message out. While a MIDI cable leaves the arp, a second instance of its Wasm runs on the main thread 0.15 s ahead. It sends the notes stamped with their frames' times, as a device does, and a receiver plays each on its frame.
+- The first MIDI cable restarts the arp 0.15 s ahead, and the copy starts there from the arp's current values, so both play the same steps. Every later change (a knob, an event, a note's restart) reaches both on the same frame (`Control.follow`). A change the copy has passed lands on the first frame it has not made, so with a MIDI cable plugged a knob reaches the arp up to 0.15 s later.
+- Cables into the arp's parameters move only the live arp, because the copy has no audio graph. With such a cable, its notes can drift from its control output.
+- A patch's offline render carries no MIDI, as for every MIDI cable.
+
+```ts
+import { ArpNotes } from 'defuss-audio-processors';
+import { arp } from 'defuss-audio-processors/producers/arp';
+
+const [value, step] = await arp.render({ sampleRate: 48000, frames: 48000, params: { from: 60, to: 72, step: 2, scale: 1 } });
+const notes = new ArpNotes().block(value, step, 0); // C4 on at frame 0, then off and E4 on at the next step, ...
+```
+
+VERIFIED: `tests/producers/arp.test.ts` holds every scale to the transformer's and checks C major and A minor ranges, a range moved into the scale, octaves, changes from the next step and the step marks; `tests/midi/arp-notes.test.ts` checks the notes. In Chromium the patch editor's arp in C major plays C4, E4, G4 and B4 on a sine through its MIDI out, and an arp in A minor plays the LA-303.
 
 ### MIDI maps: the reverb and the drum machines
 

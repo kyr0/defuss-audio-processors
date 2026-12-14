@@ -140,6 +140,8 @@ describe('patch model', () => {
     expect(ports('producer')).toBe('midi:midi:input params:param:input out:audio:output');
     expect(ports('triggered')).toBe('midi:midi:input params:param:input mod:param:output');
     expect(ports('midi-transformer')).toBe('in:midi:input params:param:input out:midi:output');
+    // the arp also sends its steps as MIDI notes (requested 2026-12-13)
+    expect(ports('sequencer')).toBe('midi:midi:input params:param:input mod:param:output out:midi:output');
     const rig = defaultRig(), ms: Record<string, number | null> = { reverb: 3, saturator: 5, mixer: 2 };
     rig.nodes.push(patchNode('mi', MIDI_INPUT, 'MIDI input', 0, 300, MIDI_INPUT_PORTS), patchNode('tf', 'modulators/midi_transformer', 'MIDI transformer', 230, 300, modulePorts('midi-transformer')),
       patchNode('sine', 'producers/sine', 'Sine', 460, 300, modulePorts('producer')), patchNode('env', 'modulators/envelope', 'Envelope', 460, 400, modulePorts('triggered')),

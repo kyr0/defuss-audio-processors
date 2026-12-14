@@ -91,7 +91,7 @@ export function controls({ spec, id, kind = 'effect' }: ControlsProps): { rack: 
   }
   // The oscillators play a pulsed note pattern by default, a steady tone with this switch off (site/pulse.ts). In a
   // patch, MIDI plays a producer or starts a triggered modulator, so it has no pattern.
-  const patterned = kind !== 'producer' && kind !== 'triggered';
+  const patterned = kind !== 'producer' && kind !== 'triggered' && kind !== 'sequencer';
   if (OSCILLATORS.has(spec.name) && patterned)
     events.push(<div class="dap-switch"><input class="switch" type="checkbox" role="switch" id={`${id}-auto`} data-auto checked /><label for={`${id}-auto`}>pattern pulsed</label></div>);
   // Live, these cards play Render's event pattern too, until this switch stops it (site/processor-card.ts).

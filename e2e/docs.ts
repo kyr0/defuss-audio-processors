@@ -960,6 +960,42 @@ try {
       notesPlaying && notesHeard.has(57) && notesHeard.has(69) && !notesHeard.has(45) && gatedDb > 40 && arpTarget === 'note +100%'
       && knobsSeen === 'square:level=-60 square:note=45 env:release=0.02 env:sustain=1 arp:from=57 steps:division=1',
       JSON.stringify({ knobsSeen, notesPlaying, notes: [...notesHeard], gatedDb, arpTarget })));
+    // The arp's steps as MIDI notes (requested 2026-12-13): an arp in C major, 60..72 in steps of two notes of the scale
+    // (C4 E4 G4 B4, an eighth at 240 BPM), cabled from its MIDI out to a sine's MIDI in, plays those notes and none of
+    // the scale's others; its window offers its key, scale and octave.
+    await play();
+    await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
+    await W(`(() => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.id === 'input'), output = d.nodes.find((n) => n.id === 'output');
+      const node = (path, id, x, y, params) => ({ ...W.node(el, path, { x, y }), id, title: id, data: { params } });
+      window.__loaded = __rig.editor.load({ schemaVersion: 1, id: 'arp-midi', title: 'Arp MIDI', groups: [], nodes: [input,
+        node('producers/arp', 'arp', 0, 0, { from: 60, to: 72, step: 2, key: 0, scale: 1, bpm: 240, division: 10 }),
+        node('producers/sine', 'sine', 230, 0, {}), output], edges: [
+        { id: 'm', source: { node: 'arp', port: 'out' }, target: { node: 'sine', port: 'midi' } },
+        { id: 'a', source: { node: 'sine', port: 'out' }, target: { node: 'output', port: 'in' } },
+      ] }, 'Arp MIDI');
+    })()`);
+    await W('window.__loaded');
+    await play();
+    const arpPlaying = await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === 'rig:live', null, { timeout: 20_000 }).then(() => true, () => false);
+    await page.waitForTimeout(800);
+    const arpHeard = await page.evaluate(() => (window as unknown as { __docs: { record(s: number): Promise<{ samples: number[] }> } }).__docs.record(2.2));
+    // per 0.1 s window the strongest note of C major from C4 to C5
+    const scale = [60, 62, 64, 65, 67, 69, 71, 72], arpNotes = new Set<number>();
+    for (let at = 0; at + rate / 10 <= arpHeard.samples.length; at += rate / 10) {
+      const level = scale.map((n) => {
+        const w = (2 * Math.PI * 440 * 2 ** ((n - 69) / 12)) / rate;
+        let re = 0, im = 0;
+        for (let i = 0; i < rate / 10; i++) { re += arpHeard.samples[at + i]! * Math.cos(w * i); im += arpHeard.samples[at + i]! * Math.sin(w * i); }
+        return Math.hypot(re, im);
+      });
+      if (Math.max(...level) > 1) arpNotes.add(scale[level.indexOf(Math.max(...level))]!);
+    }
+    const choices = await page.evaluate(() => ['key', 'scale', 'octave'].map((p) => !!document.querySelector(`#dap-win-arp [data-param="${p}"]`)).join(' '));
+    checks.push(expect('an arp\'s MIDI out plays its steps on a sine: C major in steps of two plays C4 E4 G4 B4 and no other note of the scale; its window offers its key, scale and octave',
+      arpPlaying && [60, 64, 67, 71].every((n) => arpNotes.has(n)) && ![62, 65, 69].some((n) => arpNotes.has(n)) && choices === 'true true true',
+      JSON.stringify({ arpPlaying, notes: [...arpNotes], choices })));
     await play();
     await page.waitForFunction(() => (window as unknown as { __docs: { session: string | null } }).__docs.session === null, null, { timeout: 10_000 }).catch(() => undefined);
     await W(`(() => {
@@ -1448,6 +1484,17 @@ try {
     // and a window between the phrases 0
     checks.push(expect('the LA-303 in the rig plays the demo phrase, and its window shows its seven knobs and its waveform',
       acid.loud > 0.005 && acid.quiet < 1e-4 && panel.knobs === 7 && panel.selects === 1, JSON.stringify({ acid: { loud: acid.loud, quiet: acid.quiet }, panel })));
+    // and an arp's MIDI out plays it (requested 2026-12-13: the arp plays any module that takes MIDI), A minor from A2
+    await W(`(async () => {
+      const W = df$.shadcn.workflow, el = __rig.element, d = __rig.doc();
+      const input = d.nodes.find((n) => n.type === 'patch/input'), output = d.nodes.find((n) => n.type === 'patch/output');
+      await __rig.editor.load({ schemaVersion: 1, id: 'arp-acid', title: 'Arp acid', groups: [], nodes: [input, output, { ...W.node(el, 'producers/arp', { x: 0, y: 200 }), id: 'arp', data: { params: { from: 45, to: 57, step: 2, key: 9, scale: 2, bpm: 240, division: 10 } } }, { ...W.node(el, 'producers/la303', { x: 240, y: 0 }), id: 'la' }], edges: [
+        { id: 'm1', source: { node: 'arp', port: 'out' }, target: { node: 'la', port: 'midi' } },
+        { id: 'a1', source: { node: 'la', port: 'out' }, target: { node: output.id, port: 'in' } }] }, 'Arp acid');
+    })()`);
+    await page.waitForSelector('#dap-win-la [data-param="waveform"]', { state: 'attached', timeout: 10_000 }).catch(() => {});
+    const arped = heard(await record(2.6));
+    checks.push(expect('an arp\'s MIDI out plays the LA-303 in the rig', arped.loud > 0.005, JSON.stringify({ loud: arped.loud, notes: arped.notes })));
     // the LM-1 takes MIDI through its map (requested 2026-12-12): the demo phrase plays Libre Studio's Tine keys (sound 1)
     // in the rig, its release at 20 ms. Why: the phrase leaves 0.1 s between the damper's release and its next loop,
     // where the default release (0.3 s) still sounds (quietest 40 ms 0.011 and 0.115 in two full runs, 2026-12-13)

@@ -130,7 +130,7 @@ export const LABELS: Record<string, Record<string, string>> = { midi_transformer
  * also stands for a fraction elsewhere (synth_lfo's stereo is a phase offset, step_gate's a step count). */
 export const INTEGER = new Set(['voices', 'seed', 'note', 'target', 'source', 'notesHeld', 'bpm', 'bits', 'repeats']);
 
-export const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'], lm1: ['sound', 'transpose'] };
+export const INTEGER_IN: Record<string, readonly string[]> = { step_gate: ['steps', 'stereo'], vocoder: ['bands'], lm1: ['sound', 'transpose'], arp: ['octave'] };
 
 /** Modules whose every parameter is a whole number: the defuss-va-synth instruments (src/instrument.ts), which round
  * what they are sent. */

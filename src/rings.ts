@@ -30,7 +30,16 @@ export function statusBuffer(): SharedArrayBuffer {
 }
 
 /** Producer side of a processor's control ring. Any thread may own it, one at a time. */
+/** What follows a Control (Control.follow): a main-thread copy of its module that runs ahead of it (the arp's MIDI out,
+ * src/ui/patch/arp-out.ts). `at` picks the frame a change lands on, given the frame asked for (-1: the next one), so
+ * both apply it on the same frame; `heard` gets each change the ring took. */
+export interface ControlFollower {
+  at(frame: number): number;
+  heard(frame: number, code: number, value: number): void;
+}
+
 export class Control {
+  private follower: ControlFollower | null = null;
   private readonly ring: RingBuffer;
   private readonly status: Float64Array;
   private readonly record = new Float64Array(RECORD);
@@ -90,14 +99,22 @@ export class Control {
     return this.push(frame, RESET, 0);
   }
 
+  /** Hands every later change (set, ramp, reset) to `follower` too, at the frame it picks; null stops. */
+  follow(follower: ControlFollower | null): void {
+    this.follower = follower;
+  }
+
   /** Sends one record; an instrument's control (src/instrument.ts) sends it to the instrument instead. */
   protected push(frame: number, code: number, value: number): boolean {
     // A record is written whole or not at all, so the consumer always reads complete records.
     if (this.ring.available_write() < RECORD) return false;
+    if (this.follower) frame = this.follower.at(frame);
     this.record[0] = frame;
     this.record[1] = code;
     this.record[2] = value;
-    return this.ring.push(this.record, RECORD) === RECORD;
+    const sent = this.ring.push(this.record, RECORD) === RECORD;
+    if (sent) this.follower?.heard(frame, code, value);
+    return sent;
   }
 }
 

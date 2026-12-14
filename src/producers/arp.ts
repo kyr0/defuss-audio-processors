@@ -1,4 +1,5 @@
 // VERIFIED: tests/runtime.test.ts checks this spec's params, defaults, ranges and channels against the Wasm module.
+import { KEYS, SCALES } from '../midi/transform.ts';
 import { defineProcessor } from '../processor.ts';
 import type { ParamSpec } from '../spec.ts';
 
@@ -24,7 +25,15 @@ export const PATTERN_PARAMS: readonly ParamSpec[] = [
   { name: 'seed', default: 0, min: 0, max: 16777215 },
 ];
 
-/** Arpeggiator, a generator: one output, the value of the current step, held until the next. The range holds
+/** The arp's keys (`key`, the scale's root) and scales (`scale`): the MIDI transformer's, after off, which passes the
+ * range's values as they are. */
+export const ARP_KEYS = KEYS;
+export const ARP_SCALES: readonly string[] = ['off', ...SCALES.map((s) => s.name)];
+
+/** Arpeggiator, a generator: output 0 the value of the current step, held until the next, and output 1 a mark, 1 on
+ * the first sample of each step. With a `scale` on `key`, `from` and `to` are MIDI notes moved into the range to the
+ * scale's nearest notes, `step` counts notes of the scale, and the values are notes of the key: 60..72 step 2 in C major
+ * plays C4 E4 G4 B4; `octave` adds 12 per octave (c/producers/arp.h). The range holds
  * `from`, `from` + `step`, ... up to `to` (or down to it when `to` < `from`): 1..1 plays only 1, 3..4 plays 3 and 4.
  * Each step of `division` at `bpm` plays the next value of the pattern `type` (up, down, up down, converge, pinky,
  * thumb, random, random walk, ...); `seed` fixes the random draws. Changes of range, step, type and seed apply from
@@ -34,7 +43,10 @@ export const arp = defineProcessor({
   name: 'arp',
   wasm: new URL('../../wasm/producers/arp.wasm', import.meta.url),
   inputs: 0,
-  outputs: 1,
-  params: [...RANGE_PARAMS, ...PATTERN_PARAMS, { name: 'restart', default: 0, min: 0, max: 1 }],
+  outputs: 2,
+  params: [...RANGE_PARAMS, ...PATTERN_PARAMS, { name: 'restart', default: 0, min: 0, max: 1 },
+    { name: 'key', default: 0, min: 0, max: ARP_KEYS.length - 1, values: ARP_KEYS },
+    { name: 'scale', default: 0, min: 0, max: ARP_SCALES.length - 1, values: ARP_SCALES },
+    { name: 'octave', default: 0, min: -4, max: 4 }],
 });
 export const { spec, load, render, live } = arp;

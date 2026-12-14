@@ -7,11 +7,13 @@ import { RATE, shape } from '../charts.ts';
 
 export const processor = arp;
 
-/** The values of the first two seconds, every 24th, between the range's ends. */
+/** The values of the first two seconds, every 24th, between the range's ends, or the values played where a key or an
+ * octave moves them past those. */
 const values = (module: Processor) => async (p: Record<string, number>) => {
   const [v] = await module.render({ sampleRate: RATE, frames: 2 * RATE, params: p });
-  const lo = Math.min(p.from!, p.to!), hi = Math.max(p.from!, p.to!), pad = Math.max(0.5, (hi - lo) * 0.08);
-  return { lines: [v!.filter((_, i) => i % 24 === 0)], lo: lo - pad, hi: hi + pad, names: ['value'] };
+  const line = v!.filter((_, i) => i % 24 === 0);
+  const lo = Math.min(p.from!, p.to!, ...line), hi = Math.max(p.from!, p.to!, ...line), pad = Math.max(0.5, (hi - lo) * 0.08);
+  return { lines: [line], lo: lo - pad, hi: hi + pad, names: ['value'] };
 };
 
 export const Figures = () => (

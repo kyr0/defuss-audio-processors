@@ -336,6 +336,20 @@ describe('control ring', () => {
     expect(records.length).toBe((SR / 32 + 1) * RECORD);
   });
 
+  test('a follower picks the frame of every change and hears each one the ring took; null stops it', () => {
+    const ring = controlRing(2), heard: number[][] = [];
+    const control = new Control(onepoleFilter.spec, ring, statusBuffer());
+    control.follow({ at: (frame) => Math.max(frame, 960), heard: (...r) => void heard.push(r) });
+    expect(control.set('cutoff', 500)).toBe(true);
+    expect(control.reset(2000)).toBe(true);
+    expect(control.set('cutoff', 600)).toBe(false); // the ring is full: not heard
+    control.follow(null);
+    read(ring);
+    expect(control.set('cutoff', 700)).toBe(true);
+    expect(read(ring)).toEqual([-1, 1, 700]);
+    expect(heard).toEqual([[960, 1, 500], [2000, RESET, 0]]);
+  });
+
   test('a full ring rejects a record, and a ramp is all or nothing', () => {
     const ring = controlRing(2);
     const control = new Control(onepoleFilter.spec, ring, statusBuffer());

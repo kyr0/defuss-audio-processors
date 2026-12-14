@@ -17,11 +17,12 @@ describe('the default rig', () => {
   // requested 2026-12-09 (plans/2026-12-09_22-58_midi-producers-transformer.md R1, D4)
   test('the palette offers every producer and the modulators MIDI starts, and the MIDI transformer', async () => {
     const root = join(import.meta.dir, '../..'), modules = rigModules(await catalog(root, (path) => import(join(root, 'src', `${path}.ts`))));
-    const kinds = Object.fromEntries(modules.filter((m) => ['producer', 'triggered', 'midi-transformer'].includes(m.kind)).map((m) => [m.path, `${m.kind} ${m.group}`]));
+    const kinds = Object.fromEntries(modules.filter((m) => ['producer', 'triggered', 'sequencer', 'midi-transformer'].includes(m.kind)).map((m) => [m.path, `${m.kind} ${m.group}`]));
     expect(kinds).toEqual({
       // and the drum machines (requested 2026-12-12: the 808 and 909 as producers that receive MIDI), and the synths
       // (requested 2026-12-12: every defuss-va-synth instrument as a producer), and the LM-1 (requested 2026-12-12)
-      'producers/arp': 'triggered Producers', 'producers/dm808': 'producer Producers', 'producers/dm909': 'producer Producers', 'producers/jl8000': 'producer Producers', 'producers/la303': 'producer Producers', 'producers/lm1': 'producer Producers', 'producers/ls101': 'producer Producers', 'producers/noise': 'producer Producers', 'producers/parameter_producer': 'triggered Producers', 'producers/sample_source': 'producer Producers',
+      // and the arp, which also sends its steps as MIDI notes (requested 2026-12-13)
+      'producers/arp': 'sequencer Producers', 'producers/dm808': 'producer Producers', 'producers/dm909': 'producer Producers', 'producers/jl8000': 'producer Producers', 'producers/la303': 'producer Producers', 'producers/lm1': 'producer Producers', 'producers/ls101': 'producer Producers', 'producers/noise': 'producer Producers', 'producers/parameter_producer': 'triggered Producers', 'producers/sample_source': 'producer Producers',
       'producers/saw': 'producer Producers', 'producers/sine': 'producer Producers', 'producers/square': 'producer Producers', 'producers/triangle': 'producer Producers', 'producers/vaccine_b': 'producer Producers',
       'modulators/envelope': 'triggered Modulators', 'modulators/trigger_random': 'triggered Modulators', 'modulators/midi_transformer': 'midi-transformer Modulators',
     });

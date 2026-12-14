@@ -1,14 +1,14 @@
 export { E as Engine, M as MOD_STEP, a as createEngine, f as fromTurn, l as load, m as modulated, r as render, t as toTurn } from './offline-VXfuVNh3.js';
-export { g as graphInput, a as graphOutput, i as install, b as liveRack } from './live-BORy8PKv.js';
-export { d as defineProcessor } from './processor-DKFhQ507.js';
-export { i as instrument, a as isInstrument, t as takesMidi } from './instrument-DF07uHzg.js';
+export { g as graphInput, a as graphOutput, i as install, b as liveRack } from './live-YbiKcUuE.js';
+export { d as defineProcessor } from './processor-BqWJ3tgZ.js';
+export { i as instrument, a as isInstrument, t as takesMidi } from './instrument-DJ-kn8_9.js';
 export { M as MIDI_CONTROL_OUTPUTS, a as MeterMap, b as MidiControl, d as MusicalClock, P as PreparedRack, R as RACK_INPUT, e as RACK_OUTPUT, f as RackSlot, T as TempoMap, g as checkSteps, c as compileRack, h as draw, i as gridFrame, m as meterChannels, r as renderRack, s as stepLevel, j as stepSignal, k as tapTempo, t as telemetryOf } from './rack-Ch47PtQT.js';
 import { s as stereoLevels } from './response-BDGY0K5w.js';
 export { d as decayTime, a as dftAt, h as harmonics, m as measureResponse } from './response-BDGY0K5w.js';
 import { a as assetHash } from './rack-file-B3q6iZ6c.js';
 export { R as RACK_EXTENSION, b as RACK_FORMAT, c as RACK_VERSION, r as rackOf, d as readRackFile, w as writeRackFile } from './rack-file-B3q6iZ6c.js';
 export { b as bakeCurve, c as checkCurve, a as curveShape, d as curveSignal, e as envelopeCurve, f as envelopeOf, g as evaluateCurve, l as lookupCurve } from './curve-Dg1i1S5q.js';
-export { C as Control, R as RECORD, d as RingBuffer, e as RingReader, a as audioRings, c as controlRing } from './rings-Bwm4_Iyk.js';
+export { C as Control, R as RECORD, d as RingBuffer, e as RingReader, a as audioRings, c as controlRing } from './rings-DK5myeUe.js';
 export { R as RESET, p as paramId, r as ramp } from './spec-Bbndk8nJ.js';
 import { d as decodeWav, e as encodeWav } from './wav-Dc3-hq9n.js';
 export { P as PcmStore } from './wav-Dc3-hq9n.js';
@@ -17,6 +17,7 @@ export { P as PPQ, T as TICKS_PER_SECOND, r as readSmf, w as writeSmf } from './
 export { T as Transport, n as nextPass, p as passFrom, a as positionIn, s as span, b as startAt } from './transport-5-UTybTM.js';
 export { B as BEND_RANGE, M as MidiVoice, V as VOICES, v as voiceFrame } from './voice-BN2GhCh6.js';
 export { A as ALGORITHMS, K as KEYS, M as MidiTransformer, S as SCALES, T as TUNING, q as quantize } from './transform-DBLdYLBj.js';
+export { A as ARP_VELOCITY, a as ArpNotes } from './arp-notes-Dd9P-lSB.js';
 import './protocol-BsO-_d7a.js';
 
 const DUCK = 10 ** (-15 / 20);

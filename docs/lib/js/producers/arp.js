@@ -1,9 +1,10 @@
-import { d as defineProcessor } from '../processor-DKFhQ507.js';
-import '../live-BORy8PKv.js';
+import { S as SCALES, K as KEYS } from '../transform-DBLdYLBj.js';
+import { d as defineProcessor } from '../processor-BqWJ3tgZ.js';
+import '../live-YbiKcUuE.js';
 import '../offline-VXfuVNh3.js';
 import '../spec-Bbndk8nJ.js';
 import '../protocol-BsO-_d7a.js';
-import '../rings-Bwm4_Iyk.js';
+import '../rings-DK5myeUe.js';
 import '../curve-Dg1i1S5q.js';
 import '../rack-Ch47PtQT.js';
 import '../voice-BN2GhCh6.js';
@@ -57,13 +58,22 @@ const PATTERN_PARAMS = [
   { name: "division", default: 13, min: 0, max: ARP_DIVISIONS.length - 1, values: ARP_DIVISIONS },
   { name: "seed", default: 0, min: 0, max: 16777215 }
 ];
+const ARP_KEYS = KEYS;
+const ARP_SCALES = ["off", ...SCALES.map((s) => s.name)];
 const arp = defineProcessor({
   name: "arp",
   wasm: new URL("../../wasm/producers/arp.wasm", import.meta.url),
   inputs: 0,
-  outputs: 1,
-  params: [...RANGE_PARAMS, ...PATTERN_PARAMS, { name: "restart", default: 0, min: 0, max: 1 }]
+  outputs: 2,
+  params: [
+    ...RANGE_PARAMS,
+    ...PATTERN_PARAMS,
+    { name: "restart", default: 0, min: 0, max: 1 },
+    { name: "key", default: 0, min: 0, max: ARP_KEYS.length - 1, values: ARP_KEYS },
+    { name: "scale", default: 0, min: 0, max: ARP_SCALES.length - 1, values: ARP_SCALES },
+    { name: "octave", default: 0, min: -4, max: 4 }
+  ]
 });
 const { spec, load, render, live } = arp;
 
-export { ARP_BEATS, ARP_DIVISIONS, ARP_TYPES, PATTERN_PARAMS, RANGE_PARAMS, arp, live, load, render, spec };
+export { ARP_BEATS, ARP_DIVISIONS, ARP_KEYS, ARP_SCALES, ARP_TYPES, PATTERN_PARAMS, RANGE_PARAMS, arp, live, load, render, spec };
